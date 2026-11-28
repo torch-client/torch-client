@@ -102,5 +102,5 @@ This project vendors modified source from:
 - bevy_camera: [vendor/bevy_camera/LICENSE-MIT](vendor/bevy_camera/LICENSE-MIT) or [vendor/bevy_camera/LICENSE-APACHE](vendor/bevy_camera/LICENSE-APACHE)
 - simdnbt: [vendor/simdnbt/LICENSE](vendor/simdnbt/LICENSE)
 
-Torch is not affiliated with Mojang Studios or Microsoft.
+Torch is not affiliated with Mojang Studios or Microsoft. Torch does not distribute Mojang's assets, all are downloaded at runtime.
 

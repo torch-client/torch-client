@@ -90,8 +90,11 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     )
     .draw(p, ctx)
     {
-        state.worlds.select.open();
-        state.nav = Some(Screen::SelectWorld);
+        if crate::singleplayer::library_ready() || !crate::singleplayer::install::supported() {
+            crate::gui::worlds::install::open_world_list(state);
+        } else {
+            state.nav = Some(Screen::WorldLibraryInstall);
+        }
     }
     #[cfg(not(singleplayer))]
     Button {

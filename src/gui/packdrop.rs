@@ -24,20 +24,38 @@ const SEARCH_MAX_LEN: usize = 32;
 pub(in crate::gui) const GRAY: u32 = crate::text::GRAY;
 
 pub(in crate::gui) fn search_box() -> TextBox {
+    #[cfg_attr(target_os = "android", allow(unused_mut))]
     let mut search = TextBox::bordered(SEARCH_MAX_LEN, &translate("gui.packSelection.search", &[]));
+    #[cfg(not(target_os = "android"))]
     search.focus();
     search
 }
 
-pub(in crate::gui) fn header(p: &mut Painter, ctx: &ScreenCtx, title: &str, search: &mut TextBox) {
+pub(in crate::gui) fn header(
+    p: &mut Painter,
+    ctx: &ScreenCtx,
+    title: &str,
+    dir: &Path,
+    search: &mut TextBox,
+) {
     p.text_centered(title, ctx.vw / 2.0, TITLE_Y, 0xFFFFFF, true);
-    p.text_centered(
-        &translate("pack.dropInfo", &[]),
-        ctx.vw / 2.0,
-        DROP_INFO_Y,
-        GRAY,
-        true,
-    );
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = dir;
+        p.text_centered(
+            &translate("pack.dropInfo", &[]),
+            ctx.vw / 2.0,
+            DROP_INFO_Y,
+            GRAY,
+            true,
+        );
+    }
+    #[cfg(target_os = "android")]
+    {
+        let line = crate::lang::trf!("gui.packs.folder_at", shared_storage_path(dir));
+        let line = p.fit(&line, ctx.vw - 8.0);
+        p.text_centered(&line, ctx.vw / 2.0, DROP_INFO_Y, GRAY, true);
+    }
     search.update(
         p,
         ctx,
@@ -68,7 +86,16 @@ pub(in crate::gui) fn footer(p: &mut Painter, ctx: &ScreenCtx, wide: usize) -> F
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "android")]
+fn shared_storage_path(dir: &Path) -> String {
+    let full = dir.display().to_string();
+    match full.find("/Android/data/") {
+        Some(at) => full[at + 1..].to_owned(),
+        None => full,
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", all(target_os = "android", resource_packs))))]
 pub(in crate::gui) fn open_folder(
     p: &mut Painter,
     ctx: &ScreenCtx,
@@ -83,7 +110,7 @@ pub(in crate::gui) fn open_folder(
     ctx.hovering(x, at.y, at.w, WIDGET_HEIGHT)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", all(target_os = "android", resource_packs)))]
 pub(in crate::gui) fn open_folder(
     p: &mut Painter,
     ctx: &ScreenCtx,
@@ -93,21 +120,26 @@ pub(in crate::gui) fn open_folder(
     _: &Path,
 ) -> bool {
     if Button::new(x, at.y, at.w, WIDGET_HEIGHT, CHOOSE_FILES.get()).draw(p, ctx) {
+        #[cfg(target_arch = "wasm32")]
         crate::platform::upload::choose();
+        #[cfg(target_os = "android")]
+        crate::platform::upload::choose(crate::platform::upload::Taker::Packs);
     }
     ctx.hovering(x, at.y, at.w, WIDGET_HEIGHT)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", all(target_os = "android", resource_packs)))]
 const CHOOSE_FILES: crate::lang::Key = crate::lang::Key::of("gui.packs.choose_files");
 #[cfg(target_arch = "wasm32")]
 const IN_MEMORY: crate::lang::Key = crate::lang::Key::of("gui.packs.in_memory");
 
 pub(in crate::gui) fn folder_tooltip(p: &mut Painter, ctx: &ScreenCtx) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     tooltip(p, ctx, &translate("pack.folderInfo", &[]));
     #[cfg(target_arch = "wasm32")]
     tooltip(p, ctx, IN_MEMORY.get());
+    #[cfg(target_os = "android")]
+    let _ = (p, ctx);
 }
 
 pub(in crate::gui) fn tooltip(p: &mut Painter, ctx: &ScreenCtx, text: &str) {
@@ -305,7 +337,7 @@ pub(crate) fn collect_drops(
         Screen::ShaderPacks => Some(&mut state.shaderpacks.drops),
         _ => None,
     };
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", all(target_os = "android", resource_packs)))]
     {
         use crate::platform::upload::{self, Taker};
         upload::accept(Taker::Packs, pending.is_some());
@@ -317,9 +349,9 @@ pub(crate) fn collect_drops(
 }
 
 fn discard(paths: &[PathBuf]) {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", all(target_os = "android", resource_packs)))]
     crate::platform::upload::discard(paths);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", all(target_os = "android", resource_packs))))]
     let _ = paths;
 }
 

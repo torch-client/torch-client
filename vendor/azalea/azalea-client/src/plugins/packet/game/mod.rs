@@ -1393,23 +1393,18 @@ impl GamePacketHandler<'_> {
                     *slot = p.item_stack.clone();
                 }
                 inventory.sync_player_slots(false);
-            } else {
-                let is_creative_mode_and_inventory_closed = false;
-                if p.container_id == 0 && azalea_inventory::Player::is_hotbar_slot(p.slot.into()) {
-                    if let Some(slot) = inventory.inventory_menu.slot_mut(p.slot.into()) {
-                        *slot = p.item_stack.clone();
-                    }
-                    inventory.state_id = p.state_id;
-                    inventory.sync_player_slots(false);
-                } else if p.container_id == inventory.id
-                    && (p.container_id != 0 || !is_creative_mode_and_inventory_closed)
-                {
-                    if let Some(slot) = inventory.menu_mut().slot_mut(p.slot.into()) {
-                        *slot = p.item_stack.clone();
-                    }
-                    inventory.container_state_id = p.state_id;
-                    inventory.sync_player_slots(true);
+            } else if p.container_id == 0 {
+                if let Some(slot) = inventory.inventory_menu.slot_mut(p.slot.into()) {
+                    *slot = p.item_stack.clone();
                 }
+                inventory.state_id = p.state_id;
+                inventory.sync_player_slots(false);
+            } else if p.container_id == inventory.id {
+                if let Some(slot) = inventory.menu_mut().slot_mut(p.slot.into()) {
+                    *slot = p.item_stack.clone();
+                }
+                inventory.container_state_id = p.state_id;
+                inventory.sync_player_slots(true);
             }
         });
     }

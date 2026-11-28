@@ -20,6 +20,11 @@ impl Lang {
         text.map_or_else(Lang::default, |text| Lang::parse(&text))
     }
 
+    #[cfg(feature = "native_shaders")]
+    pub(crate) fn from_entries(entries: HashMap<String, String>) -> Lang {
+        Lang { entries }
+    }
+
     pub(crate) fn parse(text: &str) -> Lang {
         let mut entries = HashMap::new();
         for line in text.lines() {

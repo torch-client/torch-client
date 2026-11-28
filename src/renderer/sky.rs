@@ -125,7 +125,10 @@ impl MaterialExtension for FarPlane {
         super::embedded_shader("renderer/sky_far.wgsl")
     }
 
-    #[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+    #[cfg(any(
+        all(target_arch = "wasm32", not(feature = "webgpu")),
+        target_os = "android"
+    ))]
     fn fragment_shader() -> ShaderRef {
         super::embedded_shader("renderer/unlit_fragment.wgsl")
     }
@@ -136,6 +139,18 @@ impl MaterialExtension for FarPlane {
 
     fn enable_shadows() -> bool {
         false
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialExtensionPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialExtensionKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.bias = Default::default();
+        }
+        Ok(())
     }
 }
 
@@ -152,7 +167,10 @@ pub struct SkyPlugin;
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "sky_far.wgsl");
-        #[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+        #[cfg(any(
+            all(target_arch = "wasm32", not(feature = "webgpu")),
+            target_os = "android"
+        ))]
         {
             embedded_asset!(app, "unlit_fragment.wgsl");
         }

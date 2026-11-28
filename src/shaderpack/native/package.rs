@@ -48,21 +48,19 @@ pub(crate) fn is_plain_path(path: &str) -> bool {
 }
 
 pub(crate) fn is_native(path: &Path) -> bool {
-    Source::open(path, "").is_ok_and(|source| source.contains(&format!("/{}", manifest::FILE)))
+    super::builtin::is(path)
+        || Source::open(path, "")
+            .is_ok_and(|source| source.contains(&format!("/{}", manifest::FILE)))
 }
 
 #[derive(Debug)]
 pub(crate) struct Package {
     pub(crate) manifest: Manifest,
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-    )]
     pub(crate) lang: Lang,
     wgsl: BTreeMap<String, Arc<str>>,
     #[allow(
         dead_code,
-        reason = "phase 6 of docs/SHADER_FORMAT.md uploads custom textures"
+        reason = "phase 6 of the pack format uploads custom textures"
     )]
     images: HashMap<String, Arc<[u8]>>,
 }
@@ -75,7 +73,7 @@ pub(crate) struct Opened {
 
 pub(crate) fn open(path: &Path) -> Opened {
     let mut problems = Vec::new();
-    let source = match Source::open(path, "") {
+    let source = match super::builtin::source(path).map_or_else(|| Source::open(path, ""), Ok) {
         Ok(source) => source,
         Err(e) => {
             problems.push(Problem::package(format!("the pack cannot be opened: {e}")));
@@ -286,7 +284,7 @@ impl Package {
 
     #[allow(
         dead_code,
-        reason = "phase 6 of docs/SHADER_FORMAT.md uploads custom textures"
+        reason = "phase 6 of the pack format uploads custom textures"
     )]
     pub(crate) fn image(&self, path: &str) -> Option<Arc<[u8]>> {
         self.images.get(path).cloned()

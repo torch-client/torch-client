@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{ErrorKind, Write};
+use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -36,6 +36,7 @@ const K_EXPERIMENTS: &str = "experiments";
 const K_DATA_PACKS: &str = "dataPacks";
 const K_LAST_PLAYED: &str = "lastPlayed";
 const K_VERSION: &str = "version";
+const K_RULES_APPLIED: &str = "gameRulesApplied";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum GameMode {
@@ -163,6 +164,7 @@ pub(crate) struct WorldSummary {
     pub version: String,
     pub locked: bool,
     pub icon: Option<PathBuf>,
+    pub rules_applied: bool,
 }
 
 pub(crate) fn saves_dir() -> PathBuf {
@@ -219,6 +221,11 @@ fn compare(a: &WorldSummary, b: &WorldSummary) -> Ordering {
     b.last_played
         .cmp(&a.last_played)
         .then_with(|| a.folder.encode_utf16().cmp(b.folder.encode_utf16()))
+}
+
+pub(crate) fn read(folder: &str) -> Result<WorldSummary, String> {
+    check_folder(folder)?;
+    read_in(&saves_dir(), folder)
 }
 
 fn read_in(root: &Path, folder: &str) -> Result<WorldSummary, String> {
@@ -297,6 +304,7 @@ fn from_json(folder: &str, json: &Value) -> Result<WorldSummary, String> {
         version: text(K_VERSION).unwrap_or_default().to_string(),
         locked: false,
         icon: None,
+        rules_applied: flag(K_RULES_APPLIED).unwrap_or(false),
     })
 }
 
@@ -332,6 +340,7 @@ fn write_fields(map: &mut Map<String, Value>, summary: &WorldSummary) {
     map.insert(K_DATA_PACKS.into(), strings(&s.data_packs));
     map.insert(K_LAST_PLAYED.into(), Value::from(summary.last_played));
     map.insert(K_VERSION.into(), Value::String(summary.version.clone()));
+    map.insert(K_RULES_APPLIED.into(), Value::Bool(summary.rules_applied));
 }
 
 fn edit_world_json(
@@ -508,6 +517,7 @@ fn create_named(
         version: crate::ASSET_VERSION.to_string(),
         locked: false,
         icon: None,
+        rules_applied: false,
     };
     if let Err(e) = save_in(root, &summary) {
         let _ = std::fs::remove_dir_all(&dir);
@@ -516,10 +526,6 @@ fn create_named(
     Ok(summary)
 }
 
-#[allow(
-    dead_code,
-    reason = "called by the singleplayer backend, which does not exist yet"
-)]
 pub(crate) fn save(summary: &WorldSummary) -> Result<(), String> {
     save_in(&saves_dir(), summary)
 }
@@ -604,11 +610,167 @@ fn reset_icon_in(root: &Path, folder: &str) -> Result<(), String> {
 }
 
 pub(crate) fn backup(folder: &str) -> Result<u64, String> {
-    check_folder(folder)?;
-    Err("World backups are not supported in this build yet.".to_string())
+    backup_in(&saves_dir(), &backups_dir(), folder)
+}
+
+fn backup_in(root: &Path, backups: &Path, folder: &str) -> Result<u64, String> {
+    let _lock = SessionLock::take_in(root, folder)?;
+    std::fs::create_dir_all(backups)
+        .map_err(|e| format!("Could not create the backups folder: {e}"))?;
+    let stamp = crate::platform::screenshot::timestamp(crate::platform::screenshot::epoch_secs())
+        .replace('.', "-");
+    let (path, file) = create_free(backups, &format!("{stamp}_{folder}"), ".zip")?;
+    write_world(&root.join(folder), folder, file).inspect_err(|_| {
+        let _ = std::fs::remove_file(&path);
+    })
+}
+
+fn create_free(dir: &Path, name: &str, ext: &str) -> Result<(PathBuf, File), String> {
+    for n in 0u32.. {
+        let candidate = if n == 0 {
+            format!("{name}{ext}")
+        } else {
+            format!("{name} ({n}){ext}")
+        };
+        let path = dir.join(candidate);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("Could not create {}: {e}", path.display())),
+        }
+    }
+    unreachable!("u32 names run out")
+}
+
+pub(crate) fn export(folder: &str, out: impl Write) -> Result<u64, String> {
+    let root = saves_dir();
+    let _lock = SessionLock::take_in(&root, folder)?;
+    write_world(&root.join(folder), folder, out)
+}
+
+fn write_world(dir: &Path, folder: &str, out: impl Write) -> Result<u64, String> {
+    let mut zip = crate::util::zip::Writer::new(BufWriter::new(out));
+    let mut pending = vec![folder.to_string()];
+    while let Some(inside) = pending.pop() {
+        let on_disk = dir.join(
+            inside
+                .strip_prefix(folder)
+                .unwrap_or_default()
+                .trim_start_matches('/'),
+        );
+        let mut children: Vec<_> = std::fs::read_dir(&on_disk)
+            .and_then(|list| list.collect::<std::io::Result<Vec<_>>>())
+            .map_err(|e| format!("Could not list {}: {e}", on_disk.display()))?;
+        children.sort_by_key(std::fs::DirEntry::file_name);
+        for child in children {
+            let Some(name) = child.file_name().to_str().map(str::to_string) else {
+                crate::log_warn!(
+                    "worlds",
+                    "left out of the archive, not UTF-8: {}",
+                    child.path().display()
+                );
+                continue;
+            };
+            let at_top = inside == folder;
+            if at_top && (name == LOCK_FILE || name == WORLD_TEMP) {
+                continue;
+            }
+            let path = format!("{inside}/{name}");
+            let kind = child
+                .file_type()
+                .map_err(|e| format!("Could not read {path}: {e}"))?;
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file() {
+                let data = std::fs::read(child.path())
+                    .map_err(|e| format!("Could not read {path}: {e}"))?;
+                zip.add(&path, &data)?;
+            }
+        }
+    }
+    zip.finish().map(|(_, len)| len)
+}
+
+pub(crate) fn import(archive: &Path) -> Result<WorldSummary, String> {
+    import_in(&saves_dir(), archive)
+}
+
+fn import_in(root: &Path, archive: &Path) -> Result<WorldSummary, String> {
+    use crate::util::zip;
+
+    let mut file = File::open(archive).map_err(|e| format!("Could not open the archive: {e}"))?;
+    let entries =
+        zip::entries_in(&mut file).map_err(|e| format!("Not a readable zip archive: {e}"))?;
+    let (prefix, meta) = entries
+        .iter()
+        .filter_map(|e| Some((e.name.strip_suffix(WORLD_FILE)?, e)))
+        .filter(|(prefix, _)| {
+            prefix.is_empty() || (prefix.ends_with('/') && prefix.matches('/').count() == 1)
+        })
+        .min_by_key(|(prefix, _)| prefix.len())
+        .ok_or_else(|| format!("This archive holds no world: it has no {WORLD_FILE}."))?;
+    let text = String::from_utf8(zip::read_in(&mut file, meta)?)
+        .map_err(|_| format!("{WORLD_FILE} is not UTF-8"))?;
+    let json: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{WORLD_FILE} is not valid JSON: {e}"))?;
+    let settings = from_json("", &json)?.settings;
+
+    std::fs::create_dir_all(root).map_err(|e| format!("Could not create the saves folder: {e}"))?;
+    let base = match java_trim(&settings.name) {
+        "" => prefix.trim_end_matches('/'),
+        name => name,
+    };
+    let folder = available_folder_or_fallback(root, base);
+    let dir = root.join(&folder);
+    std::fs::create_dir(&dir).map_err(|e| format!("Could not create the world folder: {e}"))?;
+    let unpacked = (|| {
+        for entry in &entries {
+            let Some(inside) = entry.name.strip_prefix(prefix) else {
+                continue;
+            };
+            if inside.is_empty()
+                || inside.ends_with('/')
+                || [LOCK_FILE, WORLD_TEMP, WORLD_FILE].contains(&inside)
+            {
+                continue;
+            }
+            let target = dir.join(safe_relative(inside)?);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create {inside}: {e}"))?;
+            }
+            let data = zip::read_in(&mut file, entry)
+                .map_err(|e| format!("Could not read {inside}: {e}"))?;
+            std::fs::write(&target, data).map_err(|e| format!("Could not write {inside}: {e}"))?;
+        }
+        write_atomic(&dir, &text).map_err(|e| format!("Could not write {WORLD_FILE}: {e}"))
+    })();
+    if let Err(e) = unpacked {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    read_in(root, &folder)
+}
+
+fn safe_relative(inside: &str) -> Result<PathBuf, String> {
+    let mut out = PathBuf::new();
+    for part in inside.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains(['\\', '\0', ':']) {
+            return Err(format!("The archive holds an unsafe path: {inside:?}"));
+        }
+        out.push(part);
+    }
+    Ok(out)
 }
 
 fn is_locked(dir: &Path) -> bool {
+    if HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(dir)
+    {
+        return true;
+    }
     let file = match OpenOptions::new().write(true).open(dir.join(LOCK_FILE)) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::PermissionDenied => return true,
@@ -625,6 +787,7 @@ fn is_locked(dir: &Path) -> bool {
     match file.try_lock() {
         Ok(()) => false,
         Err(TryLockError::WouldBlock) => true,
+        Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => false,
         Err(TryLockError::Error(e)) => {
             crate::log_warn!(
                 "worlds",
@@ -636,15 +799,14 @@ fn is_locked(dir: &Path) -> bool {
     }
 }
 
+static HELD: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
+
 pub(crate) struct SessionLock {
     file: File,
+    dir: PathBuf,
 }
 
 impl SessionLock {
-    #[allow(
-        dead_code,
-        reason = "called by the singleplayer backend, which does not exist yet"
-    )]
     pub fn take(folder: &str) -> Result<SessionLock, String> {
         Self::take_in(&saves_dir(), folder)
     }
@@ -655,6 +817,26 @@ impl SessionLock {
         if !dir.is_dir() {
             return Err("The world folder no longer exists.".to_string());
         }
+        if !HELD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(dir.clone())
+        {
+            return Err("This world is already open.".to_string());
+        }
+        Self::lock_file(folder, &dir)
+            .map(|file| SessionLock {
+                file,
+                dir: dir.clone(),
+            })
+            .inspect_err(|_| {
+                HELD.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&dir);
+            })
+    }
+
+    fn lock_file(folder: &str, dir: &Path) -> Result<File, String> {
         let mut file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -664,18 +846,27 @@ impl SessionLock {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err("This world is already open.".to_string()),
+            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => {
+                crate::log_info!(
+                    "worlds",
+                    "file locks are not supported here; {folder} is open without one"
+                );
+            }
             Err(TryLockError::Error(e)) => return Err(format!("Could not lock the world: {e}")),
         }
         file.write_all(LOCK_CONTENT.as_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|e| format!("Could not write {LOCK_FILE}: {e}"))?;
-        Ok(SessionLock { file })
+        Ok(file)
     }
 }
 
 impl Drop for SessionLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();
+        HELD.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.dir);
     }
 }
 
@@ -692,7 +883,7 @@ fn check_folder(folder: &str) -> Result<(), String> {
     }
 }
 
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -800,6 +991,7 @@ mod tests {
             version: "26.2".into(),
             locked: false,
             icon: None,
+            rules_applied: true,
         }
     }
 
@@ -885,5 +1077,80 @@ mod tests {
             assert!(check_folder(bad).is_err(), "{bad:?}");
         }
         assert!(check_folder("New World (1)").is_ok());
+    }
+
+    #[test]
+    fn an_exported_world_imports_back() {
+        let from = TempRoot::new("export-from");
+        let to = TempRoot::new("export-to");
+        let settings = WorldSettings {
+            name: "Trip".into(),
+            ..WorldSettings::default()
+        };
+        let world = create_in(&from.0, &settings).unwrap();
+        let dir = from.0.join(&world.folder);
+        std::fs::create_dir_all(dir.join("region")).unwrap();
+        std::fs::write(dir.join("region/r.0.0.stlr"), [9u8; 3000]).unwrap();
+        let lock = SessionLock::take_in(&from.0, &world.folder).unwrap();
+        drop(lock);
+
+        let archive = from.0.join("trip.zip");
+        write_world(&dir, &world.folder, File::create(&archive).unwrap()).unwrap();
+        let back = import_in(&to.0, &archive).unwrap();
+        assert_eq!(back.settings.name, "Trip");
+        let new_dir = to.0.join(&back.folder);
+        assert_eq!(
+            std::fs::read(new_dir.join("region/r.0.0.stlr")).unwrap(),
+            [9u8; 3000]
+        );
+        assert!(!new_dir.join(LOCK_FILE).exists());
+
+        let again = import_in(&to.0, &archive).unwrap();
+        assert_ne!(again.folder, back.folder);
+    }
+
+    #[test]
+    fn an_archive_without_a_world_is_refused() {
+        let root = TempRoot::new("import-none");
+        let archive = root.0.join("pack.zip");
+        let mut zip = crate::util::zip::Writer::new(File::create(&archive).unwrap());
+        zip.add("pack.mcmeta", b"{}").unwrap();
+        zip.finish().unwrap();
+        let saves = root.0.join("saves");
+        assert!(import_in(&saves, &archive).is_err());
+        assert!(scan_in(&saves).is_empty());
+    }
+
+    #[test]
+    fn backups_in_one_second_get_their_own_names() {
+        let root = TempRoot::new("backup");
+        let saves = root.0.join("saves");
+        let backups = root.0.join("backups");
+        let world = create_in(&saves, &WorldSettings::default()).unwrap();
+        backup_in(&saves, &backups, &world.folder).unwrap();
+        backup_in(&saves, &backups, &world.folder).unwrap();
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn archive_paths_cannot_leave_the_world() {
+        for bad in ["../x", "a/../b", "a//b", "/abs", "C:x", "a\\b", "."] {
+            assert!(safe_relative(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            safe_relative("region/r.0.0").unwrap(),
+            Path::new("region").join("r.0.0")
+        );
+    }
+
+    #[test]
+    fn a_held_world_cannot_be_taken_again_in_process() {
+        let root = TempRoot::new("held");
+        let world = create_in(&root.0, &WorldSettings::default()).unwrap();
+        let lock = SessionLock::take_in(&root.0, &world.folder).unwrap();
+        assert!(SessionLock::take_in(&root.0, &world.folder).is_err());
+        assert!(is_locked(&root.0.join(&world.folder)));
+        drop(lock);
+        assert!(SessionLock::take_in(&root.0, &world.folder).is_ok());
     }
 }

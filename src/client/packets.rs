@@ -1337,6 +1337,7 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
             crate::client::dialogs::brand(shared, &p.identifier, &p.data)
         }
         ClientboundGamePacket::SetTime(p) => {
+            crate::client::tps::on_set_time();
             GAME_TIME.store(p.game_time as i64, std::sync::atomic::Ordering::Relaxed);
             let clock = overworld_clock(world, p);
             let end = crate::client::tracking::end_clock(world, p);

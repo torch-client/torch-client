@@ -69,6 +69,13 @@ pub(crate) fn reset_lang() {
     LANG.reset();
 }
 
+pub(crate) fn install_chat_lookup() {
+    fn lookup(key: &str) -> Option<String> {
+        LANG.get().get(key).cloned()
+    }
+    azalea_language::set_lookup(lookup);
+}
+
 fn tag_values(name: &str) -> Vec<String> {
     crate::util::datapack::entry("tags/enchantment", name)
         .and_then(|v| {

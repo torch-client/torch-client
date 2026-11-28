@@ -17,10 +17,6 @@ pub(crate) const FORMAT: i64 = 1;
 
 pub(crate) const API: Api = Api { major: 1, minor: 0 };
 
-#[allow(
-    dead_code,
-    reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, looks labels up"
-)]
 pub(crate) const FALLBACK_LOCALE: &str = "en_us";
 
 pub(crate) const MAX_TARGETS: usize = crate::shaderpack::directives::MAX_COLOR_TARGETS;
@@ -56,17 +52,17 @@ pub(crate) struct Manifest {
     pub(crate) api: Api,
     #[allow(
         dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md names the saved option file by it"
+        reason = "phase 4 of the pack format names the saved option file by it"
     )]
     pub(crate) id: String,
     #[allow(
         dead_code,
-        reason = "phase 2 of docs/SHADER_FORMAT.md: the pack list shows it"
+        reason = "phase 2 of the pack format: the pack list shows it"
     )]
     pub(crate) name: String,
     #[allow(
         dead_code,
-        reason = "phase 2 of docs/SHADER_FORMAT.md: the pack list shows it"
+        reason = "phase 2 of the pack format: the pack list shows it"
     )]
     pub(crate) version: String,
     pub(crate) requires: Requires,
@@ -108,10 +104,7 @@ pub(crate) struct Target {
     pub(crate) id: String,
     pub(crate) formats: Vec<Format>,
     pub(crate) size: Size,
-    #[allow(
-        dead_code,
-        reason = "phase 6 of docs/SHADER_FORMAT.md builds mip chains"
-    )]
+    #[allow(dead_code, reason = "phase 6 of the pack format builds mip chains")]
     pub(crate) mips: bool,
     pub(crate) history: bool,
     pub(crate) clear: Option<[f64; 4]>,
@@ -302,7 +295,7 @@ pub(crate) enum Dispatch {
 #[derive(Clone, Debug)]
 #[allow(
     dead_code,
-    reason = "phase 6 of docs/SHADER_FORMAT.md uploads and samples custom textures"
+    reason = "phase 6 of the pack format uploads and samples custom textures"
 )]
 pub(crate) struct Texture {
     pub(crate) id: String,
@@ -329,10 +322,6 @@ pub(crate) enum Wrap {
 pub(crate) struct Screen {
     pub(crate) id: String,
     pub(crate) items: Vec<ScreenItem>,
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, lays out by it"
-    )]
     pub(crate) columns: u8,
     pub(crate) at: Position,
 }
@@ -356,7 +345,7 @@ pub(crate) struct Dimension {
 #[derive(Clone, Debug)]
 #[allow(
     dead_code,
-    reason = "entity and item materials are numbered in a later step of phase 3 of docs/SHADER_FORMAT.md"
+    reason = "entity and item materials are numbered in a later step of phase 3 of the pack format"
 )]
 pub(crate) struct Material {
     pub(crate) id: String,
@@ -2273,10 +2262,6 @@ fn check_screens(cx: &mut Ctx<'_>, screens: &[Screen], options: &Options) {
 }
 
 #[derive(Clone, Debug, Default)]
-#[allow(
-    dead_code,
-    reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-)]
 pub(crate) struct Strings {
     options: HashMap<String, OptionStrings>,
     screens: HashMap<String, String>,
@@ -2284,10 +2269,6 @@ pub(crate) struct Strings {
 }
 
 #[derive(Clone, Debug, Default)]
-#[allow(
-    dead_code,
-    reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-)]
 struct OptionStrings {
     name: Option<String>,
     help: Option<String>,
@@ -2400,10 +2381,6 @@ fn sub_tables<'a>(
 }
 
 #[derive(Clone, Debug, Default)]
-#[allow(
-    dead_code,
-    reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-)]
 pub(crate) struct Lang {
     locales: HashMap<String, Strings>,
 }
@@ -2413,10 +2390,6 @@ impl Lang {
         Lang { locales }
     }
 
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-    )]
     fn find<'a>(
         &'a self,
         locale: &str,
@@ -2428,28 +2401,16 @@ impl Lang {
             .find_map(get)
     }
 
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-    )]
     pub(crate) fn option_name<'a>(&'a self, locale: &str, decl: &'a Decl) -> &'a str {
         self.find(locale, |s| s.options.get(&decl.id)?.name.as_deref())
             .or(decl.name.as_deref())
             .unwrap_or(&decl.id)
     }
 
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-    )]
     pub(crate) fn option_help<'a>(&'a self, locale: &str, id: &str) -> Option<&'a str> {
         self.find(locale, |s| s.options.get(id)?.help.as_deref())
     }
 
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-    )]
     pub(crate) fn value_name<'a>(&'a self, locale: &str, option: &str, value: &'a str) -> &'a str {
         self.find(locale, |s| {
             s.options.get(option)?.values.get(value).map(String::as_str)
@@ -2457,19 +2418,11 @@ impl Lang {
         .unwrap_or(value)
     }
 
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-    )]
     pub(crate) fn screen_name<'a>(&'a self, locale: &str, id: &'a str) -> &'a str {
         self.find(locale, |s| s.screens.get(id).map(String::as_str))
             .unwrap_or(id)
     }
 
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, reads the labels"
-    )]
     pub(crate) fn preset_name<'a>(&'a self, locale: &str, preset: &'a Preset) -> &'a str {
         self.find(locale, |s| s.presets.get(&preset.id).map(String::as_str))
             .or(preset.name.as_deref())

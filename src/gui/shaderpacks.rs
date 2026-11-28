@@ -51,6 +51,7 @@ pub struct Loaded {
     profile: Option<usize>,
     menu: Menu,
     unmet: Vec<String>,
+    reset_to: Values,
     #[cfg(feature = "native_shaders")]
     pub native: bool,
 }
@@ -104,6 +105,7 @@ impl Loaded {
 pub struct State {
     packs: Vec<Pack>,
     pub loaded: Option<Loaded>,
+    viewing: Option<Loaded>,
     nav: Vec<String>,
     scroll: f32,
     scroll_drag: Option<f32>,
@@ -131,6 +133,7 @@ impl Default for State {
         State {
             packs: Vec::new(),
             loaded,
+            viewing: None,
             nav: Vec::new(),
             scroll: 0.0,
             scroll_drag: None,
@@ -158,6 +161,17 @@ impl State {
 
     fn rescan(&mut self) {
         self.packs = discover::list();
+        #[cfg(feature = "native_shaders")]
+        {
+            let name = crate::shaderpack::native::builtin::NAME;
+            self.packs.retain(|pack| pack.name != name);
+            self.packs.insert(
+                0,
+                Pack {
+                    name: name.to_owned(),
+                },
+            );
+        }
     }
 
     pub fn cancel_prompt(&mut self) -> bool {
@@ -216,6 +230,7 @@ fn load(name: &str) -> Result<Loaded, String> {
         profile: None,
         menu: Menu::default(),
         unmet,
+        reset_to: Values::default(),
         #[cfg(feature = "native_shaders")]
         native: false,
     };
@@ -226,24 +241,35 @@ fn load(name: &str) -> Result<Loaded, String> {
 
 #[cfg(feature = "native_shaders")]
 fn load_native(name: &str) -> Result<Loaded, String> {
-    let report = crate::shaderpack::native::check::check(&discover::dir().join(name));
+    use crate::shaderpack::native;
+    let (report, package) = native::check::check_and_open(&discover::dir().join(name));
     if !report.problems.is_empty() {
-        return Err(crate::shaderpack::native::problem::summary(
-            &report.problems,
-        ));
+        return Err(native::problem::summary(&report.problems));
     }
-    Ok(Loaded {
+    let package = package.ok_or_else(|| "the pack could not be read".to_owned())?;
+    let saved = packfs::read_to_string(values_path(name)).ok();
+    let menu = native::menu::options_menu(
+        &package.manifest,
+        &package.lang,
+        crate::lang::active().code(),
+        saved.as_deref(),
+    );
+    let mut loaded = Loaded {
         name: name.to_owned(),
-        options: Options::default(),
-        values: Values::default(),
-        props: Properties::default(),
+        options: menu.options,
+        values: menu.values,
+        props: menu.props,
         properties_text: None,
-        lang: Lang::default(),
+        lang: menu.lang,
         profile: None,
         menu: Menu::default(),
         unmet: Vec::new(),
+        reset_to: menu.defaults,
         native: true,
-    })
+    };
+    loaded.menu = Menu::of(&loaded.options, &loaded.props);
+    loaded.profile = matching_profile(&loaded);
+    Ok(loaded)
 }
 
 fn parse_properties(
@@ -272,7 +298,11 @@ pub(crate) fn values_path(name: &str) -> std::path::PathBuf {
 
 fn save(loaded: &Loaded) {
     let at = values_path(&loaded.name);
-    if loaded.values.is_empty() {
+    #[cfg(feature = "native_shaders")]
+    let keep = loaded.native;
+    #[cfg(not(feature = "native_shaders"))]
+    let keep = false;
+    if loaded.values.is_empty() && !keep {
         let _ = packfs::remove_file(&at);
         return;
     }
@@ -355,6 +385,7 @@ const OFF_VALUE: &str = "false";
 
 pub fn draw_packs(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &SharedMutex) {
     let packs = &mut state.shaderpacks;
+    packs.viewing = None;
     if let Some(copied) = packs
         .drops
         .draw(p, ctx, shared, &discover::dir(), discover::is_pack_dir)
@@ -364,7 +395,13 @@ pub fn draw_packs(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared
         }
         return;
     }
-    packdrop::header(p, ctx, PACKS_TITLE.get(), &mut packs.search);
+    packdrop::header(
+        p,
+        ctx,
+        PACKS_TITLE.get(),
+        &discover::dir(),
+        &mut packs.search,
+    );
 
     let (list_x, list_y, list_w, full_h) = packdrop::LAYOUT.content_rect(ctx.vw, ctx.vh);
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
@@ -442,6 +479,7 @@ pub fn draw_packs(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared
     let loaded_bare = loaded.is_some_and(|l| l.options.is_empty());
     let mut pick: Option<Option<String>> = None;
     let mut open_settings = false;
+    let mut view: Option<String> = None;
 
     if show_none
         && row(
@@ -462,11 +500,11 @@ pub fn draw_packs(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared
         let selected = loaded_name.as_deref() == Some(pack.name.as_str());
         let settings = Some(!(selected && loaded_bare));
         let at = index + usize::from(show_none);
-        if let Some(click) = row(p, list_ctx, left, top, at, &pack.name, selected, settings) {
-            open_settings = click == RowClick::Settings;
-            if !(open_settings && selected) {
-                pick = Some(Some(pack.name.clone()));
-            }
+        match row(p, list_ctx, left, top, at, &pack.name, selected, settings) {
+            Some(RowClick::Pick) => pick = Some(Some(pack.name.clone())),
+            Some(RowClick::Settings) if selected => open_settings = true,
+            Some(RowClick::Settings) => view = Some(pack.name.clone()),
+            None => {}
         }
     }
     if state.shaderpacks.packs.is_empty() {
@@ -494,13 +532,21 @@ pub fn draw_packs(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared
             },
         }
     }
-    if open_settings
-        && state
-            .shaderpacks
-            .loaded
-            .as_ref()
-            .is_some_and(|l| !l.options.is_empty())
-    {
+    if let Some(name) = view {
+        match load(&name) {
+            Ok(other) => {
+                open_settings = !other.options.is_empty();
+                state.shaderpacks.viewing = Some(other);
+            }
+            Err(e) => state.shaderpacks.error = Some(format!("{name}: {e}")),
+        }
+    }
+    let edited = state
+        .shaderpacks
+        .viewing
+        .as_ref()
+        .or(state.shaderpacks.loaded.as_ref());
+    if open_settings && edited.is_some_and(|l| !l.options.is_empty()) {
         state.shaderpacks.open_options();
         state.nav = Some(Screen::ShaderOptions);
     }
@@ -582,7 +628,12 @@ fn row(
 }
 
 pub fn draw_options(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
-    let Some(loaded) = state.shaderpacks.loaded.as_ref() else {
+    let Some(loaded) = state
+        .shaderpacks
+        .viewing
+        .as_ref()
+        .or(state.shaderpacks.loaded.as_ref())
+    else {
         state.nav = Some(Screen::ShaderPacks);
         return;
     };
@@ -682,7 +733,13 @@ enum Action {
 }
 
 fn apply_action(state: &mut GuiState, action: Action) {
-    let Some(loaded) = state.shaderpacks.loaded.as_mut() else {
+    let selected = state.shaderpacks.viewing.is_none();
+    let Some(loaded) = state
+        .shaderpacks
+        .viewing
+        .as_mut()
+        .or(state.shaderpacks.loaded.as_mut())
+    else {
         return;
     };
     match action {
@@ -703,7 +760,7 @@ fn apply_action(state: &mut GuiState, action: Action) {
                 loaded.values.reset(&opt);
             }
         }
-        Action::ResetAll => loaded.values.reset_all(),
+        Action::ResetAll => loaded.values = loaded.reset_to.clone(),
         Action::Profile(at) => {
             if let Some(settings) = profile_settings(loaded, at) {
                 for (name, value) in settings {
@@ -714,16 +771,20 @@ fn apply_action(state: &mut GuiState, action: Action) {
             }
         }
     }
-    loaded.props = parse_properties(
-        &loaded.name,
-        loaded.properties_text.as_deref(),
-        &loaded.options,
-        &loaded.values,
-    );
+    if loaded.properties_text.is_some() {
+        loaded.props = parse_properties(
+            &loaded.name,
+            loaded.properties_text.as_deref(),
+            &loaded.options,
+            &loaded.values,
+        );
+    }
     loaded.menu = Menu::of(&loaded.options, &loaded.props);
     loaded.profile = matching_profile(loaded);
     save(loaded);
-    state.shaderpacks.revision += 1;
+    if selected {
+        state.shaderpacks.revision += 1;
+    }
 }
 
 fn layout<'a>(loaded: &'a Loaded, screen: &str) -> Vec<&'a Element> {

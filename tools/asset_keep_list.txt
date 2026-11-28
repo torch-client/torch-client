@@ -47,3 +47,9 @@ data/minecraft/dialog/
 data/minecraft/enchantment/
 data/minecraft/instrument/
 data/minecraft/jukebox_song/
+
+[singleplayer]
+data/minecraft/worldgen/density_function/
+data/minecraft/worldgen/noise/
+data/minecraft/worldgen/noise_settings/
+data/minecraft/structure/

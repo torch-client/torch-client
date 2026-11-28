@@ -88,6 +88,8 @@ impl Perspective {
 pub(crate) fn run_exit_tasks() {
     save_on_session_end();
     crate::client::bot::shutdown_connection();
+    #[cfg(singleplayer)]
+    crate::singleplayer::backend::shutdown();
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -173,6 +175,8 @@ pub(super) fn apply_gui_nav(
     mut last_container_id: Local<i32>,
     #[cfg(feature = "skins")] mut faces: ResMut<crate::gui::player_faces::PlayerFaces>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     if std::mem::take(&mut state.quit) {
         {
             let mut s = shared.0.lock().unwrap();
@@ -180,16 +184,22 @@ pub(super) fn apply_gui_nav(
             s.transfer = None;
         }
         #[cfg(target_os = "android")]
-        if let Some(app) = bevy::android::ANDROID_APP.get() {
+        if bevy::android::ANDROID_APP.get().is_some() {
             run_exit_tasks();
             crate::step("quit pressed, finishing the activity");
-            crate::finish_and_exit(app);
+            crate::finish_and_exit();
         }
         exit.write(AppExit::Success);
         return;
     }
     if std::mem::take(&mut state.disconnect) {
-        crate::client::bot::request_disconnect();
+        #[cfg(singleplayer)]
+        let local = crate::gui::worlds::session::leave(&mut state, false);
+        #[cfg(not(singleplayer))]
+        let local = false;
+        if !local {
+            crate::client::bot::request_disconnect();
+        }
         reset_session_gui(
             &mut state,
             #[cfg(feature = "skins")]
@@ -277,6 +287,8 @@ pub(super) fn apply_gui_nav(
         );
         state.nav = Some(crate::gui::Screen::Disconnected);
         state.disconnect_reason = reason;
+        #[cfg(singleplayer)]
+        crate::gui::worlds::session::leave(&mut state, true);
     }
     if let Some(address) = state.connect.take() {
         match crate::client::bot::start_bot(address) {
@@ -297,6 +309,15 @@ pub(super) fn apply_gui_nav(
         let mut s = shared.0.lock().unwrap();
         s.render_distance_sent = None;
         s.skin_prefs_sent = None;
+    }
+    #[cfg(singleplayer)]
+    if crate::gui::worlds::session::frame(&mut state) {
+        shared.0.lock().unwrap().disconnected_pending = false;
+        reset_session_gui(
+            &mut state,
+            #[cfg(feature = "skins")]
+            &mut faces,
+        );
     }
     let (container_id, kind) = (poll.container_id, poll.container_kind);
     if (container_id != *last_container_id || poll.reopen) && container_id != 0 {
@@ -522,6 +543,8 @@ pub(super) fn mouse_look(
     state: Res<crate::gui::GuiState>,
     time: Res<Time>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     #[cfg(feature = "mobile_ui")]
     {
         let _ = (motion, angles, shared, camera, state, time);
@@ -673,6 +696,8 @@ pub(crate) fn bot_movement_input(
     mut last_forward_tap: Local<Option<f32>>,
     mut sprint_latch: Local<bool>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     let toggle_mode = state.options.toggle_sprint;
     if camera.free() || state.screen.is_open() || crate::gui::keyboard_elsewhere() {
         *last_forward_tap = None;
@@ -817,6 +842,8 @@ pub(super) fn track_lifecycle(
                 crate::client::bot::start_in_background();
                 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
                 crate::audio::devices::set_suspended(true);
+                #[cfg(singleplayer)]
+                crate::singleplayer::backend::set_paused(true);
             }
             bevy::window::AppLifecycle::Running => {
                 crate::platform::notify::resumed();
@@ -1134,6 +1161,8 @@ pub(crate) fn handle_mouse_input(
     state: ResMut<crate::gui::GuiState>,
     intent: ResMut<crate::renderer::intent::Intent>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     #[cfg(feature = "mobile_ui")]
     {
         let _ = (buttons, keys, shared, state, intent);
@@ -1392,6 +1421,8 @@ pub(super) fn toggle_screen(
     mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>,
     gui_input: Res<crate::gui::GuiInput>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     use crate::gui::Screen;
 
     if crate::gui::keyboard_elsewhere() {
@@ -1848,8 +1879,9 @@ pub(super) fn handle_keybinds(
     mut key_events: MessageReader<bevy::input::keyboard::KeyboardInput>,
     mut state: ResMut<crate::gui::GuiState>,
     shared: Res<Shared>,
-    mut commands: Commands,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     let drop_clicks = state
         .keybinds
         .clicks(Action::Drop, key_events.read(), &buttons);
@@ -1870,10 +1902,6 @@ pub(super) fn handle_keybinds(
 
     if state.keybinds.just(Action::ToggleGui, &keys, &buttons) {
         state.hide_gui = !state.hide_gui;
-    }
-
-    if state.keybinds.just(Action::Screenshot, &keys, &buttons) {
-        super::screenshot::request(&mut commands);
     }
 
     if state.keybinds.just(Action::SwapOffhand, &keys, &buttons) {

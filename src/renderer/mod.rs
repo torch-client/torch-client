@@ -43,6 +43,7 @@ pub mod framerate;
 #[cfg(lua_mods)]
 mod ghosts;
 pub(crate) mod glint;
+pub mod gpu_guard;
 pub mod hand;
 pub mod input;
 pub mod intent;
@@ -69,6 +70,8 @@ pub mod panorama;
 pub mod player_model;
 pub mod post;
 pub mod reload;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scene_pass;
 mod screenshot;
 pub mod skin;
 pub mod sky;

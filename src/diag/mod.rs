@@ -34,7 +34,12 @@ pub use watchdog::{
 };
 
 #[cfg_attr(not(feature = "profiling"), allow(unused_imports))]
-pub use runtime::{ThreadCpu, thread_cpu};
+pub use runtime::ThreadCpu;
+#[cfg_attr(
+    not(any(feature = "profiling", feature = "budget")),
+    allow(unused_imports)
+)]
+pub use runtime::thread_cpu;
 
 #[cfg_attr(
     any(not(feature = "benchmark_feature"), target_arch = "wasm32"),

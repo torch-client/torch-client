@@ -164,7 +164,13 @@ fn panda_variant(main: u8, hidden: u8) -> i32 {
     }
 }
 
-fn variant_key<C>(eref: &EntityView) -> Option<(&'static str, u32)>
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VariantKey {
+    Registry(&'static str, u32),
+    Inline(&'static str),
+}
+
+fn variant_key<C>(eref: &EntityView) -> Option<VariantKey>
 where
     C: azalea::ecs::component::Component + std::ops::Deref,
     <C as std::ops::Deref>::Target: azalea_registry::DataRegistry,
@@ -172,28 +178,40 @@ where
     use azalea_registry::DataRegistry;
     type Value<C> = <C as std::ops::Deref>::Target;
     let value = meta::<C>(eref)?;
-    Some((<Value<C> as DataRegistry>::NAME, value.protocol_id()))
+    Some(VariantKey::Registry(
+        <Value<C> as DataRegistry>::NAME,
+        value.protocol_id(),
+    ))
 }
 
-fn painting_variant_key(eref: &EntityView) -> Option<(&'static str, u32)> {
+fn painting_variant_key(eref: &EntityView) -> Option<VariantKey> {
     use azalea_registry::{DataRegistry, Holder, data::PaintingVariant};
     match &eref
         .get_component::<azalea::entity::metadata::PaintingVariant>()?
         .0
     {
-        Holder::Reference(v) => Some((PaintingVariant::NAME, v.protocol_id())),
-        Holder::Direct(_) => None,
+        Holder::Reference(v) => Some(VariantKey::Registry(PaintingVariant::NAME, v.protocol_id())),
+        Holder::Direct(d) => crate::util::variants::painting_from_direct(d).map(VariantKey::Inline),
     }
 }
 
 fn resolve_variant(
     registries: Option<&azalea_core::registry_holder::RegistryHolder>,
-    key: Option<(&'static str, u32)>,
+    key: Option<VariantKey>,
 ) -> Option<String> {
-    let (name, id) = key?;
-    registries?
-        .protocol_id_to_identifier(azalea::Identifier::from(name), id)
-        .map(|ident| ident.to_string())
+    use azalea_registry::DataRegistry;
+    match key? {
+        VariantKey::Registry(name, id) => {
+            let registries = registries?;
+            let ident = registries.protocol_id_to_identifier(azalea::Identifier::from(name), id)?;
+            Some(if name == azalea_registry::data::PaintingVariant::NAME {
+                crate::util::variants::painting_from_registry(registries, ident)
+            } else {
+                ident.to_string()
+            })
+        }
+        VariantKey::Inline(key) => Some(key.to_owned()),
+    }
 }
 
 pub(crate) fn block_state_id(state: azalea::block::BlockState) -> Option<u32> {
@@ -250,7 +268,7 @@ fn entity_pose(pose: azalea::entity::Pose) -> entities::Pose {
 struct MetaCache {
     kind: azalea_registry::builtin::EntityKind,
     input: entities::feed::TickInput,
-    variant: Option<(&'static str, u32)>,
+    variant: Option<VariantKey>,
     head_target_ids: [i32; 2],
     sleeping_pos: Option<AzBlockPos>,
     framed_map: Option<i32>,
@@ -261,7 +279,7 @@ crate::util::global! {
 }
 
 struct EntityDeferred {
-    variant: Option<(&'static str, u32)>,
+    variant: Option<VariantKey>,
     head_target_ids: [i32; 2],
     sleeping_pos: Option<AzBlockPos>,
     block_pos: AzBlockPos,

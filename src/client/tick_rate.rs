@@ -26,7 +26,10 @@ impl Plugin for TickRatePlugin {
                     .in_set(TickRateSystems)
                     .after(azalea::tick_counter::tick_rate),
             )
-            .add_observer(|_: On<Insert, azalea::tick_counter::TicksConnected>| new_level())
+            .add_observer(|_: On<Insert, azalea::tick_counter::TicksConnected>| {
+                new_level();
+                crate::client::tps::on_join();
+            })
             .add_observer(|_: On<Insert, azalea::world::WorldBorder>| new_level());
     }
 }

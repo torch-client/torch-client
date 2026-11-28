@@ -61,7 +61,8 @@ pub struct MenuOpenedEvent {
 fn handle_menu_opened_trigger(event: On<MenuOpenedEvent>, mut query: Query<&mut Inv>) {
     let mut inventory = query.get_mut(event.entity).unwrap();
     inventory.id = event.window_id;
-    inventory.container_menu = Some(Menu::from_kind(event.menu_type));
+    inventory.set_container_menu(Menu::from_kind(event.menu_type));
+    inventory.container_state_id = 0;
     inventory.container_menu_title = Some(event.title.clone());
     inventory.crafter_disabled_slots = 0;
 }

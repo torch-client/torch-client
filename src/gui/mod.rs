@@ -137,6 +137,10 @@ pub enum Screen {
     #[cfg(singleplayer)]
     SelectWorld,
     #[cfg(singleplayer)]
+    WorldLibraryInstall,
+    #[cfg(singleplayer)]
+    WorldDataPrompt,
+    #[cfg(singleplayer)]
     CreateWorld,
     #[cfg(singleplayer)]
     EditWorld,
@@ -158,6 +162,8 @@ pub enum Screen {
         reason = "nothing opens it until the singleplayer backend exists"
     )]
     MultiplayerOptions,
+    #[cfg(singleplayer)]
+    SavingLevel,
     #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
     CustomProxy,
     Disconnected,
@@ -260,7 +266,7 @@ impl Screen {
             return true;
         }
         #[cfg(singleplayer)]
-        if self.is_world_menu() {
+        if self.is_world_menu() || self == Screen::SavingLevel {
             return true;
         }
         #[cfg(self_update)]
@@ -360,10 +366,21 @@ impl Screen {
     }
 
     #[cfg(singleplayer)]
+    pub fn pauses_local_world(self) -> bool {
+        self.is_options()
+            || matches!(
+                self,
+                Screen::Pause | Screen::Advancements | Screen::Statistics | Screen::Credits
+            )
+    }
+
+    #[cfg(singleplayer)]
     fn is_world_menu(self) -> bool {
         matches!(
             self,
             Screen::SelectWorld
+                | Screen::WorldLibraryInstall
+                | Screen::WorldDataPrompt
                 | Screen::CreateWorld
                 | Screen::EditWorld
                 | Screen::WorldGameRules
@@ -685,9 +702,7 @@ pub const FPS_COUNTER_DEFAULT: bool = true;
 
 pub const MAX_FPS_MIN: u32 = 10;
 pub const MAX_FPS_UNLIMITED: u32 = 260;
-pub const MAX_FPS_DEFAULT: u32 = if cfg!(feature = "mobile_ui") {
-    30
-} else if cfg!(target_arch = "wasm32") {
+pub const MAX_FPS_DEFAULT: u32 = if cfg!(feature = "mobile_ui") || cfg!(target_arch = "wasm32") {
     60
 } else {
     MAX_FPS_UNLIMITED
@@ -722,12 +737,102 @@ pub const REDUCED_VIDEO_DEFAULTS: bool = cfg!(any(feature = "mobile_ui", target_
 pub const MENU_BLUR_DEFAULT: bool = !REDUCED_VIDEO_DEFAULTS;
 
 pub const RENDER_DISTANCE_DEFAULT: u32 = if cfg!(feature = "mobile_ui") {
-    2
+    MOBILE_RENDER_DISTANCE_BASE
 } else if cfg!(target_arch = "wasm32") {
     4
 } else {
     8
 };
+
+const MOBILE_RENDER_DISTANCE_BASE: u32 = 2;
+
+#[cfg(any(test, all(feature = "mobile_ui", target_os = "android")))]
+const RAM_STEPS_GIB: [f32; 4] = [3.5, 5.5, 7.0, 11.0];
+
+#[cfg(any(test, all(feature = "mobile_ui", target_os = "android")))]
+const CLOCK_STEPS_MHZ: [u32; 2] = [2350, 2900];
+
+#[cfg(any(test, all(feature = "mobile_ui", target_os = "android")))]
+const SLOW_CHIP_RAM_BONUS_MAX: u32 = 2;
+
+#[cfg(any(test, all(feature = "mobile_ui", target_os = "android")))]
+fn tiered_render_distance(ram_gib: f32, max_mhz: u32) -> u32 {
+    let ram_bonus = RAM_STEPS_GIB
+        .iter()
+        .filter(|&&step| ram_gib >= step)
+        .count() as u32;
+    let clock_bonus = CLOCK_STEPS_MHZ
+        .iter()
+        .filter(|&&step| max_mhz >= step)
+        .count() as u32;
+    let ram_bonus = if clock_bonus == 0 {
+        ram_bonus.min(SLOW_CHIP_RAM_BONUS_MAX)
+    } else {
+        ram_bonus
+    };
+    MOBILE_RENDER_DISTANCE_BASE + ram_bonus + clock_bonus
+}
+
+pub fn render_distance_default() -> u32 {
+    #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+    {
+        static TIERED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        *TIERED.get_or_init(|| match crate::platform::device::here() {
+            Some(device) => {
+                let distance = tiered_render_distance(device.ram_gib, device.max_mhz);
+                crate::log_info!(
+                    "options",
+                    "default render distance {distance}: {:.1} GiB RAM, fastest core {} MHz",
+                    device.ram_gib,
+                    device.max_mhz
+                );
+                distance
+            }
+            None => {
+                crate::log_info!(
+                    "options",
+                    "device probe failed; default render distance {RENDER_DISTANCE_DEFAULT}"
+                );
+                RENDER_DISTANCE_DEFAULT
+            }
+        })
+    }
+    #[cfg(not(all(feature = "mobile_ui", target_os = "android")))]
+    {
+        RENDER_DISTANCE_DEFAULT
+    }
+}
+
+#[cfg(test)]
+mod tiered_render_distance_tests {
+    use super::tiered_render_distance;
+
+    #[test]
+    fn the_grid() {
+        let clocks = [2200, 2400, 3200];
+        for (ram, row) in [
+            (1.8, [2, 3, 4]),
+            (3.6, [3, 4, 5]),
+            (5.6, [4, 5, 6]),
+            (7.4, [4, 6, 7]),
+            (11.2, [4, 7, 8]),
+        ] {
+            for (mhz, want) in clocks.into_iter().zip(row) {
+                assert_eq!(
+                    tiered_render_distance(ram, mhz),
+                    want,
+                    "{ram} GiB, {mhz} MHz"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thresholds_are_inclusive() {
+        assert_eq!(tiered_render_distance(3.5, 2350), 4);
+        assert_eq!(tiered_render_distance(3.49, 2349), 2);
+    }
+}
 
 pub const SMOOTH_LIGHTING_DEFAULT: bool = !REDUCED_VIDEO_DEFAULTS;
 
@@ -739,7 +844,49 @@ pub(crate) const GAMMA_DEFAULT: u32 = 50;
 
 pub const RENDER_SCALE_PERCENTS: [u32; 4] = [50, 66, 75, 100];
 
-pub(crate) const RENDER_SCALE_STEP_DEFAULT: u32 = RENDER_SCALE_PERCENTS.len() as u32 - 1;
+pub(crate) const RENDER_SCALE_STEP_DEFAULT: u32 = if cfg!(feature = "mobile_ui") {
+    0
+} else {
+    RENDER_SCALE_PERCENTS.len() as u32 - 1
+};
+
+#[cfg_attr(
+    not(all(feature = "mobile_ui", target_os = "android")),
+    allow(dead_code)
+)]
+fn tiered_render_scale_step(distance: u32) -> u32 {
+    let percent = match distance {
+        0..=3 => 50,
+        4 => 75,
+        _ => 100,
+    };
+    RENDER_SCALE_PERCENTS
+        .iter()
+        .position(|&stop| stop == percent)
+        .map_or(RENDER_SCALE_STEP_DEFAULT, |step| step as u32)
+}
+
+pub(crate) fn render_scale_step_default() -> u32 {
+    #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+    {
+        match crate::platform::device::here() {
+            Some(device) => {
+                tiered_render_scale_step(tiered_render_distance(device.ram_gib, device.max_mhz))
+            }
+            None => RENDER_SCALE_STEP_DEFAULT,
+        }
+    }
+    #[cfg(not(all(feature = "mobile_ui", target_os = "android")))]
+    {
+        RENDER_SCALE_STEP_DEFAULT
+    }
+}
+
+const RENDER_SCALE_KEY: &str = if cfg!(feature = "mobile_ui") {
+    "renderScalePhysical"
+} else {
+    "renderScale"
+};
 
 pub fn render_scale_percent(step: u32) -> u32 {
     RENDER_SCALE_PERCENTS[(step as usize).min(RENDER_SCALE_PERCENTS.len() - 1)]
@@ -821,7 +968,7 @@ impl GuiOptions {
             render_distance: value("renderDistance")
                 .and_then(|v| v.as_u64())
                 .map(|v| v as u32)
-                .unwrap_or(RENDER_DISTANCE_DEFAULT),
+                .unwrap_or_else(render_distance_default),
             gamma: value("gamma")
                 .and_then(|v| v.as_u64())
                 .map(|v| v as u32)
@@ -833,7 +980,7 @@ impl GuiOptions {
             menu_blur: value("menuBlur")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(MENU_BLUR_DEFAULT),
-            render_scale_step: value("renderScale")
+            render_scale_step: value(RENDER_SCALE_KEY)
                 .and_then(|v| v.as_u64())
                 .and_then(|percent| {
                     RENDER_SCALE_PERCENTS
@@ -841,7 +988,7 @@ impl GuiOptions {
                         .position(|&stop| u64::from(stop) == percent)
                 })
                 .map(|step| step as u32)
-                .unwrap_or(RENDER_SCALE_STEP_DEFAULT),
+                .unwrap_or_else(render_scale_step_default),
             smooth_lighting: value("ao")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(SMOOTH_LIGHTING_DEFAULT),
@@ -1132,7 +1279,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "gamma": options.gamma,
         "antialiasing": options.antialiasing,
         "menuBlur": options.menu_blur,
-        "renderScale": render_scale_percent(options.render_scale_step),
+        (RENDER_SCALE_KEY): render_scale_percent(options.render_scale_step),
         "ao": options.smooth_lighting,
         "lightingEnabled": options.lighting_enabled,
         "cutoutLeaves": options.cutout_leaves,

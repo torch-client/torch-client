@@ -134,7 +134,16 @@ impl Slot {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn path(&self) -> std::path::PathBuf {
+        #[cfg(target_os = "android")]
+        if self.is_private() {
+            return android_private_dir().join(self.0);
+        }
         dir().join(self.0)
+    }
+
+    #[cfg(target_os = "android")]
+    fn is_private(&self) -> bool {
+        ANDROID_PRIVATE.iter().any(|slot| slot.0 == self.0)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -217,8 +226,125 @@ fn default_dir() -> std::path::PathBuf {
 fn default_dir() -> std::path::PathBuf {
     bevy::android::ANDROID_APP
         .get()
+        .and_then(|app| app.external_data_path())
+        .unwrap_or_else(android_private_dir)
+}
+
+#[cfg(target_os = "android")]
+const ANDROID_PRIVATE: &[Slot] = &[ACCOUNTS, PROFILE];
+
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_PICKED: &str = "picked";
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_private_dir() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("MC_CLIENT_CONFIG_DIR") {
+        return std::path::PathBuf::from(p);
+    }
+    bevy::android::ANDROID_APP
+        .get()
         .and_then(|app| app.internal_data_path())
         .unwrap_or_else(std::env::temp_dir)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_move_to_public() {
+    use std::path::Path;
+
+    if std::env::var_os("MC_CLIENT_CONFIG_DIR").is_some() {
+        return;
+    }
+    let private = android_private_dir();
+    let public = dir();
+    if public == private {
+        crate::log_warn!(
+            "storage",
+            "no external files directory; everything stays in {}",
+            private.display()
+        );
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&private) else {
+        return;
+    };
+    let stays = |name: &str| {
+        (name == "assets" && std::env::var_os("MC_ASSET_DIR").is_some())
+            || name == ANDROID_PICKED
+            || ANDROID_PRIVATE.iter().any(|slot| {
+                Path::new(slot.0)
+                    .file_stem()
+                    .is_some_and(|stem| Path::new(name).file_stem() == Some(stem))
+            })
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if stays(name_str) {
+            continue;
+        }
+        let from = entry.path();
+        let to = public.join(&name);
+        if to.exists() {
+            crate::log_warn!(
+                "storage",
+                "{} is in both directories; the private copy stays",
+                name_str
+            );
+            continue;
+        }
+        if let Err(e) = std::fs::create_dir_all(&public).and_then(|()| move_tree(&from, &to)) {
+            crate::log_warn!(
+                "storage",
+                "could not move {} to {}: {e}",
+                from.display(),
+                to.display()
+            );
+        } else {
+            crate::log_info!("storage", "moved {} to {}", name_str, to.display());
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn move_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    fn copy(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        if std::fs::symlink_metadata(from)?.is_dir() {
+            std::fs::create_dir_all(to)?;
+            for entry in std::fs::read_dir(from)? {
+                let entry = entry?;
+                copy(&entry.path(), &to.join(entry.file_name()))?;
+            }
+            Ok(())
+        } else {
+            std::fs::copy(from, to)?;
+            if let Ok(modified) = std::fs::metadata(from).and_then(|m| m.modified()) {
+                let _ = std::fs::File::options()
+                    .write(true)
+                    .open(to)
+                    .and_then(|f| f.set_modified(modified));
+            }
+            Ok(())
+        }
+    }
+    let is_dir = std::fs::symlink_metadata(from)?.is_dir();
+    if let Err(e) = copy(from, to) {
+        let _ = if is_dir {
+            std::fs::remove_dir_all(to)
+        } else {
+            std::fs::remove_file(to)
+        };
+        return Err(e);
+    }
+    if is_dir {
+        std::fs::remove_dir_all(from)
+    } else {
+        std::fs::remove_file(from)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

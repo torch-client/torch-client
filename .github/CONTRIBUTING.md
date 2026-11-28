@@ -14,10 +14,10 @@ tools/build_android.sh --features android            # Android APK
 
 ## Building from source
 
-1. Install [rustup](https://rustup.rs). `rust-toolchain.toml` pins `nightly-2026-04-11` and rustup fetches it on the first build.
+1. Install [rustup](https://rustup.rs). `rust-toolchain.toml` pins `nightly-2026-08-21` and rustup fetches it on the first build.
 2. Clone the repository and run `cargo build --release` for desktop. The binary is `target/release/torch-client`.
 3. For the browser, add the target with `rustup target add wasm32-unknown-unknown`, then run `tools/build_web.sh`. It writes `web-output/default/site/`, which you can serve with `python3 -m http.server 8080 --directory web-output/default/site`.
-4. For Android, run `tools/build_android.sh`. It needs a JDK, the Android NDK and SDK build-tools; the script pins the exact versions. The APK lands in `dist/`.
+4. For Android, run `tools/build_android.sh`. It needs a JDK, the Android NDK and SDK build-tools; the script pins the exact versions. Add the target first with `rustup target add aarch64-linux-android`. With the `android` preset the script also builds the singleplayer world library, [torch-world](https://github.com/torch-client/torch-world): it uses a checkout in `../torch-world` if there is one, and otherwise clones the revision it pins into `target/torch-world`. The APK lands in `dist/`.
 
 Optional features are listed under [Feature system](#feature-system). If your change touches code behind a feature, build with that feature on (for example `--features builtin_shaders`), since code behind a feature that is off is not compiled at all.
 
@@ -45,7 +45,7 @@ tools/build_web.sh --features webgpu
 | `full_font` | on | Draws every Unicode character instead of a missing-glyph box. |
 | `skins` | on | Player skins and capes. Without it, everyone gets one of the built-in default skins. |
 | `online_mode` | on | Microsoft account sign-in, for servers that require it. |
-| `resourcepacks` | on | Vanilla resource packs from folders and zips. Not on Android. |
+| `resourcepacks` | on | Vanilla resource packs from folders and zips. |
 | `update_checker` | off | Checks GitHub once a day for a newer release and shows an update line on the title screen. Desktop only. |
 | `self_update` | off | Offers that release on a full screen, then downloads, verifies and installs it and restarts. Pulls in `update_checker` and `asset_download`. x86_64 Windows and Linux only. |
 | `builtin_shaders` | off | Built-in shaders: sun shadows, reflective water, waving foliage, height fog and bloom. |
@@ -60,11 +60,12 @@ tools/build_web.sh --features webgpu
 | `tutorial` | on | Adds an introductory tutorial. |
 | `render_scale` | on | A Render Scale slider for drawing the world below the window's resolution. |
 | `microsoft_web` | on | The sign-in transport for the browser build. Turns on `online_mode`; adds nothing elsewhere. |
-| `explore_modrinth` | off | Searches Modrinth for resource packs and downloads them. Not on Android. Turns on `resourcepacks`. |
+| `explore_modrinth` | off | Searches Modrinth for resource packs and downloads them. Turns on `resourcepacks`. |
 | `benchmark_feature` | off | A Benchmark button on Options > Game. |
 | `screen_record` | off | A Record button on the pause menu. Browser only. |
 | `small_audio` | off | Browser and Android only. A 236 file sound set. The Android build turns this on itself. |
 | `native_shaders` | off | The client's own shader pack format. Turns on `shader_support`. |
+| `singleplayer` | off | Singleplayer worlds, run by the torch-world library in the same process. Android packs the library into the APK. Turns on `asset_download`. |
 | `seed_cracker` | off | Recovers a world's seed. Turns on `click_gui`. |
 | `ui_utils` | off | UI Utils' container buttons. Turns on `click_gui`. |
 | `module_panel` | off | The module list as one window sized for touch. Turns on `click_gui`. |
@@ -80,6 +81,7 @@ Each release build is one preset, on top of the default features:
 | `desktop` | Windows and Linux |
 | `desktop_clickgui` | Windows and Linux with the click GUI |
 | `web` | Browser |
+| `web_legit` | Browser without the click GUI |
 | `web_mobile` | Browser on a phone |
 | `android` | Android |
 

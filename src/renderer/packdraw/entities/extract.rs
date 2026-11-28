@@ -173,6 +173,10 @@ pub(crate) fn extract_entity_draws(
                 ENTITY_SHADE_IN_ALPHA
             } else {
                 0
+            } | if material.lightmap.is_some() {
+                ENTITY_LIGHT_IN_NORMAL
+            } else {
+                0
             },
         };
         if let Some(caster) = caster_pass.filter(|_| casts) {

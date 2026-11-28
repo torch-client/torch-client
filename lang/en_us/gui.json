@@ -16,6 +16,7 @@
   "gui.packs.choose_files": "Choose Files...",
   "gui.packs.in_memory": "Kept until this tab closes",
   "gui.packs.failed": "%s failed to load. Check the log.",
+  "gui.packs.folder_at": "Folder: %s",
   "gui.pause.record_start": "Start Recording",
   "gui.pause.record_stop": "Stop Recording (%s)",
   "gui.pause.record_saving": "Saving Recording...",

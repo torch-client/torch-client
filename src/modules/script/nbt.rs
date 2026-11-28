@@ -870,8 +870,51 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             Ok((Some(id), None))
         })?,
     )?;
+    t.raw_set(
+        "write",
+        game_fn(
+            lua,
+            ctx,
+            "torch.nbt.write",
+            |_, ctx, (path, root, gzip): (String, Table, Option<bool>)| {
+                let what = "torch.nbt.write";
+                let target = match super::fs::writable(ctx, &path, what)? {
+                    Ok(target) => target,
+                    Err(why) => return Ok((None, Some(why))),
+                };
+                let compound = lua_to_compound(&root, "root")
+                    .map_err(|e| Error::runtime(format!("{what}: {e}")))?;
+                let bytes = encode_file(compound, gzip.unwrap_or(false))?;
+                if bytes.len() > super::fs::MAX_IO {
+                    return Ok((
+                        None,
+                        Some(format!(
+                            "the file would be over {} MiB",
+                            super::fs::MAX_IO >> 20
+                        )),
+                    ));
+                }
+                match super::fs::write_to(&target, &bytes) {
+                    Ok(()) => Ok((Some(true), None)),
+                    Err(why) => Ok((None, Some(why))),
+                }
+            },
+        )?,
+    )?;
     t.set_readonly(true);
     Ok(t)
+}
+
+fn encode_file(root: NbtCompound, gzip: bool) -> mlua::Result<Vec<u8>> {
+    let mut raw = Vec::new();
+    simdnbt::owned::BaseNbt::new("", root).write(&mut raw);
+    if !gzip {
+        return Ok(raw);
+    }
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, &raw)
+        .and_then(|()| z.finish())
+        .map_err(|e| Error::runtime(format!("torch.nbt.write: gzip: {e}")))
 }
 
 #[cfg(test)]
@@ -879,6 +922,23 @@ mod tests {
     use std::sync::Arc;
 
     use super::{Data, Indices, mcedit_ids, unpack, varints};
+
+    #[test]
+    fn written_file_reads_back() {
+        let lua = mlua::Lua::new();
+        let t: mlua::Table = lua.load(r#"return { name = "x", n = 3, big = 5000000000, f = 1.5, on = true, l = { 1, 2 } }"#).eval().unwrap();
+        for gzip in [false, true] {
+            let c = super::lua_to_compound(&t, "root").unwrap();
+            let bytes = super::encode_file(c.clone(), gzip).unwrap();
+            assert_eq!(gzip, bytes.starts_with(&[0x1f, 0x8b]));
+            let file =
+                std::env::temp_dir().join(format!("nbt-write-test-{}-{gzip}", std::process::id()));
+            std::fs::write(&file, &bytes).unwrap();
+            let back = super::read_file(file.clone()).unwrap();
+            let _ = std::fs::remove_file(&file);
+            assert_eq!(back, c);
+        }
+    }
 
     #[test]
     fn mcedit_ids_join_add_blocks_and_meta() {

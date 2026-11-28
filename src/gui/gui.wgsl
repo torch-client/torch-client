@@ -1,10 +1,13 @@
 @group(0) @binding(0) var atlas_texture: texture_2d<f32>;
 @group(0) @binding(1) var atlas_sampler: sampler;
-@group(0) @binding(2) var unihex_texture: texture_2d<f32>;
+@group(0) @binding(2) var unihex_texture: texture_2d_array<f32>;
 @group(0) @binding(3) var unihex_sampler: sampler;
 
 const UNIHEX_UV_BIAS: f32 = 2.0;
 const UNIHEX_UV_TEST: f32 = 1.5;
+
+const UNIHEX_U_INSET: f32 = 0.25;
+const UNIHEX_U_SCALE: f32 = 2.0;
 
 const GLINT_UV_BIAS: f32 = 2.0;
 const GLINT_UV_TEST: f32 = 1.5;
@@ -54,8 +57,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if in.uv.x >= UNIHEX_UV_TEST {
-        let uv = vec2(in.uv.x - UNIHEX_UV_BIAS, in.uv.y);
-        let a = in.color.a * textureSampleLevel(unihex_texture, unihex_sampler, uv, 0.0).r;
+        let biased = in.uv.x - UNIHEX_UV_BIAS;
+        let layer = floor(biased);
+        let uv = vec2((biased - layer - UNIHEX_U_INSET) * UNIHEX_U_SCALE, in.uv.y);
+        let a = in.color.a * textureSampleLevel(unihex_texture, unihex_sampler, uv, i32(layer), 0.0).r;
         return vec4(in.color.rgb * a, a);
     }
     var uv = in.uv;

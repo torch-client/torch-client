@@ -21,7 +21,7 @@ pub(crate) fn sha1_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-#[cfg(self_update)]
+#[cfg(any(self_update, singleplayer))]
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     <sha2::Sha256 as sha2::Digest>::digest(bytes)
         .iter()
@@ -46,7 +46,7 @@ pub(crate) fn obfuscate_seed(_: i64) -> i64 {
 mod tests {
     use super::*;
 
-    #[cfg(self_update)]
+    #[cfg(any(self_update, singleplayer))]
     #[test]
     fn sha256_matches_the_published_vector() {
         assert_eq!(

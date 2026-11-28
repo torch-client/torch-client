@@ -17,6 +17,7 @@ pub struct Store {
     binds: [AtomicU32; COUNT],
     profile: AtomicU8,
     allowed: [[u64; WORDS]; Mode::ALL.len()],
+    favorites: Mutex<Vec<String>>,
     #[cfg(lua_mods)]
     scripts: std::sync::RwLock<ScriptPart>,
 }
@@ -104,7 +105,7 @@ impl Store {
         let mut allowed = [[0u64; WORDS]; Mode::ALL.len()];
         for (i, m) in MODULES.iter().enumerate() {
             for (p, mask) in allowed.iter_mut().enumerate() {
-                if (m.mode as usize) <= p {
+                if m.built && (m.mode as usize) <= p {
                     mask[i / 64] |= 1 << (i % 64);
                 }
             }
@@ -125,9 +126,54 @@ impl Store {
             binds: [const { AtomicU32::new(0) }; COUNT],
             profile: AtomicU8::new(Mode::Blatant as u8),
             allowed,
+            favorites: Mutex::new(Vec::new()),
             #[cfg(lua_mods)]
             scripts: std::sync::RwLock::new(ScriptPart::from_registry()),
         }
+    }
+
+    fn favorites_lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.favorites
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(feature = "module_panel")]
+    pub fn favorite(&self, id: impl Into<ModuleIx>) -> bool {
+        let name = super::registry::module(id).name;
+        self.favorites_lock().iter().any(|n| n == name)
+    }
+
+    #[cfg(feature = "module_panel")]
+    pub fn toggle_favorite(&self, id: impl Into<ModuleIx>) {
+        let name = super::registry::module(id).name;
+        let mut f = self.favorites_lock();
+        match f.iter().position(|n| n == name) {
+            Some(i) => {
+                f.remove(i);
+            }
+            None => f.push(name.to_string()),
+        }
+    }
+
+    #[cfg(feature = "module_panel")]
+    pub fn favorites(&self) -> Vec<ModuleIx> {
+        let f = self.favorites_lock();
+        f.iter()
+            .filter_map(|n| {
+                super::registry::modules()
+                    .find(|m| m.name == n)
+                    .map(|m| m.id)
+            })
+            .collect()
+    }
+
+    pub(super) fn favorite_names(&self) -> Vec<String> {
+        self.favorites_lock().clone()
+    }
+
+    pub(super) fn set_favorite_names(&self, names: Vec<String>) {
+        *self.favorites_lock() = names;
     }
 
     #[cfg(lua_mods)]

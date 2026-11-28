@@ -141,10 +141,6 @@ pub(crate) struct Decl {
     pub(crate) id: String,
     pub(crate) kind: Kind,
     pub(crate) default: Value,
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, shows it"
-    )]
     pub(crate) name: Option<String>,
     pub(crate) at: Position,
 }
@@ -216,7 +212,7 @@ impl Kind {
 
     #[allow(
         dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md reads the saved option file"
+        reason = "phase 4 of the pack format reads the saved option file"
     )]
     pub(crate) fn parse(&self, text: &str) -> Option<Value> {
         let value = match self {
@@ -230,7 +226,7 @@ impl Kind {
 
     #[allow(
         dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md writes the saved option file"
+        reason = "phase 4 of the pack format writes the saved option file"
     )]
     pub(crate) fn text(&self, value: Value) -> String {
         match (value, self) {
@@ -331,7 +327,7 @@ impl Values {
 
     #[allow(
         dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md writes the saved option file"
+        reason = "phase 4 of the pack format writes the saved option file"
     )]
     pub(crate) fn save(&self, options: &Options) -> String {
         let mut lines: Vec<String> = options
@@ -351,7 +347,7 @@ impl Values {
 
     #[allow(
         dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, sets options"
+        reason = "phase 4 of the pack format, the options screen, sets options"
     )]
     pub(crate) fn set(&mut self, options: &Options, id: &str, value: Value) -> Result<(), String> {
         let decl = options.get(id).ok_or_else(|| format!("no option `{id}`"))?;
@@ -370,10 +366,6 @@ impl Values {
 #[derive(Clone, Debug)]
 pub(crate) struct Preset {
     pub(crate) id: String,
-    #[allow(
-        dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen, shows it"
-    )]
     pub(crate) name: Option<String>,
     pub(crate) set: Vec<(String, Value)>,
     pub(crate) default_on: Vec<(TierName, Position)>,
@@ -383,7 +375,7 @@ pub(crate) struct Preset {
 impl Preset {
     #[allow(
         dead_code,
-        reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen's preset cycler"
+        reason = "phase 4 of the pack format, the options screen's preset cycler"
     )]
     pub(crate) fn matches(&self, values: &Values) -> bool {
         self.set
@@ -394,7 +386,7 @@ impl Preset {
 
 #[allow(
     dead_code,
-    reason = "phase 4 of docs/SHADER_FORMAT.md, the options screen's preset cycler"
+    reason = "phase 4 of the pack format, the options screen's preset cycler"
 )]
 pub(crate) fn current_preset<'a>(presets: &'a [Preset], values: &Values) -> Option<&'a Preset> {
     presets.iter().find(|preset| preset.matches(values))

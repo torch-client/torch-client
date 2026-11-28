@@ -306,13 +306,11 @@ fn restore(bot: &Client, shared: &SharedMutex) {
     let Some(mut inv) = ecs.get_mut::<Inventory>(bot.entity) else {
         return;
     };
-    inv.sync_player_slots(true);
+    inv.set_container_menu(menu);
     inv.id = id;
-    inv.container_menu = Some(menu);
     inv.container_menu_title = title;
     inv.container_state_id = state_id;
     inv.crafter_disabled_slots = crafter;
-    inv.sync_player_slots(false);
 }
 
 fn forge(bot: &Client, forged: Forged) {

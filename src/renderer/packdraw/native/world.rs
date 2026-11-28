@@ -1,17 +1,19 @@
 use std::sync::atomic::Ordering;
 
 use bevy::prelude::*;
-use bevy::render::render_resource::{LoadOp, RenderPassDescriptor};
+use bevy::render::render_resource::{LoadOp, RenderPassDescriptor, StoreOp};
 use bevy::render::renderer::RenderContext;
 use bevy::render::view::{ExtractedView, ViewTarget};
 
 use super::super::compile::Segment;
+use super::super::entities::{EntityFrame, EntityPasses};
 use super::super::node::record::{
-    SegmentTargets, copy_depth, depth_attachment, draw_pools, entity_segment, load_attachments,
+    SegmentOps, SegmentTargets, color_attachment, copy_depth, depth_attachment_ops, draw_pools,
+    entity_segment_with, segment_records,
 };
 use super::bind::Bindables;
-use super::node::{DRAWING, atlas_and_lightmap, clear_targets, note, screen_pass};
-use super::render::Ready;
+use super::node::{DRAWING, atlas_and_lightmap, clear_targets, note, sampled_targets, screen_pass};
+use super::render::{Pipelines, Ready};
 use super::shadow::{ShadowFrame, record_shadow};
 use super::walk::{Step, Walk, steps};
 use crate::renderer::terrain_pool::TerrainTier;
@@ -20,7 +22,8 @@ use crate::renderer::terrain_pool::cull::{
 };
 use crate::renderer::terrain_pool::draw::{StreamSources, TerrainBindGroup, draw_region};
 use crate::renderer::terrain_pool::pools::TerrainPools;
-use crate::shaderpack::native::api::{GLOBALS_GROUP, TERRAIN_GROUP};
+use crate::shaderpack::native::api::{GLOBALS_GROUP, Group, TERRAIN_GROUP};
+use crate::shaderpack::native::build::Built;
 
 const FAR: f32 = 0.0;
 
@@ -70,10 +73,23 @@ pub(super) fn world_frame(
     let depth = &world_sized.depth;
     let mut walk = Walk::new(start);
 
-    clear_targets(render_context, install, sized, &mut walk);
+    let owed = clear_targets(render_context, install, sized, &mut walk);
+    let open = |t: u8| owed.open(built, usize::from(t), LoadOp::Load);
+    let group_reads = || {
+        built
+            .geometry
+            .iter()
+            .flat_map(|group| sampled_targets(&group.bindings))
+    };
+    let end = (!install.depth_sampled)
+        .then(|| depth_end(built, pipelines, &geometry.entity_frame, entity_passes));
+    let ops = |segment: Segment| SegmentOps {
+        open: Some(&open),
+        discard_depth: end == Some(DepthEnd::Segment(segment)),
+    };
 
     let segment = |render_context: &mut RenderContext, segment: Segment| {
-        entity_segment(
+        entity_segment_with(
             render_context,
             world,
             &geometry.entity_frame,
@@ -81,31 +97,42 @@ pub(super) fn world_frame(
             segment,
             &depth.view,
             None,
+            ops(segment),
         );
     };
-    let clear_depth = |render_context: &mut RenderContext| {
+    let clear_depth = |render_context: &mut RenderContext, store: StoreOp| {
         drop(
             render_context.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some(gpu_label!("native depth clear")),
                 color_attachments: &[],
-                depth_stencil_attachment: Some(depth_attachment(&depth.view, LoadOp::Clear(FAR))),
+                depth_stencil_attachment: Some(depth_attachment_ops(
+                    &depth.view,
+                    LoadOp::Clear(FAR),
+                    store,
+                )),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             }),
         );
     };
-    let draw_group = |render_context: &mut RenderContext, index: usize, first: bool| {
+    let draw_group = |render_context: &mut RenderContext, index: usize, first: bool, ends: bool| {
         if geometry.reads_depth[index]
             && let Some(copy) = &world_sized.depth_copy
         {
             copy_depth(render_context, depth, copy);
         }
         let group = &plan.groups[index];
-        let attachments = load_attachments(&group.attachments);
         let terrain = &pipelines.groups[index].terrain;
         if first && terrain.is_empty() {
-            clear_depth(render_context);
+            clear_depth(
+                render_context,
+                if ends {
+                    StoreOp::Discard
+                } else {
+                    StoreOp::Store
+                },
+            );
         }
         for (at, (stream, pipeline)) in terrain.iter().enumerate() {
             let load = if first && at == 0 {
@@ -113,10 +140,20 @@ pub(super) fn world_frame(
             } else {
                 LoadOp::Load
             };
+            let store = if ends && at + 1 == terrain.len() {
+                StoreOp::Discard
+            } else {
+                StoreOp::Store
+            };
+            let attachments: Vec<_> = group
+                .attachments
+                .iter()
+                .map(|a| color_attachment(&a.view, open(a.target)))
+                .collect();
             let mut encoder = render_context.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some(gpu_label!("native geometry")),
                 color_attachments: &attachments,
-                depth_stencil_attachment: Some(depth_attachment(&depth.view, load)),
+                depth_stencil_attachment: Some(depth_attachment_ops(&depth.view, load, store)),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -151,12 +188,21 @@ pub(super) fn world_frame(
                     sized,
                     &bindables,
                     &mut walk,
+                    &owed,
                     index,
                     last,
                     output,
                 );
             }
             Step::Shadow => {
+                if let Some(shadow) = &built.shadow {
+                    owed.settle(
+                        render_context,
+                        built,
+                        sized,
+                        sampled_targets(&shadow.bindings),
+                    );
+                }
                 if let (Some(pass), Some(shadow_pipelines), Some(globals)) =
                     (&install.shadow.pass, &pipelines.shadow, &plan.shadow)
                 {
@@ -173,21 +219,36 @@ pub(super) fn world_frame(
                 }
             }
             Step::Opaque(group) => {
+                owed.settle(render_context, built, sized, group_reads());
+                let ends = end == Some(DepthEnd::Opaque);
                 segment(render_context, Segment::Sky);
                 match group {
                     Some(index) => {
-                        draw_group(render_context, index, true);
+                        draw_group(render_context, index, true, ends);
                         let writes = walk.group_writes(&built.targets, &built.geometry[index]);
                         walk.commit(&writes);
                     }
-                    None => clear_depth(render_context),
+                    None => clear_depth(
+                        render_context,
+                        if ends {
+                            StoreOp::Discard
+                        } else {
+                            StoreOp::Store
+                        },
+                    ),
                 }
                 segment(render_context, Segment::World);
                 segment(render_context, Segment::HandSolid);
             }
             Step::Translucent(group) => {
+                owed.settle(render_context, built, sized, group_reads());
                 if let Some(index) = group {
-                    draw_group(render_context, index, false);
+                    draw_group(
+                        render_context,
+                        index,
+                        false,
+                        end == Some(DepthEnd::Translucent),
+                    );
                     let writes = walk.group_writes(&built.targets, &built.geometry[index]);
                     walk.commit(&writes);
                 }
@@ -197,12 +258,18 @@ pub(super) fn world_frame(
             }
         }
     }
+    owed.settle(
+        render_context,
+        built,
+        sized,
+        sampled_targets(&geometry.overlay.bindings),
+    );
     let display = SegmentTargets {
         depth: &depth.view,
         color: Some(std::slice::from_ref(view_target.main_texture_view())),
         draw_group: None,
     };
-    entity_segment(
+    entity_segment_with(
         render_context,
         world,
         &geometry.entity_frame,
@@ -210,6 +277,47 @@ pub(super) fn world_frame(
         Segment::Display,
         &depth.view,
         Some(&display),
+        ops(Segment::Display),
     );
+    owed.settle_all(render_context, built, sized);
     sized.front.store(walk.front, Ordering::Relaxed);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DepthEnd {
+    Opaque,
+    Translucent,
+    Segment(Segment),
+}
+
+fn depth_end(
+    built: &Built,
+    pipelines: &Pipelines,
+    frame: &EntityFrame,
+    passes: &EntityPasses,
+) -> DepthEnd {
+    let records = |segment: Segment| segment_records(frame, passes, segment);
+    let after_translucent = [
+        Segment::Display,
+        Segment::HandTranslucent,
+        Segment::AfterTranslucent,
+        Segment::WorldTranslucent,
+    ];
+    if let Some(segment) = after_translucent.into_iter().find(|s| records(*s)) {
+        return DepthEnd::Segment(segment);
+    }
+    let translucent = built
+        .geometry
+        .iter()
+        .position(|g| g.group == Group::Translucent);
+    if translucent.is_some_and(|index| !pipelines.groups[index].terrain.is_empty()) {
+        return DepthEnd::Translucent;
+    }
+    match [Segment::HandSolid, Segment::World]
+        .into_iter()
+        .find(|s| records(*s))
+    {
+        Some(segment) => DepthEnd::Segment(segment),
+        None => DepthEnd::Opaque,
+    }
 }

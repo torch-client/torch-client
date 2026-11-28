@@ -27,6 +27,7 @@ pub mod gamemode_notifier;
 pub mod hooks;
 pub mod hud_panels;
 pub mod items;
+pub mod kill_aura;
 pub mod list;
 pub mod nametags;
 mod nearby;

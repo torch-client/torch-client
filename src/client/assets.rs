@@ -56,6 +56,12 @@ impl Kept {
     }
 }
 
+#[derive(Default)]
+struct Collected {
+    base: Vec<(String, Vec<u8>)>,
+    singleplayer: Vec<(String, Vec<u8>)>,
+}
+
 fn fold(entries: &mut Vec<(String, Vec<u8>)>, add: Vec<(String, Vec<u8>)>) {
     for (key, bytes) in add {
         match entries.iter().position(|(k, _)| *k == key) {
@@ -92,11 +98,7 @@ fn default_root() -> PathBuf {
 
 #[cfg(target_os = "android")]
 fn default_root() -> PathBuf {
-    bevy::android::ANDROID_APP
-        .get()
-        .and_then(|app| app.internal_data_path())
-        .unwrap_or_else(std::env::temp_dir)
-        .join("assets")
+    crate::platform::storage::dir().join("assets")
 }
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
@@ -350,6 +352,7 @@ mod piece {
     pub(super) const UNIFONT: u8 = 2;
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) const SOUNDS: u8 = 4;
+    pub(super) const SINGLEPLAYER: u8 = 8;
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) const OBJECTS: u8 = PANORAMA | UNIFONT;
 }
@@ -438,6 +441,10 @@ pub(crate) fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<(), St
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn clear_native_cache() -> Result<(), String> {
     let result = delete_sets();
+    #[cfg(singleplayer)]
+    if let Err(e) = crate::singleplayer::worldgen_data::clear() {
+        log_warn!("assets", "could not delete the singleplayer data: {e}");
+    }
     if result.is_err() {
         let marker = root().join(CLEAR_MARKER);
         if let Err(e) = std::fs::write(&marker, b"") {
@@ -530,15 +537,40 @@ fn object_url(hash: &str) -> String {
     }
 }
 
-fn kept(key: &str) -> bool {
-    KEEP_LIST
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .any(|rule| match rule.strip_suffix('/') {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Part {
+    Base,
+    Singleplayer,
+}
+
+impl Part {
+    fn named(heading: &str) -> Option<Part> {
+        match heading {
+            "singleplayer" => Some(Part::Singleplayer),
+            _ => None,
+        }
+    }
+}
+
+fn part(key: &str) -> Option<Part> {
+    let mut current = Some(Part::Base);
+    for line in KEEP_LIST.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(heading) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            current = Part::named(heading);
+            continue;
+        }
+        let matched = match line.strip_suffix('/') {
             Some(dir) => key.starts_with(dir) && key.as_bytes().get(dir.len()) == Some(&b'/'),
-            None => key == rule,
-        })
+            None => key == line,
+        };
+        if matched && current.is_some() {
+            return current;
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -594,6 +626,16 @@ pub(crate) fn offers_sounds() -> bool {
     FETCHES_SOUNDS && (missing() == 0 || missing() & piece::SOUNDS != 0)
 }
 
+pub(crate) const FETCHES_SINGLEPLAYER: bool = cfg!(singleplayer);
+
+pub(crate) fn offers_singleplayer() -> bool {
+    FETCHES_SINGLEPLAYER && (missing() == 0 || missing() & piece::SINGLEPLAYER != 0)
+}
+
+pub(crate) fn jar_for_singleplayer() -> bool {
+    offers_singleplayer() && !offers_assets()
+}
+
 pub(crate) struct Download {
     stage: AtomicU8,
     done: AtomicU64,
@@ -604,6 +646,7 @@ pub(crate) struct Download {
     sound_total: AtomicU64,
     sound_active: AtomicBool,
     sound_skip: AtomicBool,
+    singleplayer: AtomicBool,
 }
 
 pub(crate) fn download() -> &'static Download {
@@ -618,6 +661,7 @@ pub(crate) fn download() -> &'static Download {
         sound_total: AtomicU64::new(0),
         sound_active: AtomicBool::new(false),
         sound_skip: AtomicBool::new(false),
+        singleplayer: AtomicBool::new(false),
     })
 }
 
@@ -652,7 +696,13 @@ pub(crate) fn check_missing() -> bool {
         return false;
     }
     let index = MOUNTED_INDEX.lock().unwrap().clone();
-    let missing = (WANTED.load(Ordering::Relaxed) | wanted_sounds()) & !present(index.as_deref());
+    #[cfg_attr(not(singleplayer), allow(unused_mut))]
+    let mut missing =
+        (WANTED.load(Ordering::Relaxed) | wanted_sounds()) & !present(index.as_deref());
+    #[cfg(singleplayer)]
+    if !crate::singleplayer::worldgen_data::available() {
+        missing |= piece::SINGLEPLAYER;
+    }
     MISSING.store(missing, Ordering::Relaxed);
     if missing != 0 {
         log_info!(
@@ -662,6 +712,12 @@ pub(crate) fn check_missing() -> bool {
         download().rewind();
     }
     missing != 0
+}
+
+#[cfg(singleplayer)]
+pub(crate) fn offer_singleplayer() {
+    MISSING.store(piece::SINGLEPLAYER, Ordering::Relaxed);
+    download().rewind();
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -749,6 +805,10 @@ impl Download {
         self.sound_skip.store(true, Ordering::Relaxed);
     }
 
+    pub(crate) fn saves_singleplayer(&self) -> bool {
+        self.singleplayer.load(Ordering::Relaxed)
+    }
+
     fn set(&self, stage: Stage) {
         self.stage.store(stage.code(), Ordering::Relaxed);
     }
@@ -764,7 +824,7 @@ impl Download {
         self.fail(short, detail);
     }
 
-    pub(crate) fn start(&'static self, version: String, sounds: bool) {
+    pub(crate) fn start(&'static self, version: String, sounds: bool, singleplayer: bool) {
         if matches!(
             self.stage(),
             Stage::Asking
@@ -781,6 +841,8 @@ impl Download {
         self.sound_done.store(0, Ordering::Relaxed);
         self.sound_total.store(0, Ordering::Relaxed);
         self.sound_skip.store(!sounds, Ordering::Relaxed);
+        self.singleplayer
+            .store(FETCHES_SINGLEPLAYER && singleplayer, Ordering::Relaxed);
         *self.error.lock().unwrap() = (Key::NONE, "");
         self.set(Stage::Asking);
 
@@ -843,6 +905,18 @@ impl Download {
         self.set(Stage::Asking);
         let manifest = get_json(VERSION_MANIFEST).await?;
         let meta = get_json(&pick_version(&manifest, version)?).await?;
+
+        #[cfg(singleplayer)]
+        if missing & piece::SINGLEPLAYER != 0
+            && self.saves_singleplayer()
+            && !self.repair_singleplayer(&meta).await?
+        {
+            return Ok(false);
+        }
+        if missing & !piece::SINGLEPLAYER == 0 {
+            return Ok(true);
+        }
+
         let index_url = meta["assetIndex"]["url"]
             .as_str()
             .ok_or_else(|| Failure::plain(NO_INDEX))?;
@@ -885,6 +959,27 @@ impl Download {
                 SOUNDS_FETCHED.store(true, Ordering::Relaxed);
             }
         }
+        Ok(true)
+    }
+
+    #[cfg(singleplayer)]
+    async fn repair_singleplayer(&self, meta: &serde_json::Value) -> Result<bool, Failure> {
+        let client = &meta["downloads"]["client"];
+        let url = client["url"]
+            .as_str()
+            .ok_or_else(|| Failure::plain(NO_LINK))?;
+        let sha1 = client["sha1"].as_str().unwrap_or("");
+        let size = client["size"].as_u64().unwrap_or(0);
+        self.total.store(size, Ordering::Relaxed);
+        let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
+            return Ok(false);
+        };
+        let Some(collected) = self.collect(&jar, false, true)? else {
+            return Ok(false);
+        };
+        drop(jar);
+        crate::singleplayer::worldgen_data::install(&collected.singleplayer)
+            .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
         Ok(true)
     }
 
@@ -939,10 +1034,17 @@ impl Download {
             return Ok(false);
         };
 
-        let Some(mut entries) = self.collect(&jar)? else {
+        let singleplayer = self.saves_singleplayer();
+        let Some(collected) = self.collect(&jar, true, singleplayer)? else {
             return Ok(false);
         };
         drop(jar);
+        #[cfg(singleplayer)]
+        if singleplayer {
+            crate::singleplayer::worldgen_data::install(&collected.singleplayer)
+                .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
+        }
+        let mut entries = collected.base;
 
         let wants_objects = wanted_objects(|key| {
             entries
@@ -1088,13 +1190,18 @@ impl Download {
         Ok(Some(bytes))
     }
 
-    fn collect(&self, jar: &[u8]) -> Result<Option<Vec<(String, Vec<u8>)>>, Failure> {
+    fn collect(
+        &self,
+        jar: &[u8],
+        base: bool,
+        singleplayer: bool,
+    ) -> Result<Option<Collected>, Failure> {
         let entries = zip::entries(jar).map_err(|e| Failure::new(JAR_UNREADABLE, e))?;
 
         self.set(Stage::Extracting);
         log_info!("assets", "reading {} entries", entries.len());
 
-        let mut out = Vec::new();
+        let mut out = Collected::default();
         for entry in &entries {
             if self.cancelled() {
                 return Ok(None);
@@ -1103,20 +1210,35 @@ impl Download {
             let Some(key) = jar_key(&entry.name) else {
                 continue;
             };
-            if key.is_empty() || key.ends_with('/') || !kept(&key) {
+            if key.is_empty() || key.ends_with('/') {
                 continue;
             }
+            let into = match part(&key) {
+                Some(Part::Base) if base => &mut out.base,
+                Some(Part::Singleplayer) if singleplayer => &mut out.singleplayer,
+                _ => continue,
+            };
             let bytes = zip::read(jar, entry).map_err(|e| Failure::new(JAR_UNREADABLE, e))?;
-            out.push((key, bytes));
+            into.push((key, bytes));
         }
 
-        if let Some(entry) = entries.iter().find(|e| e.name == PACK_ICON_SOURCE) {
+        if base && let Some(entry) = entries.iter().find(|e| e.name == PACK_ICON_SOURCE) {
             let bytes = zip::read(jar, entry).map_err(|e| Failure::new(JAR_UNREADABLE, e))?;
-            out.push((PACK_ICON_KEY.to_owned(), bytes));
+            out.base.push((PACK_ICON_KEY.to_owned(), bytes));
         }
 
-        let bytes: usize = out.iter().map(|(_, b)| b.len()).sum();
-        log_info!("assets", "kept {} entries, {bytes} bytes", out.len());
+        let bytes: usize = out
+            .base
+            .iter()
+            .chain(&out.singleplayer)
+            .map(|(_, b)| b.len())
+            .sum();
+        log_info!(
+            "assets",
+            "kept {} entries, {} of them for singleplayer, {bytes} bytes",
+            out.base.len() + out.singleplayer.len(),
+            out.singleplayer.len()
+        );
         Ok(Some(out))
     }
 
@@ -1859,6 +1981,39 @@ pub(super) fn pick_version(manifest: &serde_json::Value, version: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn kept(key: &str) -> bool {
+        part(key).is_some()
+    }
+
+    #[test]
+    fn the_world_generator_data_is_the_singleplayer_part() {
+        for key in [
+            "data/minecraft/worldgen/density_function/overworld/base_3d_noise.json",
+            "data/minecraft/worldgen/noise/temperature.json",
+            "data/minecraft/worldgen/noise_settings/overworld.json",
+            "data/minecraft/structure/village/plains/houses/plains_small_house_1.nbt",
+        ] {
+            assert_eq!(part(key), Some(Part::Singleplayer), "{key}");
+        }
+        assert_eq!(
+            part("data/minecraft/worldgen/biome/plains.json"),
+            Some(Part::Base)
+        );
+        assert_eq!(
+            part("data/minecraft/worldgen/placed_feature/ore_iron.json"),
+            None
+        );
+    }
+
+    #[test]
+    fn every_heading_names_a_part() {
+        for line in KEEP_LIST.lines().map(str::trim) {
+            if let Some(heading) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                assert!(Part::named(heading).is_some(), "{line}");
+            }
+        }
+    }
 
     #[test]
     fn a_key_is_the_jar_path_verbatim() {

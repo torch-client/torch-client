@@ -46,5 +46,9 @@ pub fn enabled() -> bool {
 }
 
 pub fn is_weapon(item: &str) -> bool {
-    item.ends_with("_sword") || item.ends_with("_axe") || item == "mace" || item == "trident"
+    use super::kill_aura::weapons::{Weapon, weapon_of};
+    matches!(
+        weapon_of(item),
+        Some(Weapon::Sword | Weapon::Axe | Weapon::Mace | Weapon::Trident)
+    )
 }

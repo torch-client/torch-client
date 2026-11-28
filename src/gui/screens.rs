@@ -562,6 +562,16 @@ pub fn draw(
             None
         }
         #[cfg(singleplayer)]
+        Screen::WorldLibraryInstall => {
+            crate::gui::worlds::install::draw(p, state, &ctx);
+            None
+        }
+        #[cfg(singleplayer)]
+        Screen::WorldDataPrompt => {
+            crate::gui::worlds::install::draw_data_prompt(p, state, &ctx);
+            None
+        }
+        #[cfg(singleplayer)]
         Screen::CreateWorld => {
             crate::gui::worlds::create::draw(p, state, &ctx);
             None
@@ -604,6 +614,11 @@ pub fn draw(
         #[cfg(singleplayer)]
         Screen::MultiplayerOptions => {
             crate::gui::worlds::lan::draw(p, state, &ctx);
+            None
+        }
+        #[cfg(singleplayer)]
+        Screen::SavingLevel => {
+            crate::gui::worlds::session::draw_saving(p, &ctx);
             None
         }
         #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
@@ -840,11 +855,17 @@ pub fn draw(
             draw_stack(p, &shown, x, y);
         }
     }
-    if let Some(progress) = ctx.input.hold_progress
+    if let Some(hold) = ctx.input.hold_progress
         && let Some(m) = ctx.mouse()
     {
-        p.fill(m.x - 8.0, m.y + 10.0, 16.0, 2.0, HOLD_TRACK);
-        p.fill(m.x - 8.0, m.y + 10.0, 16.0 * progress, 2.0, HOLD_FILL);
+        let fill = if hold.inspecting {
+            HOLD_RIGHT_FILL
+        } else {
+            HOLD_FILL
+        };
+        let y = m.y - 12.0;
+        p.fill(m.x - 8.0, y, 16.0, 2.0, HOLD_TRACK);
+        p.fill(m.x - 8.0, y, 16.0 * hold.fraction, 2.0, fill);
     }
 
     #[cfg(feature = "mobile_ui")]
@@ -1596,6 +1617,7 @@ fn crafting_label() -> &'static str {
 
 const HOLD_TRACK: u32 = 0xC000_0000;
 const HOLD_FILL: u32 = 0xFFFF_FFFF;
+const HOLD_RIGHT_FILL: u32 = 0xFFFF_AA00;
 
 pub(crate) fn draw_effects_panel(
     p: &mut Painter,

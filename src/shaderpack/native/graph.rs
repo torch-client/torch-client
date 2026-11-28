@@ -26,7 +26,7 @@ pub(crate) struct Plan {
 impl Plan {
     #[allow(
         dead_code,
-        reason = "phase 2 of docs/SHADER_FORMAT.md records each anchor's passes"
+        reason = "phase 2 of the pack format records each anchor's passes"
     )]
     pub(crate) fn at(&self, anchor: Anchor) -> impl Iterator<Item = &PlanPass> {
         self.passes.iter().filter(move |p| p.anchor == anchor)

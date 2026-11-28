@@ -56,6 +56,18 @@ pub(crate) struct Options {
 }
 
 impl Options {
+    #[cfg(feature = "native_shaders")]
+    pub(crate) fn from_list(list: Vec<Opt>) -> Options {
+        let mut options = Options::default();
+        for opt in list {
+            if !options.index.contains_key(&opt.name) {
+                options.index.insert(opt.name.clone(), options.all.len());
+                options.all.push(opt);
+            }
+        }
+        options
+    }
+
     pub(crate) fn get(&self, name: &str) -> Option<&Opt> {
         self.index.get(name).map(|at| &self.all[*at])
     }
@@ -104,10 +116,6 @@ impl Values {
 
     pub(crate) fn reset(&mut self, option: &Opt) {
         self.overrides.remove(&option.name);
-    }
-
-    pub(crate) fn reset_all(&mut self) {
-        self.overrides.clear();
     }
 
     pub(crate) fn load(text: &str, options: &Options) -> Values {

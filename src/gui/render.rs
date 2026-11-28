@@ -7,7 +7,9 @@ use bevy::input::mouse::AccumulatedMouseScroll;
 #[cfg(feature = "mobile_ui")]
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{
+    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+};
 use bevy::window::PrimaryWindow;
 
 use crate::gui::atlas::GuiAtlas;
@@ -15,6 +17,7 @@ use crate::gui::painter::Painter;
 use crate::gui::pool::{GuiFrames, GuiTextures};
 use crate::gui::{GuiState, Screen, keybinds, screens};
 use crate::session::SharedMutex;
+use crate::text::{UNIHEX_LAYER_SIDE, UNIHEX_MIN_LAYERS};
 
 pub fn clipboard_get() -> String {
     crate::platform::clipboard::get()
@@ -108,7 +111,13 @@ pub struct GuiInput {
     pub pressed_mouse: Option<MouseButton>,
     pub double_click: bool,
     pub triple_click: bool,
-    pub hold_progress: Option<f32>,
+    pub hold_progress: Option<HoldProgress>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct HoldProgress {
+    pub fraction: f32,
+    pub inspecting: bool,
 }
 
 pub fn edit_key(input: &mut GuiInput, key: &Key) -> bool {
@@ -220,10 +229,9 @@ impl Plugin for GuiPlugin {
                 options,
                 chat: crate::gui::chat::ChatState::with_saved_history(),
                 hud_state: crate::gui::hud_layout::HudState::load(),
-                level_loading: crate::gui::level_loading::State {
-                    connecting: self.startup.screen == crate::gui::Screen::LevelLoading,
-                    ..Default::default()
-                },
+                level_loading: crate::gui::level_loading::State::starting(
+                    self.startup.screen == crate::gui::Screen::LevelLoading,
+                ),
                 ..Default::default()
             })
             .init_resource::<crate::gui::atlas_writes::AtlasWrites>()
@@ -321,17 +329,24 @@ pub(crate) fn atlas_textures(atlas: &GuiAtlas) -> (Image, Image) {
     image.sampler = ImageSampler::nearest();
 
     let (uw, uh) = atlas.font.unihex_dims;
-    let has_unihex = uw > 0 && uh > 0 && unihex.len() == uw as usize * uh as usize;
+    let layers = uh / UNIHEX_LAYER_SIDE;
+    let has_unihex = uw == UNIHEX_LAYER_SIDE
+        && uh % UNIHEX_LAYER_SIDE == 0
+        && layers >= UNIHEX_MIN_LAYERS
+        && unihex.len() == uw as usize * uh as usize;
     let (unihex_size, unihex_data) = if has_unihex {
-        ((uw, uh), unihex)
+        ((UNIHEX_LAYER_SIDE, UNIHEX_LAYER_SIDE, layers), unihex)
     } else {
-        ((1, 1), vec![0u8])
+        (
+            (1, 1, UNIHEX_MIN_LAYERS),
+            vec![0u8; UNIHEX_MIN_LAYERS as usize],
+        )
     };
     let mut unihex_image = Image::new(
         Extent3d {
             width: unihex_size.0,
             height: unihex_size.1,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: unihex_size.2,
         },
         TextureDimension::D2,
         unihex_data,
@@ -339,6 +354,10 @@ pub(crate) fn atlas_textures(atlas: &GuiAtlas) -> (Image, Image) {
         RenderAssetUsages::RENDER_WORLD,
     );
     unihex_image.sampler = ImageSampler::nearest();
+    unihex_image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
 
     (image, unihex_image)
 }
@@ -451,7 +470,10 @@ pub fn effective_gui_scale(width: f32, height: f32, option: u32) -> f32 {
 }
 
 #[cfg(feature = "mobile_ui")]
-const LONG_PRESS_SECS: f32 = 0.35;
+pub(crate) const LONG_PRESS_SECS: f32 = 0.35;
+
+#[cfg(feature = "mobile_ui")]
+const RIGHT_CLICK_SECS: f32 = 0.9;
 
 #[cfg(feature = "mobile_ui")]
 const TOUCH_SLOP: f32 = 6.0;
@@ -465,6 +487,10 @@ pub(crate) enum TouchGesture {
         at: Vec2,
         since: f32,
     },
+    Inspect {
+        at: Vec2,
+        since: f32,
+    },
     Left,
     Right,
 }
@@ -475,7 +501,7 @@ pub(crate) fn shape_touch(
     input: &mut GuiInput,
     now: f32,
     on_slot: impl Fn(Vec2) -> bool,
-) -> Option<f32> {
+) -> Option<HoldProgress> {
     let (down, release) = (input.left_down, input.left_release);
     if input.left_click {
         *gesture = match input.mouse {
@@ -515,11 +541,41 @@ pub(crate) fn shape_touch(
                 input.mouse = Some(at);
                 *gesture = TouchGesture::Left;
             } else if now - since >= LONG_PRESS_SECS {
+                *gesture = TouchGesture::Inspect { at, since };
+                return Some(HoldProgress {
+                    fraction: 0.0,
+                    inspecting: true,
+                });
+            } else {
+                return Some(HoldProgress {
+                    fraction: (now - since) / LONG_PRESS_SECS,
+                    inspecting: false,
+                });
+            }
+        }
+        TouchGesture::Inspect { at, since } => {
+            input.left_click = false;
+            input.left_down = false;
+            input.left_release = false;
+            let moved_to = input.mouse.filter(|m| m.distance(at) > TOUCH_SLOP);
+            if ended {
+                *gesture = TouchGesture::Idle;
+            } else if let Some(m) = moved_to {
+                *gesture = TouchGesture::Inspect {
+                    at: m,
+                    since: now - LONG_PRESS_SECS,
+                };
+            } else if !on_slot(at) {
+            } else if now - since >= RIGHT_CLICK_SECS {
                 input.right_click = true;
                 input.right_down = true;
                 *gesture = TouchGesture::Right;
             } else {
-                return Some((now - since) / LONG_PRESS_SECS);
+                return Some(HoldProgress {
+                    fraction: (now - since - LONG_PRESS_SECS)
+                        / (RIGHT_CLICK_SECS - LONG_PRESS_SECS),
+                    inspecting: true,
+                });
             }
         }
     }
@@ -698,7 +754,7 @@ pub(crate) fn collect_input(
     input.escape = !elsewhere && keys.just_pressed(KeyCode::Escape);
     #[cfg(feature = "mobile_ui")]
     if input.left_click {
-        crate::gui::widgets::touch_tap::note_press(input.mouse);
+        crate::gui::widgets::touch_tap::note_press(input.mouse, input.time);
     }
     let binds = &state.keybinds;
     let anvil_typing = state.anvil_typing();
@@ -1173,15 +1229,48 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_becomes_a_right_click() {
+    fn a_short_hold_only_inspects() {
         let mut t = Touch::new();
         t.frame(SLOT, true, true, false, 0.0);
         let held = t.frame(SLOT, false, true, false, LONG_PRESS_SECS);
+        assert!(!held.right_click && !held.left_click && !held.left_down);
+        assert_eq!(
+            held.mouse,
+            Some(SLOT),
+            "the finger still hovers, so the tooltip shows"
+        );
+        assert!(held.hold_progress.is_some_and(|h| h.inspecting));
+        let up = t.frame(SLOT, false, false, true, LONG_PRESS_SECS + 0.1);
+        assert!(!up.left_click && !up.left_release && !up.right_click && !up.right_release);
+        assert_eq!(t.gesture, TouchGesture::Idle);
+    }
+
+    #[test]
+    fn a_long_hold_becomes_a_right_click() {
+        let mut t = Touch::new();
+        t.frame(SLOT, true, true, false, 0.0);
+        t.frame(SLOT, false, true, false, LONG_PRESS_SECS);
+        let held = t.frame(SLOT, false, true, false, RIGHT_CLICK_SECS);
         assert!(held.right_click && held.right_down && !held.left_click);
-        let still = t.frame(SLOT, false, true, false, LONG_PRESS_SECS + 0.1);
+        let still = t.frame(SLOT, false, true, false, RIGHT_CLICK_SECS + 0.1);
         assert!(!still.right_click && still.right_down && !still.left_down);
-        let up = t.frame(SLOT, false, false, true, LONG_PRESS_SECS + 0.2);
+        let up = t.frame(SLOT, false, false, true, RIGHT_CLICK_SECS + 0.2);
         assert!(up.right_release && !up.left_release);
+    }
+
+    #[test]
+    fn sliding_while_inspecting_never_clicks() {
+        let mut t = Touch::new();
+        t.frame(SLOT, true, true, false, 0.0);
+        t.frame(SLOT, false, true, false, LONG_PRESS_SECS);
+        let other = SLOT + Vec2::new(18.0, 0.0);
+        let slid = t.frame(other, false, true, false, LONG_PRESS_SECS + 0.05);
+        assert!(!slid.left_click && !slid.left_down && !slid.right_click);
+        assert_eq!(slid.mouse, Some(other));
+        let rest = t.frame(other, false, true, false, RIGHT_CLICK_SECS + 1.0);
+        assert!(!rest.right_click);
+        let up = t.frame(other, false, false, true, RIGHT_CLICK_SECS + 1.1);
+        assert!(!up.left_release && !up.right_release);
     }
 
     #[test]

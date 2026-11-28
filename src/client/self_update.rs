@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::Value;
 
+use super::release::{self, Progress};
 use super::update_checker::{LATEST_API, available, is_newer};
-use crate::platform::http::{self, Fetched};
-use crate::platform::{executor, storage};
-use crate::util::{hash, zip};
+use crate::platform::storage;
+use crate::util::zip;
 
 const ASSET: &str = match (cfg!(feature = "click_gui"), cfg!(target_os = "windows")) {
     (false, false) => "torch-client-linux-x86_64.zip",
@@ -41,9 +41,7 @@ pub(crate) enum Stage {
 }
 
 static STAGE: Mutex<Stage> = Mutex::new(Stage::Idle);
-static DOWNLOADED: AtomicU64 = AtomicU64::new(0);
-static TOTAL: AtomicU64 = AtomicU64::new(0);
-static CANCEL: AtomicBool = AtomicBool::new(false);
+static PROGRESS: Progress = Progress::new();
 static OFFERED: AtomicBool = AtomicBool::new(false);
 static SKIP_UNTIL: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(load_skip()));
 
@@ -85,10 +83,7 @@ pub(crate) fn stage() -> Stage {
 }
 
 pub(crate) fn progress() -> (u64, u64) {
-    (
-        DOWNLOADED.load(Ordering::Relaxed),
-        TOTAL.load(Ordering::Relaxed),
-    )
+    PROGRESS.get()
 }
 
 pub(crate) fn take_offer() -> bool {
@@ -129,9 +124,7 @@ pub(crate) fn start() {
         }
         *stage = Stage::Asking;
     }
-    CANCEL.store(false, Ordering::Relaxed);
-    DOWNLOADED.store(0, Ordering::Relaxed);
-    TOTAL.store(0, Ordering::Relaxed);
+    PROGRESS.reset();
     let started = std::thread::Builder::new()
         .name("self-update".into())
         .spawn(|| {
@@ -153,7 +146,7 @@ pub(crate) fn start() {
 }
 
 pub(crate) fn cancel() {
-    CANCEL.store(true, Ordering::Relaxed);
+    PROGRESS.cancel();
 }
 
 pub(crate) fn dismiss() {
@@ -173,81 +166,27 @@ pub(super) fn remove_leftovers() {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ReleaseAsset {
-    tag: String,
-    url: String,
-    size: u64,
-    sha256: String,
-}
-
-fn release_asset(doc: &Value, name: &str) -> Result<ReleaseAsset, String> {
-    let tag = doc
-        .get("tag_name")
-        .and_then(Value::as_str)
-        .ok_or("GitHub named no release")?;
-    let asset = doc
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|assets| {
-            assets
-                .iter()
-                .find(|a| a.get("name").and_then(Value::as_str) == Some(name))
-        })
-        .ok_or_else(|| format!("Release {tag} has no {name}"))?;
-    let url = asset
-        .get("browser_download_url")
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("Release {tag} gives no link to {name}"))?;
-    let sha256 = asset
-        .get("digest")
-        .and_then(Value::as_str)
-        .and_then(|digest| digest.strip_prefix("sha256:"))
-        .ok_or_else(|| format!("Release {tag} lists no SHA-256 for {name}"))?;
-    Ok(ReleaseAsset {
-        tag: tag.to_owned(),
-        url: url.to_owned(),
-        size: asset.get("size").and_then(Value::as_u64).unwrap_or(0),
-        sha256: sha256.to_owned(),
-    })
-}
-
 fn install() -> Result<bool, String> {
-    let body = executor::block_on(http::get_string(LATEST_API))
-        .map_err(|e| format!("Could not reach GitHub: {e}"))?;
-    let doc: Value =
-        serde_json::from_str(&body).map_err(|e| format!("Could not read GitHub's answer: {e}"))?;
-    let release = release_asset(&doc, ASSET)?;
-    if !is_newer(&release.tag, env!("CARGO_PKG_VERSION")) {
-        return Err(format!("{} is not newer than this client", release.tag));
+    let asset = release::lookup(LATEST_API, ASSET)?;
+    if !is_newer(&asset.tag, env!("CARGO_PKG_VERSION")) {
+        return Err(format!("{} is not newer than this client", asset.tag));
     }
 
     set_stage(Stage::Downloading);
-    let mut report = |done: u64, total: u64| {
-        DOWNLOADED.store(done, Ordering::Relaxed);
-        TOTAL.store(total, Ordering::Relaxed);
-        !CANCEL.load(Ordering::Relaxed)
-    };
-    let fetched = executor::block_on(http::get_bytes(&release.url, release.size, &mut report))
-        .map_err(|e| format!("The download failed: {e}"))?;
-    let archive = match fetched {
-        Fetched::Body(bytes) => bytes,
-        Fetched::Cancelled => return Ok(false),
+    let Some(archive) = release::download(&asset, ASSET, &PROGRESS)? else {
+        return Ok(false);
     };
 
     set_stage(Stage::Installing);
-    if !hash::sha256_hex(&archive).eq_ignore_ascii_case(&release.sha256) {
-        return Err(format!("{ASSET} does not match the SHA-256 GitHub lists"));
-    }
     let executable = unpack(&archive)?;
     drop(archive);
     let exe = swap(&executable)?;
-    crate::log_info!("update", "installed {} at {}", release.tag, exe.display());
+    crate::log_info!("update", "installed {} at {}", asset.tag, exe.display());
 
     std::process::Command::new(&exe)
         .args(std::env::args_os().skip(1))
         .spawn()
-        .map_err(|e| format!("{} is installed. Start it again by hand: {e}", release.tag))?;
+        .map_err(|e| format!("{} is installed. Start it again by hand: {e}", asset.tag))?;
     Ok(true)
 }
 
@@ -306,41 +245,6 @@ fn move_into_place(staged: &Path, exe: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const DIGEST: &str = "6df728db737047fb0830b7b13915f0a6d4777fe91731fd4fde5d5c2e9047686b";
-
-    fn release(asset: Value) -> Value {
-        serde_json::json!({ "tag_name": "v0.1.4", "assets": [asset] })
-    }
-
-    #[test]
-    fn finds_the_named_asset_and_its_digest() {
-        let doc = release(serde_json::json!({
-            "name": "a.zip",
-            "size": 7,
-            "digest": format!("sha256:{DIGEST}"),
-            "browser_download_url": "https://example.com/a.zip",
-        }));
-        assert_eq!(
-            release_asset(&doc, "a.zip"),
-            Ok(ReleaseAsset {
-                tag: "v0.1.4".to_owned(),
-                url: "https://example.com/a.zip".to_owned(),
-                size: 7,
-                sha256: DIGEST.to_owned(),
-            })
-        );
-        assert!(release_asset(&doc, "b.zip").is_err());
-    }
-
-    #[test]
-    fn refuses_an_asset_with_no_sha256() {
-        let doc = release(serde_json::json!({
-            "name": "a.zip",
-            "browser_download_url": "https://example.com/a.zip",
-        }));
-        assert!(release_asset(&doc, "a.zip").is_err());
-    }
 
     #[test]
     fn a_skip_holds_until_a_newer_release() {

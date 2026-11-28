@@ -59,6 +59,10 @@ const GROUND_TINT: vec3<f32> = vec3(0.85, 0.80, 0.68);
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var glint_sampler: sampler;
 #endif
 
+#ifdef VERTEX_LIGHT
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var lightmap_texture: texture_2d<f32>;
+#endif
+
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
@@ -75,6 +79,12 @@ struct VertexOutput {
     @location(3) accum: vec2<f32>,
 #ifdef FANCY_SHADERS
     @location(4) world_normal: vec3<f32>,
+#endif
+#ifdef VERTEX_LIGHT
+    @location(5) light: vec3<f32>,
+#ifdef FANCY_SHADERS
+    @location(6) light_sky: vec3<f32>,
+#endif
 #endif
 };
 
@@ -116,6 +126,20 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #ifdef FANCY_SHADERS
     out.world_normal = normal;
 #endif
+#ifdef VERTEX_LIGHT
+    let light_code = u32(max(round(length(vertex.normal)), 1.0)) - 1u;
+    let levels = vec2<i32>(i32((light_code >> 4u) & 15u), i32(light_code & 15u));
+#ifdef FANCY_SHADERS
+    let floor_light = textureLoad(lightmap_texture, vec2<i32>(0, 0), 0).rgb;
+    let block_light =
+        max(textureLoad(lightmap_texture, vec2<i32>(levels.x, 0), 0).rgb - floor_light, vec3(0.0));
+    out.light = floor_light + block_light * BLOCK_GAIN;
+    out.light_sky =
+        max(textureLoad(lightmap_texture, vec2<i32>(0, levels.y), 0).rgb - floor_light, vec3(0.0));
+#else
+    out.light = textureLoad(lightmap_texture, levels, 0).rgb;
+#endif
+#endif
     return out;
 }
 
@@ -145,11 +169,17 @@ fn lighting(in: VertexOutput, is_front: bool, shade: f32) -> vec3<f32> {
         }
     }
 
+#ifdef VERTEX_LIGHT
+    let sky = in.light_sky;
+    let base = in.light;
+#else
     let sky = params.light_sky.rgb;
+    let base = params.light_floor.rgb + params.light_block.rgb * BLOCK_GAIN;
+#endif
     let hemisphere = mix(GROUND_TINT, lights.ambient_color.rgb, n.y * 0.5 + 0.5);
     let ambient = sky * AMBIENT_GAIN * hemisphere * mix(1.0, shade, AMBIENT_SHADE_MIX);
     let direct = sky * SUN_GAIN * sun_color * sun_visibility;
-    return (params.light_floor.rgb + params.light_block.rgb * BLOCK_GAIN) * shade
+    return base * shade
         + ambient
         + direct;
 }
@@ -181,7 +211,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 #ifdef FANCY_SHADERS
         color = vec4(color.rgb * lighting(in, is_front, shade), color.a);
 #else
+#ifdef VERTEX_LIGHT
+        color = vec4(color.rgb * in.light, color.a);
+#else
         color = vec4(color.rgb * params.light.rgb, color.a);
+#endif
 #endif
     }
 #ifdef ENTITY_GLINT

@@ -108,6 +108,12 @@ impl Inventory {
         }
     }
 
+    pub fn set_container_menu(&mut self, menu: azalea_inventory::Menu) {
+        self.sync_player_slots(true);
+        self.container_menu = Some(menu);
+        self.sync_player_slots(false);
+    }
+
     fn set_player_slot(&mut self, inventory_menu_index: usize, item: ItemStack) {
         let player_range = self.inventory_menu.player_slots_range();
         if let Some(dst) = self.inventory_menu.slot_mut(inventory_menu_index) {

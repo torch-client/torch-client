@@ -14,6 +14,13 @@ pub(super) fn depth_reach(distance: f32) -> f32 {
     distance * DEPTH_REACH + SECTION
 }
 
+pub(super) fn reach(distance: f32, far: f32) -> f32 {
+    if far <= 0.0 {
+        return distance;
+    }
+    distance.min(far * std::f32::consts::SQRT_2 + SECTION)
+}
+
 pub(super) fn toward_light(inputs: &Inputs) -> Vec3 {
     let sun = Vec3::from_array(toward(inputs.sun_angle));
     if sun.y >= 0.0 {
@@ -46,12 +53,12 @@ pub(super) fn fit(
     camera: DVec3,
     resolution: u32,
     distance: f32,
+    reach: f32,
     count: usize,
 ) -> FrameShadow {
     let count = count.clamp(1, MAX_CASCADES);
     let offset = (camera % ANCHOR_GRID - DVec3::splat(ANCHOR_GRID / 2.0)).as_vec3();
     let view = light_view(toward_light) * Mat4::from_translation(offset);
-    let reach = depth_reach(distance);
     let mut shadow = FrameShadow {
         view: view.to_cols_array_2d(),
         resolution: resolution as f32,
@@ -92,7 +99,7 @@ mod tests {
 
     #[test]
     fn noon_looks_down_with_reversed_depth() {
-        let shadow = fit(Vec3::Y, DVec3::ONE, 2048, 128.0, 1);
+        let shadow = fit(Vec3::Y, DVec3::ONE, 2048, 128.0, depth_reach(128.0), 1);
         let at = clip(&shadow, Vec3::ZERO);
         assert!(
             at.truncate().length() < 1e-4 && (at.z - 0.5).abs() < 1e-4,
@@ -115,7 +122,7 @@ mod tests {
         let world = DVec3::new(1000.3, 70.0, -20.0);
         let at = |camera: DVec3| {
             clip(
-                &fit(light, camera, 2048, 128.0, 1),
+                &fit(light, camera, 2048, 128.0, depth_reach(128.0), 1),
                 (world - camera).as_vec3(),
             )
         };

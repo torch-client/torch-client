@@ -36,6 +36,7 @@ async fn run_client(
     address: impl azalea_protocol::address::ResolvableAddr,
     generation: u64,
     bridged: bool,
+    local: bool,
 ) -> azalea::app::AppExit {
     ClientBuilder::new_without_plugins()
         .add_plugins({
@@ -85,6 +86,7 @@ async fn run_client(
         .set_state(State {
             generation,
             bridged,
+            local,
             transferring: Default::default(),
         })
         .start(account, address)
@@ -293,7 +295,7 @@ fn on_transfer(
         "the server transferred this client to {asked:?} port {}",
         event.port
     );
-    let target = if state.bridged {
+    let target = if state.bridged || state.local {
         Err(crate::lang::tr!("client.status.transfer_unsupported").to_string())
     } else {
         crate::platform::address::transfer_target(&event.host, event.port)
@@ -411,7 +413,7 @@ pub(crate) fn start_transfer() {
     let transfer = shared.lock().unwrap().transfer.take_if(|t| t.ready);
     let Some(transfer) = transfer else { return };
     let address = crate::platform::address::transfer_name(&transfer.host, transfer.port);
-    if let Err(reason) = start(address, Some(transfer)) {
+    if let Err(reason) = start(address, Some(transfer), false) {
         log_warn!("net", "the transfer was not started: {reason}");
     }
 }
@@ -470,10 +472,19 @@ pub(crate) fn start_bot(address: String) -> Result<(), String> {
         }
         return Err(reason);
     }
-    start(address, None)
+    start(address, None, false)
 }
 
-fn start(address: String, transfer: Option<Box<crate::session::Transfer>>) -> Result<(), String> {
+#[cfg(singleplayer)]
+pub(crate) fn start_local(name: String) -> Result<(), String> {
+    start(name, None, true)
+}
+
+fn start(
+    address: String,
+    transfer: Option<Box<crate::session::Transfer>>,
+    local: bool,
+) -> Result<(), String> {
     if BOT_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         log_warn!(
             "net",
@@ -508,7 +519,7 @@ fn start(address: String, transfer: Option<Box<crate::session::Transfer>>) -> Re
             s.transfer_unseen = false;
         }
         s.session.status = Some(crate::lang::trf!("client.status.connecting", address).into());
-        s.session.current_address = Some(address.clone());
+        s.session.current_address = (!local).then(|| address.clone());
         match carried {
             Some((server_packs, pack_address)) => {
                 let policy = pack_address
@@ -520,6 +531,7 @@ fn start(address: String, transfer: Option<Box<crate::session::Transfer>>) -> Re
                 s.session.render_distance_request = s.render_distance_sent;
                 s.session.skin_prefs_request = s.skin_prefs_sent;
             }
+            None if local => s.session.server_packs.begin(Default::default()),
             None => {
                 s.session
                     .server_packs
@@ -623,7 +635,13 @@ fn start(address: String, transfer: Option<Box<crate::session::Transfer>>) -> Re
         crate::platform::executor::spawn(async move {
             let _obituary = BotThreadObituary { generation };
             #[cfg(feature = "online_mode")]
-            let account = match crate::client::auth::account().await {
+            let fetched = if local {
+                Ok(Account::offline(&username()))
+            } else {
+                crate::client::auth::account().await
+            };
+            #[cfg(feature = "online_mode")]
+            let account = match fetched {
                 Ok(account) => account,
                 Err(reason) => {
                     log_error!("net", "{reason}");
@@ -637,11 +655,13 @@ fn start(address: String, transfer: Option<Box<crate::session::Transfer>>) -> Re
             #[cfg(not(feature = "online_mode"))]
             let account = Account::offline(&username());
             #[cfg(feature = "multiversion")]
-            if dial.is_none() {
+            if local {
+                crate::protocol::set_session(None);
+            } else if dial.is_none() {
                 crate::protocol::detect(&address).await;
             }
             #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
-            let prepared = if dial.is_some() {
+            let prepared = if dial.is_some() || local {
                 Ok(None)
             } else {
                 crate::eagler::prepare(
@@ -701,14 +721,26 @@ fn start(address: String, transfer: Option<Box<crate::session::Transfer>>) -> Re
                 if !arm_connection(generation, Some(cookies), false) {
                     return;
                 }
-                run_client(account, &resolved, generation, false).await
+                run_client(account, &resolved, generation, false, false).await
+            } else if local {
+                if !arm_connection(generation, None, true) {
+                    return;
+                }
+                let resolved = azalea_protocol::address::ResolvedAddr {
+                    server: azalea_protocol::address::ServerAddr {
+                        host: "localhost".to_string(),
+                        port: 0,
+                    },
+                    socket: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
+                };
+                run_client(account, &resolved, generation, false, true).await
             } else {
                 if !arm_connection(generation, None, bridged.is_some()) {
                     return;
                 }
                 match &bridged {
-                    Some(resolved) => run_client(account, resolved, generation, true).await,
-                    None => run_client(account, address.as_str(), generation, false).await,
+                    Some(resolved) => run_client(account, resolved, generation, true, false).await,
+                    None => run_client(account, address.as_str(), generation, false, false).await,
                 }
             };
             match result {
@@ -755,12 +787,17 @@ fn arm_connection(
 pub struct State {
     generation: u64,
     bridged: bool,
+    local: bool,
     transferring: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl State {
     fn transferring(&self) -> bool {
         self.transferring.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) fn local(&self) -> bool {
+        self.local
     }
 
     pub(crate) fn over(&self) -> bool {

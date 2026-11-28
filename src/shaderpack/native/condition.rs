@@ -77,7 +77,7 @@ impl Condition {
 
     #[allow(
         dead_code,
-        reason = "phase 5 of docs/SHADER_FORMAT.md, the problem overlay, names a condition by its text"
+        reason = "phase 5 of the pack format, the problem overlay, names a condition by its text"
     )]
     pub(crate) fn source(&self) -> &str {
         &self.source

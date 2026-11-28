@@ -1,21 +1,14 @@
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::OnceLock;
 
-use compact_str::CompactString;
+pub type Lookup = fn(&str) -> Option<String>;
 
-static STORAGE: LazyLock<Box<[(CompactString, CompactString)]>> = LazyLock::new(|| {
-    let json =
-        serde_json::from_str::<HashMap<CompactString, CompactString>>(include_str!("en_us.json"))
-            .unwrap();
-    let mut json = json.into_iter().collect::<Vec<_>>();
+static LOOKUP: OnceLock<Lookup> = OnceLock::new();
 
-    json.sort_by(|a, b| a.0.cmp(&b.0));
+pub fn set_lookup(lookup: Lookup) -> bool {
+    LOOKUP.set(lookup).is_ok()
+}
 
-    json.into_boxed_slice()
-});
-
-pub fn get(key: &str) -> Option<&str> {
-    let key = CompactString::from(key);
-    let storage = &*STORAGE;
-    let index = storage.binary_search_by(|(k, _)| k.cmp(&key));
-    index.ok().map(|i| storage[i].1.as_str())
+pub fn get(key: &str) -> Option<String> {
+    let lookup = LOOKUP.get()?;
+    lookup(key)
 }

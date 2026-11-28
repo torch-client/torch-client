@@ -11,83 +11,61 @@ use crate::gui::widgets::{Button, WIDGET_HEIGHT};
 use crate::lang::{Key, tr};
 use crate::renderer::anim::AnimSample;
 
-const PRESETS: [&str; 24] = [
-    "Default Steve",
-    "Default Alex",
-    "Tennis Steve",
-    "Tennis Alex",
-    "Tuxedo Steve",
-    "Tuxedo Alex",
-    "Athlete Steve",
-    "Athlete Alex",
-    "Cyclist Steve",
-    "Cyclist Alex",
-    "Boxer Steve",
-    "Boxer Alex",
-    "Prisoner Steve",
-    "Prisoner Alex",
-    "Scottish Steve",
-    "Scottish Alex",
-    "Developer Steve",
-    "Developer Alex",
-    "Herobrine",
-    "Notch",
-    "Creeper",
-    "Zombie",
-    "Pig",
-    "Mooshroom",
-];
-const PRESET_LABELS: [Key; 24] = [
-    Key::of("skinpick.preset.default_steve"),
-    Key::of("skinpick.preset.default_alex"),
-    Key::of("skinpick.preset.tennis_steve"),
-    Key::of("skinpick.preset.tennis_alex"),
-    Key::of("skinpick.preset.tuxedo_steve"),
-    Key::of("skinpick.preset.tuxedo_alex"),
-    Key::of("skinpick.preset.athlete_steve"),
-    Key::of("skinpick.preset.athlete_alex"),
-    Key::of("skinpick.preset.cyclist_steve"),
-    Key::of("skinpick.preset.cyclist_alex"),
-    Key::of("skinpick.preset.boxer_steve"),
-    Key::of("skinpick.preset.boxer_alex"),
-    Key::of("skinpick.preset.prisoner_steve"),
-    Key::of("skinpick.preset.prisoner_alex"),
-    Key::of("skinpick.preset.scottish_steve"),
-    Key::of("skinpick.preset.scottish_alex"),
-    Key::of("skinpick.preset.developer_steve"),
-    Key::of("skinpick.preset.developer_alex"),
-    Key::NONE,
-    Key::NONE,
-    Key::of("skinpick.preset.creeper"),
-    Key::of("skinpick.preset.zombie"),
-    Key::of("skinpick.preset.pig"),
-    Key::of("skinpick.preset.mooshroom"),
-];
-const PRESET_PNGS: [&[u8]; 24] = [
-    include_bytes!("../eagler/skins/preset_0.png"),
-    include_bytes!("../eagler/skins/preset_1.png"),
-    include_bytes!("../eagler/skins/preset_2.png"),
-    include_bytes!("../eagler/skins/preset_3.png"),
-    include_bytes!("../eagler/skins/preset_4.png"),
-    include_bytes!("../eagler/skins/preset_5.png"),
-    include_bytes!("../eagler/skins/preset_6.png"),
-    include_bytes!("../eagler/skins/preset_7.png"),
-    include_bytes!("../eagler/skins/preset_8.png"),
-    include_bytes!("../eagler/skins/preset_9.png"),
-    include_bytes!("../eagler/skins/preset_10.png"),
-    include_bytes!("../eagler/skins/preset_11.png"),
-    include_bytes!("../eagler/skins/preset_12.png"),
-    include_bytes!("../eagler/skins/preset_13.png"),
-    include_bytes!("../eagler/skins/preset_14.png"),
-    include_bytes!("../eagler/skins/preset_15.png"),
-    include_bytes!("../eagler/skins/preset_16.png"),
-    include_bytes!("../eagler/skins/preset_17.png"),
-    include_bytes!("../eagler/skins/preset_18.png"),
-    include_bytes!("../eagler/skins/preset_19.png"),
-    include_bytes!("../eagler/skins/preset_20.png"),
-    include_bytes!("../eagler/skins/preset_21.png"),
-    include_bytes!("../eagler/skins/preset_22.png"),
-    include_bytes!("../eagler/skins/preset_23.png"),
+struct Preset {
+    name: &'static str,
+    shown: &'static str,
+    label: Key,
+    texture: &'static str,
+    slim: bool,
+    eagler: Option<u32>,
+}
+
+const fn named(
+    name: &'static str,
+    shown: &'static str,
+    texture: &'static str,
+    slim: bool,
+) -> Preset {
+    Preset {
+        name,
+        shown,
+        label: Key::NONE,
+        texture,
+        slim,
+        eagler: None,
+    }
+}
+
+const PRESETS: [Preset; 19] = [
+    Preset {
+        eagler: Some(0),
+        ..named("Default Steve", "Steve", "player/wide/steve", false)
+    },
+    Preset {
+        eagler: Some(1),
+        ..named("Default Alex", "Alex", "player/slim/alex", true)
+    },
+    named("Steve Slim", "Steve", "player/slim/steve", true),
+    named("Alex Wide", "Alex", "player/wide/alex", false),
+    named("Ari", "Ari", "player/wide/ari", false),
+    named("Ari Slim", "Ari", "player/slim/ari", true),
+    named("Efe", "Efe", "player/wide/efe", false),
+    named("Efe Slim", "Efe", "player/slim/efe", true),
+    named("Kai", "Kai", "player/wide/kai", false),
+    named("Kai Slim", "Kai", "player/slim/kai", true),
+    named("Makena", "Makena", "player/wide/makena", false),
+    named("Makena Slim", "Makena", "player/slim/makena", true),
+    named("Noor", "Noor", "player/wide/noor", false),
+    named("Noor Slim", "Noor", "player/slim/noor", true),
+    named("Sunny", "Sunny", "player/wide/sunny", false),
+    named("Sunny Slim", "Sunny", "player/slim/sunny", true),
+    named("Zuri", "Zuri", "player/wide/zuri", false),
+    named("Zuri Slim", "Zuri", "player/slim/zuri", true),
+    Preset {
+        label: Key::of("skinpick.preset.zombie"),
+        eagler: Some(21),
+        ..named("Zombie", "Zombie", "zombie/zombie", false)
+    },
 ];
 const WORN_URL: &str = "eagler:self";
 const GAP: f32 = 4.0;
@@ -133,10 +111,12 @@ impl SkinPick {
             self.loaded = true;
             let (picks, uploads) = read();
             self.picks = picks;
-            self.skins = (0..PRESETS.len())
-                .map(|id| Skin {
-                    name: PRESETS[id].into(),
-                    slim: preset_slim(id),
+            self.skins = PRESETS
+                .iter()
+                .enumerate()
+                .map(|(id, p)| Skin {
+                    name: p.name.into(),
+                    slim: p.slim,
                     rgba: Arc::new(preset(id)),
                 })
                 .chain(uploads)
@@ -186,8 +166,8 @@ impl SkinPick {
         } else {
             tr!("skinpick.model.classic")
         };
-        let name = match PRESET_LABELS.get(self.index) {
-            Some(key) => key.or(PRESETS[self.index]),
+        let name = match PRESETS.get(self.index) {
+            Some(p) => p.label.or(p.shown),
             None => skin.name.as_str(),
         };
         let label = format!("{name} ({model})");
@@ -331,20 +311,34 @@ impl SkinPick {
 }
 
 fn preset(id: usize) -> Vec<u8> {
-    decode(PRESET_PNGS[id]).unwrap_or_else(|| vec![0; 64 * 64 * 4])
+    let path = crate::assets_root().join(format!("textures/entity/{}.png", PRESETS[id].texture));
+    match crate::platform::assets::open_image(&path) {
+        Ok(image) => {
+            let mut image = image.to_rgba8();
+            if image.dimensions() != (64, 64) {
+                image =
+                    image::imageops::resize(&image, 64, 64, image::imageops::FilterType::Nearest);
+            }
+            image.into_raw()
+        }
+        Err(e) => {
+            crate::log_warn!("skins", "{}: {e}", path.display());
+            vec![0; 64 * 64 * 4]
+        }
+    }
 }
 
-fn preset_slim(id: usize) -> bool {
-    id < 18 && id % 2 == 1
+fn by_eagler(id: i32) -> Option<usize> {
+    let id = u32::try_from(id).ok()?;
+    PRESETS.iter().position(|p| p.eagler == Some(id))
 }
 
 pub(crate) fn preset_image(id: i32) -> Option<RgbaImage> {
-    let id = usize::try_from(id).ok().filter(|&id| id < PRESETS.len())?;
-    RgbaImage::from_raw(64, 64, preset(id))
+    RgbaImage::from_raw(64, 64, preset(by_eagler(id)?))
 }
 
 pub(crate) fn preset_is_slim(id: i32) -> bool {
-    usize::try_from(id).is_ok_and(preset_slim)
+    by_eagler(id).is_some_and(|i| PRESETS[i].slim)
 }
 
 fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -396,29 +390,41 @@ pub(crate) struct Picked {
 pub(crate) fn for_account(name: &str) -> Option<Picked> {
     let (picks, uploads) = read();
     let pick = picks.get(name)?;
-    if let Some(id) = PRESETS.iter().position(|p| p == pick) {
-        let mut wire = vec![1];
-        wire.extend((id as u32).to_be_bytes());
-        let image = RgbaImage::from_raw(64, 64, preset(id))?;
+    if let Some(id) = PRESETS.iter().position(|p| p.name == pick.as_str()) {
+        let p = &PRESETS[id];
+        let rgba = preset(id);
+        let wire = match p.eagler {
+            Some(eagler) => {
+                let mut wire = vec![1];
+                wire.extend(eagler.to_be_bytes());
+                wire
+            }
+            None => custom_wire(p.slim, &rgba),
+        };
+        let image = RgbaImage::from_raw(64, 64, rgba)?;
         return Some(Picked {
             wire,
-            slim: preset_slim(id),
+            slim: p.slim,
             image,
         });
     }
     let skin = uploads.into_iter().find(|s| &s.name == pick)?;
-    let mut wire = vec![2, skin.slim as u8];
-    wire.extend(
-        skin.rgba
-            .chunks_exact(4)
-            .flat_map(|p| [p[2], p[1], (p[0] >> 1) | (p[3] & 0x80)]),
-    );
+    let wire = custom_wire(skin.slim, &skin.rgba);
     let image = RgbaImage::from_raw(64, 64, Arc::unwrap_or_clone(skin.rgba))?;
     Some(Picked {
         wire,
         slim: skin.slim,
         image,
     })
+}
+
+fn custom_wire(slim: bool, rgba: &[u8]) -> Vec<u8> {
+    let mut wire = vec![2, slim as u8];
+    wire.extend(
+        rgba.chunks_exact(4)
+            .flat_map(|p| [p[2], p[1], (p[0] >> 1) | (p[3] & 0x80)]),
+    );
+    wire
 }
 
 static WORN: Mutex<Option<(u128, SkinRef)>> = Mutex::new(None);
@@ -451,4 +457,35 @@ pub(crate) fn worn_by(uuid: u128) -> Option<SkinRef> {
         .as_ref()
         .filter(|(u, _)| *u == uuid)
         .map(|(_, refs)| refs.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PRESETS;
+
+    #[test]
+    fn presets_are_the_game_skins() {
+        for (i, p) in PRESETS.iter().enumerate() {
+            assert!(
+                PRESETS[..i].iter().all(|q| q.name != p.name),
+                "{} is stored twice",
+                p.name
+            );
+            if let Some(path) = p.texture.strip_prefix("player/") {
+                assert!(
+                    crate::gui::tablist::DEFAULT_SKINS
+                        .iter()
+                        .any(|s| s.path == path),
+                    "{path} is not a default skin"
+                );
+                assert!(
+                    path.starts_with("slim/") || path.starts_with("wide/"),
+                    "{path}"
+                );
+                assert_eq!(p.slim, path.starts_with("slim/"), "{path}");
+            }
+        }
+        let eagler: Vec<u32> = PRESETS.iter().filter_map(|p| p.eagler).collect();
+        assert_eq!(eagler, [0, 1, 21]);
+    }
 }

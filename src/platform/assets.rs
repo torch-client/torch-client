@@ -655,9 +655,26 @@ pub(crate) mod android {
     }
 
     pub(crate) fn apply_env(app: &AndroidApp) {
-        let Some(text) = entry(app, ENV).and_then(|b| String::from_utf8(b).ok()) else {
-            return;
-        };
+        if let Some(text) = entry(app, ENV).and_then(|b| String::from_utf8(b).ok()) {
+            apply_env_text(&text, "env");
+        }
+        #[cfg(feature = "budget")]
+        {
+            let Some(path) = app.external_data_path().map(|dir| dir.join(ENV)) else {
+                crate::step("env (external): no external files directory");
+                return;
+            };
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    crate::step(&format!("env (external): applying {}", path.display()));
+                    apply_env_text(&text, "env (external)");
+                }
+                Err(_) => crate::step(&format!("env (external): none at {}", path.display())),
+            }
+        }
+    }
+
+    fn apply_env_text(text: &str, source: &str) {
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -670,7 +687,7 @@ pub(crate) mod android {
             if key.is_empty() {
                 continue;
             }
-            crate::step(&format!("env: {key}={value}"));
+            crate::step(&format!("{source}: {key}={value}"));
             unsafe { std::env::set_var(key, value) };
         }
     }

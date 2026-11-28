@@ -9,6 +9,8 @@
   "install.try_again": "Повторить",
   "install.built_in": "Основные ресурсы",
   "install.audio": "Установить звуки",
+  "install.singleplayer": "Одиночная игра",
+  "install.saved": "Сохранено",
   "install.import": "Импортировать файл ресурсов",
   "install.import_detail": "С другой страницы Torch",
   "install.from_file": "Из импортированного файла",

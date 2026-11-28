@@ -22,8 +22,13 @@ const MAX_W: f32 = 460.0;
 pub(super) const MIN_W: f32 = RAIL_W + CARD_MIN_W + 4.0 * PAD;
 const TAB_BAR_H: f32 = 24.0;
 const TAP_SLOP: f32 = 4.0;
-const HOLD_SECS: f32 = 0.45;
+const HOLD_SECS: f32 = 0.35;
 const SHEET_SECS: f32 = 0.18;
+
+const FAVORITES: u8 = u8::MAX;
+const STAR_HIT: f32 = HEAD_H;
+const STAR_W: f32 = 9.0;
+const STAR_H: f32 = 8.0;
 
 pub(super) struct State {
     cat: u8,
@@ -36,7 +41,7 @@ pub(super) struct State {
 impl Default for State {
     fn default() -> Self {
         State {
-            cat: 0,
+            cat: FAVORITES,
             grid: Panel::at(0.0, 0.0),
             sheet: Panel::at(0.0, 0.0),
             touch: Touch::default(),
@@ -55,6 +60,13 @@ impl State {
 
     pub(super) fn sheet_opened(&mut self) {
         self.sheet_at = None;
+    }
+
+    pub(super) fn opened(&mut self) {
+        if self.cat != FAVORITES {
+            self.cat = FAVORITES;
+            self.grid.scroll = 0.0;
+        }
     }
 
     fn slide(&mut self, now: f32, h: f32, animate: bool) -> f32 {
@@ -391,11 +403,21 @@ impl ClickGuiState {
             self.close_sheet();
         }
 
+        let mut favs = store().favorites();
+        favs.retain(|&id| store().allowed(id));
+        if favs.is_empty() && self.modules.cat == FAVORITES {
+            self.modules.cat = self.expanded.map_or(0, |id| {
+                let c = module(id).category;
+                Category::ALL.iter().position(|&a| a == c).unwrap_or(0) as u8
+            });
+            self.modules.grid.scroll = 0.0;
+        }
+
         let (x, y, w, h) = frame(ui);
         p.rounded_rect(x, y, w, h, look.radius, look.panel());
         self.record(Focus::On(Window::Grid), x, y, w, h);
         self.band = (y, y + h);
-        self.rail(p, ui, x + PAD, y + PAD, h - 2.0 * PAD, active);
+        self.rail(p, ui, x + PAD, y + PAD, h - 2.0 * PAD, &favs, active);
 
         let ax = x + PAD + RAIL_W + PAD;
         let aw = x + w - PAD - ax;
@@ -420,7 +442,7 @@ impl ClickGuiState {
         p.rounded_rect(ax, ay, aw, ah, look.radius, look.nest());
         match self.expanded {
             Some(id) => self.sheet(p, ui, ax, ay, aw, ah, id, active),
-            None => self.grid(p, ui, ax, ay, aw, ah, active),
+            None => self.grid(p, ui, ax, ay, aw, ah, &favs, active),
         }
     }
 
@@ -448,8 +470,8 @@ impl ClickGuiState {
         self.owner.drop_field();
     }
 
-    fn pick_category(&mut self, i: usize) {
-        self.modules.cat = i as u8;
+    fn pick_category(&mut self, i: u8) {
+        self.modules.cat = i;
         self.modules.grid.scroll = 0.0;
         self.field.clear();
         self.refresh_matches();
@@ -472,14 +494,25 @@ impl ClickGuiState {
         self.scroll(window, ui, active, content_h, h)
     }
 
-    fn rail(&mut self, p: &mut Painter, ui: &Ui, x: f32, y: f32, h: f32, active: bool) {
+    #[allow(clippy::too_many_arguments, reason = "one view, flat arguments")]
+    fn rail(
+        &mut self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        h: f32,
+        favs: &[ModuleIx],
+        active: bool,
+    ) {
         let look = self.look;
         p.rounded_rect(x, y, RAIL_W, h, look.radius, look.nest());
         let searching = !self.field.text.is_empty();
         let (bx, bw, bh) = (x + 2.0, RAIL_W - 4.0, RAIL_ROW_H - 2.0);
         let mut by = y + 2.0;
-        for (i, cat) in Category::ALL.into_iter().enumerate() {
-            let on = !searching && self.modules.cat as usize == i;
+        let fav_row = (!favs.is_empty()).then_some(FAVORITES);
+        for sel in fav_row.into_iter().chain(0..Category::ALL.len() as u8) {
+            let on = !searching && self.modules.cat == sel;
             let lit = self.lit(ui, bx, by, bw, bh, active);
             let fill = match (on, lit) {
                 (true, _) => look.accent(),
@@ -488,10 +521,17 @@ impl ClickGuiState {
             };
             p.rounded_rect(bx, by, bw, bh, TAB_RADIUS, fill);
             let ty = text_y(by, bh);
-            let armed = cat
-                .modules()
-                .filter(|m| store().allowed(m.id) && store().armed(m.id))
-                .count();
+            let (name, armed) = if sel == FAVORITES {
+                let name = crate::lang::tr!("clickgui.panel.favorites");
+                (name, favs.iter().filter(|&&id| store().armed(id)).count())
+            } else {
+                let cat = Category::ALL[sel as usize];
+                let armed = cat
+                    .modules()
+                    .filter(|m| store().allowed(m.id) && store().armed(m.id))
+                    .count();
+                (cat.label(), armed)
+            };
             let mut nw = 0.0;
             if armed > 0 {
                 self.number(armed as f32, 0);
@@ -500,21 +540,34 @@ impl ClickGuiState {
                 p.text_plain(&self.scratch, bx + bw - 5.0 - nw, ty, dim, look.shadow);
             }
             let text = if on { theme::TEXT_ON } else { look.text() };
-            self.label(p, cat.label(), bx + 5.0, ty, bw - 14.0 - nw, text);
+            self.label(p, name, bx + 5.0, ty, bw - 14.0 - nw, text);
             if self.press(ui, bx, by, bw, bh, active) {
-                self.pick_category(i);
+                self.pick_category(sel);
             }
             by += RAIL_ROW_H;
         }
     }
 
     #[allow(clippy::too_many_arguments, reason = "one view, flat arguments")]
-    fn grid(&mut self, p: &mut Painter, ui: &Ui, x: f32, y: f32, w: f32, h: f32, active: bool) {
+    fn grid(
+        &mut self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        favs: &[ModuleIx],
+        active: bool,
+    ) {
         let look = self.look;
+        let fav_view = self.modules.cat == FAVORITES;
         let cat = Category::ALL[self.modules.cat as usize % Category::ALL.len()];
         let searching = !self.field.text.is_empty();
         let n = if searching {
             self.matches.len()
+        } else if fav_view {
+            favs.len()
         } else {
             cat.modules().filter(|m| store().allowed(m.id)).count()
         };
@@ -532,12 +585,19 @@ impl ClickGuiState {
         self.band = (y, y + h);
         let outlined = self.outlined();
         let matches = std::mem::take(&mut self.matches);
+        let in_fav = favs.iter().copied().filter(move |_| !searching && fav_view);
         let in_cat = cat
             .modules()
-            .filter(move |m| !searching && store().allowed(m.id))
+            .filter(move |m| !searching && !fav_view && store().allowed(m.id))
             .map(|m| m.id);
         let cols = cols as usize;
-        for (i, id) in matches.iter().copied().chain(in_cat).enumerate() {
+        for (i, id) in matches
+            .iter()
+            .copied()
+            .chain(in_fav)
+            .chain(in_cat)
+            .enumerate()
+        {
             let cx = x + PAD + (i % cols) as f32 * (cw + PAD);
             let cy = y + PAD + (i / cols) as f32 * (CARD_H + PAD) - scroll;
             if cy + CARD_H > y && cy < y + h {
@@ -664,13 +724,32 @@ impl ClickGuiState {
         let on = store().armed(id);
         let sx = x + w - PAD - PILL_W;
         pill(p, look, sx, top + ((HEAD_H - PILL_H) * 0.5).floor(), on);
+
+        let fx = sx - PAD - STAR_HIT;
+        let starred = store().favorite(id);
+        if self.lit(ui, fx, top, STAR_HIT, HEAD_H, active) {
+            p.rounded_rect(fx, by, STAR_HIT, BUTTON_H, TAB_RADIUS, look.row_hover());
+        }
+        let ink = if starred {
+            look.accent()
+        } else {
+            0xFF00_0000 | look.text_dim()
+        };
+        theme::star(
+            p,
+            fx + ((STAR_HIT - STAR_W) * 0.5).floor(),
+            top + ((HEAD_H - STAR_H) * 0.5).floor(),
+            starred,
+            ink,
+        );
+
         let nx = bx + bw + 6.0;
         self.label(
             p,
             module(id).label(),
             nx,
             text_y(top, HEAD_H),
-            sx - 6.0 - nx,
+            fx - 2.0 - nx,
             look.text_title(),
         );
 
@@ -678,6 +757,9 @@ impl ClickGuiState {
             self.close_sheet();
             p.pop_clip(guard);
             return;
+        }
+        if self.press(ui, fx, top, STAR_HIT, HEAD_H, active) {
+            store().toggle_favorite(id);
         }
         if self.press(ui, sx - PAD, top, PILL_W + 2.0 * PAD, HEAD_H, active) {
             store().toggle(id);

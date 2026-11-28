@@ -155,6 +155,51 @@ pub fn dots(p: &mut Painter, x: f32, y: f32, argb: u32) {
 }
 
 #[cfg(feature = "module_panel")]
+pub fn star(p: &mut Painter, x: f32, y: f32, filled: bool, argb: u32) {
+    const FILLED: [&[u8; 9]; 8] = [
+        b"....#....",
+        b"...###...",
+        b"#########",
+        b".#######.",
+        b"..#####..",
+        b"..#####..",
+        b".###.###.",
+        b".##...##.",
+    ];
+    const EDGE: [&[u8; 9]; 8] = [
+        b"....#....",
+        b"...#.#...",
+        b"###...###",
+        b".#.....#.",
+        b"..#...#..",
+        b"..#.#.#..",
+        b".#.#.#.#.",
+        b".##...##.",
+    ];
+    let rows = if filled { &FILLED } else { &EDGE };
+    for (r, row) in rows.iter().enumerate() {
+        let mut c = 0;
+        while c < row.len() {
+            if row[c] != b'#' {
+                c += 1;
+                continue;
+            }
+            let start = c;
+            while c < row.len() && row[c] == b'#' {
+                c += 1;
+            }
+            p.fill(
+                x + start as f32,
+                y + r as f32,
+                (c - start) as f32,
+                1.0,
+                argb,
+            );
+        }
+    }
+}
+
+#[cfg(feature = "module_panel")]
 pub fn cross(p: &mut Painter, x: f32, y: f32, argb: u32) {
     for i in 0..6 {
         let i = i as f32;

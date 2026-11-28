@@ -1,14 +1,13 @@
 use std::{
     io,
     pin::Pin,
-    sync::Mutex,
     task::{Context, Poll},
     time::Duration,
 };
 
 use azalea_auth::game_profile::GameProfile;
 use azalea_protocol::{
-    connect::{Connection, ConnectionError, transport},
+    connect::{Connection, transport},
     packets::login::ClientboundLoginFinished,
 };
 use tokio::{
@@ -24,8 +23,6 @@ use super::wisp;
 use crate::platform::time::Instant;
 use crate::util::wire::{Reader, write_varint};
 use crate::{log_error, log_info, log_warn};
-
-static PREPARED: Mutex<Option<transport::HandshakeConn>> = Mutex::new(None);
 
 pub(super) fn prepare(socket: Socket, profile: GameProfile, eagler_version: u16) {
     let bridge = spawn_bridge(socket, Some(profile), None);
@@ -100,22 +97,11 @@ fn spawn_bridge(
 }
 
 pub(super) fn discard() {
-    *PREPARED.lock().unwrap() = None;
+    crate::client::parked::discard();
 }
 
 fn park(connection: transport::HandshakeConn) {
-    *PREPARED.lock().unwrap() = Some(connection);
-
-    transport::set_opener(Box::new(|_address| {
-        Box::pin(async move {
-            PREPARED.lock().unwrap().take().ok_or_else(|| {
-                ConnectionError::Io(io::Error::other(
-                    "the eagler transport was asked for a connection it had not been given one \
-                     for; `eagler::prepare` runs before azalea is started, and only once per join",
-                ))
-            })
-        })
-    }));
+    crate::client::parked::park(connection);
 }
 
 enum FromServer {

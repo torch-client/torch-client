@@ -457,6 +457,12 @@ def read_modules_table():
         c.ident()
         c.punct(",")
         module["desc"] = c.string()
+        if c.is_ident("if"):
+            c.at += 1
+            if not c.is_ident("built"):
+                c.fail("expected `built` after `if`")
+            c.at += 1
+            c.group("(", ")")
         rows = Cursor(c.group("{", "}"), rel)
         settings = []
         while rows.peek() is not None:

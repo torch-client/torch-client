@@ -3,6 +3,7 @@ use azalea_protocol::packets::game::s_set_test_block::TestBlockMode;
 use simdnbt::owned::{Nbt, NbtCompound};
 
 use crate::text::Span;
+use crate::util::identifier;
 
 pub const MAX_OFFSET: i32 = 48;
 pub const MAX_SIZE: i32 = 48;
@@ -10,7 +11,6 @@ const DEFAULT_OFFSET: [i32; 3] = [0, 1, 0];
 pub const DEFAULT_INTEGRITY: f32 = 1.0;
 const EMPTY_ID: &str = "minecraft:empty";
 const DEFAULT_FINAL_STATE: &str = "minecraft:air";
-const DEFAULT_NAMESPACE: &str = "minecraft";
 
 const ROTATIONS: [(Rotation, &str, &str); 4] = [
     (Rotation::None, "NONE", "none"),
@@ -92,27 +92,9 @@ impl Joint {
     }
 }
 
-fn valid_path_char(c: char) -> bool {
-    matches!(c, '_' | '-' | 'a'..='z' | '0'..='9' | '/' | '.')
-}
-
-fn valid_namespace_char(c: char) -> bool {
-    matches!(c, '_' | '-' | 'a'..='z' | '0'..='9' | '.')
-}
-
-pub fn parse_identifier(s: &str) -> Option<String> {
-    let (namespace, path) = match s.find(':') {
-        Some(0) => (DEFAULT_NAMESPACE, &s[1..]),
-        Some(i) => (&s[..i], &s[i + 1..]),
-        None => (DEFAULT_NAMESPACE, s),
-    };
-    let namespace_ok = namespace != ".." && namespace.chars().all(valid_namespace_char);
-    (namespace_ok && path.chars().all(valid_path_char)).then(|| format!("{namespace}:{path}"))
-}
-
 fn identifier_or(tag: &NbtCompound, key: &str, fallback: &str) -> String {
     tag.string(key)
-        .and_then(|s| parse_identifier(&s.to_string()))
+        .and_then(|s| identifier::parse(&s.to_string()))
         .unwrap_or_else(|| fallback.to_owned())
 }
 
@@ -198,7 +180,7 @@ impl StructureEdit {
         StructureEdit {
             name: named("name")
                 .filter(|n| !n.is_empty())
-                .and_then(|n| parse_identifier(&n))
+                .and_then(|n| identifier::parse(&n))
                 .unwrap_or_default(),
             metadata: string_or(tag, "metadata", ""),
             offset: axes(tag, "pos", DEFAULT_OFFSET, -MAX_OFFSET, MAX_OFFSET),
@@ -316,7 +298,7 @@ impl TestInstanceEdit {
         };
         out.test = data
             .string("test")
-            .and_then(|t| parse_identifier(&t.to_string()));
+            .and_then(|t| identifier::parse(&t.to_string()));
         if let Some(size) = vec3i(data, "size") {
             out.size = size;
         }
@@ -342,24 +324,6 @@ pub fn test_instance_error(tag: &Nbt) -> Option<Vec<Span>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn identifiers_parse_like_vanilla() {
-        assert_eq!(
-            parse_identifier("stone").as_deref(),
-            Some("minecraft:stone")
-        );
-        assert_eq!(
-            parse_identifier(":stone").as_deref(),
-            Some("minecraft:stone")
-        );
-        assert_eq!(parse_identifier("mod:a/b.c").as_deref(), Some("mod:a/b.c"));
-        assert_eq!(parse_identifier("").as_deref(), Some("minecraft:"));
-        assert_eq!(parse_identifier("Stone"), None);
-        assert_eq!(parse_identifier("a:b:c"), None);
-        assert_eq!(parse_identifier("a/b:c"), None);
-        assert_eq!(parse_identifier("..:c"), None);
-    }
 
     #[test]
     fn an_undescribed_structure_block_reads_its_block_state() {

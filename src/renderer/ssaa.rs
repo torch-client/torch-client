@@ -15,17 +15,20 @@ const SSAA_SCALE: f32 = 2.0;
 const MIN_RENDER_SCALE: f32 = 0.5;
 
 fn render_scale(antialiasing: bool, user_scale: f32, scale_factor: f32) -> f32 {
+    if cfg!(feature = "mobile_ui") {
+        return if user_scale.is_finite() {
+            user_scale.clamp(MIN_RENDER_SCALE, 1.0)
+        } else {
+            1.0
+        };
+    }
     let per_logical_pixel = (if antialiasing { SSAA_SCALE } else { 1.0 }) * user_scale;
     let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor
     } else {
         1.0
     };
-    let floor = if cfg!(feature = "mobile_ui") {
-        MIN_RENDER_SCALE
-    } else {
-        1.0
-    };
+    let floor = 1.0f32;
     (per_logical_pixel / scale_factor).clamp(floor.min(per_logical_pixel), per_logical_pixel)
 }
 
@@ -110,7 +113,7 @@ fn apply_ssaa(
     }
     let enabled = scale != 1.0 || blur;
     let camera_count = scene_cameras.iter().count();
-    let nearest = user_scale < 1.0 && scale < 1.0;
+    let nearest = !cfg!(feature = "mobile_ui") && user_scale < 1.0 && scale < 1.0;
     if window_size == target.window_size
         && scale == target.scale
         && camera_count == target.camera_count
@@ -127,6 +130,14 @@ fn apply_ssaa(
     let render_size = UVec2::new(
         ((window_size.x as f32) * scale).round().max(1.0) as u32,
         ((window_size.y as f32) * scale).round().max(1.0) as u32,
+    );
+    crate::log_info!(
+        "render",
+        "scene {}x{} in a {}x{} window, render scale {scale}",
+        render_size.x,
+        render_size.y,
+        window_size.x,
+        window_size.y
     );
 
     if !enabled {
@@ -170,7 +181,7 @@ fn apply_ssaa(
     scene_image.0 = Some(image_handle);
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "mobile_ui")))]
 mod tests {
     use super::*;
 

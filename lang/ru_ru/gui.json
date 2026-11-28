@@ -16,6 +16,7 @@
   "gui.packs.choose_files": "Выбрать файлы...",
   "gui.packs.in_memory": "Хранится, пока открыта вкладка",
   "gui.packs.failed": "Не удалось загрузить %s. Проверьте журнал.",
+  "gui.packs.folder_at": "Папка: %s",
   "gui.pause.record_start": "Начать запись",
   "gui.pause.record_stop": "Остановить запись (%s)",
   "gui.pause.record_saving": "Сохранение записи...",

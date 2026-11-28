@@ -13,6 +13,10 @@ pub mod texts;
 
 pub const LINE_HEIGHT: f32 = 9.0;
 
+pub const UNIHEX_LAYER_SIDE: u32 = 2048;
+
+pub const UNIHEX_MIN_LAYERS: u32 = 2;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
     pub rect: [u32; 4],
@@ -479,12 +483,15 @@ impl Font {
             advance: 6.0,
         };
 
-        const UNIHEX_COLS: u32 = 256;
+        const UNIHEX_COLS: u32 = UNIHEX_LAYER_SIDE / 16;
         let (unihex_w, unihex_h) = if unihex_glyphs.is_empty() {
             (0, 0)
         } else {
             let rows = (unihex_glyphs.len() as u32).div_ceil(UNIHEX_COLS);
-            (UNIHEX_COLS * 16, rows * 16)
+            let layers = (rows * 16)
+                .div_ceil(UNIHEX_LAYER_SIDE)
+                .max(UNIHEX_MIN_LAYERS);
+            (UNIHEX_LAYER_SIDE, layers * UNIHEX_LAYER_SIDE)
         };
         let mut unihex_image = vec![0u8; unihex_w as usize * unihex_h as usize];
         let mut unihex_rects: HashMap<char, ([u32; 4], f32)> = HashMap::new();

@@ -8,7 +8,9 @@ use azalea::entity::metadata::{FallFlying, Sprinting};
 
 use super::auto_totem::{Landing, landing};
 use super::registry::{Id, auto_mace as setting, options};
-use super::sent::{Look, box_distance, look_at, ray_hits, sent_ray, view_vector};
+use super::sent::{
+    Look, box_distance, centre, cos_toward, eye_next_tick, look_at, ray_hits, sent_ray, view_vector,
+};
 use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, roll, store, turn};
 use crate::session::{CameraAim, Gamemode, MOVE_FORWARD, MOVE_SPRINT, SharedMutex, SlotStack};
@@ -38,7 +40,7 @@ options! {
     }
 }
 
-const STUCK_TICKS: i64 = 5;
+pub(crate) const STUCK_TICKS: i64 = 5;
 
 const HORIZON: usize = 60;
 
@@ -136,14 +138,11 @@ fn steer_look(bot: &Client, run: &mut Run, yaw: f32, pitch: f32, flags: u8) -> (
     let want = match &run.target {
         Some(t) => {
             let aim = [t.aim[0] + t.vel[0], t.aim[1], t.aim[2] + t.vel[2]];
-            let Ok(eye) = bot.eye_position() else {
+            let Some(eye) = eye_next_tick(bot) else {
                 run.silent.drop_out();
                 return (yaw, pitch, flags);
             };
-            let v = bot
-                .component::<Physics>()
-                .map_or(Default::default(), |p| p.velocity);
-            Some(look_at([eye.x + v.x, eye.y + v.y, eye.z + v.z], aim))
+            Some(look_at(eye, aim))
         }
         None => None,
     };
@@ -557,11 +556,7 @@ fn candidates(
             return;
         }
         if let Some(limit) = cone {
-            let c = centre(min, max);
-            let to = [c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]];
-            let len = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
-            let cos = (forward[0] * to[0] + forward[1] * to[1] + forward[2] * to[2]) / len;
-            if len > 1e-6 && cos < limit {
+            if cos_toward(forward, eye, centre(min, max)).is_some_and(|cos| cos < limit) {
                 return;
             }
         }
@@ -576,14 +571,6 @@ fn candidates(
         ));
     });
     out
-}
-
-fn centre(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
-    [
-        (min[0] + max[0]) * 0.5,
-        (min[1] + max[1]) * 0.5,
-        (min[2] + max[2]) * 0.5,
-    ]
 }
 
 fn aim_point(min: [f64; 3], max: [f64; 3], eye: [f64; 3], at: AimPoint) -> [f64; 3] {

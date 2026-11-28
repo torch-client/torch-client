@@ -14,6 +14,7 @@
   "clickgui.search.hint": "Type to search",
   "clickgui.search.enter_toggles": "Enter toggles",
   "clickgui.panel.search_hint": "Search modules",
+  "clickgui.panel.favorites": "Favorites",
   "clickgui.panel.nothing_allowed": "Nothing the profile allows",
   "clickgui.picker.search_hint": "Search",
   "clickgui.editor.enter_to_close": "Enter to close",

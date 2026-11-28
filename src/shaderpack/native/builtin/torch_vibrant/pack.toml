@@ -1,0 +1,195 @@
+format = 1
+api = "1.0"
+id = "torch_vibrant"
+name = "Torch Vibrant"
+version = "1.0.0"
+
+[requires]
+compute = false
+outputs = 1
+
+[[target]]
+id = "scene"
+format = ["rgba16float", "rgba8unorm"]
+clear = [0.0, 0.0, 0.0, 0.0]
+
+[[target]]
+id = "glow_a"
+format = "rgba8unorm"
+scale = 0.25
+when = "bloom"
+
+[[target]]
+id = "glow_b"
+format = "rgba8unorm"
+scale = 0.25
+when = "bloom"
+
+[[target]]
+id = "glow"
+format = "rgba8unorm"
+scale = 0.25
+clear = [0.0, 0.0, 0.0, 0.0]
+
+[geometry.opaque]
+file = "opaque.wgsl"
+writes = ["scene"]
+stages = ["sky", "terrain", "entity"]
+vertex = true
+sky_parts = ["sunrise", "sun", "moon", "stars", "end", "end_flash"]
+
+[geometry.translucent]
+file = "translucent.wgsl"
+writes = ["scene"]
+stages = ["water", "clouds"]
+vertex = true
+
+[shadow]
+resolution = "shadow_resolution"
+distance = "shadow_distance"
+when = "shadows"
+
+[[pass]]
+id = "extract"
+at = "composite"
+file = "bloom.wgsl"
+writes = ["glow_a"]
+when = "bloom"
+
+[[pass]]
+id = "blur_h"
+at = "composite"
+file = "bloom.wgsl"
+writes = ["glow_b"]
+when = "bloom"
+
+[[pass]]
+id = "blur_v"
+at = "composite"
+file = "bloom.wgsl"
+writes = ["glow"]
+when = "bloom"
+
+[[pass]]
+id = "present"
+at = "final"
+file = "present.wgsl"
+
+[[option]]
+id = "shadows"
+type = "bool"
+default = true
+name = "Shadows"
+
+[[option]]
+id = "shadow_resolution"
+type = "int"
+default = 1024
+min = 256
+max = 2048
+name = "Shadow Resolution"
+
+[[option]]
+id = "shadow_distance"
+type = "float"
+default = 96.0
+min = 32.0
+max = 128.0
+step = 16.0
+name = "Shadow Distance"
+
+[[option]]
+id = "shadow_filter"
+type = "choice"
+values = ["hard", "soft"]
+default = "soft"
+name = "Shadow Edges"
+
+[[option]]
+id = "bloom"
+type = "bool"
+default = true
+name = "Bloom"
+
+[[option]]
+id = "specular"
+type = "bool"
+default = true
+name = "Sun Reflections"
+
+[[option]]
+id = "wind"
+type = "bool"
+default = true
+name = "Waving Plants"
+
+[[option]]
+id = "waves"
+type = "bool"
+default = true
+name = "Water Waves"
+
+[[option]]
+id = "height_fog"
+type = "bool"
+default = true
+name = "Ground Fog"
+
+[[preset]]
+id = "fast"
+name = "Fast"
+set = { shadows = true, shadow_resolution = 512, shadow_distance = 64.0, shadow_filter = "hard", bloom = false, specular = true, wind = true, waves = true, height_fog = true }
+default_on = ["webgl2", "android"]
+
+[[preset]]
+id = "fancy"
+name = "Fancy"
+set = { shadows = true, shadow_resolution = 1024, shadow_distance = 96.0, shadow_filter = "soft", bloom = true, specular = true, wind = true, waves = true, height_fog = true }
+
+[[screen]]
+id = "main"
+items = ["shadows", "shadow_resolution", "shadow_distance", "shadow_filter", "bloom", "specular", "wind", "waves", "height_fog"]
+
+[[material]]
+id = "water"
+blocks = ["water", "bubble_column"]
+
+[[material]]
+id = "lava"
+blocks = ["lava"]
+
+[[material]]
+id = "leaves"
+blocks = [
+    "oak_leaves", "spruce_leaves", "birch_leaves", "jungle_leaves", "acacia_leaves",
+    "dark_oak_leaves", "mangrove_leaves", "cherry_leaves", "pale_oak_leaves",
+    "azalea_leaves", "flowering_azalea_leaves",
+]
+
+[[material]]
+id = "plant"
+blocks = [
+    "short_grass", "fern", "dead_bush", "bush", "firefly_bush", "short_dry_grass", "tall_dry_grass",
+    "dandelion", "golden_dandelion", "poppy", "blue_orchid", "allium", "azure_bluet",
+    "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy", "cornflower",
+    "lily_of_the_valley", "wither_rose", "torchflower", "open_eyeblossom", "closed_eyeblossom",
+    "cactus_flower", "pink_petals", "wildflowers",
+    "wheat", "carrots", "potatoes", "beetroots", "torchflower_crop", "sweet_berry_bush",
+    "melon_stem", "pumpkin_stem",
+    "oak_sapling", "spruce_sapling", "birch_sapling", "jungle_sapling", "acacia_sapling",
+    "dark_oak_sapling", "cherry_sapling", "pale_oak_sapling", "mangrove_propagule",
+    "brown_mushroom", "red_mushroom", "crimson_fungus", "warped_fungus",
+    "crimson_roots", "warped_roots", "nether_sprouts",
+    "seagrass", "kelp", "kelp_plant", "vine",
+    "tall_grass:half=lower", "large_fern:half=lower", "sunflower:half=lower", "lilac:half=lower",
+    "rose_bush:half=lower", "peony:half=lower", "pitcher_plant:half=lower", "pitcher_crop:half=lower",
+    "tall_seagrass:half=lower",
+]
+
+[[material]]
+id = "plant_upper"
+blocks = [
+    "tall_grass:half=upper", "large_fern:half=upper", "sunflower:half=upper", "lilac:half=upper",
+    "rose_bush:half=upper", "peony:half=upper", "pitcher_plant:half=upper", "pitcher_crop:half=upper",
+    "tall_seagrass:half=upper",
+]

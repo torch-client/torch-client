@@ -306,6 +306,8 @@ fn adopt(world: &mut World) {
 
     world.resource_scope(|world, mut images: Mut<Assets<Image>>| {
         if let Some(block) = world.get_resource::<crate::renderer::systems::BlockAtlasHandle>() {
+            let mut block_image = block_image;
+            force_new_texture(&images, &block.0, &mut block_image);
             let _ = images.insert(&block.0, block_image);
         }
         if let Some(mut assets) = world.get_resource_mut::<crate::gui::render::GuiAssets>() {
@@ -376,6 +378,15 @@ fn adopt(world: &mut World) {
     );
 }
 
+fn force_new_texture(images: &Assets<Image>, handle: &Handle<Image>, image: &mut Image) {
+    let Some(current) = images.get(handle) else {
+        return;
+    };
+    if current.texture_descriptor == image.texture_descriptor {
+        image.texture_descriptor.label = Some("block atlas");
+    }
+}
+
 fn finish_first_install(world: &mut World) {
     world.insert_resource(crate::renderer::systems::AssetsReady);
     let next = world
@@ -419,7 +430,9 @@ impl Plugin for ReloadPlugin {
                 Update,
                 (
                     start.run_if(|| REQUESTED.load(Ordering::Relaxed)),
-                    adopt.run_if(|| READY.load(Ordering::Relaxed)),
+                    adopt
+                        .run_if(|| READY.load(Ordering::Relaxed))
+                        .before(crate::gui::render::draw_gui),
                 ),
             )
             .add_systems(Last, count_down_touch);

@@ -81,6 +81,7 @@ elements! {
     Chat = "chat", Key::of("hud_editor.element.chat"), Base;
     Sidebar = "sidebar", Key::of("hud_editor.element.sidebar"), Base;
     Fps = "fps", Key::of("hud_editor.element.fps"), Extras;
+    Tps = "tps", Key::of("hud_editor.element.tps"), Extras;
     Coords = "coords", Key::of("hud_editor.element.coords"), Extras;
     Direction = "direction", Key::of("hud_editor.element.direction"), Extras;
     Gamemode = "gamemode", Key::of("hud_editor.element.gamemode"), Extras;
@@ -224,9 +225,12 @@ impl ElementId {
             return Visibility::Removed;
         }
         let hidden = if cfg!(feature = "mobile_ui") {
-            matches!(self, ElementId::Coords | ElementId::Direction)
+            matches!(
+                self,
+                ElementId::Coords | ElementId::Direction | ElementId::Tps
+            )
         } else {
-            matches!(self, ElementId::Ram)
+            matches!(self, ElementId::Ram | ElementId::Tps)
         };
         if hidden {
             Visibility::Hidden
@@ -265,7 +269,8 @@ impl ElementId {
             ElementId::Flying => Some((Home::Left, 2)),
             ElementId::Status => Some((Home::Left, 3)),
             ElementId::Fps => Some((Home::Left, 4)),
-            ElementId::Ram => Some((Home::Left, 5)),
+            ElementId::Tps => Some((Home::Left, 5)),
+            ElementId::Ram => Some((Home::Left, 6)),
             ElementId::Effects => Some((Home::Right, 0)),
             ElementId::Freecam => Some((Home::Right, 1)),
             _ => None,
@@ -667,15 +672,15 @@ impl Area {
 
 #[cfg(feature = "mobile_ui")]
 pub fn default_areas() -> Vec<Area> {
-    let thumb = |anchor| Area {
+    let thumb = |anchor, width| Area {
         anchor,
         offset: Vec2::ZERO,
-        size: Vec2::new(128.0, 180.0),
+        size: Vec2::new(width, 180.0),
         zoom: false,
     };
     vec![
-        thumb(Anchor::BottomLeft),
-        thumb(Anchor::BottomRight),
+        thumb(Anchor::BottomLeft, 128.0),
+        thumb(Anchor::BottomRight, 154.0),
         ZOOM_AREA,
     ]
 }

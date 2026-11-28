@@ -4,6 +4,10 @@ use crate::util::pack::Source;
 
 const MAX_SIDE: u32 = 8192;
 
+fn max_side() -> u32 {
+    MAX_SIDE.min(crate::renderer::gpu_guard::max_texture_side())
+}
+
 const MAX_BYTES: usize = 256 << 20;
 
 pub(crate) struct CustomTexture {
@@ -231,7 +235,7 @@ fn texture_spec(value: &str) -> Result<Spec, &'static str> {
             .parse()
             .map_err(|_| "a raw texture's size is not a number")?;
     }
-    let side = if three_d { MAX_SIDE_3D } else { MAX_SIDE };
+    let side = if three_d { MAX_SIDE_3D } else { max_side() };
     if size.iter().any(|s| *s == 0 || *s > side) {
         return Err("a raw texture's size is out of range");
     }
@@ -312,8 +316,8 @@ fn decode(source: &Source, spec: &Spec, budget: usize) -> Result<CustomTexture, 
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(&file), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_image_width = Some(max_side());
+    limits.max_image_height = Some(max_side());
     limits.max_alloc = Some(budget as u64);
     reader.limits(limits);
     let rgba = reader.decode().map_err(|e| e.to_string())?.into_rgba8();

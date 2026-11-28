@@ -19,6 +19,7 @@ mod tr {
         options = "menu.options",
         report_bugs = "menu.reportBugs",
         disconnect = "menu.disconnect",
+        return_to_menu = "menu.returnToMenu",
     }
 }
 
@@ -91,7 +92,16 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         state.credits_parent = Screen::Pause;
         state.nav = Some(Screen::Credits);
     }
-    if button(3, 0, BUTTON_WIDTH_FULL, tr::disconnect()) {
+    #[cfg(singleplayer)]
+    let local = crate::singleplayer::backend::is_local();
+    #[cfg(not(singleplayer))]
+    let local = false;
+    let disconnect_label = if local {
+        tr::return_to_menu()
+    } else {
+        tr::disconnect()
+    };
+    if button(3, 0, BUTTON_WIDTH_FULL, disconnect_label) {
         state.disconnect = true;
         state.nav = Some(Screen::Multiplayer);
         #[cfg(all(target_arch = "wasm32", feature = "screen_record"))]

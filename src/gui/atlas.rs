@@ -5,7 +5,7 @@ use image::RgbaImage;
 
 use crate::items::dispatch::ModelTree;
 use crate::items::icons::{ItemIcons, bake_item_icons};
-use crate::text::Font;
+use crate::text::{Font, UNIHEX_LAYER_SIDE};
 
 pub const SERVER_ICON_PX: u32 = 64;
 
@@ -287,9 +287,13 @@ impl GuiAtlas {
             .take()
     }
 
-    pub fn unihex_uv(&self, px: f32, py: f32) -> [f32; 2] {
-        let (w, h) = self.font.unihex_dims;
-        [px / w.max(1) as f32, py / h.max(1) as f32]
+    pub fn unihex_uvs(&self, u0: f32, v0: f32, u1: f32, v1: f32) -> ([f32; 2], [f32; 2]) {
+        use crate::gui::draw::{UNIHEX_U_INSET, UNIHEX_U_SPAN, UNIHEX_UV_BIAS};
+        let side = UNIHEX_LAYER_SIDE as f32;
+        let layer = ((v0 + v1) * 0.5 / side).floor();
+        let u = |px: f32| UNIHEX_UV_BIAS + layer + UNIHEX_U_INSET + px / side * UNIHEX_U_SPAN;
+        let v = |py: f32| (py - layer * side) / side;
+        ([u(u0), v(v0)], [u(u1), v(v1)])
     }
 }
 
@@ -1048,6 +1052,7 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
     order.sort_by_key(|&i| std::cmp::Reverse(entries[i].image.height()));
 
     const WIDTH: u32 = 2048;
+    const MAX_SIDE: u32 = 4096;
     const PAD: u32 = 1;
     let mut placements: Vec<Region> = vec![
         Region {
@@ -1058,21 +1063,46 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         };
         entries.len()
     ];
-    let (mut sx, mut sy, mut shelf_h) = (0u32, 0u32, 0u32);
+    let mut shelf_of = vec![0usize; entries.len()];
+    let mut shelves: Vec<u32> = Vec::new();
+    let (mut sx, mut shelf_h) = (0u32, 0u32);
     for &i in &order {
         let (w, h) = (entries[i].image.width(), entries[i].image.height());
         if sx + w > WIDTH {
+            shelves.push(shelf_h);
             sx = 0;
-            sy += shelf_h + PAD;
             shelf_h = 0;
         }
-        placements[i] = Region { x: sx, y: sy, w, h };
+        shelf_of[i] = shelves.len();
+        placements[i] = Region { x: sx, y: 0, w, h };
         sx += w + PAD;
         shelf_h = shelf_h.max(h);
     }
-    let height = (sy + shelf_h).max(64);
+    shelves.push(shelf_h);
 
-    let mut image = RgbaImage::new(WIDTH, height);
+    let total = shelves.iter().sum::<u32>() + PAD * (shelves.len() as u32 - 1);
+    let tallest = shelves.iter().copied().max().unwrap_or(0);
+    let columns = total.div_ceil(MAX_SIDE).max(1);
+    let mut stacked = stack_shelves(&shelves, PAD, total.div_ceil(columns).max(tallest));
+    if stacked.1 > columns {
+        stacked = stack_shelves(&shelves, PAD, MAX_SIDE.max(tallest));
+    }
+    let (shelf_at, columns, stacked_height) = stacked;
+    for (i, placement) in placements.iter_mut().enumerate() {
+        let (column, top) = shelf_at[shelf_of[i]];
+        placement.x += column * WIDTH;
+        placement.y = top;
+    }
+    let width = columns * WIDTH;
+    let height = stacked_height.max(64);
+    if width.max(height) > MAX_SIDE {
+        crate::log_warn!(
+            "atlas",
+            "gui atlas {width}×{height} is over {MAX_SIDE}, the 2D texture size a phone GPU may stop at"
+        );
+    }
+
+    let mut image = RgbaImage::new(width, height);
     let mut sprites = HashMap::new();
     let mut sheets = HashMap::new();
     let mut font_origin = (0, 0);
@@ -1140,7 +1170,7 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
     crate::log_info!(
         "atlas",
         "gui {}×{}, {} sprites, {} sheets, {} item icons, {:.0} ms",
-        WIDTH,
+        width,
         height,
         sprites.len(),
         sheets.len(),
@@ -1241,6 +1271,21 @@ fn read_scaling(png_path: &Path, w: u32, h: u32) -> Scaling {
         }
         _ => Scaling::Stretch,
     }
+}
+
+fn stack_shelves(shelves: &[u32], pad: u32, limit: u32) -> (Vec<(u32, u32)>, u32, u32) {
+    let mut at = Vec::with_capacity(shelves.len());
+    let (mut column, mut y, mut height) = (0u32, 0u32, 0u32);
+    for &h in shelves {
+        if y > 0 && y + h > limit {
+            column += 1;
+            y = 0;
+        }
+        at.push((column, y));
+        height = height.max(y + h);
+        y += h + pad;
+    }
+    (at, column + 1, height)
 }
 
 fn blit(dst: &mut RgbaImage, src: &RgbaImage, x: u32, y: u32) {

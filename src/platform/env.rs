@@ -253,6 +253,52 @@ const ALL: &[Var] = &[
         enabled: cfg!(all(feature = "online_mode", not(target_arch = "wasm32"))),
     },
     Var {
+        name: "MC_MERGED_PASS",
+        what: "`1` draws a view's opaque and transparent phases in one render pass with depth \
+               discarded, in place of Bevy's two",
+        default: "off",
+        enabled: cfg!(not(target_arch = "wasm32")),
+    },
+    Var {
+        name: "MC_SKIP_SCENE_COPY",
+        what: "`1` has the window pass sample the scene cameras' own texture below render scale 1, \
+               without the copy into the scene image",
+        default: "off",
+        enabled: cfg!(not(target_arch = "wasm32")),
+    },
+    Var {
+        name: "MC_NO_GPU_PREPROCESS",
+        what: "`1` builds mesh uniforms on the CPU, without Bevy's per-view compute passes; draws \
+               no meshes on a device that has compute shaders",
+        default: "off",
+        enabled: cfg!(not(target_arch = "wasm32")),
+    },
+    Var {
+        name: "MC_NO_PERF_HINT",
+        what: "`1` creates no ADPF performance hint sessions for the main and render threads",
+        default: "off",
+        enabled: cfg!(target_os = "android"),
+    },
+    Var {
+        name: "MC_PERF_HINT_SHARE",
+        what: "percentage of the frame period given to ADPF as each thread's work target, 10 to 100",
+        default: "78",
+        enabled: cfg!(target_os = "android"),
+    },
+    Var {
+        name: "MC_BUDGET_SECS",
+        what: "seconds between frame budget readings, in whole seconds",
+        default: "half a second",
+        enabled: cfg!(feature = "budget"),
+    },
+    Var {
+        name: "MC_BUDGET_GRAPH",
+        what: "`1` adds Bevy's render diagnostics to the frame budget and logs the render passes' \
+               timings once a second, at the cost of timestamp queries and a readback each frame",
+        default: "off",
+        enabled: cfg!(all(feature = "budget", not(target_arch = "wasm32"))),
+    },
+    Var {
         name: "MC_BOT_KILL_SECS",
         what: "seconds a stalled bot thread gets before the watchdog tears it down, 0 to never",
         default: "5",

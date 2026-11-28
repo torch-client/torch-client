@@ -121,6 +121,15 @@ pub fn enabled() -> bool {
     store().enabled(Id::CrystalAura)
 }
 
+pub fn busy() -> bool {
+    if !enabled() {
+        return false;
+    }
+    let now = crate::client::tracking::client_ticks();
+    let run = RUN.lock().unwrap();
+    now < run.next_place || now < run.next_break
+}
+
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
     let mut run = RUN.lock().unwrap();
     let want = match run.aim {

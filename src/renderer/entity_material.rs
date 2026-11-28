@@ -152,6 +152,8 @@ pub struct EntityMaterial {
     #[texture(3)]
     #[sampler(4)]
     pub glint_texture: Option<Handle<Image>>,
+    #[texture(5)]
+    pub lightmap: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
     pub depth_bias: i32,
     pub sort_bias: f32,
@@ -167,6 +169,7 @@ pub struct EntityMaterialKey {
     glint: bool,
     fancy: bool,
     water_mask: bool,
+    vertex_light: bool,
 }
 
 impl From<&EntityMaterial> for EntityMaterialKey {
@@ -178,6 +181,7 @@ impl From<&EntityMaterial> for EntityMaterialKey {
             glint: material.params.glint.z > 0.0 && material.glint_texture.is_some(),
             fancy: crate::renderer::terrain::builtin_shaders_enabled(),
             water_mask: material.params.mode == LightMode::WaterMask as u32,
+            vertex_light: material.lightmap.is_some(),
         }
     }
 }
@@ -185,6 +189,11 @@ impl From<&EntityMaterial> for EntityMaterialKey {
 fn layering_def(bias: i8) -> ShaderDefVal {
     let k = 1.0 - bias as f32 / 4096.0;
     ShaderDefVal::UInt("VIEW_LAYERING_BITS".into(), (1.0 / k).to_bits())
+}
+
+pub fn light_in_normal(normal: Vec3, block: u8, sky: u8) -> [f32; 3] {
+    let packed = u32::from(block.min(15)) << 4 | u32::from(sky.min(15));
+    (normal.normalize_or(Vec3::Y) * (packed + 1) as f32).to_array()
 }
 
 pub const ALPHA_CUTOUT: f32 = 0.1;
@@ -211,6 +220,7 @@ impl EntityMaterial {
             texture,
             params: EntityParams::new(mode, cutoff, lit),
             glint_texture: None,
+            lightmap: None,
             alpha_mode,
             depth_bias,
             sort_bias: 0.0,
@@ -381,6 +391,12 @@ impl Material for EntityMaterial {
         {
             fragment.shader_defs.push("ENTITY_GLINT".into());
             fragment.shader_defs.extend(super::glint::shader_defs());
+        }
+        if key.bind_group_data.vertex_light {
+            descriptor.vertex.shader_defs.push("VERTEX_LIGHT".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("VERTEX_LIGHT".into());
+            }
         }
         if key.bind_group_data.water_mask {
             if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {

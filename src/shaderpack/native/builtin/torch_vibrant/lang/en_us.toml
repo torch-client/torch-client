@@ -1,0 +1,48 @@
+[option.shadows]
+name = "Shadows"
+help = "Sun and moon shadows. Left out in the nether and the end, which have no sun."
+
+[option.shadow_resolution]
+name = "Shadow Resolution"
+help = "The shadow map's side in pixels. Fancy uses 1024, Fast 512."
+
+[option.shadow_distance]
+name = "Shadow Distance"
+help = "How far from the camera shadows reach, in blocks. Fancy reaches 96, Fast 64."
+
+[option.shadow_filter]
+name = "Shadow Edges"
+help = "Hard takes one sample of the shadow map, soft takes four."
+
+[option.shadow_filter.value]
+hard = "Hard"
+soft = "Soft"
+
+[option.bloom]
+name = "Bloom"
+help = "Glow around torches, lava and the sun, at a quarter of the screen's size."
+
+[option.specular]
+name = "Sun Reflections"
+help = "The sun's glint on blocks and water."
+
+[option.wind]
+name = "Waving Plants"
+help = "Leaves, grass, flowers and crops move in the wind."
+
+[option.waves]
+name = "Water Waves"
+help = "Water and lava surfaces rise and fall."
+
+[option.height_fog]
+name = "Ground Fog"
+help = "Haze that is thickest at sea level and thins with height."
+
+[screen.main]
+name = "Torch Vibrant"
+
+[preset.fast]
+name = "Fast"
+
+[preset.fancy]
+name = "Fancy"

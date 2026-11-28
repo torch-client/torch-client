@@ -2,10 +2,15 @@ pub(crate) mod address;
 pub(crate) mod assets;
 pub(crate) mod cli;
 pub(crate) mod clipboard;
+#[cfg(all(feature = "mobile_ui", target_os = "android"))]
+pub(crate) mod device;
 #[cfg(all(
     target_arch = "wasm32",
     any(feature = "asset_download", feature = "screen_record")
 ))]
+pub(crate) mod download;
+#[cfg(all(target_os = "android", singleplayer))]
+#[path = "download_android.rs"]
 pub(crate) mod download;
 pub(crate) mod env;
 pub(crate) mod executor;
@@ -37,6 +42,8 @@ pub(crate) mod orientation;
     all(target_arch = "wasm32", any(eagler_skins, feature = "asset_download"))
 ))]
 pub(crate) mod packfs;
+#[cfg(target_os = "android")]
+pub(crate) mod perf_hint;
 pub(crate) mod pointer;
 #[cfg(all(target_arch = "wasm32", feature = "screen_record"))]
 pub(crate) mod record;
@@ -53,6 +60,9 @@ pub(crate) mod time;
         feature = "asset_download"
     )
 ))]
+pub(crate) mod upload;
+#[cfg(all(target_os = "android", any(resource_packs, singleplayer)))]
+#[path = "upload_android.rs"]
 pub(crate) mod upload;
 pub(crate) mod url;
 

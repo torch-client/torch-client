@@ -664,10 +664,6 @@ dependencies = [
 [[package]]
 name = "azalea-language"
 version = "0.16.0+mc26.2"
-dependencies = [
- "compact_str",
- "serde_json",
-]
 
 [[package]]
 name = "azalea-physics"
@@ -2288,15 +2284,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "castaway"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dec551ab6e7578819132c713a93c022a05d60159dc86e7a7050223577484c55a"
-dependencies = [
- "rustversion",
-]
-
-[[package]]
 name = "cc"
 version = "1.2.64"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2433,21 +2420,6 @@ checksum = "ba5a308b75df32fe02788e748662718f03fde005016435c444eea572398219fd"
 dependencies = [
  "bytes",
  "memchr",
-]
-
-[[package]]
-name = "compact_str"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9dfdd1c2274d9aa354115b09dc9a901d6c5576818cdf70d14cae2bdb47df00ab"
-dependencies = [
- "castaway",
- "cfg-if",
- "itoa",
- "rustversion",
- "ryu",
- "serde",
- "static_assertions",
 ]
 
 [[package]]
@@ -6508,7 +6480,7 @@ dependencies = [
 
 [[package]]
 name = "torch-client"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "alsa",
  "arboard",
@@ -6519,6 +6491,7 @@ dependencies = [
  "azalea-core",
  "azalea-crypto",
  "azalea-inventory",
+ "azalea-language",
  "azalea-physics",
  "azalea-protocol",
  "azalea-registry",
@@ -6536,6 +6509,7 @@ dependencies = [
  "image",
  "jni 0.22.4",
  "js-sys",
+ "libloading",
  "mlua",
  "naga",
  "offset-allocator",

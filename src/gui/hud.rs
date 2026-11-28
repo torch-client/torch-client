@@ -316,6 +316,18 @@ pub fn draw(
         l.fixed = true;
         put(ElementId::Fps, l);
     }
+    if (info.in_world || editing) && hud.shown(ElementId::Tps) {
+        let mut l = line(
+            crate::lang::trf!(
+                "hud.tps",
+                format_args!("{:.1}", crate::client::tps::tick_rate())
+            ),
+            TEXT_COLOR,
+            width(&crate::lang::trf!("hud.tps", "20.0")),
+        );
+        l.fixed = true;
+        put(ElementId::Tps, l);
+    }
     if crate::diag::MEMORY_METRICS && hud.shown(ElementId::Ram) {
         let mut l = line(
             crate::lang::trf!("hud.ram", Bytes(info.runtime.rss_bytes)),
@@ -368,9 +380,11 @@ pub fn draw(
         };
         let ram_y = sidebar_top(ctx, sidebar) - 1.0 - fixed_h(ElementId::Ram);
         let fps_y = ram_y - fixed_h(ElementId::Fps);
+        let tps_y = fps_y - fixed_h(ElementId::Tps);
         move |id: ElementId| -> Option<(Anchor, Vec2)> {
             let y = match id {
                 ElementId::Fps => fps_y,
+                ElementId::Tps => tps_y,
                 ElementId::Ram => ram_y,
                 _ => return None,
             };

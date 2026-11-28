@@ -6,9 +6,5 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[dependencies]
-compact_str = { workspace = true, features = ["serde"] }
-serde_json.workspace = true
-
 [lints]
 workspace = true

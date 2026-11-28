@@ -10,6 +10,7 @@ pub(crate) mod dismount;
 pub(crate) mod dye;
 pub(crate) mod fall;
 pub(crate) mod hash;
+pub(crate) mod identifier;
 pub(crate) mod interp;
 pub(crate) mod javarandom;
 #[cfg(any(feature = "multi_language", test))]

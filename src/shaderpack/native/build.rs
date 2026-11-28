@@ -147,7 +147,7 @@ pub(crate) fn build(
                 "this build draws geometry, the shadow pass and screen passes only; this pack has {}",
                 missing.join(", ")
             ))
-            .hint("compute, mips and custom textures arrive in later phases of docs/SHADER_FORMAT.md"),
+            .hint("compute, mips and custom textures are not supported yet"),
         ]);
     }
     let layout = match dimension {

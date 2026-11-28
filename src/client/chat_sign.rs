@@ -25,10 +25,11 @@ pub(crate) fn capable(bot: &Client) -> bool {
     {
         use azalea::account::Account;
 
-        bot.ecs
-            .read()
-            .get::<Account>(bot.entity)
-            .is_some_and(|account| account.certs().is_some())
+        let ecs = bot.ecs.read();
+        !is_local(ecs.get::<crate::client::bot::State>(bot.entity))
+            && ecs
+                .get::<Account>(bot.entity)
+                .is_some_and(|account| account.certs().is_some())
     }
     #[cfg(not(feature = "online_mode"))]
     {
@@ -45,7 +46,7 @@ pub(crate) fn chat_packet(bot: &Client, content: String, signing: bool) -> Serve
         .unwrap_or(0);
 
     #[cfg(feature = "online_mode")]
-    let (salt, signature) = if signing {
+    let (salt, signature) = if signing && capable(bot) {
         use azalea::account::Account;
         use azalea::chat_signing::ChatSigningSession;
         use azalea::client_chat::handler::create_signature;
@@ -121,6 +122,11 @@ impl azalea::app::Plugin for ChatSigningPlugin {
 }
 
 #[cfg(feature = "online_mode")]
+fn is_local(state: Option<&crate::client::bot::State>) -> bool {
+    state.is_some_and(crate::client::bot::State::local)
+}
+
+#[cfg(feature = "online_mode")]
 fn signing_wanted() -> bool {
     crate::SHARED.get().is_some_and(|shared| {
         let s = shared.lock().unwrap();
@@ -136,6 +142,7 @@ fn request_certs(
             azalea::ecs::prelude::Entity,
             &azalea::account::Account,
             Option<&azalea::chat_signing::OnlyRefreshCertsAfter>,
+            Option<&crate::client::bot::State>,
         ),
         (
             azalea::ecs::prelude::Without<azalea::chat_signing::RequestCertsTask>,
@@ -146,7 +153,10 @@ fn request_certs(
 ) {
     use azalea::chat_signing::{OnlyRefreshCertsAfter, RequestCertsTask};
 
-    for (entity, account, backoff) in &query {
+    for (entity, account, backoff, state) in &query {
+        if is_local(state) {
+            continue;
+        }
         if let Some(backoff) = backoff
             && backoff.refresh_at > crate::platform::time::Instant::now()
         {
@@ -178,6 +188,7 @@ fn send_chat_session(
         (
             azalea::ecs::prelude::Entity,
             &azalea::chat_signing::QueuedCertsToSend,
+            Option<&crate::client::bot::State>,
         ),
         azalea::ecs::prelude::With<azalea::login::IsAuthenticated>,
     >,
@@ -191,7 +202,10 @@ fn send_chat_session(
     if query.is_empty() || !signing_wanted() {
         return;
     }
-    for (entity, queued) in &query {
+    for (entity, queued, state) in &query {
+        if is_local(state) {
+            continue;
+        }
         let certs = &queued.certs;
         let session_id = uuid::Uuid::new_v4();
         commands.trigger(azalea::packet::game::SendGamePacketEvent::new(

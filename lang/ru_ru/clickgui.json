@@ -14,6 +14,7 @@
   "clickgui.search.hint": "Начните вводить",
   "clickgui.search.enter_toggles": "Ввод: вкл/выкл",
   "clickgui.panel.search_hint": "Поиск модулей",
+  "clickgui.panel.favorites": "Избранное",
   "clickgui.panel.nothing_allowed": "Профиль ничего не разрешает",
   "clickgui.picker.search_hint": "Поиск",
   "clickgui.editor.enter_to_close": "Ввод: закрыть",

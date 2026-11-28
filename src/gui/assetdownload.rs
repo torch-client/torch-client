@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::client::assets::{Download, Stage, download, offers_assets, offers_sounds};
+use crate::client::assets::{
+    Download, Stage, download, jar_for_singleplayer, offers_assets, offers_singleplayer,
+    offers_sounds,
+};
 use crate::gui::painter::Painter;
 use crate::gui::tooltip::label;
 use crate::gui::{GuiState, Screen, ScreenCtx};
@@ -14,15 +17,31 @@ static TOP_UP: AtomicBool = AtomicBool::new(false);
 
 static INSTALL_AUDIO: AtomicBool = AtomicBool::new(true);
 
+static INSTALL_SINGLEPLAYER: AtomicBool = AtomicBool::new(true);
+
+static FOR_WORLDS: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn check_missing(state: &mut GuiState) -> bool {
     let list_missing = crate::client::language::request_list();
     if !crate::client::assets::check_missing() {
         return list_missing;
     }
     TOP_UP.store(true, Ordering::Relaxed);
+    FOR_WORLDS.store(false, Ordering::Relaxed);
     INSTALL_AUDIO.store(true, Ordering::Relaxed);
+    INSTALL_SINGLEPLAYER.store(true, Ordering::Relaxed);
     state.nav = Some(Screen::AssetDownload);
     true
+}
+
+#[cfg(singleplayer)]
+pub(crate) fn fetch_singleplayer(state: &mut GuiState) {
+    crate::client::assets::offer_singleplayer();
+    TOP_UP.store(true, Ordering::Relaxed);
+    FOR_WORLDS.store(true, Ordering::Relaxed);
+    INSTALL_SINGLEPLAYER.store(true, Ordering::Relaxed);
+    begin(download());
+    state.nav = Some(Screen::AssetDownload);
 }
 
 fn begin(dl: &'static Download) {
@@ -31,7 +50,8 @@ fn begin(dl: &'static Download) {
         INSTALL_AUDIO.load(Ordering::Relaxed) && !crate::client::assets::transfer::kept_sounds();
     #[cfg(not(all(target_arch = "wasm32", feature = "asset_download")))]
     let sounds = INSTALL_AUDIO.load(Ordering::Relaxed);
-    dl.start(crate::ASSET_VERSION.to_string(), sounds);
+    let singleplayer = INSTALL_SINGLEPLAYER.load(Ordering::Relaxed);
+    dl.start(crate::ASSET_VERSION.to_string(), sounds, singleplayer);
 }
 
 fn leave_label() -> &'static str {
@@ -107,11 +127,23 @@ fn button_w(p: &Painter, labels: &[&str]) -> f32 {
 }
 
 fn leave(state: &mut GuiState) {
-    if TOP_UP.swap(false, Ordering::Relaxed) {
-        state.nav = Some(Screen::ManageStorage);
-    } else {
+    if !TOP_UP.swap(false, Ordering::Relaxed) {
         state.quit = true;
+    } else if FOR_WORLDS.swap(false, Ordering::Relaxed) {
+        state.nav = Some(Screen::Title);
+    } else {
+        state.nav = Some(Screen::ManageStorage);
     }
+}
+
+fn finish(state: &mut GuiState) {
+    #[cfg(singleplayer)]
+    if FOR_WORLDS.swap(false, Ordering::Relaxed) {
+        TOP_UP.store(false, Ordering::Relaxed);
+        crate::gui::worlds::install::open_world_list(state);
+        return;
+    }
+    leave(state);
 }
 
 const BUTTON_W: f32 = 100.0;
@@ -144,6 +176,9 @@ const AUDIO_SIZE: &str = if cfg!(feature = "small_audio") {
 const CONTACTING: Key = Key::of("install.contacting");
 const ASSETS_NAME: Key = Key::of("install.built_in");
 const AUDIO_NAME: Key = Key::of("install.audio");
+pub(crate) const SINGLEPLAYER_SIZE: &str = "4.4 MiB";
+const SINGLEPLAYER_NAME: Key = Key::of("install.singleplayer");
+const SAVED: Key = Key::of("install.saved");
 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
 const IMPORT_NAME: Key = Key::of("install.import");
 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -155,9 +190,11 @@ const WAITING: Key = Key::of("install.waiting");
 const ALREADY_INSTALLED: Key = Key::of("install.already_installed");
 const UNMOUNTABLE: Key = Key::of("install.fail.unmountable");
 
-const BOX_LINES: [Key; 8] = [
+const BOX_LINES: [Key; 10] = [
     ASSETS_NAME,
     AUDIO_NAME,
+    SINGLEPLAYER_NAME,
+    SAVED,
     FROM_FILE,
     CONTACTING,
     UNPACKING,
@@ -247,8 +284,8 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
         Stage::Done if top_up => {
             crate::client::assets::adopt_sounds();
-            if !crate::client::assets::needs_restart() {
-                leave(state);
+            if !crate::client::assets::needs_restart() || FOR_WORLDS.load(Ordering::Relaxed) {
+                finish(state);
                 return;
             }
             p.text_centered(tr!("install.ready"), cx, mid - 14.0, 0x7FDF7F, false);
@@ -338,26 +375,27 @@ fn prompt_boxes(p: &mut Painter, ctx: &ScreenCtx, mut y: f32) -> f32 {
         box_text(p, x + BOX_PAD, y, AUDIO_NAME.get(), FROM_FILE.get(), DETAIL);
         y += BOX_H + BOX_GAP;
     } else if offers_sounds() {
-        let hovered = ctx.hovering(x, y, w, BOX_H);
-        if hovered && ctx.input.left_click {
-            INSTALL_AUDIO.fetch_xor(true, Ordering::Relaxed);
-        }
-        chrome(p, x, y, w, BOX_H, hovered);
-        let check_x = x + w - BOX_PAD - CHECK_SIZE;
-        let check_y = y + ((BOX_H - CHECK_SIZE) * 0.5).floor();
-        p.fill(check_x, check_y, CHECK_SIZE, CHECK_SIZE, 0xFF0A0A0C);
-        if INSTALL_AUDIO.load(Ordering::Relaxed) {
-            let inner = CHECK_SIZE - CHECK_INSET * 2.0;
-            p.fill(
-                check_x + CHECK_INSET,
-                check_y + CHECK_INSET,
-                inner,
-                inner,
-                GREEN,
-            );
-        }
-        p.outline(check_x, check_y, CHECK_SIZE, CHECK_SIZE, EDGE);
-        box_text(p, x + BOX_PAD, y, AUDIO_NAME.get(), AUDIO_SIZE, DETAIL);
+        tick_box(
+            p,
+            ctx,
+            (x, w),
+            y,
+            &INSTALL_AUDIO,
+            AUDIO_NAME.get(),
+            AUDIO_SIZE,
+        );
+        y += BOX_H + BOX_GAP;
+    }
+    if offers_singleplayer() {
+        tick_box(
+            p,
+            ctx,
+            (x, w),
+            y,
+            &INSTALL_SINGLEPLAYER,
+            SINGLEPLAYER_NAME.get(),
+            SINGLEPLAYER_SIZE,
+        );
         y += BOX_H + BOX_GAP;
     }
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -365,6 +403,37 @@ fn prompt_boxes(p: &mut Painter, ctx: &ScreenCtx, mut y: f32) -> f32 {
         y = import_box(p, ctx, x, y, w);
     }
     y + BOX_GAP
+}
+
+fn tick_box(
+    p: &mut Painter,
+    ctx: &ScreenCtx,
+    (x, w): (f32, f32),
+    y: f32,
+    tick: &AtomicBool,
+    name: &str,
+    size: &str,
+) {
+    let hovered = ctx.hovering(x, y, w, BOX_H);
+    if hovered && ctx.input.left_click {
+        tick.fetch_xor(true, Ordering::Relaxed);
+    }
+    chrome(p, x, y, w, BOX_H, hovered);
+    let check_x = x + w - BOX_PAD - CHECK_SIZE;
+    let check_y = y + ((BOX_H - CHECK_SIZE) * 0.5).floor();
+    p.fill(check_x, check_y, CHECK_SIZE, CHECK_SIZE, 0xFF0A0A0C);
+    if tick.load(Ordering::Relaxed) {
+        let inner = CHECK_SIZE - CHECK_INSET * 2.0;
+        p.fill(
+            check_x + CHECK_INSET,
+            check_y + CHECK_INSET,
+            inner,
+            inner,
+            GREEN,
+        );
+    }
+    p.outline(check_x, check_y, CHECK_SIZE, CHECK_SIZE, EDGE);
+    box_text(p, x + BOX_PAD, y, name, size, DETAIL);
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -417,7 +486,7 @@ fn progress_boxes(
 ) -> f32 {
     let (done, total) = dl.progress();
     let (sound_done, sound_total) = dl.sound_progress();
-    let assets_line = if offers_assets() || total > 0 {
+    let assets_line = if offers_assets() || (total > 0 && !jar_for_singleplayer()) {
         Some(match stage {
             Stage::Extracting => UNPACKING.get().to_owned(),
             _ if total > 0 => of_total(done, total),
@@ -443,6 +512,23 @@ fn progress_boxes(
     } else {
         None
     };
+    let singleplayer = if !offers_singleplayer() {
+        None
+    } else if !dl.saves_singleplayer() {
+        Some((SKIPPED.get().to_owned(), 0))
+    } else if assets_line.is_some() {
+        Some(match stage {
+            Stage::Asking | Stage::Downloading => (WAITING.get().to_owned(), 0),
+            Stage::Extracting => (UNPACKING.get().to_owned(), 0),
+            _ => (SAVED.get().to_owned(), 0),
+        })
+    } else {
+        Some(match stage {
+            Stage::Extracting => (UNPACKING.get().to_owned(), total),
+            _ if total > 0 => (of_total(done, total), total),
+            _ => (CONTACTING.get().to_owned(), 0),
+        })
+    };
     let span = box_span(p, ctx, &[]);
 
     if let Some(line) = &assets_line {
@@ -456,6 +542,10 @@ fn progress_boxes(
             sound_total
         };
         running_box(p, span, y, AUDIO_NAME.get(), line, sound_done, total);
+        y += BOX_H + BOX_GAP;
+    }
+    if let Some((line, bar_total)) = &singleplayer {
+        running_box(p, span, y, SINGLEPLAYER_NAME.get(), line, done, *bar_total);
         y += BOX_H + BOX_GAP;
     }
     y + BOX_GAP

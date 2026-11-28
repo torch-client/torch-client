@@ -9,6 +9,8 @@
   "install.try_again": "Try again",
   "install.built_in": "Built in",
   "install.audio": "Install audio",
+  "install.singleplayer": "Singleplayer",
+  "install.saved": "Saved",
   "install.import": "Import assets file",
   "install.import_detail": "From another Torch page",
   "install.from_file": "From the imported file",

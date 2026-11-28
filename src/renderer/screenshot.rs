@@ -11,7 +11,35 @@ pub(super) fn warm_up(mut commands: Commands) {
 
 fn discard(_captured: On<ScreenshotCaptured>) {}
 
-pub(super) fn request(commands: &mut Commands) {
+pub(super) fn key(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    state: Res<crate::gui::GuiState>,
+    mut was_capturing: Local<bool>,
+    mut commands: Commands,
+) {
+    use crate::gui::keybinds::{Action, Bound};
+
+    let capturing = state.keybinds.capturing.is_some();
+    let capture_press = std::mem::replace(&mut *was_capturing, capturing) || capturing;
+
+    let from_field = match state.keybinds.bound(Action::Screenshot) {
+        Bound::Key(code) => crate::platform::keyboard::take_field_key(code),
+        _ => false,
+    };
+
+    let pressed = from_field || state.keybinds.just(Action::Screenshot, &keys, &buttons);
+    if !pressed
+        || capture_press
+        || state.keybinds.down(Action::DebugModifier, &keys, &buttons)
+        || crate::gui::keyboard_elsewhere()
+    {
+        return;
+    }
+    request(&mut commands);
+}
+
+fn request(commands: &mut Commands) {
     commands.spawn(Screenshot::primary_window()).observe(store);
 }
 

@@ -1,4 +1,23 @@
 {
-  "singleplayer.no_backend": "Одиночные миры пока нельзя открыть в этой сборке.",
-  "singleplayer.unsupported": "Пока не поддерживается в одиночной игре."
+  "singleplayer.bad_config": "Библиотека одиночной игры отклонила настройки мира.",
+  "singleplayer.busy": "Другой мир ещё открыт или сохраняется.",
+  "singleplayer.export.button": "Экспорт мира",
+  "singleplayer.export.done": "Мир экспортирован",
+  "singleplayer.export.failed": "Не удалось экспортировать мир",
+  "singleplayer.failed": "Одиночный мир остановился с ошибкой.",
+  "singleplayer.import.button": "Импорт из zip",
+  "singleplayer.import.done": "Мир импортирован",
+  "singleplayer.import.failed": "Не удалось импортировать %s",
+  "singleplayer.import.working": "Импорт мира...",
+  "singleplayer.install.about": "Одиночной игре нужен сервер мира.",
+  "singleplayer.install.failed": "Установка не удалась",
+  "singleplayer.install.installing": "Установка",
+  "singleplayer.install.kept": "Он скачивается один раз и хранится.",
+  "singleplayer.install.looking_up": "Поиск выпуска",
+  "singleplayer.install.title": "Однократная установка",
+  "singleplayer.library_missing": "Библиотека одиночной игры не найдена рядом с игрой.",
+  "singleplayer.unsupported": "Пока не поддерживается в одиночной игре.",
+  "singleplayer.data.prompt": "Для одиночной игры нужно %s дополнительных файлов игры. Они берутся из загрузки игры размером около 38 МБ. Скачать их сейчас?",
+  "singleplayer.worldgen.failed": "Не удалось подготовить данные генерации мира: %s",
+  "singleplayer.worldgen.missing": "В файлах игры нет данных генерации мира. Очистите кэш ресурсов в настройках, чтобы скачать их заново."
 }

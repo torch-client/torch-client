@@ -1,4 +1,23 @@
 {
-  "singleplayer.no_backend": "Singleplayer worlds cannot be opened in this build yet.",
-  "singleplayer.unsupported": "Not supported in singleplayer yet."
+  "singleplayer.bad_config": "The singleplayer library refused the world settings.",
+  "singleplayer.busy": "Another world is still open or saving.",
+  "singleplayer.data.prompt": "Singleplayer needs %s of extra game files. They come from the game download of about 38 MB. Download them now?",
+  "singleplayer.export.button": "Export World",
+  "singleplayer.export.done": "World exported",
+  "singleplayer.export.failed": "Could not export the world",
+  "singleplayer.failed": "The singleplayer world stopped with an error.",
+  "singleplayer.import.button": "Import from zip",
+  "singleplayer.import.done": "World imported",
+  "singleplayer.import.failed": "Could not import %s",
+  "singleplayer.import.working": "Importing the world...",
+  "singleplayer.install.about": "Singleplayer needs a world server.",
+  "singleplayer.install.failed": "The installation failed",
+  "singleplayer.install.installing": "Installing",
+  "singleplayer.install.kept": "It is downloaded once and kept.",
+  "singleplayer.install.looking_up": "Looking up the release",
+  "singleplayer.install.title": "One-time installation",
+  "singleplayer.library_missing": "The singleplayer library was not found next to the game.",
+  "singleplayer.unsupported": "Not supported in singleplayer yet.",
+  "singleplayer.worldgen.failed": "Could not prepare the world generation data: %s",
+  "singleplayer.worldgen.missing": "The game files have no world generation data. Clear the cached assets in Options so they are downloaded again."
 }

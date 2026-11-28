@@ -12,7 +12,6 @@ use crate::gui::tooltip::{self, label};
 use crate::gui::widgets::{Button, HeaderFooter, TextBox, WIDGET_HEIGHT, centered_row_x};
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::singleplayer::backed::{Control, is_backed};
-use crate::singleplayer::backend;
 use crate::singleplayer::store::{self, GameMode, WorldSummary};
 use crate::text::{LINE_HEIGHT, Span, contains_ci};
 
@@ -88,13 +87,21 @@ impl State {
     pub fn open(&mut self) {
         *self = State::default();
         self.search.placeholder = label!("gui.selectWorld.search").to_owned();
-        self.search.focus();
+        self.initial_focus();
         self.rescan();
     }
 
     pub fn reload(&mut self) {
-        self.search.focus();
+        self.initial_focus();
         self.rescan();
+    }
+
+    fn initial_focus(&mut self) {
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        if crate::platform::keyboard::soft() {
+            return;
+        }
+        self.search.focus();
     }
 
     fn rescan(&mut self) {
@@ -227,14 +234,19 @@ fn scroll_to(scroll: &mut f32, index: usize, list_h: f32, content_h: f32) {
     *scroll = scroll.clamp(0.0, (content_h - list_h).max(0.0));
 }
 
-fn join(st: &mut State, index: usize) {
+fn join(
+    st: &mut State,
+    index: usize,
+    view_distance: u32,
+    loading: &mut crate::gui::level_loading::State,
+    nav: &mut Option<Screen>,
+) {
     let row = &st.rows[index];
     if row.summary.locked {
         return;
     }
-    match backend::open(&row.summary.folder) {
-        Ok(()) => {}
-        Err(e) => st.message = Some((label!("selectWorld.unable_to_load").to_owned(), e)),
+    if let Err(e) = super::session::open(&row.summary.folder, view_distance, loading, nav) {
+        st.message = Some((label!("selectWorld.unable_to_load").to_owned(), e));
     }
 }
 
@@ -242,6 +254,10 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     menu::background(p, ctx.vw, ctx.vh);
     let worlds = &mut state.worlds;
     let st = &mut worlds.select;
+    #[cfg(target_os = "android")]
+    if super::transfer::take_imported() {
+        st.reload();
+    }
 
     if std::mem::take(&mut st.rescanned) {
         if st.rows.is_empty() {
@@ -522,7 +538,13 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         join_index = Some(i);
     }
     if let Some(i) = join_index {
-        join(st, i);
+        join(
+            st,
+            i,
+            state.options.render_distance,
+            &mut state.level_loading,
+            &mut state.nav,
+        );
     }
     if create {
         worlds.create.open_fresh();

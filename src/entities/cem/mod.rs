@@ -204,11 +204,12 @@ fn stack(spec: &str, base: &str) -> Option<image::RgbaImage> {
     let mut width = sheets.iter().map(|s| s.width()).max().unwrap_or(1);
     let mut height = sheets.iter().map(|s| s.height()).max().unwrap_or(1);
     let bands = sheets.len() as u32;
-    let fit = (MAX_SIDE as f32 / width as f32).min(MAX_SIDE as f32 / (height * bands) as f32);
+    let max_side = MAX_SIDE.min(crate::renderer::gpu_guard::max_texture_side());
+    let fit = (max_side as f32 / width as f32).min(max_side as f32 / (height * bands) as f32);
     if fit < 1.0 {
         crate::log_warn!(
             "cem",
-            "{spec}: stacked sheet scaled by {fit:.2} to fit {MAX_SIDE}px"
+            "{spec}: stacked sheet scaled by {fit:.2} to fit {max_side}px"
         );
         width = ((width as f32 * fit) as u32).max(1);
         height = ((height as f32 * fit) as u32).max(1);

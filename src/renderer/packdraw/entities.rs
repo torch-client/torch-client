@@ -118,6 +118,8 @@ pub(super) struct EntityInstance {
 
 const ENTITY_SHADE_IN_ALPHA: u32 = 1;
 
+const ENTITY_LIGHT_IN_NORMAL: u32 = 4;
+
 pub(super) const SKY_PART_SHIFT: u32 = 8;
 
 pub(crate) const fn sky_part_id(part: crate::renderer::sky::SkyPart) -> u32 {

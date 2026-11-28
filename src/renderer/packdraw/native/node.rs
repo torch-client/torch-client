@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 use bevy::prelude::*;
@@ -16,8 +17,8 @@ use super::render::{Install, NativeRender, Pipelines, Ready, Sized};
 use super::walk::Walk;
 use crate::renderer::terrain_pool::draw::PackTakeover;
 use crate::renderer::terrain_pool::{TerrainTextures, TerrainView};
-use crate::shaderpack::native::api::{GLOBALS_GROUP, ScreenOutput};
-use crate::shaderpack::native::build::Built;
+use crate::shaderpack::native::api::{Binding, GLOBALS_GROUP, Resource as Global, ScreenOutput};
+use crate::shaderpack::native::build::{Built, BuiltPass};
 
 pub(super) const DRAWING: &str = "drawing";
 
@@ -135,7 +136,7 @@ fn post_only_frame(
         atlas: textures.map(|t| t.0),
         lightmap: textures.map(|t| t.1),
     };
-    clear_targets(render_context, install, sized, &mut walk);
+    let owed = clear_targets(render_context, install, sized, &mut walk);
     for index in 0..install.installed.built.passes.len() {
         screen_pass(
             world,
@@ -145,11 +146,13 @@ fn post_only_frame(
             sized,
             &bindables(walk),
             &mut walk,
+            &owed,
             index,
             last,
             post.destination,
         );
     }
+    owed.settle_all(render_context, &install.installed.built, sized);
     sized.front.store(walk.front, Ordering::Relaxed);
 }
 
@@ -158,31 +161,40 @@ pub(super) fn clear_targets(
     install: &Install,
     sized: &Sized,
     walk: &mut Walk,
-) {
+) -> Owed {
     let built = &install.installed.built;
     let first = !sized.cleared.swap(true, Ordering::Relaxed);
+    let owed = Owed::default();
     for (t, which) in walk.clears(&built.targets) {
-        let Some([r, g, b, a]) = built.targets[t].clear else {
+        let Some(color) = built.targets[t].clear else {
             continue;
         };
-        if !first && !built.targets[t].double() && !drawn_into(built, t) {
-            continue;
+        if !built.targets[t].double() {
+            let drawn = drawn_into(built, t);
+            if (drawn && owed.owe(t)) || (!drawn && !first) {
+                continue;
+            }
         }
-        let attachment = [color_attachment(
-            &sized.targets[t][which].view,
-            LoadOp::Clear(wgpu::Color { r, g, b, a }),
-        )];
-        drop(
-            render_context.begin_tracked_render_pass(RenderPassDescriptor {
-                label: Some(gpu_label!("native clear")),
-                color_attachments: &attachment,
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            }),
-        );
+        clear_pass(render_context, &sized.targets[t][which].view, color);
     }
+    owed
+}
+
+fn clear_pass(render_context: &mut RenderContext, view: &TextureView, [r, g, b, a]: [f64; 4]) {
+    let attachment = [color_attachment(
+        view,
+        LoadOp::Clear(wgpu::Color { r, g, b, a }),
+    )];
+    drop(
+        render_context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some(gpu_label!("native clear")),
+            color_attachments: &attachment,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        }),
+    );
 }
 
 fn drawn_into(built: &Built, t: usize) -> bool {
@@ -191,6 +203,89 @@ fn drawn_into(built: &Built, t: usize) -> bool {
         .iter()
         .any(|pass| matches!(&pass.output, ScreenOutput::Targets(writes) if writes.contains(&t)))
         || built.geometry.iter().any(|group| group.writes.contains(&t))
+}
+
+pub(super) fn sampled_targets(bindings: &[Binding]) -> impl Iterator<Item = usize> + '_ {
+    bindings.iter().filter_map(|b| match b.resource {
+        Global::Target(t) | Global::TargetPrevious(t) => Some(t),
+        _ => None,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Owed {
+    bits: Cell<u64>,
+}
+
+impl Owed {
+    fn owe(&self, t: usize) -> bool {
+        if t >= u64::BITS as usize {
+            return false;
+        }
+        self.bits.set(self.bits.get() | 1u64 << t);
+        true
+    }
+
+    fn take(&self, t: usize) -> bool {
+        let bit = 1u64.checked_shl(t as u32).unwrap_or(0);
+        let owed = self.bits.get() & bit != 0;
+        self.bits.set(self.bits.get() & !bit);
+        owed
+    }
+
+    pub(super) fn open(
+        &self,
+        built: &Built,
+        t: usize,
+        otherwise: LoadOp<wgpu::Color>,
+    ) -> LoadOp<wgpu::Color> {
+        match built.targets[t].clear {
+            Some([r, g, b, a]) if self.take(t) => LoadOp::Clear(wgpu::Color { r, g, b, a }),
+            _ => otherwise,
+        }
+    }
+
+    pub(super) fn settle(
+        &self,
+        render_context: &mut RenderContext,
+        built: &Built,
+        sized: &Sized,
+        reads: impl IntoIterator<Item = usize>,
+    ) {
+        for t in reads {
+            if let Some(color) = built.targets[t].clear
+                && self.take(t)
+            {
+                clear_pass(render_context, &sized.targets[t][0].view, color);
+            }
+        }
+    }
+
+    pub(super) fn settle_all(
+        &self,
+        render_context: &mut RenderContext,
+        built: &Built,
+        sized: &Sized,
+    ) {
+        self.settle(
+            render_context,
+            built,
+            sized,
+            0..built.targets.len().min(u64::BITS as usize),
+        );
+    }
+}
+
+pub(super) fn overwrites(pass: &BuiltPass) -> bool {
+    !pass
+        .wgsl
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| word == "discard")
+}
+
+fn overwrite_op(built: &Built, t: usize) -> LoadOp<wgpu::Color> {
+    let [r, g, b, a] = built.targets[t].clear.unwrap_or([0.0; 4]);
+    LoadOp::Clear(wgpu::Color { r, g, b, a })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -202,12 +297,19 @@ pub(super) fn screen_pass(
     sized: &Sized,
     bindables: &Bindables<'_>,
     walk: &mut Walk,
+    owed: &Owed,
     index: usize,
     last: &RenderPipeline,
     view: &TextureView,
 ) {
     let built = &install.installed.built;
     let pass = &built.passes[index];
+    owed.settle(
+        render_context,
+        built,
+        sized,
+        sampled_targets(&pass.bindings),
+    );
     let Some(template) = bindables.template(
         gpu_label!("native pass"),
         &install.layouts[index],
@@ -228,7 +330,17 @@ pub(super) fn screen_pass(
             };
             let attachments = writes
                 .iter()
-                .map(|&(t, which)| color_attachment(&sized.targets[t][which].view, LoadOp::Load))
+                .map(|&(t, which)| {
+                    let otherwise = if install.overwrites[index] {
+                        overwrite_op(built, t)
+                    } else {
+                        LoadOp::Load
+                    };
+                    color_attachment(
+                        &sized.targets[t][which].view,
+                        owed.open(built, t, otherwise),
+                    )
+                })
                 .collect();
             (pipeline, attachments)
         }

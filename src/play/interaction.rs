@@ -251,6 +251,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::crystal_aura::tick(bot, shared);
 
+    crate::modules::kill_aura::tick(bot, shared);
+
     crate::modules::safe_anchor::tick(bot, shared);
 
     crate::modules::scaffold::tick(bot, shared);

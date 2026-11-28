@@ -4,7 +4,7 @@ use azalea_protocol::packets::game::s_set_jigsaw_block::ServerboundSetJigsawBloc
 use azalea_registry::identifier::Identifier;
 
 use super::{cycle, done_cancel, field_label, hidden, on_off, parse_int, send, step};
-use crate::blockentities::game_master::{JigsawEdit, Joint, parse_identifier};
+use crate::blockentities::game_master::{JigsawEdit, Joint};
 use crate::gui::options::generic_value;
 use crate::gui::painter::Painter;
 use crate::gui::tooltip::{label, translate};
@@ -12,6 +12,7 @@ use crate::gui::widgets::{Button, Slider, TextBox, WIDGET_HEIGHT};
 use crate::gui::{Screen, ScreenCtx};
 use crate::session::{GameMasterPacket, SharedMutex};
 use crate::text::Span;
+use crate::util::identifier::parse as parse_identifier;
 
 const MAX_ID: usize = 128;
 const MAX_FINAL_STATE: usize = 256;

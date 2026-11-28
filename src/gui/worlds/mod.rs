@@ -9,6 +9,7 @@ pub mod edit;
 pub mod experiments;
 pub mod flat;
 pub mod gamerules;
+pub mod install;
 #[allow(
     dead_code,
     reason = "nothing opens it until the singleplayer backend exists"
@@ -16,6 +17,9 @@ pub mod gamerules;
 pub mod lan;
 pub mod optimize;
 pub mod select;
+pub mod session;
+#[cfg(target_os = "android")]
+mod transfer;
 
 #[derive(Default)]
 pub struct State {
@@ -29,6 +33,7 @@ pub struct State {
     pub buffet: buffet::State,
     pub optimize: optimize::State,
     pub lan: lan::State,
+    pub disconnected_after_saving: bool,
 }
 
 pub(in crate::gui) const TOOLTIP_W: f32 = 170.0;

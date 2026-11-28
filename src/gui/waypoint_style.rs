@@ -158,16 +158,9 @@ fn parse(text: &str) -> Result<WaypointStyle, String> {
 }
 
 fn identifier_path(id: &str) -> Result<&str, String> {
+    use crate::util::identifier::{valid_namespace, valid_path};
     let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
-    let namespace_ok = !namespace.is_empty()
-        && namespace
-            .chars()
-            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.'));
-    let path_ok = !path.is_empty()
-        && path
-            .chars()
-            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.' | '/'));
-    if namespace_ok && path_ok {
+    if !namespace.is_empty() && !path.is_empty() && valid_namespace(namespace) && valid_path(path) {
         Ok(path)
     } else {
         Err(format!("not a valid identifier: {id}"))

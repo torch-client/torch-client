@@ -5,6 +5,7 @@
     tools/pack_assets.py --out somewhere.bin
     tools/pack_assets.py --root path/to/assets/minecraft
     tools/pack_assets.py --data path/to/data/minecraft
+    tools/pack_assets.py --part singleplayer
     magic       8 bytes   b"MCASSET2"
     count       u32 LE    number of entries
     per entry:  u32 LE    path length, then that many UTF-8 bytes
@@ -22,9 +23,18 @@ MAGIC = b"MCASSET2"
 
 KEEP_LIST = Path(__file__).resolve().parent / "asset_keep_list.txt"
 
-def keep_rules() -> list[str]:
-    lines = (line.strip() for line in KEEP_LIST.read_text().splitlines())
-    return [line for line in lines if line and not line.startswith("#")]
+def keep_rules(parts: tuple[str, ...]) -> list[str]:
+    rules = []
+    current = ""
+    for line in (line.strip() for line in KEEP_LIST.read_text().splitlines()):
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+            continue
+        if current == "" or current in parts:
+            rules.append(line)
+    return rules
 
 def kept(key: str, rules: list[str]) -> bool:
     return any(key.startswith(r) if r.endswith("/") else key == r for r in rules)
@@ -32,8 +42,8 @@ def kept(key: str, rules: list[str]) -> bool:
 ASSET_KEY_PREFIX = "assets/minecraft/"
 DATA_KEY_PREFIX = "data/minecraft/"
 
-def collect(root: Path, prefix: str = "") -> list[tuple[str, Path]]:
-    rules = keep_rules()
+def collect(root: Path, prefix: str = "", parts: tuple[str, ...] = ()) -> list[tuple[str, Path]]:
+    rules = keep_rules(parts)
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
         for name in filenames:
@@ -76,6 +86,9 @@ def main() -> int:
                     help="data/minecraft (vanilla datapack) directory to pack")
     ap.add_argument("--out", type=Path, default=here / "dist/assets.bin",
                     help="archive to write")
+    ap.add_argument("--part", action="append", default=[],
+                    help="also pack this optional part of the keep list "
+                         "(singleplayer); repeatable")
     args = ap.parse_args()
 
     if not args.root.is_dir():
@@ -84,7 +97,7 @@ def main() -> int:
 
     entries = collect(args.root, ASSET_KEY_PREFIX)
     if args.data.is_dir():
-        entries += collect(args.data, DATA_KEY_PREFIX)
+        entries += collect(args.data, DATA_KEY_PREFIX, tuple(args.part))
         entries.sort()
     else:
         print(f"no datapack at {args.data}; packing assets only", file=sys.stderr)

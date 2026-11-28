@@ -102,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [web, web_mobile]
+        preset: [web, web_legit, web_mobile]
     steps:
       - uses: actions/checkout@v4
 
@@ -196,9 +196,9 @@ jobs:
           ANDROID: ${{ inputs.android }}
         run: |
           ls -l dist
-          expected=6
+          expected=7
           if [ "$ANDROID" = true ]; then
-            expected=7
+            expected=8
           fi
           count="$(find dist -maxdepth 1 -type f | wc -l)"
           if [ "$count" -ne "$expected" ]; then

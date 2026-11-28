@@ -95,7 +95,8 @@ impl TranslatableComponent {
     }
 
     pub fn read(&self) -> Result<TextComponent, fmt::Error> {
-        let template = azalea_language::get(&self.key).unwrap_or_else(|| {
+        let translated = azalea_language::get(&self.key);
+        let template = translated.as_deref().unwrap_or_else(|| {
             if let Some(fallback) = &self.fallback {
                 fallback.as_str()
             } else {
@@ -240,13 +241,33 @@ impl From<TranslatableComponent> for FormattedText {
 mod tests {
     use super::*;
 
+    fn test_lookup(key: &str) -> Option<String> {
+        let template = match key {
+            "translation.test.complex" => {
+                "Prefix, %s%2$s again %s and %1$s lastly %s and also %1$s again!"
+            }
+            "translation.test.escape" => "%%s %%%s %%%%s %%%%%s",
+            "translation.test.invalid" => "hi %",
+            "translation.test.invalid2" => "hi %  s",
+            "translation.test.none" => "Hello, world!",
+            _ => return None,
+        };
+        Some(template.to_owned())
+    }
+
+    fn install_lookup() {
+        azalea_language::set_lookup(test_lookup);
+    }
+
     #[test]
     fn test_none() {
+        install_lookup();
         let c = TranslatableComponent::new("translation.test.none".to_owned(), vec![]);
         assert_eq!(c.read().unwrap().to_string(), "Hello, world!".to_owned());
     }
     #[test]
     fn test_complex() {
+        install_lookup();
         let c = TranslatableComponent::new(
             "translation.test.complex".to_owned(),
             vec![
@@ -263,6 +284,7 @@ mod tests {
     }
     #[test]
     fn test_escape() {
+        install_lookup();
         let c = TranslatableComponent::new(
             "translation.test.escape".to_owned(),
             vec![
@@ -276,6 +298,7 @@ mod tests {
     }
     #[test]
     fn test_invalid() {
+        install_lookup();
         let c = TranslatableComponent::new(
             "translation.test.invalid".to_owned(),
             vec![
@@ -289,6 +312,7 @@ mod tests {
     }
     #[test]
     fn test_invalid2() {
+        install_lookup();
         let c = TranslatableComponent::new(
             "translation.test.invalid2".to_owned(),
             vec![
@@ -303,6 +327,7 @@ mod tests {
 
     #[test]
     fn test_undefined() {
+        install_lookup();
         let c = TranslatableComponent::new(
             "translation.test.undefined".to_owned(),
             vec![PrimitiveOrComponent::String("a".to_owned())],
@@ -315,6 +340,7 @@ mod tests {
 
     #[test]
     fn test_undefined_with_fallback() {
+        install_lookup();
         let c = TranslatableComponent::with_fallback(
             "translation.test.undefined".to_owned(),
             Some("translation fallback: %s".to_owned()),

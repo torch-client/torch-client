@@ -18,7 +18,7 @@ const MAX_ENTRIES: u32 = 4096;
 const MAX_DEPTH: usize = 8;
 const MAX_PART: usize = 64;
 const MAX_PATH: usize = 255;
-const MAX_IO: usize = 4 << 20;
+pub(super) const MAX_IO: usize = 4 << 20;
 const MAX_READ: u64 = 64 << 20;
 
 fn limits(id: &str) -> (u64, u32) {

@@ -290,24 +290,27 @@ impl ShadowPass {
         pack_view: Option<&mut PackCullView>,
     ) -> FrameShadow {
         let toward_light = cascade::toward_light(inputs);
+        let distance = cascade::reach(self.distance, far);
         if let Some(pack_view) = pack_view {
             pack_view.0 = Some(shadow_cull_shape(&ShadowCullInput {
                 mode: ShadowCullMode::Advanced,
                 camera_clip: values.camera_clip(),
                 toward_light,
                 camera: values.camera().as_dvec3(),
-                shadow_distance: self.distance,
+                shadow_distance: distance,
                 voxel_distance: 0.0,
                 render_mul: 1.0,
                 render_distance: far,
             }));
         }
         let camera = origin.to_world(values.camera());
+        let depth = cascade::depth_reach(self.distance);
         cascade::fit(
             toward_light,
             camera,
             self.resolution,
-            self.distance,
+            distance,
+            depth,
             self.depth_layers.len(),
         )
     }

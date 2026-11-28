@@ -5,6 +5,7 @@
   "hud_editor.element.chat": "Chat",
   "hud_editor.element.sidebar": "Scoreboard",
   "hud_editor.element.fps": "FPS",
+  "hud_editor.element.tps": "TPS",
   "hud_editor.element.coords": "Coordinates",
   "hud_editor.element.direction": "Direction",
   "hud_editor.element.gamemode": "Gamemode",

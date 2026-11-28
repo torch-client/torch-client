@@ -8,7 +8,50 @@ pub(crate) fn store(
     image: &image::RgbImage,
     report: impl FnOnce(Result<String, String>) + 'static,
 ) {
+    #[cfg(target_os = "android")]
+    if let Some(name) = to_gallery(image) {
+        return report(Ok(format!("Captured screenshot as {name}")));
+    }
     report(save(image).map(|name| format!("Captured screenshot as {name}")));
+}
+
+#[cfg(target_os = "android")]
+fn to_gallery(image: &image::RgbImage) -> Option<String> {
+    use jni::{JValue, jni_sig, jni_str, objects::JObject};
+
+    let png = encode_png(image).ok()?;
+    let staging = crate::platform::storage::android_private_dir()
+        .join(crate::platform::storage::ANDROID_PICKED);
+    std::fs::create_dir_all(&staging).ok()?;
+    let source = staging.join("screenshot.png.tmp");
+    std::fs::write(&source, &png).ok()?;
+    let name = format!("{}.png", timestamp(epoch_secs()));
+    let result = crate::platform::java::with_activity(|env, activity| {
+        let class =
+            crate::platform::java::app_class(env, activity, "com.torchclient.game.Gallery")?;
+        let path: JObject = env.new_string(source.to_string_lossy())?.into();
+        let file: JObject = env.new_string(&name)?.into();
+        env.call_static_method(
+            &class,
+            jni_str!("savePng"),
+            jni_sig!("(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)Z"),
+            &[
+                JValue::Object(activity),
+                JValue::Object(&path),
+                JValue::Object(&file),
+            ],
+        )?
+        .z()
+    });
+    let _ = std::fs::remove_file(&source);
+    match result {
+        Some(Ok(true)) => Some(name),
+        Some(Err(e)) => {
+            crate::log_warn!("screenshot", "could not save to the gallery: {e}");
+            None
+        }
+        _ => None,
+    }
 }
 
 fn encode_png(image: &image::RgbImage) -> Result<Vec<u8>, String> {

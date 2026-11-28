@@ -17,9 +17,9 @@ use azalea_core::heightmap_kind::HeightmapKind;
 
 use crate::entities::quads::QUAD_INDICES;
 use crate::renderer::entity_material::{
-    EntityMaterial, EntityParams, LightMode, Lit, diffuse_lights,
+    EntityMaterial, EntityParams, LightMode, Lit, light_in_normal,
 };
-use crate::renderer::systems::{ChunkMaterial, LightmapState, Shared};
+use crate::renderer::systems::{ChunkMaterial, Shared};
 use crate::renderer::{AppState, RenderOrigin};
 use crate::util::javarandom::JavaRandom;
 use crate::util::particle_assets;
@@ -28,8 +28,7 @@ pub struct ParticlePlugin;
 
 impl Plugin for ParticlePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ParticleMaterialCache>()
-            .init_resource::<ParticleRng>()
+        app.init_resource::<ParticleRng>()
             .init_resource::<LiveParticles>()
             .init_resource::<HeldParticles>()
             .init_resource::<FireworkSparks>()
@@ -267,37 +266,64 @@ fn load_particle_atlas(mut atlas: ResMut<ParticleAtlas>, mut images: ResMut<Asse
     });
 }
 
-#[derive(Resource, Default)]
-struct ParticleMaterialCache(HashMap<BatchKey, Handle<EntityMaterial>>);
-
-const MAX_CACHED_MATERIALS: usize = 256;
-
 pub(crate) const MAX_LIVE_PARTICLES: usize = 5000;
 
-const MAX_PARTICLE_BATCHES: usize = 64;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
     Particles,
     Terrain,
     Items,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct BatchKey {
-    block_light: u8,
-    sky_light: u8,
-    dim: u8,
     sheet: Sheet,
     translucent: bool,
 }
 
+const BATCH_KEYS: [BatchKey; 6] = [
+    BatchKey {
+        sheet: Sheet::Particles,
+        translucent: false,
+    },
+    BatchKey {
+        sheet: Sheet::Particles,
+        translucent: true,
+    },
+    BatchKey {
+        sheet: Sheet::Terrain,
+        translucent: false,
+    },
+    BatchKey {
+        sheet: Sheet::Terrain,
+        translucent: true,
+    },
+    BatchKey {
+        sheet: Sheet::Items,
+        translucent: false,
+    },
+    BatchKey {
+        sheet: Sheet::Items,
+        translucent: true,
+    },
+];
+
+impl BatchKey {
+    fn slot(self) -> usize {
+        self.sheet as usize * 2 + usize::from(self.translucent)
+    }
+}
+
+struct Batch {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+    material: Handle<EntityMaterial>,
+}
+
 #[derive(Resource, Default)]
 struct ParticleBatches {
-    pool: Vec<(Entity, Handle<Mesh>)>,
-    index: HashMap<BatchKey, usize>,
-    keys: Vec<BatchKey>,
-    groups: Vec<Vec<u32>>,
+    pool: [Option<Batch>; BATCH_KEYS.len()],
+    groups: [Vec<(u32, u8)>; BATCH_KEYS.len()],
 }
 
 pub(crate) struct Particle {
@@ -689,6 +715,8 @@ fn spawn_particles(
     mut sparks: ResMut<FireworkSparks>,
     mut shows: ResMut<FireworkShows>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Particles);
     use crate::session::ParticleEmit;
 
     let (emits, level_id) = {
@@ -1632,6 +1660,8 @@ fn animate_tick_particles(
     mut clock: ResMut<AmbientClock>,
     mut rain_sound: ResMut<crate::renderer::weather::RainSoundTime>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Particles);
     let passed = view.world_delta(time.delta_secs());
     clock.0 += passed;
     if clock.0 < TICK || passed == 0.0 {
@@ -4320,6 +4350,8 @@ fn tick_particles(
     held: Res<HeldParticles>,
     mut shows: ResMut<FireworkShows>,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Particles);
     local_player.observe(&view);
     let level = crate::client::tick_rate::level();
     if shows.shows.is_empty() || !view.in_world || shows.level != level {
@@ -4415,32 +4447,37 @@ fn tick_particles(
 pub(crate) struct ParticleBatch;
 
 fn draw_particles(
-    lightmap: Res<LightmapState>,
     chunk_material: Res<ChunkMaterial>,
     standard: Res<Assets<StandardMaterial>>,
     atlas: Res<ParticleAtlas>,
     gui_assets: Option<Res<crate::gui::render::GuiAssets>>,
+    textures: Option<Res<crate::renderer::terrain_pool::TerrainTextures>>,
     live: Res<LiveParticles>,
     mut ent_materials: ResMut<Assets<EntityMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut material_cache: ResMut<ParticleMaterialCache>,
     mut batches: ResMut<ParticleBatches>,
     view: Res<crate::renderer::FrameView>,
     render_origin: Res<RenderOrigin>,
-    mut drawn: Query<(&mut MeshMaterial3d<EntityMaterial>, &mut Visibility), With<ParticleBatch>>,
+    mut drawn: Query<&mut Visibility, With<ParticleBatch>>,
     mut commands: Commands,
 ) {
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Particles);
+    let ParticleBatches { pool, groups } = &mut *batches;
+    for group in groups.iter_mut() {
+        group.clear();
+    }
     if live.0.is_empty() {
-        material_cache.0.clear();
-        hide_from(&batches.pool, 0, &mut drawn);
+        for batch in pool.iter().flatten() {
+            show(batch, false, &mut drawn);
+        }
         return;
     }
 
-    let dim = crate::renderer::dimension::current();
-    let dirs = diffuse_lights(dim);
     let terrain_atlas = particle_atlas(&chunk_material, &standard);
     let sheet = atlas.0.as_ref();
     let item_image = gui_assets.as_ref().map(|gui| &gui.image);
+    let lightmap = textures.as_ref().map(|textures| &textures.lightmap);
     let origin = render_origin.world();
     let rotation = view.camera_rotation;
     let camera = CameraBasis {
@@ -4450,19 +4487,11 @@ fn draw_particles(
         eye: (view.camera_world - origin).as_vec3(),
     };
 
-    let used = {
+    {
         let light_map = crate::client::tracking::read_lock(
             crate::client::worldsync::light_map(),
             "light:tick_particles",
         );
-        let ParticleBatches {
-            index,
-            keys,
-            groups,
-            ..
-        } = &mut *batches;
-        index.clear();
-        let mut used = 0usize;
         for (i, particle) in live.0.iter().enumerate() {
             if particle.tick_acc < 0.0 {
                 continue;
@@ -4487,8 +4516,7 @@ fn draw_particles(
                 Some(light) => {
                     let (block, sky) = cell_light();
                     let frac = (particle.tick_acc / TICK).clamp(0.0, 1.0);
-                    let (block, sky) = light(particle, frac, block, sky);
-                    (block.min(15), sky.min(15))
+                    light(particle, frac, block, sky)
                 }
                 None if particle.flags & FULLBRIGHT != 0 => (15, 15),
                 None => {
@@ -4497,161 +4525,82 @@ fn draw_particles(
                 }
             };
             let key = BatchKey {
-                block_light,
-                sky_light,
-                dim: dim as u8,
                 sheet: drawn_from,
                 translucent: particle.flags & TRANSLUCENT != 0,
             };
-            let slot = match index.get(&key) {
-                Some(&slot) => slot,
-                None => {
-                    let folded = if used >= MAX_PARTICLE_BATCHES {
-                        nearest_batch(&keys[..used], key)
-                    } else {
-                        None
-                    };
-                    let slot = match folded {
-                        Some(slot) => slot,
-                        None => {
-                            let slot = used;
-                            used += 1;
-                            if groups.len() <= slot {
-                                groups.push(Vec::new());
-                                keys.push(key);
-                            } else {
-                                keys[slot] = key;
-                            }
-                            groups[slot].clear();
-                            slot
-                        }
-                    };
-                    index.insert(key, slot);
-                    slot
-                }
-            };
-            groups[slot].push(i as u32);
+            groups[key.slot()].push((i as u32, block_light.min(15) << 4 | sky_light.min(15)));
         }
-        used
-    };
+    }
 
-    for slot in 0..used {
-        let key = batches.keys[slot];
+    for (slot, key) in BATCH_KEYS.into_iter().enumerate() {
+        let group = &groups[slot];
         let image = match key.sheet {
-            Sheet::Terrain => terrain_atlas.clone(),
-            Sheet::Items => item_image.cloned(),
-            Sheet::Particles => sheet.map(|sheet| sheet.image.clone()),
+            Sheet::Terrain => terrain_atlas.as_ref(),
+            Sheet::Items => item_image,
+            Sheet::Particles => sheet.map(|sheet| &sheet.image),
         };
-        let Some(image) = image else { continue };
-        let material = batch_material(
-            &mut material_cache,
-            &mut ent_materials,
-            &lightmap.current,
-            &image,
-            dirs,
-            key,
-        );
-        if batches.pool.len() <= slot {
+        let Some(image) = image.filter(|_| !group.is_empty()) else {
+            if let Some(batch) = &pool[slot] {
+                show(batch, false, &mut drawn);
+            }
+            continue;
+        };
+        if pool[slot].is_none() {
             let mesh = meshes.add(empty_particle_mesh());
+            let material = ent_materials.add(batch_material(image, lightmap, key));
             let entity = commands
                 .spawn((
                     ParticleBatch,
                     Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material),
+                    MeshMaterial3d(material.clone()),
                     Transform::IDENTITY,
                     NoFrustumCulling,
                 ))
                 .id();
             #[cfg(feature = "builtin_shaders")]
             commands.entity(entity).insert(bevy::light::NotShadowCaster);
-            batches.pool.push((entity, mesh));
-        } else if let Ok((mut mesh_material, mut visibility)) = drawn.get_mut(batches.pool[slot].0)
-        {
-            if mesh_material.0 != material {
-                mesh_material.0 = material;
-            }
-            if *visibility != Visibility::Inherited {
-                *visibility = Visibility::Inherited;
-            }
+            pool[slot] = Some(Batch {
+                entity,
+                mesh,
+                material,
+            });
         }
-        let handle = batches.pool[slot].1.clone();
-        let Some(mut mesh) = meshes.get_mut(&handle) else {
+        let Some(batch) = &pool[slot] else {
             continue;
         };
-        write_batch_mesh(
-            &mut mesh,
-            &live.0,
-            &batches.groups[slot],
-            origin,
-            &camera,
-            sheet,
-        );
-    }
-    hide_from(&batches.pool, used, &mut drawn);
-
-    for (key, handle) in material_cache.0.iter() {
-        let lit = Lit {
-            tint: [1.0; 4],
-            light: crate::renderer::lightmap::cell_light(
-                &lightmap.current,
-                key.block_light,
-                key.sky_light,
-            ),
-            dirs,
-            overlay_alpha: 1.0,
-            overlay_white: false,
+        sync_batch_material(&mut ent_materials, &batch.material, image, lightmap);
+        show(batch, true, &mut drawn);
+        let Some(mut mesh) = meshes.get_mut(&batch.mesh) else {
+            continue;
         };
-        EntityMaterial::relight(&mut ent_materials, handle, lit);
+        write_batch_mesh(&mut mesh, &live.0, group, origin, &camera, sheet);
     }
 }
 
-fn hide_from(
-    pool: &[(Entity, Handle<Mesh>)],
-    first: usize,
-    drawn: &mut Query<(&mut MeshMaterial3d<EntityMaterial>, &mut Visibility), With<ParticleBatch>>,
-) {
-    for (entity, _) in pool.iter().skip(first) {
-        if let Ok((_, mut visibility)) = drawn.get_mut(*entity)
-            && *visibility != Visibility::Hidden
-        {
-            *visibility = Visibility::Hidden;
-        }
+fn show(batch: &Batch, visible: bool, drawn: &mut Query<&mut Visibility, With<ParticleBatch>>) {
+    let wanted = if visible {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    if let Ok(mut visibility) = drawn.get_mut(batch.entity)
+        && *visibility != wanted
+    {
+        *visibility = wanted;
     }
 }
 
 fn batch_material(
-    cache: &mut ParticleMaterialCache,
-    materials: &mut Assets<EntityMaterial>,
-    lightmap: &crate::renderer::lightmap::State,
     image: &Handle<Image>,
-    dirs: [Vec3; 2],
+    lightmap: Option<&Handle<Image>>,
     key: BatchKey,
-) -> Handle<EntityMaterial> {
-    if let Some(handle) = cache.0.get(&key) {
-        return handle.clone();
-    }
-    if cache.0.len() >= MAX_CACHED_MATERIALS {
-        cache.0.clear();
-    }
+) -> EntityMaterial {
     let cutoff = if key.translucent { 0.0 } else { 0.1 };
-    let handle = materials.add(EntityMaterial {
+    EntityMaterial {
         texture: Some(image.clone()),
-        params: EntityParams::new(
-            LightMode::Text,
-            cutoff,
-            Lit {
-                tint: [1.0; 4],
-                light: crate::renderer::lightmap::cell_light(
-                    lightmap,
-                    key.block_light,
-                    key.sky_light,
-                ),
-                dirs,
-                overlay_alpha: 1.0,
-                overlay_white: false,
-            },
-        ),
+        params: EntityParams::new(LightMode::Text, cutoff, Lit::full_bright()),
         glint_texture: None,
+        lightmap: lightmap.cloned(),
         alpha_mode: if key.translucent {
             AlphaMode::Blend
         } else {
@@ -4661,9 +4610,22 @@ fn batch_material(
         sort_bias: 0.0,
         see_through: false,
         layering: 0,
+    }
+}
+
+fn sync_batch_material(
+    materials: &mut Assets<EntityMaterial>,
+    handle: &Handle<EntityMaterial>,
+    image: &Handle<Image>,
+    lightmap: Option<&Handle<Image>>,
+) {
+    let current = materials.get(handle).is_some_and(|material| {
+        material.texture.as_ref() == Some(image) && material.lightmap.as_ref() == lightmap
     });
-    cache.0.insert(key, handle.clone());
-    handle
+    if !current && let Some(mut material) = materials.get_mut(handle) {
+        material.texture = Some(image.clone());
+        material.lightmap = lightmap.cloned();
+    }
 }
 
 fn emitted_block_light(particle: &Particle, block: u8) -> u8 {
@@ -4678,18 +4640,6 @@ fn emitted_block_light(particle: &Particle, block: u8) -> u8 {
     (packed / 16) as u8
 }
 
-fn nearest_batch(keys: &[BatchKey], key: BatchKey) -> Option<usize> {
-    keys.iter()
-        .enumerate()
-        .filter(|(_, k)| {
-            k.sheet == key.sheet && k.translucent == key.translucent && k.dim == key.dim
-        })
-        .min_by_key(|(_, k)| {
-            k.block_light.abs_diff(key.block_light) + k.sky_light.abs_diff(key.sky_light)
-        })
-        .map(|(slot, _)| slot)
-}
-
 struct CameraBasis {
     rotation: Quat,
     right: Vec3,
@@ -4702,7 +4652,7 @@ const ALPHA_DISCARD: f32 = 0.1;
 fn write_batch_mesh(
     mesh: &mut Mesh,
     particles: &[Particle],
-    group: &[u32],
+    group: &[(u32, u8)],
     origin: DVec3,
     camera: &CameraBasis,
     sheet: Option<&Atlas>,
@@ -4733,7 +4683,7 @@ fn write_batch_mesh(
     colors.clear();
     indices.clear();
 
-    for &i in group {
+    for &(i, light) in group {
         let p = &particles[i as usize];
         let lifetime = p.lifetime.max(1);
         let frac = (p.tick_acc / TICK).clamp(0.0, 1.0);
@@ -4804,7 +4754,7 @@ fn write_batch_mesh(
         if cull_back && normal.dot(camera.eye - centre) <= 0.0 {
             continue;
         }
-        let normal = normal.to_array();
+        let normal = light_in_normal(normal, light >> 4, light & 15);
         let base = positions.len() as u32;
         let dx = right * scale;
         let dy = up * scale;

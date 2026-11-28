@@ -13,7 +13,6 @@ use crate::gui::widgets::{
 use crate::gui::worlds::back_to_list;
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::singleplayer::backed::{Control, is_backed};
-use crate::singleplayer::backend;
 use crate::singleplayer::store::{self, Difficulty, GameMode, WorldSettings, WorldSummary};
 use crate::text::{LINE_HEIGHT, Span, Style};
 
@@ -150,6 +149,14 @@ fn open_sub(state: &mut GuiState, sub: Sub) {
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     menu::background(p, ctx.vw, ctx.vh);
     take_results(state);
+    #[cfg(target_os = "android")]
+    {
+        super::transfer::poll_import();
+        if super::transfer::take_imported() {
+            back_to_list(state);
+            return;
+        }
+    }
     let st = &mut state.worlds.create;
     let mut sub = None;
 
@@ -205,9 +212,19 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     .draw(p, ctx)
         || ctx.input.escape;
 
+    let status_y = ctx.vh - LAYOUT.footer_h - 2.0 - LABEL_SPACING - LINE_HEIGHT;
     if let Some(error) = &st.error {
-        let y = ctx.vh - LAYOUT.footer_h - 2.0 - LABEL_SPACING - LINE_HEIGHT;
-        p.text_centered(error, ctx.vw / 2.0, y, crate::text::RED, true);
+        p.text_centered(error, ctx.vw / 2.0, status_y, crate::text::RED, true);
+    }
+    #[cfg(target_os = "android")]
+    if st.error.is_none() && super::transfer::importing() {
+        p.text_centered(
+            crate::lang::tr!("singleplayer.import.working"),
+            ctx.vw / 2.0,
+            status_y,
+            crate::text::GRAY,
+            true,
+        );
     }
 
     if let Some(spans) = tip {
@@ -228,7 +245,12 @@ fn game_tab(p: &mut Painter, ctx: &ScreenCtx, st: &mut State, tip: &mut Option<V
     let name_label = label!("selectWorld.enterName");
     let labeled_w = p.atlas.font.width_str(name_label).max(NAME_W);
     let col_w = TAB_COLUMN_W.max(labeled_w);
-    let h = LABELED_H + 3.0 * (ROW_SPACING + WIDGET_HEIGHT);
+    let rows = if cfg!(target_os = "android") {
+        4.0
+    } else {
+        3.0
+    };
+    let h = LABELED_H + rows * (ROW_SPACING + WIDGET_HEIGHT);
     let (x, y) = place(ctx, col_w, h);
     let mut pressed = false;
 
@@ -304,6 +326,25 @@ fn game_tab(p: &mut Painter, ctx: &ScreenCtx, st: &mut State, tip: &mut Option<V
         } else {
             unsupported()
         });
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        row += WIDGET_HEIGHT + ROW_SPACING;
+        let import = Button {
+            active: !super::transfer::importing(),
+            ..Button::new(
+                x,
+                row,
+                TAB_COLUMN_W,
+                WIDGET_HEIGHT,
+                crate::lang::tr!("singleplayer.import.button"),
+            )
+        };
+        if import.draw(p, ctx) {
+            super::transfer::choose_import();
+            pressed = true;
+        }
     }
     pressed
 }
@@ -546,10 +587,15 @@ fn create_world(state: &mut GuiState) {
         }
     };
     st.error = None;
-    if let Err(e) = backend::open(&summary.folder) {
+    if let Err(e) = super::session::open(
+        &summary.folder,
+        state.options.render_distance,
+        &mut state.level_loading,
+        &mut state.nav,
+    ) {
         crate::log_warn!("worlds", "could not open {}: {e}", summary.folder);
+        back_to_list(state);
     }
-    back_to_list(state);
 }
 
 fn folder_base(name: &str) -> &str {

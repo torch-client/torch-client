@@ -12,6 +12,7 @@ use super::farmer::Crop;
 use super::flight::AntiKick;
 use super::freecam::InputMode;
 use super::fullbright::FullbrightMode;
+use super::kill_aura::{AgeFilter, AttackItems, Priority, RotateMode, ShieldMode};
 use super::list::BitList;
 use super::nametags::{Health, Sizing};
 use super::ore_miner::OreSource;
@@ -265,6 +266,7 @@ pub struct ModuleDef {
     pub desc_key: Key,
     pub category: Category,
     pub mode: Mode,
+    pub built: bool,
     first: u16,
     len: u16,
     #[cfg(lua_mods)]
@@ -316,7 +318,7 @@ pub fn modules() -> impl Iterator<Item = &'static ModuleDef> {
     let extra = scripts().modules;
     #[cfg(not(lua_mods))]
     let extra: &'static [ModuleDef] = &[];
-    MODULES.iter().chain(extra)
+    MODULES.iter().chain(extra).filter(|m| m.built)
 }
 
 pub fn module_count() -> usize {
@@ -404,6 +406,7 @@ pub(super) fn install(extra: Vec<Extra>) {
             desc_key: Key::NONE,
             category: e.category,
             mode: e.mode,
+            built: true,
             first: (SETTING_COUNT + at) as u16,
             len: len as u16,
             own: &settings[at..at + len],
@@ -478,7 +481,7 @@ macro_rules! handles {
 
 macro_rules! modules {
     ($(
-        $id:ident / $index:ident: $cat:ident, $mode:ident, $desc:literal {
+        $id:ident / $index:ident: $cat:ident, $mode:ident, $desc:literal $(if built($($built:tt)*))? {
             $($konst:ident: $sname:literal, $tip:literal, $v:ident $(<$t:ty>)? { $($body:tt)* } $(if $show:expr)?;)*
         }
     )*) => {
@@ -502,6 +505,7 @@ macro_rules! modules {
                 desc_key: Key::of(concat!("modules.", stringify!($index), ".desc")),
                 category: Category::$cat,
                 mode: Mode::$mode,
+                built: true $(&& cfg!($($built)*))?,
                 first: BASE[Id::$id as usize],
                 len: LENS[Id::$id as usize],
                 #[cfg(lua_mods)]
@@ -595,6 +599,26 @@ const ORE_MINER_DISCONNECT: Show =
 const AUTO_BUILD_FAST: Show = Show::is(builder::MODE.0, &[BuildMode::Fast as u8]);
 
 const AUTO_BUILD_FLUIDS: Show = Show::On(offset_of(builder::FLUIDS.0));
+
+const KILL_AURA_WEAPONS: Show = Show::is(kill_aura::HOLDING.0, &[AttackItems::Weapons as u8]);
+const KILL_AURA_TURN: Show = Show::is(
+    kill_aura::ROTATE.0,
+    &[RotateMode::Camera as u8, RotateMode::Silent as u8],
+);
+const KILL_AURA_SENT: Show = Show::is(
+    kill_aura::ROTATE.0,
+    &[RotateMode::Silent as u8, RotateMode::Snap as u8],
+);
+const KILL_AURA_PICKS: Show = Show::is(
+    kill_aura::ROTATE.0,
+    &[
+        RotateMode::Camera as u8,
+        RotateMode::Silent as u8,
+        RotateMode::Snap as u8,
+    ],
+);
+const KILL_AURA_SNAP: Show = Show::is(kill_aura::ROTATE.0, &[RotateMode::Snap as u8]);
+const KILL_AURA_MULTI: Show = Show::All(&[KILL_AURA_SNAP, Show::On(offset_of(kill_aura::MULTI.0))]);
 
 const TYPED_MAX: &[(u16, f32)] = &[
     (auto_mine::HEALTH.0, i16::MAX as f32),
@@ -814,6 +838,94 @@ modules! {
             Toggle { on: true };
         RENDER: "Render",
             "Outline the block the next crystal goes on",
+            Toggle { on: true };
+    }
+
+    KillAura / kill_aura: Combat, Blatant,
+        "Attacks chosen entities around you" {
+        TARGETS: "Targets",
+            "Which entity kinds may be attacked, shared with TriggerBot and AimAssist",
+            List { list: &super::entities::LIST };
+        HOLDING: "Attack when holding",
+            "Weapons only attacks with an item picked in Weapons. All attacks with anything",
+            Enum<AttackItems> { default: AttackItems::Weapons };
+        WEAPONS: "Weapons",
+            "Which item types count as a weapon; any material of a picked type counts",
+            List { list: &super::kill_aura::WEAPONS } if KILL_AURA_WEAPONS;
+        ROTATE: "Rotate",
+            "Camera turns your view onto the target. Silent turns only the look sent to the server and leaves the camera alone. Snap sends a look straight at the target for the one tick a hit is judged by, then yours again. On look turns nothing and only hits what your crosshair is on",
+            Enum<RotateMode> { default: RotateMode::Snap };
+        TURN: "Turn speed",
+            "Degrees per second the aim may travel, rolled fresh inside this range for every target",
+            Range { min: 90.0, max: 1800.0, low: 600.0, high: 1000.0, decimals: 0, log: false } if KILL_AURA_TURN;
+        MOVE_FIX: "Move fix",
+            "While the sent look is off your camera, re-pick the walk keys so you keep heading the same way",
+            Toggle { on: true } if KILL_AURA_SENT;
+        AUTO_SWITCH: "Auto switch",
+            "Swap to an accepted weapon in the hotbar to attack",
+            Toggle { on: false };
+        SWAP_BACK: "Swap back",
+            "Go back to the slot you were holding when attacking stops",
+            Toggle { on: false } if Show::On(offset_of(kill_aura::AUTO_SWITCH.0));
+        SHIELD: "Shield mode",
+            "A target blocking with a shield: Ignore leaves them alone, Break swaps to an axe to disable the shield (needs Auto switch), None attacks as normal",
+            Enum<ShieldMode> { default: ShieldMode::None };
+        ONLY_CLICK: "Only on click",
+            "Only attack while the attack button is held",
+            Toggle { on: false };
+        PRIORITY: "Priority",
+            "Which target in range is picked first",
+            Enum<Priority> { default: Priority::ClosestAngle } if KILL_AURA_PICKS;
+        MULTI: "Multi hit",
+            "Also hit more targets in the same tick, without turning to them. The server resets the charge on every swing, so only the first hit is full: the rest deal about a fifth of the damage and never crit, and an anticheat sees hits no look aimed at",
+            Toggle { on: false } if KILL_AURA_SNAP;
+        MAX_TARGETS: "Max targets",
+            "Targets hit in one tick, the first included",
+            Slider { min: 2.0, max: 5.0, value: 2.0, decimals: 0 } if KILL_AURA_MULTI;
+        RANGE: "Range",
+            "Blocks from your eye to the target's hitbox, where vanilla reach is 3",
+            Slider { min: 1.0, max: 6.0, value: 3.0, decimals: 1 };
+        WALLS_RANGE: "Walls range",
+            "Range for a target you cannot see, 0 for never through walls",
+            Slider { min: 0.0, max: 6.0, value: 3.0, decimals: 1 } if KILL_AURA_PICKS;
+        PASSIVE_AGE: "Passive age",
+            "Which ages of animals and villagers to attack",
+            Enum<AgeFilter> { default: AgeFilter::Adult };
+        HOSTILE_AGE: "Hostile age",
+            "Which ages of zombies, piglins, hoglins and zoglins to attack",
+            Enum<AgeFilter> { default: AgeFilter::Both };
+        IGNORE_NAMED: "Ignore named",
+            "Leave mobs with a custom name alone",
+            Toggle { on: false };
+        IGNORE_PASSIVE: "Ignore passive",
+            "Leave endermen, piglins, zombified piglins and wolves alone until they turn hostile",
+            Toggle { on: true };
+        IGNORE_TAMED: "Ignore tamed",
+            "Leave mobs you tamed alone",
+            Toggle { on: false };
+        PAUSE_LAG: "Pause on lag",
+            "Stop while the server has not ticked for a second",
+            Toggle { on: true };
+        PAUSE_USE: "Pause on use",
+            "Stop while you eat, drink, block or mine",
+            Toggle { on: false };
+        PAUSE_CA: "Pause on CrystalAura",
+            "Stop while CrystalAura is placing or breaking",
+            Toggle { on: true };
+        TPS_SYNC: "TPS sync",
+            "Stretch the delay by the server's measured tick rate",
+            Toggle { on: true };
+        CUSTOM_DELAY: "Custom delay",
+            "Swing on Hit delay instead of waiting for the attack charge",
+            Toggle { on: false };
+        HIT_DELAY: "Hit delay",
+            "Ticks between swings",
+            Slider { min: 0.0, max: 60.0, value: 11.0, decimals: 0 } if Show::On(offset_of(kill_aura::CUSTOM_DELAY.0));
+        SWITCH_DELAY: "Switch delay",
+            "Ticks to wait after a hotbar change before attacking",
+            Slider { min: 0.0, max: 10.0, value: 0.0, decimals: 0 };
+        RENDER: "Render",
+            "Outline the target",
             Toggle { on: true };
     }
 
@@ -1392,7 +1504,7 @@ modules! {
             Toggle { on: false };
         SNEAK_DELAY: "Sneak delay",
             "Milliseconds the edge sneak is held after the edge, rolled fresh inside this range for each sneak",
-            Range { min: 0.0, max: 1000.0, low: 90.0, high: 210.0, decimals: 0, log: false } if SCAFFOLD_LEGIT;
+            Range { min: 0.0, max: 1000.0, low: 60.0, high: 140.0, decimals: 0, log: false } if SCAFFOLD_LEGIT;
         REQUIRE_SNEAK: "Require sneak",
             "Only sneak at edges while you hold sneak, and lift your sneak away from them",
             Toggle { on: false } if SCAFFOLD_LEGIT;

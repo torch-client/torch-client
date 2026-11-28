@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock};
 
 use azalea_protocol::packets::ProtocolPacket;
+use azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload;
 use azalea_protocol::packets::game::{ClientboundGamePacket, ServerboundGamePacket};
 use mlua::{Error, Lua, Table};
 
@@ -175,6 +176,10 @@ pub(super) enum Fields {
         data: u32,
         global: bool,
     },
+    Payload {
+        channel: String,
+        data: Vec<u8>,
+    },
     Debug,
 }
 
@@ -265,6 +270,10 @@ impl Packet {
                 e.raw_set("z", pos[2])?;
                 e.raw_set("data", *data)?;
                 e.raw_set("global", *global)
+            }
+            Fields::Payload { channel, data } => {
+                e.raw_set("channel", channel.as_str())?;
+                e.raw_set("data", lua.create_string(data)?)
             }
             Fields::Debug => Ok(()),
         }
@@ -362,6 +371,10 @@ pub(super) fn convert(packet: &ClientboundGamePacket) -> Option<Packet> {
             data: p.data,
             global: p.global_event,
         },
+        P::CustomPayload(p) => Fields::Payload {
+            channel: p.identifier.to_string(),
+            data: p.data.to_vec(),
+        },
         _ => Fields::Debug,
     };
     let mut bytes = Vec::new();
@@ -371,7 +384,48 @@ pub(super) fn convert(packet: &ClientboundGamePacket) -> Option<Packet> {
 
 const REFUSED: [&str; 2] = ["configuration_acknowledged", "chat_session_update"];
 
-const SEND_CAP: usize = 8 << 20;
+pub(super) const SEND_CAP: usize = 8 << 20;
+
+const PAYLOAD_CAP: usize = 32767;
+
+fn channel(name: &str, what: &str) -> mlua::Result<String> {
+    match crate::util::identifier::parse(name) {
+        Some(id) if !id.ends_with(':') => Ok(id),
+        _ => Err(Error::runtime(format!(
+            "{what}: `{name}` is no channel name (namespace:path, [a-z0-9_.-] and a path of [a-z0-9_.-/])"
+        ))),
+    }
+}
+
+fn packets_mod(ctx: &Ctx, what: &str) -> mlua::Result<&'static str> {
+    let (_, mod_id) = ctx.caller(what)?;
+    if !perm::declared(ctx, perm::PACKETS, mod_id) {
+        return Err(perm::undeclared(what, perm::PACKETS));
+    }
+    Ok(mod_id)
+}
+
+fn write_payload(
+    ctx: &Ctx,
+    what: &str,
+    mod_id: &str,
+    channel: &str,
+    data: Vec<u8>,
+) -> mlua::Result<bool> {
+    if data.len() > PAYLOAD_CAP {
+        return Err(Error::runtime(format!(
+            "{what}: more than {PAYLOAD_CAP} bytes"
+        )));
+    }
+    if !perm::granted(perm::PACKETS, mod_id) {
+        return Ok(false);
+    }
+    ctx.bot(what)?.write_packet(ServerboundCustomPayload {
+        identifier: channel.into(),
+        data: data.into(),
+    });
+    Ok(true)
+}
 
 pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
@@ -411,6 +465,43 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             ctx.bot(what)?.write_packet(packet);
             Ok(true)
         })?,
+    )?;
+    t.raw_set(
+        "payload",
+        game_fn(
+            lua,
+            ctx,
+            "torch.net.payload",
+            |_, ctx, (name, data): (String, mlua::String)| {
+                let what = "torch.net.payload";
+                let mod_id = packets_mod(ctx, what)?;
+                let name = channel(&name, what)?;
+                write_payload(ctx, what, mod_id, &name, data.as_bytes().to_vec())
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "register",
+        game_fn(
+            lua,
+            ctx,
+            "torch.net.register",
+            |_, ctx, names: mlua::Variadic<String>| {
+                let what = "torch.net.register";
+                let mod_id = packets_mod(ctx, what)?;
+                if names.is_empty() {
+                    return Err(Error::runtime(format!("{what}: no channel given")));
+                }
+                let mut body = Vec::new();
+                for (i, n) in names.iter().enumerate() {
+                    if i > 0 {
+                        body.push(0);
+                    }
+                    body.extend_from_slice(channel(n, what)?.as_bytes());
+                }
+                write_payload(ctx, what, mod_id, "minecraft:register", body)
+            },
+        )?,
     )?;
     let c = ctx.clone();
     t.raw_set(
@@ -469,6 +560,7 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             }
         })?,
     )?;
+    super::buf::add(lua, &t)?;
     t.set_readonly(true);
     Ok(t)
 }

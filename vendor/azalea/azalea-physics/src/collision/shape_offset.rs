@@ -26,7 +26,7 @@ pub fn apply_shape_offset(
     let kind = block.as_block_kind();
 
     let mut max_horizontal_offset = 0.25;
-    if kind == BlockKind::PointedDripstone {
+    if matches!(kind, BlockKind::PointedDripstone | BlockKind::SulfurSpike) {
         max_horizontal_offset = 2. / 16.;
     }
 

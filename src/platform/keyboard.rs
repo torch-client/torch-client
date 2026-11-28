@@ -253,6 +253,16 @@ pub(crate) fn take_nav() -> Nav {
     Nav::default()
 }
 
+pub(crate) fn take_field_key(key: bevy::input::keyboard::KeyCode) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web::take_field_key(&format!("{key:?}"));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = key;
+        false
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn sync(text: &str, cursor: usize) {
     sync_selection(text, cursor, cursor);
@@ -292,6 +302,19 @@ mod web {
     static PAGE_UP: AtomicBool = AtomicBool::new(false);
     static PAGE_DOWN: AtomicBool = AtomicBool::new(false);
     static F12: AtomicBool = AtomicBool::new(false);
+
+    thread_local! {
+        static FIELD_KEYS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    const FIELD_KEYS_CAP: usize = 32;
+
+    pub(super) fn take_field_key(code: &str) -> bool {
+        FIELD_KEYS.with_borrow_mut(|keys| {
+            let hit = keys.iter().any(|k| k == code);
+            keys.clear();
+            hit
+        })
+    }
 
     #[cfg(not(feature = "mobile_ui"))]
     static CLAIMED: AtomicBool = AtomicBool::new(false);
@@ -368,42 +391,48 @@ mod web {
         let _ = el.add_event_listener_with_callback("blur", on_blur.as_ref().unchecked_ref());
         on_blur.forget();
 
-        let on_keydown =
-            Closure::<dyn FnMut(KeyboardEvent)>::new(|event: KeyboardEvent| {
-                match event.key().as_str() {
-                    "Enter" => ENTER.store(true, Ordering::Relaxed),
-                    "Backspace" => {
-                        BACKSPACE.store(true, Ordering::Relaxed);
-                        event.prevent_default();
+        let on_keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(|event: KeyboardEvent| {
+            if !event.repeat() {
+                FIELD_KEYS.with_borrow_mut(|keys| {
+                    if keys.len() < FIELD_KEYS_CAP {
+                        keys.push(event.code());
                     }
-                    "Escape" => {
-                        ESCAPE.store(true, Ordering::Relaxed);
-                        event.prevent_default();
-                    }
-                    "ArrowUp" => {
-                        UP.store(true, Ordering::Relaxed);
-                        event.prevent_default();
-                    }
-                    "ArrowDown" => {
-                        DOWN.store(true, Ordering::Relaxed);
-                        event.prevent_default();
-                    }
-                    "PageUp" => {
-                        PAGE_UP.store(true, Ordering::Relaxed);
-                        event.prevent_default();
-                    }
-                    "PageDown" => {
-                        PAGE_DOWN.store(true, Ordering::Relaxed);
-                        event.prevent_default();
-                    }
-                    "Tab" => {
-                        TAB_SHIFT.store(event.shift_key(), Ordering::Relaxed);
-                        TAB.store(true, Ordering::Relaxed);
-                        event.prevent_default();
-                    }
-                    _ => {}
+                });
+            }
+            match event.key().as_str() {
+                "Enter" => ENTER.store(true, Ordering::Relaxed),
+                "Backspace" => {
+                    BACKSPACE.store(true, Ordering::Relaxed);
+                    event.prevent_default();
                 }
-            });
+                "Escape" => {
+                    ESCAPE.store(true, Ordering::Relaxed);
+                    event.prevent_default();
+                }
+                "ArrowUp" => {
+                    UP.store(true, Ordering::Relaxed);
+                    event.prevent_default();
+                }
+                "ArrowDown" => {
+                    DOWN.store(true, Ordering::Relaxed);
+                    event.prevent_default();
+                }
+                "PageUp" => {
+                    PAGE_UP.store(true, Ordering::Relaxed);
+                    event.prevent_default();
+                }
+                "PageDown" => {
+                    PAGE_DOWN.store(true, Ordering::Relaxed);
+                    event.prevent_default();
+                }
+                "Tab" => {
+                    TAB_SHIFT.store(event.shift_key(), Ordering::Relaxed);
+                    TAB.store(true, Ordering::Relaxed);
+                    event.prevent_default();
+                }
+                _ => {}
+            }
+        });
         let _ = el.add_event_listener_with_callback("keydown", on_keydown.as_ref().unchecked_ref());
         on_keydown.forget();
 

@@ -303,7 +303,13 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &Sha
         return;
     }
 
-    packdrop::header(p, ctx, tr::title(), &mut packs.search);
+    packdrop::header(
+        p,
+        ctx,
+        tr::title(),
+        &resourcepacks::dir(),
+        &mut packs.search,
+    );
 
     let rect = LAYOUT.content_rect(ctx.vw, ctx.vh);
     let list_y = rect.1;

@@ -6,6 +6,8 @@ use std::sync::{Arc, LazyLock};
 use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::util::identifier::{self, valid_namespace, valid_path};
+
 static NAMES: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Default::default);
 
 fn intern(name: &str) -> &'static str {
@@ -240,16 +242,6 @@ fn sum_weights(weights: impl Iterator<Item = u32>) -> u32 {
     weights.fold(0u32, u32::saturating_add).min(i32::MAX as u32)
 }
 
-fn valid_namespace(text: &str) -> bool {
-    text.bytes()
-        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.'))
-}
-
-fn valid_path(text: &str) -> bool {
-    text.bytes()
-        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.' | b'/'))
-}
-
 fn event_key(namespace: &str, path: &str) -> Option<String> {
     (valid_namespace(namespace) && valid_path(path)).then(|| match namespace {
         "minecraft" => path.to_owned(),
@@ -258,11 +250,7 @@ fn event_key(namespace: &str, path: &str) -> Option<String> {
 }
 
 fn identifier(text: &str) -> Result<(&str, &str), String> {
-    let (namespace, path) = match text.split_once(':') {
-        Some(("", path)) => ("minecraft", path),
-        Some(pair) => pair,
-        None => ("minecraft", text),
-    };
+    let (namespace, path) = identifier::split(text);
     if valid_namespace(namespace) && valid_path(path) {
         Ok((namespace, path))
     } else {

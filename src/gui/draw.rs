@@ -1,5 +1,5 @@
 use bevy::asset::embedded_asset;
-use bevy::camera::{ClearColor, NormalizedRenderTarget};
+use bevy::camera::{CameraOutputMode, ClearColor, NormalizedRenderTarget};
 use bevy::color::LinearRgba;
 use bevy::core_pipeline::schedule::camera_driver;
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
@@ -10,7 +10,9 @@ use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
 use std::num::NonZeroU64;
 
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer_sized};
+use bevy::render::render_resource::binding_types::{
+    sampler, texture_2d, texture_2d_array, uniform_buffer_sized,
+};
 use bevy::render::render_resource::{
     BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
     BlendFactor as F, BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d,
@@ -25,7 +27,7 @@ use bevy::render::renderer::{
     FlushCommands, RenderContext, RenderDevice, RenderGraph, RenderGraphSystems,
 };
 use bevy::render::texture::{GpuImage, OutputColorAttachment};
-use bevy::render::view::{ExtractedWindows, ViewTargetAttachments};
+use bevy::render::view::{ExtractedWindows, ViewTarget, ViewTargetAttachments};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
 use bevy::window::WindowRef;
@@ -34,6 +36,9 @@ use super::pool::{GLINT_UNIFORM_SIZE, GUI_VERTEX_STRIDE, GuiPool, GuiTextures};
 use crate::renderer::ssaa::{MenuBlur, SceneImage};
 
 pub const UNIHEX_UV_BIAS: f32 = 2.0;
+
+pub const UNIHEX_U_INSET: f32 = 0.25;
+pub const UNIHEX_U_SPAN: f32 = 0.5;
 
 pub const GLINT_UV_BIAS: f32 = 2.0;
 
@@ -74,7 +79,25 @@ pub struct GuiImageViews(pub std::collections::HashMap<u64, (TextureView, Sample
 pub(crate) struct GuiImageGroups(std::collections::HashMap<u64, (TextureViewId, BindGroup)>);
 
 #[derive(Resource, Default)]
-struct SceneBlitBindGroup(Option<(TextureViewId, BindGroup)>);
+struct SceneBlitBindGroup {
+    image: Option<(TextureViewId, BindGroup)>,
+    main_allowed: bool,
+    main_target: Option<ViewTarget>,
+    main: Vec<((TextureViewId, TextureViewId), BindGroup)>,
+}
+
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "renderer::scene_pass is native only")
+)]
+pub(crate) fn sample_scene_main_texture(app: &mut App) {
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app
+            .world_mut()
+            .get_resource_or_insert_with(SceneBlitBindGroup::default)
+            .main_allowed = true;
+    }
+}
 
 #[derive(Resource)]
 pub struct GuiPipeline {
@@ -104,7 +127,7 @@ fn two_texture_layout() -> BindGroupLayoutDescriptor {
         (
             texture_2d(TextureSampleType::Float { filterable: true }),
             sampler(SamplerBindingType::Filtering),
-            texture_2d(TextureSampleType::Float { filterable: true }),
+            texture_2d_array(TextureSampleType::Float { filterable: true }),
             sampler(SamplerBindingType::Filtering),
             uniform_buffer_sized(false, NonZeroU64::new(GLINT_UNIFORM_SIZE)),
         ),
@@ -404,7 +427,7 @@ fn plan_gui_passes(
     mut plan: ResMut<GuiPlan>,
     pool: Res<GuiPool>,
     windows: Res<ExtractedWindows>,
-    cameras: Query<&ExtractedCamera>,
+    cameras: Query<(&ExtractedCamera, Option<&ViewTarget>)>,
     scene: Option<Res<SceneImage>>,
     images: Res<RenderAssets<GpuImage>>,
     clear_color: Res<ClearColor>,
@@ -430,7 +453,7 @@ fn plan_gui_passes(
     let scene_image = bench_image
         .or_else(|| scene.as_ref().and_then(|s| s.0.as_ref()))
         .filter(|handle| {
-            cameras.iter().any(|camera| {
+            cameras.iter().any(|(camera, _)| {
                 matches!(&camera.target, Some(NormalizedRenderTarget::Image(t)) if t.handle == **handle)
             })
         })
@@ -438,7 +461,7 @@ fn plan_gui_passes(
     if let Some(image) = scene_image {
         let id = image.texture_view.id();
         if blit_group
-            .0
+            .image
             .as_ref()
             .is_none_or(|(cached, _)| *cached != id)
         {
@@ -448,13 +471,58 @@ fn plan_gui_passes(
                 &layout,
                 &BindGroupEntries::sequential((&image.texture_view, &image.sampler)),
             );
-            blit_group.0 = Some((id, group));
+            blit_group.image = Some((id, group));
         }
     }
     let blur_wanted = bench_image.is_none() && menu_blur.is_some_and(|b| b.0);
     if blur_wanted && let Some(image) = scene_image {
         let layout = pipeline_cache.get_bind_group_layout(&gui_pipeline.blit_layout);
         blur_chain.ensure(&device, &layout, image);
+    }
+
+    let scene_blit = &mut *blit_group;
+    scene_blit.main_target = None;
+    if scene_blit.main_allowed
+        && bench_image.is_none()
+        && !blur_wanted
+        && let Some(handle) = scene.as_ref().and_then(|s| s.0.as_ref())
+        && let Some(image) = scene_image
+    {
+        let on_image = |camera: &ExtractedCamera| matches!(&camera.target, Some(NormalizedRenderTarget::Image(t)) if t.handle == *handle);
+        let all_skip = cameras
+            .iter()
+            .filter(|&(camera, _)| on_image(camera))
+            .all(|(camera, _)| matches!(camera.output_mode, CameraOutputMode::Skip));
+        let last = cameras
+            .iter()
+            .filter(|&(camera, _)| on_image(camera))
+            .filter_map(|(camera, target)| target.map(|target| (camera.order, target)))
+            .max_by_key(|(order, _)| *order)
+            .map(|(_, target)| target);
+        if all_skip && let Some(target) = last {
+            let image_id = image.texture_view.id();
+            let views = [target.main_texture_view(), target.main_texture_other_view()];
+            scene_blit.main.retain(|((main, cached), _)| {
+                *cached == image_id && views.iter().any(|v| v.id() == *main)
+            });
+            for view in views {
+                if scene_blit
+                    .main
+                    .iter()
+                    .any(|((main, _), _)| *main == view.id())
+                {
+                    continue;
+                }
+                let layout = pipeline_cache.get_bind_group_layout(&gui_pipeline.blit_layout);
+                let group = device.create_bind_group(
+                    "gui_scene_blit",
+                    &layout,
+                    &BindGroupEntries::sequential((view, &image.sampler)),
+                );
+                scene_blit.main.push(((view.id(), image_id), group));
+            }
+            scene_blit.main_target = Some(target.clone());
+        }
     }
 
     for (&window, extracted) in windows.iter() {
@@ -642,11 +710,18 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
     let pool = world.resource::<GuiPool>();
     let gui_group = world.resource::<GuiBindGroup>().group.as_ref();
     let image_groups = world.resource::<GuiImageGroups>();
-    let blit_group = world
-        .resource::<SceneBlitBindGroup>()
-        .0
-        .as_ref()
-        .map(|(_, group)| group);
+    let scene_blit = world.resource::<SceneBlitBindGroup>();
+    let blit_group = match &scene_blit.main_target {
+        Some(target) => {
+            let id = target.main_texture_view().id();
+            scene_blit
+                .main
+                .iter()
+                .find(|((main, _), _)| *main == id)
+                .map(|(_, group)| group)
+        }
+        None => scene_blit.image.as_ref().map(|(_, group)| group),
+    };
     let chain = world.resource::<BlurChain>();
 
     let recorder = ctx.diagnostic_recorder();

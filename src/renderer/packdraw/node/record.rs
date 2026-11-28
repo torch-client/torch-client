@@ -9,7 +9,7 @@ use bevy::render::renderer::RenderContext;
 
 use super::super::compile::{PACK_QUADS_SET, PACK_SET, Segment};
 use super::super::entities::{
-    ENTITY_INSTANCE_SIZE, EntityFrame, EntityPasses, entity_layout_matches,
+    ENTITY_INSTANCE_SIZE, EntityBatch, EntityFrame, EntityPasses, entity_layout_matches,
 };
 use super::super::plan::Attachment;
 use crate::renderer::terrain_pool::draw::StreamSources;
@@ -51,12 +51,17 @@ pub(in crate::renderer::packdraw) fn depth_attachment(
     view: &TextureView,
     load: LoadOp<f32>,
 ) -> RenderPassDepthStencilAttachment<'_> {
+    depth_attachment_ops(view, load, StoreOp::Store)
+}
+
+pub(in crate::renderer::packdraw) fn depth_attachment_ops(
+    view: &TextureView,
+    load: LoadOp<f32>,
+    store: StoreOp,
+) -> RenderPassDepthStencilAttachment<'_> {
     RenderPassDepthStencilAttachment {
         view,
-        depth_ops: Some(Operations {
-            load,
-            store: StoreOp::Store,
-        }),
+        depth_ops: Some(Operations { load, store }),
         stencil_ops: None,
     }
 }
@@ -90,6 +95,36 @@ pub(in crate::renderer::packdraw) struct SegmentTargets<'a> {
     pub(in crate::renderer::packdraw) draw_group: Option<(u32, &'a BindGroup)>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(in crate::renderer::packdraw) struct SegmentOps<'a> {
+    pub(in crate::renderer::packdraw) open: Option<&'a dyn Fn(u8) -> LoadOp<wgpu::Color>>,
+    pub(in crate::renderer::packdraw) discard_depth: bool,
+}
+
+pub(in crate::renderer::packdraw) fn segment_range(
+    frame: &EntityFrame,
+    segment: Segment,
+) -> std::ops::Range<usize> {
+    let start = frame
+        .entity_batches
+        .partition_point(|b| b.segment < segment);
+    start..start + frame.entity_batches[start..].partition_point(|b| b.segment == segment)
+}
+
+#[cfg(feature = "native_shaders")]
+pub(in crate::renderer::packdraw) fn segment_records(
+    frame: &EntityFrame,
+    passes: &EntityPasses,
+    segment: Segment,
+) -> bool {
+    frame.entity_buffer.is_some()
+        && any_pass(&frame.entity_batches[segment_range(frame, segment)], passes)
+}
+
+fn any_pass(batches: &[EntityBatch], passes: &EntityPasses) -> bool {
+    batches.iter().any(|b| passes[b.pass.index()].is_some())
+}
+
 pub(in crate::renderer::packdraw) fn entity_segment(
     render_context: &mut RenderContext,
     world: &World,
@@ -99,16 +134,36 @@ pub(in crate::renderer::packdraw) fn entity_segment(
     main_depth: &TextureView,
     own: Option<&SegmentTargets<'_>>,
 ) {
+    entity_segment_with(
+        render_context,
+        world,
+        frame,
+        passes,
+        segment,
+        main_depth,
+        own,
+        SegmentOps::default(),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::renderer::packdraw) fn entity_segment_with(
+    render_context: &mut RenderContext,
+    world: &World,
+    frame: &EntityFrame,
+    passes: &EntityPasses,
+    segment: Segment,
+    main_depth: &TextureView,
+    own: Option<&SegmentTargets<'_>>,
+    ops: SegmentOps<'_>,
+) {
     let Some(instances) = frame.entity_buffer.as_ref() else {
         return;
     };
-    let start = frame
-        .entity_batches
-        .partition_point(|b| b.segment < segment);
-    let end = start + frame.entity_batches[start..].partition_point(|b| b.segment == segment);
+    let end = segment_range(frame, segment).end;
     let meshes = world.resource::<RenderAssets<bevy::render::mesh::RenderMesh>>();
     let allocator = world.resource::<bevy::render::mesh::allocator::MeshAllocator>();
-    let mut at = start;
+    let mut at = segment_range(frame, segment).start;
     while at < end {
         let kind = frame.entity_batches[at].pass;
         let run = at
@@ -123,19 +178,34 @@ pub(in crate::renderer::packdraw) fn entity_segment(
         };
         let (opaque, blend) = (&entities.opaque, &entities.blend);
         let own = own.filter(|_| matches!(segment, Segment::Shadow | Segment::Display));
-        let attachments = match own.and_then(|s| s.color) {
-            Some(views) => views
-                .iter()
-                .map(|view| color_attachment(view, LoadOp::Load))
-                .collect(),
-            None => load_attachments(&entities.attachments),
-        };
+        let attachments: Vec<Option<RenderPassColorAttachment<'_>>> =
+            match own.and_then(|s| s.color) {
+                Some(views) => views
+                    .iter()
+                    .map(|view| color_attachment(view, LoadOp::Load))
+                    .collect(),
+                None => entities
+                    .attachments
+                    .iter()
+                    .map(|a| {
+                        color_attachment(
+                            &a.view,
+                            ops.open.map_or(LoadOp::Load, |open| open(a.target)),
+                        )
+                    })
+                    .collect(),
+            };
         let depth_view = match segment {
             Segment::Sky => None,
             Segment::Shadow | Segment::Display => own.map(|s| s.depth),
             _ => Some(main_depth),
         };
-        let depth = depth_view.map(|view| depth_attachment(view, LoadOp::Load));
+        let store = if ops.discard_depth && !any_pass(&frame.entity_batches[at..end], passes) {
+            StoreOp::Discard
+        } else {
+            StoreOp::Store
+        };
+        let depth = depth_view.map(|view| depth_attachment_ops(view, LoadOp::Load, store));
         let mut encoder = render_context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some(gpu_label!("entities")),
             color_attachments: &attachments,

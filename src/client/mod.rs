@@ -26,7 +26,11 @@ pub(crate) mod lod;
 pub(crate) mod mesh_worker;
 pub(crate) mod outbox;
 pub(crate) mod packets;
+#[cfg(any(feature = "eagler", target_arch = "wasm32", singleplayer))]
+pub(crate) mod parked;
 pub(crate) mod recipes;
+#[cfg(any(self_update, singleplayer))]
+pub(crate) mod release;
 #[cfg(self_update)]
 pub(crate) mod self_update;
 pub(crate) mod server_packs;
@@ -41,6 +45,7 @@ pub(crate) mod sulfur_archetypes;
 pub(crate) mod tablist;
 pub(crate) mod tick;
 pub(crate) mod tick_rate;
+pub(crate) mod tps;
 pub(crate) mod tracking;
 #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
 pub(crate) mod update_checker;

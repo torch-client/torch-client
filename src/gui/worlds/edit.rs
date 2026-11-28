@@ -20,14 +20,8 @@ const MIB: f64 = 1_048_576.0;
 
 const LABEL_Y: f32 = 25.0;
 const NAME_Y: f32 = 39.0;
-const RESET_ICON_Y: f32 = 64.0;
-const FOLDER_Y: f32 = 89.0;
-const BACKUP_Y: f32 = 114.0;
-const BACKUP_FOLDER_Y: f32 = 139.0;
-const OPTIMIZE_Y: f32 = 164.0;
-const SPACER_Y: f32 = 189.0;
-const BOTTOM_ROW_Y: f32 = 214.0;
-const LAYOUT_H: f32 = 234.0;
+const FIRST_ROW_Y: f32 = 64.0;
+const ROW_STEP: f32 = 25.0;
 
 #[derive(Default)]
 pub struct State {
@@ -48,21 +42,75 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Action {
     Rename,
     Close,
     ResetIcon,
+    OpenFolder,
     Backup,
+    BackupFolder,
+    #[cfg(target_os = "android")]
+    Export,
     Optimize,
 }
 
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     menu::background(p, ctx.vw, ctx.vh);
 
-    let x = ((ctx.vw - WIDTH) / 2.0).trunc();
-    let top = ((ctx.vh - LAYOUT_H) / 2.0).trunc();
-
     let edit = &mut state.worlds.edit;
+
+    let optimize = (
+        label!("selectWorld.edit.optimize"),
+        true,
+        true,
+        Action::Optimize,
+    );
+    let mut rows = vec![
+        vec![(
+            label!("selectWorld.edit.resetIcon"),
+            edit.has_icon,
+            is_backed(Control::ResetIcon),
+            Action::ResetIcon,
+        )],
+        vec![(
+            label!("selectWorld.edit.openFolder"),
+            true,
+            true,
+            Action::OpenFolder,
+        )],
+        vec![(
+            label!("selectWorld.edit.backup"),
+            true,
+            is_backed(Control::Backup),
+            Action::Backup,
+        )],
+        vec![(
+            label!("selectWorld.edit.backupFolder"),
+            true,
+            true,
+            Action::BackupFolder,
+        )],
+    ];
+    #[cfg(target_os = "android")]
+    rows.push(vec![
+        (
+            crate::lang::tr!("singleplayer.export.button"),
+            !super::transfer::exporting(),
+            true,
+            Action::Export,
+        ),
+        optimize,
+    ]);
+    #[cfg(not(target_os = "android"))]
+    rows.push(vec![optimize]);
+
+    let spacer_y = FIRST_ROW_Y + rows.len() as f32 * ROW_STEP;
+    let bottom_row_y = spacer_y + ROW_STEP;
+    let layout_h = bottom_row_y + WIDGET_HEIGHT;
+    let x = ((ctx.vw - WIDTH) / 2.0).trunc();
+    let top = ((ctx.vh - layout_h) / 2.0).trunc();
+
     let mut action = None;
     let mut unsupported_hover = false;
 
@@ -77,49 +125,25 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         .update(p, ctx, x, top + NAME_Y, WIDTH, WIDGET_HEIGHT);
     let can_save = !is_blank(&edit.name.text);
 
-    let rows = [
-        (
-            label!("selectWorld.edit.resetIcon"),
-            RESET_ICON_Y,
-            edit.has_icon,
-            is_backed(Control::ResetIcon),
-        ),
-        (label!("selectWorld.edit.openFolder"), FOLDER_Y, true, true),
-        (
-            label!("selectWorld.edit.backup"),
-            BACKUP_Y,
-            true,
-            is_backed(Control::Backup),
-        ),
-        (
-            label!("selectWorld.edit.backupFolder"),
-            BACKUP_FOLDER_Y,
-            true,
-            true,
-        ),
-        (label!("selectWorld.edit.optimize"), OPTIMIZE_Y, true, true),
-    ];
-    for (i, &(text, y, active, backed)) in rows.iter().enumerate() {
-        let button = Button {
-            active: active && backed,
-            ..Button::new(x, top + y, WIDTH, WIDGET_HEIGHT, text)
-        };
-        if !backed && ctx.hovering(x, top + y, WIDTH, WIDGET_HEIGHT) {
-            unsupported_hover = true;
-        }
-        if !button.draw(p, ctx) {
-            continue;
-        }
-        match i {
-            0 => action = Some(Action::ResetIcon),
-            1 => crate::platform::url::open_folder(&store::world_dir(&edit.folder)),
-            2 => action = Some(Action::Backup),
-            3 => crate::platform::url::open_folder(&store::backups_dir()),
-            _ => action = Some(Action::Optimize),
+    for (i, row) in rows.iter().enumerate() {
+        let y = top + FIRST_ROW_Y + i as f32 * ROW_STEP;
+        let w = if row.len() > 1 { HALF_WIDTH } else { WIDTH };
+        for (j, &(text, active, backed, act)) in row.iter().enumerate() {
+            let bx = x + j as f32 * (HALF_WIDTH + ROW_SPACING);
+            let button = Button {
+                active: active && backed,
+                ..Button::new(bx, y, w, WIDGET_HEIGHT, text)
+            };
+            if !backed && ctx.hovering(bx, y, w, WIDGET_HEIGHT) {
+                unsupported_hover = true;
+            }
+            if button.draw(p, ctx) {
+                action = Some(act);
+            }
         }
     }
 
-    let row_y = top + BOTTOM_ROW_Y;
+    let row_y = top + bottom_row_y;
     let save = Button {
         active: can_save,
         ..Button::new(
@@ -148,7 +172,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     }
 
     if let Some(error) = &edit.error {
-        p.text_centered(error, ctx.vw / 2.0, top + SPACER_Y + 6.0, RED, true);
+        p.text_centered(error, ctx.vw / 2.0, top + spacer_y + 6.0, RED, true);
     }
     p.text_centered(
         label!("selectWorld.edit.title"),
@@ -172,6 +196,12 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             Ok(()) => edit.has_icon = false,
             Err(e) => edit.error = Some(e),
         },
+        Some(Action::OpenFolder) => {
+            crate::platform::url::open_folder(&store::world_dir(&edit.folder))
+        }
+        Some(Action::BackupFolder) => crate::platform::url::open_folder(&store::backups_dir()),
+        #[cfg(target_os = "android")]
+        Some(Action::Export) => super::transfer::export(&edit.folder),
         Some(Action::Backup) => {
             let toast = backup_toast(&edit.folder);
             let settings = ToastSettings::from_state(state);

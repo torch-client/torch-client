@@ -87,6 +87,30 @@ pub fn keys_toward(dx: f64, dz: f64, yaw: f32) -> Option<u8> {
     Some(DIRS[i])
 }
 
+pub fn eye_next_tick(bot: &Client) -> Option<[f64; 3]> {
+    let eye = bot.eye_position().ok()?;
+    let v = bot
+        .component::<azalea::entity::Physics>()
+        .map_or(Default::default(), |p| p.velocity);
+    Some([eye.x + v.x, eye.y + v.y, eye.z + v.z])
+}
+
+pub fn centre(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+    [
+        (min[0] + max[0]) * 0.5,
+        (min[1] + max[1]) * 0.5,
+        (min[2] + max[2]) * 0.5,
+    ]
+}
+
+pub fn cos_toward(forward: [f64; 3], eye: [f64; 3], to: [f64; 3]) -> Option<f64> {
+    let d = [to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    (len > 1e-6).then(|| {
+        ((forward[0] * d[0] + forward[1] * d[1] + forward[2] * d[2]) / len).clamp(-1.0, 1.0)
+    })
+}
+
 pub fn box_distance(p: [f64; 3], min: [f64; 3], max: [f64; 3]) -> f64 {
     let d = |i: usize| (min[i] - p[i]).max(0.0).max(p[i] - max[i]);
     (d(0) * d(0) + d(1) * d(1) + d(2) * d(2)).sqrt()

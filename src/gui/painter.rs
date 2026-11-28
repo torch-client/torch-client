@@ -1,5 +1,5 @@
 use crate::gui::atlas::{GuiAtlas, Region, Scaling};
-use crate::gui::draw::{GLINT_UV_BIAS, UNIHEX_UV_BIAS};
+use crate::gui::draw::GLINT_UV_BIAS;
 use crate::items::dispatch::{ItemUse, ItemWorld, Owner};
 use crate::session::SlotStack;
 use crate::text::{Glyph, Span, Style};
@@ -310,14 +310,11 @@ impl<'a> Painter<'a> {
         else {
             return;
         };
-        let bias = if unihex { UNIHEX_UV_BIAS } else { 0.0 };
-        let ([mut au0, mut av0], [mut au1, mut av1]) = if unihex {
-            (self.atlas.unihex_uv(u0, v0), self.atlas.unihex_uv(u1, v1))
+        let ([au0, mut av0], [au1, mut av1]) = if unihex {
+            self.atlas.unihex_uvs(u0, v0, u1, v1)
         } else {
             (self.atlas.uv(u0, v0), self.atlas.uv(u1, v1))
         };
-        au0 += bias;
-        au1 += bias;
         if self.glint && !unihex {
             av0 += GLINT_UV_BIAS;
             av1 += GLINT_UV_BIAS;

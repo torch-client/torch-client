@@ -59,7 +59,9 @@ def name(platform, on):
     if platform == "android":
         return "torch-client-android-arm64.apk"
     if platform == "web":
-        return "torch-client-html%s-beta.html" % ("-mobile" if "mobile_ui" in on else "")
+        mobile = "-mobile" if "mobile_ui" in on else ""
+        legit = "" if "click_gui" in on else "-legit"
+        return "torch-client-html%s%s-beta.html" % (mobile, legit)
     sys.exit("unknown platform %r (linux, windows, android, web)" % platform)
 
 def main():

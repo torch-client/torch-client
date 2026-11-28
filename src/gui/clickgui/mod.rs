@@ -1096,6 +1096,8 @@ impl ClickGuiState {
         self.matches.clear();
         self.selected = 0;
         self.match_top = 0;
+        #[cfg(feature = "module_panel")]
+        self.modules.opened();
     }
 
     pub fn take_close(&mut self) -> bool {

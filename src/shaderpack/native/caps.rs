@@ -204,7 +204,7 @@ pub(crate) const TIERS: &[Tier] = &[
     },
     Tier {
         name: TierName::Android,
-        loads_packs: false,
+        loads_packs: true,
         compute: true,
         storage_textures: true,
         max_outputs: 4,
@@ -335,13 +335,16 @@ mod tests {
     }
 
     #[test]
-    fn desktop_and_webgl2_load_packs() {
+    fn every_tier_but_webgpu_loads_packs() {
         let loading: Vec<TierName> = TIERS
             .iter()
             .filter(|t| t.loads_packs)
             .map(|t| t.name)
             .collect();
-        assert_eq!(loading, [TierName::Desktop, TierName::WebGl2]);
+        assert_eq!(
+            loading,
+            [TierName::Desktop, TierName::WebGl2, TierName::Android]
+        );
     }
 
     #[test]

@@ -636,8 +636,10 @@ fn setup(
         Msaa::Off,
         Tonemapping::None,
         #[cfg(all(
-            target_arch = "wasm32",
-            not(feature = "webgpu"),
+            any(
+                all(target_arch = "wasm32", not(feature = "webgpu")),
+                target_os = "android"
+            ),
             not(feature = "builtin_shaders")
         ))]
         DebandDither::Disabled,
@@ -1199,7 +1201,7 @@ pub fn scene_camera(
     )
 }
 
-fn skip_redundant_blits(
+pub(crate) fn skip_redundant_blits(
     primary_window: Query<Entity, With<PrimaryWindow>>,
     mut cameras: Query<(&mut Camera, &bevy::camera::RenderTarget)>,
     mut last: Local<HashMap<bevy::camera::NormalizedRenderTarget, isize>>,
@@ -1539,6 +1541,8 @@ fn collect_hud_info(
     ),
 ) {
     crate::prof_span!("render:collect_hud_info");
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Hud);
     let hud_visible = !state.in_menu() && !state.hide_gui;
     let camera = camera_q.single().ok();
     let mut nametags = std::mem::take(&mut state.hud.nametags);
@@ -1597,12 +1601,13 @@ fn collect_hud_info(
     #[cfg(feature = "budget")]
     crate::diag::budget::note_drawn_entities(rig_node_q.iter().count());
     #[cfg(feature = "budget")]
+    crate::diag::budget::note_terrain(
+        terrain_stats.0.drawn.load(AtomicOrdering::Relaxed),
+        terrain_stats.0.draws.load(AtomicOrdering::Relaxed),
+    );
+    #[cfg(feature = "budget")]
     if let Some(sampled) = crate::diag::budget::sample() {
-        if cfg!(target_arch = "wasm32") {
-            crate::log_info!("budget", "frame: {}", sampled.line());
-        } else {
-            crate::log_debug!("render", "frame budget: {}", sampled.line());
-        }
+        crate::log_info!("budget", "frame: {}", sampled.line());
     }
 
     *gated_ms += time.delta_secs() * 1000.0;
@@ -1816,10 +1821,14 @@ fn log_frame_rate(
     view: Res<FrameView>,
     tracker: Res<super::framerate::FramerateLimitTracker>,
     device: Res<bevy::render::renderer::RenderDevice>,
+    #[cfg(feature = "shader_support")] adapter: Res<bevy::render::renderer::RenderAdapter>,
     mut frames: Local<u32>,
     mut since: Local<f32>,
     mut limits_logged: Local<bool>,
 ) {
+    if !crate::diag::debug_on("render") {
+        return;
+    }
     const REPORT_EVERY: f32 = 5.0;
     *frames += 1;
     *since += time.delta_secs();
@@ -1840,6 +1849,42 @@ fn log_frame_rate(
             limits.max_buffer_size,
             limits.max_vertex_buffers,
             limits.max_vertex_attributes,
+        );
+        use bevy::render::settings::WgpuFeatures;
+        let features = device.features();
+        let has = |feature: WgpuFeatures| features.contains(feature);
+        #[cfg(feature = "shader_support")]
+        let driver = {
+            let vulkan = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }.map(|hal| {
+                let raw = hal.shared_instance().raw_instance();
+                let supported =
+                    unsafe { raw.get_physical_device_features(hal.raw_physical_device()) };
+                let limits = hal.physical_device_capabilities().properties().limits;
+                (
+                    supported.multi_draw_indirect != 0,
+                    limits.max_draw_indirect_count,
+                )
+            });
+            match vulkan {
+                Some((multi_draw, max_count)) => format!(
+                    ", vulkan multiDrawIndirect {multi_draw}, maxDrawIndirectCount {max_count}"
+                ),
+                None => ", vulkan n/a".to_string(),
+            }
+        };
+        #[cfg(not(feature = "shader_support"))]
+        let driver = "";
+        crate::log_info!(
+            "render",
+            "gpu features: multi_draw_indirect_count {}, indirect_first_instance {}, shader_f16 {}, \
+             timestamp_query {}, timestamp_query_inside_passes {}, texture_compression_astc {}{}",
+            has(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT),
+            has(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
+            has(WgpuFeatures::SHADER_F16),
+            has(WgpuFeatures::TIMESTAMP_QUERY),
+            has(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_PASSES),
+            has(WgpuFeatures::TEXTURE_COMPRESSION_ASTC),
+            driver,
         );
     }
     let focused = windows.single().map(|w| w.focused).unwrap_or(false);
@@ -2185,14 +2230,45 @@ fn gate_cameras(
     }
 }
 
+#[cfg(all(feature = "budget", not(target_arch = "wasm32")))]
+fn budget_frame_first() {
+    crate::diag::budget::frame_first();
+}
+
 #[cfg(feature = "budget")]
-fn budget_frame_start() {
+fn budget_frame_start(
+    gui: Res<crate::gui::GuiState>,
+    view: Res<FrameView>,
+    tracker: Res<super::framerate::FramerateLimitTracker>,
+) {
     crate::diag::budget::frame_start();
+    let cap = tracker.limit(&gui, view.in_world);
+    let period = if cap == 0 || cap >= crate::gui::MAX_FPS_UNLIMITED {
+        0
+    } else {
+        1_000_000 / u64::from(cap)
+    };
+    crate::diag::budget::set_frame_period(period);
+}
+
+#[cfg(feature = "budget")]
+#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum BudgetBoundary {
+    PreUpdate,
+    Fixed,
+    Update,
+    PostUpdate,
+    Last,
 }
 
 #[cfg(feature = "budget")]
 fn budget_frame_end(gate: Res<FrameGate>) {
     crate::diag::budget::frame_end(gate.render);
+}
+
+#[cfg(all(feature = "budget", not(target_arch = "wasm32")))]
+fn budget_render_handoff() {
+    crate::diag::budget::render_handoff();
 }
 
 #[cfg(feature = "budget")]
@@ -2226,7 +2302,7 @@ fn report_render_spans(
             .map(|(node, ms)| format!("{node} {ms:.3}"))
             .collect::<Vec<_>>()
             .join("  ");
-        crate::log_info!("render", "graph {label} {total:.2} ms total: {line}");
+        crate::log_info!("render", "graph {label} total {total:.2} ms | {line}");
     }
 }
 
@@ -2271,8 +2347,23 @@ fn budget_mark_prepare() {
 }
 
 #[cfg(feature = "budget")]
-fn budget_mark_draw() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Draw);
+fn budget_mark_graph() {
+    crate::diag::budget::render_mark(crate::diag::budget::Phase::Graph);
+}
+
+#[cfg(feature = "budget")]
+fn budget_mark_submit() {
+    crate::diag::budget::render_mark(crate::diag::budget::Phase::Submit);
+}
+
+#[cfg(feature = "budget")]
+fn budget_mark_present() {
+    crate::diag::budget::render_mark(crate::diag::budget::Phase::Present);
+}
+
+#[cfg(feature = "budget")]
+fn budget_render_end() {
+    crate::diag::budget::render_end();
 }
 
 #[cfg(feature = "budget")]
@@ -2312,13 +2403,13 @@ fn budget_count_render_work(
             .sum()
     }
 
-    let draws = binned(&opaque)
+    let items = binned(&opaque)
         + binned(&alpha_mask)
         + transparent
             .values()
             .map(|phase| phase.items.len())
             .sum::<usize>();
-    crate::diag::budget::note_render_work(opaque.len(), draws);
+    crate::diag::budget::note_render_work(opaque.len(), items);
 }
 
 fn note_frame() {
@@ -2919,12 +3010,15 @@ pub fn run(
                 )),
                 ..default()
             })
+            .set(bevy::pbr::PbrPlugin {
+                use_gpu_instance_buffer_builder: !crate::platform::env::flag(
+                    "MC_NO_GPU_PREPROCESS",
+                ),
+                ..default()
+            })
             .disable::<bevy::app::PanicHandlerPlugin>(),
     )
-    .add_plugins((
-        #[cfg(feature = "budget")]
-        bevy::render::diagnostic::RenderDiagnosticsPlugin,
-    ))
+    .add_plugins(super::gpu_guard::GpuGuardPlugin)
     .insert_resource(bevy::winit::WinitSettings {
         focused_mode: bevy::winit::UpdateMode::Continuous,
         unfocused_mode: unfocused_update_mode(),
@@ -3124,6 +3218,7 @@ pub fn run(
         .add_systems(Update, crate::renderer::input::track_lifecycle)
         .add_systems(Update, log_window_geometry)
         .add_systems(Update, fullscreen_key)
+        .add_systems(Update, super::screenshot::key)
         .add_systems(
             Update,
             web_pointer_lock
@@ -3269,7 +3364,6 @@ pub fn run(
 
     #[cfg(feature = "budget")]
     app.add_systems(First, budget_frame_start.after(limit_framerate))
-        .add_systems(Update, report_render_spans)
         .add_systems(Last, budget_frame_end)
         .add_systems(
             PostUpdate,
@@ -3280,9 +3374,62 @@ pub fn run(
                 budget_post_end.after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
             ),
         );
+    #[cfg(all(feature = "budget", not(target_arch = "wasm32")))]
+    app.add_systems(First, budget_frame_first.before(limit_framerate));
+    #[cfg(feature = "budget")]
+    {
+        use crate::diag::budget::{Sched, sched_mark};
+        app.add_systems(BudgetBoundary::PreUpdate, || sched_mark(Sched::First))
+            .add_systems(BudgetBoundary::Fixed, || sched_mark(Sched::Pre))
+            .add_systems(BudgetBoundary::Update, || sched_mark(Sched::Fixed))
+            .add_systems(BudgetBoundary::PostUpdate, || sched_mark(Sched::Update))
+            .add_systems(BudgetBoundary::Last, || sched_mark(Sched::PostUpdate));
+        let mut order = app
+            .world_mut()
+            .resource_mut::<bevy::app::MainScheduleOrder>();
+        order.insert_before(PreUpdate, BudgetBoundary::PreUpdate);
+        order.insert_after(PreUpdate, BudgetBoundary::Fixed);
+        order.insert_before(Update, BudgetBoundary::Update);
+        order.insert_before(PostUpdate, BudgetBoundary::PostUpdate);
+        order.insert_before(Last, BudgetBoundary::Last);
+    }
+    #[cfg(feature = "budget")]
+    {
+        let graph = cfg!(target_arch = "wasm32") || crate::platform::env::flag("MC_BUDGET_GRAPH");
+        let pack_timing =
+            cfg!(feature = "shader_support") && crate::platform::env::flag("MC_SHADERPACK_TIMING");
+        if graph || pack_timing {
+            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+        }
+        if graph {
+            app.add_systems(Update, report_render_spans);
+        }
+    }
     #[cfg(feature = "budget")]
     if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
         use bevy::render::RenderSystems as Set;
+        use bevy::render::renderer::{RenderGraph, RenderGraphSystems as GraphSet};
+        #[cfg(not(target_arch = "wasm32"))]
+        render_app.add_systems(bevy::render::ExtractSchedule, budget_render_handoff);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(mut extract) = render_app.take_extract() {
+            render_app.set_extract(move |main_world: &mut World, render_world: &mut World| {
+                crate::diag::budget::extract_start();
+                extract(main_world, render_world);
+                crate::diag::budget::extract_end();
+            });
+        }
+        render_app.add_systems(
+            RenderGraph,
+            (
+                budget_mark_graph
+                    .after(GraphSet::Render)
+                    .before(GraphSet::Submit),
+                budget_mark_submit
+                    .after(GraphSet::Submit)
+                    .before(GraphSet::Finish),
+            ),
+        );
         render_app.add_systems(
             bevy::render::Render,
             (
@@ -3302,7 +3449,8 @@ pub fn run(
                     .after(Set::PrepareViews)
                     .before(Set::Queue),
                 budget_mark_prepare.after(Set::Prepare).before(Set::Render),
-                budget_mark_draw.in_set(Set::PostCleanup),
+                budget_mark_present.after(Set::Render).before(Set::Cleanup),
+                budget_render_end.in_set(Set::PostCleanup),
                 budget_count_render_work
                     .after(Set::PhaseSort)
                     .before(Set::Render),
@@ -3325,6 +3473,10 @@ pub fn run(
 
     #[cfg(feature = "mobile_ui")]
     crate::mobile::register(&mut app);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::renderer::scene_pass::build(&mut app);
+    #[cfg(target_os = "android")]
+    crate::platform::perf_hint::register(&mut app);
 
     if !matches!(std::env::var("MC_EXEC").as_deref(), Ok("mt")) {
         use bevy::ecs::schedule::SingleThreadedExecutor;

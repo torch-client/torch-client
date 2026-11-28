@@ -293,13 +293,19 @@ fn painting_variant(
     use azalea_inventory::components as comp;
 
     let component = data.get_component::<comp::PaintingVariant>()?;
-    let azalea_registry::Holder::Reference(variant) = &component.variant else {
-        return None;
-    };
-    let key = variant.key_owned(registries?)?;
-    Some(Box::from(
-        azalea_registry::DataRegistryKey::into_ident(key).path(),
-    ))
+    match &component.variant {
+        azalea_registry::Holder::Reference(variant) => {
+            let registries = registries?;
+            let ident =
+                azalea_registry::DataRegistryKey::into_ident(variant.key_owned(registries)?);
+            Some(Box::from(crate::util::variants::painting_from_registry(
+                registries, &ident,
+            )))
+        }
+        azalea_registry::Holder::Direct(d) => {
+            crate::util::variants::painting_from_direct(d).map(Box::from)
+        }
+    }
 }
 
 pub(crate) fn banner_layers(
@@ -600,11 +606,9 @@ pub(crate) fn creative_stack(
         });
     }
     if let Some(name) = &stack.extra.painting_variant
-        && let Some(id) = registries.and_then(|r| painting_variant_id(r, name))
+        && let Some(variant) = registries.and_then(|r| painting_variant_id(r, name))
     {
-        out = out.with_component(azalea_inventory::components::PaintingVariant {
-            variant: azalea_registry::Holder::Reference(id),
-        });
+        out = out.with_component(azalea_inventory::components::PaintingVariant { variant });
     }
     out
 }
@@ -612,18 +616,38 @@ pub(crate) fn creative_stack(
 fn painting_variant_id(
     registries: &azalea_core::registry_holder::RegistryHolder,
     name: &str,
-) -> Option<azalea_registry::data::PaintingVariant> {
+) -> Option<
+    azalea_registry::Holder<
+        azalea_registry::data::PaintingVariant,
+        azalea_inventory::components::PaintingVariantData,
+    >,
+> {
     use azalea_registry::DataRegistry;
     use azalea_registry::identifier::Identifier;
 
+    use crate::util::variants::PaintingOrigin;
+
     static KEY: std::sync::LazyLock<Identifier> =
         std::sync::LazyLock::new(|| Identifier::from("painting_variant"));
-    let id = registries
-        .extra
-        .get(&*KEY)?
-        .map
-        .get_index_of(&Identifier::new(name))?;
-    Some(azalea_registry::data::PaintingVariant::new_raw(id as u32))
+    let id = match crate::util::variants::server_painting(name) {
+        Some((v, PaintingOrigin::Direct { asset_id })) => {
+            return Some(azalea_registry::Holder::Direct(
+                azalea_inventory::components::PaintingVariantData {
+                    width: v.width as i32,
+                    height: v.height as i32,
+                    asset_id: Identifier::new(asset_id.as_str()),
+                    title: v.title.clone(),
+                    author: v.author.clone(),
+                },
+            ));
+        }
+        Some((_, PaintingOrigin::Registry(id))) => Identifier::new(id.as_str()),
+        None => Identifier::new(name),
+    };
+    let index = registries.extra.get(&*KEY)?.map.get_index_of(&id)?;
+    Some(azalea_registry::Holder::Reference(
+        azalea_registry::data::PaintingVariant::new_raw(index as u32),
+    ))
 }
 
 pub(crate) fn set_creative_slot(bot: &Client, slot: u16, stack: ItemStack) {

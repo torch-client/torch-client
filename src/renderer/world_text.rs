@@ -430,6 +430,7 @@ fn setup(
             texture: Some(gui.image.clone()),
             params: EntityParams::new(LightMode::Text, 0.0, Lit::full_bright()),
             glint_texture: None,
+            lightmap: None,
             alpha_mode: AlphaMode::Blend,
             depth_bias: pass.depth_bias(),
             sort_bias: 0.0,

@@ -14,6 +14,13 @@ pub(crate) enum Source {
         entries: Vec<zip::Entry>,
         index: HashMap<String, usize>,
     },
+    #[cfg_attr(
+        not(feature = "native_shaders"),
+        allow(dead_code, reason = "only the built-in native pack makes one")
+    )]
+    Embedded {
+        files: &'static [(&'static str, &'static [u8])],
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +115,7 @@ impl Source {
                 let entry = entries.get(*index.get(path)?)?;
                 zip::read(bytes, entry).ok()
             }
+            Source::Embedded { files } => embedded(files, path).map(<[u8]>::to_vec),
         }
     }
 
@@ -128,6 +136,9 @@ impl Source {
                 out
             }
             Source::Archive { index, .. } => index.keys().cloned().collect(),
+            Source::Embedded { files } => {
+                files.iter().map(|(path, _)| (*path).to_owned()).collect()
+            }
         }
     }
 
@@ -137,18 +148,26 @@ impl Source {
                 confined(root, path).is_some_and(|at| packfs::is_file(&at))
             }
             Source::Archive { index, .. } => index.contains_key(path),
+            Source::Embedded { files } => embedded(files, path).is_some(),
         }
     }
 
     #[cfg(resource_packs)]
     pub(crate) fn into_zip(self) -> Option<Vec<u8>> {
         match self {
-            Source::Directory { .. } => None,
+            Source::Directory { .. } | Source::Embedded { .. } => None,
             Source::Archive { bytes, .. } => {
                 Some(Arc::try_unwrap(bytes).unwrap_or_else(|shared| shared.to_vec()))
             }
         }
     }
+}
+
+fn embedded(files: &'static [(&'static str, &'static [u8])], path: &str) -> Option<&'static [u8]> {
+    files
+        .iter()
+        .find(|(at, _)| *at == path)
+        .map(|(_, bytes)| *bytes)
 }
 
 fn archive_root<'a>(names: impl Iterator<Item = &'a str>, root: &str) -> Option<String> {

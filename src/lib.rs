@@ -400,6 +400,7 @@ fn android_run(app: bevy::android::android_activity::AndroidApp) {
     platform::logcat::redirect_stdio();
     step("android_main entered");
     let _ = bevy::android::ANDROID_APP.set(app.clone());
+    platform::storage::android_move_to_public();
     platform::fullscreen::android_init();
 
     match platform::assets::android::read_apk_archive(&app) {
@@ -432,15 +433,21 @@ fn android_run(app: bevy::android::android_activity::AndroidApp) {
     }
 
     step("event loop ended, finishing the activity");
-    finish_and_exit(&app);
+    finish_and_exit();
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn finish_and_exit(app: &bevy::android::android_activity::AndroidApp) -> ! {
-    unsafe extern "C" {
-        fn ANativeActivity_finish(activity: *mut core::ffi::c_void);
+pub(crate) fn finish_and_exit() -> ! {
+    use jni::{jni_sig, jni_str};
+    let finished = platform::java::with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("finish"), jni_sig!("()V"), &[])
+            .map(|_| ())
+    });
+    match finished {
+        Some(Ok(())) => {}
+        Some(Err(e)) => step(&format!("Activity.finish failed: {e}")),
+        None => step("no AndroidApp to finish"),
     }
-    unsafe { ANativeActivity_finish(app.activity_as_ptr()) };
     std::thread::sleep(std::time::Duration::from_millis(100));
     std::process::exit(0);
 }
@@ -615,6 +622,7 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     client::worldsync::start_light_thread();
     client::worldsync::install_block_change_hook();
     azalea_world::chunk::set_decode_failure_hook(client::worldsync::chunk_decode_failed);
+    gui::tooltip::install_chat_lookup();
     #[cfg(feature = "render_lod")]
     client::lod::cache::install();
     #[cfg(feature = "ui_utils")]

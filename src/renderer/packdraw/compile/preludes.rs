@@ -112,7 +112,13 @@ layout(location = 14) in uint iris_EntityFlags;\n\
 vec3 iris_model(vec4 v) { return vec3(dot(iris_ModelRow0, v), dot(iris_ModelRow1, v), dot(iris_ModelRow2, v)); }\n\
 vec3 iris_position() { return iris_model(vec4(iris_EntityPosition, 1.0)); }\n\
 vec2 iris_uv0() { return iris_EntityUV; }\n\
-vec2 iris_light() { return iris_EntityLight; }\n\
+vec2 iris_light() {\n    \
+    if ((iris_EntityFlags & 4u) != 0u) {\n        \
+        float iris_code = floor(length(iris_EntityNormal) + 0.5) - 1.0;\n        \
+        return vec2(floor(iris_code / 16.0), mod(iris_code, 16.0)) * 16.0;\n    \
+    }\n    \
+    return iris_EntityLight;\n\
+}\n\
 vec4 iris_color() {\n    \
     vec4 color = iris_EntityColor;\n    \
     if ((iris_EntityFlags & 1u) != 0u) { color.a = 1.0; }\n    \

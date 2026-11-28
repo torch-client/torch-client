@@ -131,6 +131,7 @@ pub struct SessionState {
     pub aim_target: Option<i32>,
     pub auto_mine: Option<MineIntent>,
     pub auto_mace: Option<CameraAim>,
+    pub kill_aura: Option<CameraAim>,
     pub safe_anchor: Option<CameraAim>,
     pub route_look: Option<CameraAim>,
     pub ore_miner_look: Option<CameraAim>,

@@ -1741,7 +1741,8 @@ pub(in crate::gui) fn click_in(ctx: &ScreenCtx, x: f32, y: f32, w: f32, h: f32) 
     return ctx.hovering(x, y, w, h)
         && ctx.input.left_release
         && touch_tap::pressed_in(x, y, w, h)
-        && !touch_tap::scrolled();
+        && !touch_tap::scrolled()
+        && !touch_tap::held(ctx.input.time);
 }
 
 #[cfg(feature = "mobile_ui")]
@@ -1782,13 +1783,15 @@ pub(in crate::gui) mod keyboard_lift {
 #[cfg(feature = "mobile_ui")]
 pub(in crate::gui) mod touch_tap {
     use bevy::math::Vec2;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
     const NONE: u64 = u64::MAX;
     static PRESS: AtomicU64 = AtomicU64::new(NONE);
     static SCROLLED: AtomicBool = AtomicBool::new(false);
+    static PRESS_TIME: AtomicU32 = AtomicU32::new(0);
 
-    pub(in crate::gui) fn note_press(at: Option<Vec2>) {
+    pub(in crate::gui) fn note_press(at: Option<Vec2>, now: f32) {
+        PRESS_TIME.store(now.to_bits(), Ordering::Relaxed);
         let packed = match at {
             Some(p) => ((p.x.to_bits() as u64) << 32) | p.y.to_bits() as u64,
             None => NONE,
@@ -1822,6 +1825,11 @@ pub(in crate::gui) mod touch_tap {
 
     pub(in crate::gui) fn scrolled() -> bool {
         SCROLLED.load(Ordering::Relaxed)
+    }
+
+    pub(in crate::gui) fn held(now: f32) -> bool {
+        now - f32::from_bits(PRESS_TIME.load(Ordering::Relaxed))
+            >= crate::gui::render::LONG_PRESS_SECS
     }
 }
 

@@ -7,9 +7,7 @@ use azalea_protocol::packets::game::s_test_instance_block_action::{
 use azalea_registry::identifier::Identifier;
 
 use super::{RED, cycle, field_label, on_off, parse_int, send, step, title};
-use crate::blockentities::game_master::{
-    MAX_SIZE, ROTATION_VALUES, TestInstanceEdit, parse_identifier,
-};
+use crate::blockentities::game_master::{MAX_SIZE, ROTATION_VALUES, TestInstanceEdit};
 use crate::gui::configphase::{INNER_PADDING, text_area};
 use crate::gui::painter::Painter;
 use crate::gui::tooltip::{label, translate};
@@ -17,6 +15,7 @@ use crate::gui::widgets::{Button, TextBox, WIDGET_HEIGHT};
 use crate::gui::{Screen, ScreenCtx};
 use crate::session::{GameMasterPacket, SharedMutex, TestInstanceStatus};
 use crate::text::Span;
+use crate::util::identifier::parse as parse_identifier;
 
 const WIDTH: f32 = 316.0;
 const BUTTON_PADDING: f32 = 8.0;

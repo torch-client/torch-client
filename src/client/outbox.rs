@@ -18,8 +18,25 @@ pub(crate) fn send(bot: &Client, packet: impl Packet<ServerboundGamePacket>) {
         .push((bot.entity, packet.into_variant()));
 }
 
+static AFTER_ATTACK: Mutex<Vec<(Entity, ServerboundGamePacket)>> = Mutex::new(Vec::new());
+
+pub(crate) fn send_after_attack(bot: &Client, packet: impl Packet<ServerboundGamePacket>) {
+    AFTER_ATTACK
+        .lock()
+        .unwrap()
+        .push((bot.entity, packet.into_variant()));
+}
+
 fn flush(world: &mut World) {
-    let queued = std::mem::take(&mut *QUEUE.lock().unwrap());
+    write_out(world, &QUEUE);
+}
+
+fn flush_after_attack(world: &mut World) {
+    write_out(world, &AFTER_ATTACK);
+}
+
+fn write_out(world: &mut World, queue: &Mutex<Vec<(Entity, ServerboundGamePacket)>>) {
+    let queued = std::mem::take(&mut *queue.lock().unwrap());
     for (sent_by, packet) in queued {
         world.trigger(SendGamePacketEvent { sent_by, packet });
     }
@@ -36,6 +53,12 @@ impl Plugin for OutboxPlugin {
                 .before(azalea::mining::handle_mining_queued)
                 .before(azalea::interact::handle_start_use_item_queued)
                 .before(azalea::attack::handle_attack_queued)
+                .before(PhysicsSystems),
+        )
+        .add_systems(
+            GameTick,
+            flush_after_attack
+                .after(azalea::attack::handle_attack_queued)
                 .before(PhysicsSystems),
         );
     }

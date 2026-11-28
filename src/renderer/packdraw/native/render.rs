@@ -50,6 +50,8 @@ pub(super) struct Install {
     pub(super) installed: Arc<NativeInstalled>,
     formats: Vec<TextureFormat>,
     pub(super) layouts: Vec<BindGroupLayout>,
+    pub(super) overwrites: Vec<bool>,
+    pub(super) depth_sampled: bool,
     pub(super) uniform: Buffer,
     pub(super) samplers: Samplers,
     pub(super) textures: InstallTextures,
@@ -318,6 +320,17 @@ fn install(
             .flatten()
             .any(|b| b.resource == resource)
     };
+    let samples_depth =
+        |bindings: &[api::Binding]| bindings.iter().any(|b| b.resource == Global::SceneDepth);
+    let depth_sampled = binds(Global::SceneDepth)
+        || built
+            .shadow
+            .as_ref()
+            .is_some_and(|shadow| samples_depth(&shadow.bindings))
+        || geometry
+            .as_ref()
+            .is_some_and(|geometry| samples_depth(&geometry.overlay.bindings));
+    let overwrites = built.passes.iter().map(super::node::overwrites).collect();
     let textures = InstallTextures {
         noise: binds(Global::Noise)
             .then(|| noise_target(device, queue, constants.noise_resolution)),
@@ -355,6 +368,8 @@ fn install(
         installed,
         formats,
         layouts,
+        overwrites,
+        depth_sampled,
         uniform,
         samplers,
         textures,
@@ -485,6 +500,7 @@ fn make_sized(
     formats: &[TextureFormat],
     view: UVec2,
     geometry: Option<&Geometry>,
+    depth_sampled: bool,
 ) -> Sized {
     let targets = built
         .targets
@@ -514,7 +530,11 @@ fn make_sized(
             let (depth, copy) = depth_pair(device, size, labels);
             (depth, Some(copy))
         } else {
-            let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+            let usage = if depth_sampled {
+                TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING
+            } else {
+                TextureUsages::RENDER_ATTACHMENT
+            };
             (
                 Target::new(device, labels[0], size, DEPTH_FORMAT, usage),
                 None,
@@ -630,6 +650,7 @@ pub(crate) fn prepare_native(
             &install.formats,
             size,
             install.geometry.as_ref(),
+            install.depth_sampled,
         ));
     }
 

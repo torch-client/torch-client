@@ -13,6 +13,7 @@ use crate::text::Span;
 mod api;
 mod author;
 mod blocks;
+mod buf;
 pub mod build;
 mod capture;
 mod chunk;

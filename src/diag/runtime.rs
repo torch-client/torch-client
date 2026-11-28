@@ -163,7 +163,7 @@ fn rss_anon_bytes() -> u64 {
     return wasm_linear_memory_bytes();
 
     #[cfg(not(target_arch = "wasm32"))]
-    return proc_kb_field("/proc/self/smaps_rollup", "Anonymous:");
+    return proc_kb_field("/proc/self/status", "RssAnon:");
 }
 
 fn cpu_ticks() -> u64 {
@@ -188,13 +188,13 @@ fn cpu_ticks() -> u64 {
     }
 }
 
-#[cfg_attr(not(feature = "profiling"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "profiling", feature = "budget")), allow(dead_code))]
 pub struct ThreadCpu {
     pub name: String,
     pub percent: f32,
 }
 
-#[cfg_attr(not(feature = "profiling"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "profiling", feature = "budget")), allow(dead_code))]
 pub fn thread_cpu() -> Vec<ThreadCpu> {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     return Vec::new();
@@ -203,7 +203,7 @@ pub fn thread_cpu() -> Vec<ThreadCpu> {
     return proc_thread_cpu();
 }
 
-#[cfg_attr(not(feature = "profiling"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "profiling", feature = "budget")), allow(dead_code))]
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn proc_thread_cpu() -> Vec<ThreadCpu> {
     use std::collections::HashMap;
@@ -261,21 +261,84 @@ fn proc_thread_cpu() -> Vec<ThreadCpu> {
     out
 }
 
-#[cfg_attr(not(feature = "profiling"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "profiling", feature = "budget")), allow(dead_code))]
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn clock_hz() -> u64 {
     static HZ: OnceLock<u64> = OnceLock::new();
     *HZ.get_or_init(|| {
-        let hz = unsafe { libc_sysconf(2) };
+        const SC_CLK_TCK: i32 = if cfg!(target_os = "android") { 6 } else { 2 };
+        let hz = unsafe { libc_sysconf(SC_CLK_TCK) };
         if hz > 0 { hz as u64 } else { 100 }
     })
 }
 
-#[cfg_attr(not(feature = "profiling"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "profiling", feature = "budget")), allow(dead_code))]
 #[cfg(any(target_os = "linux", target_os = "android"))]
 unsafe extern "C" {
     #[link_name = "sysconf"]
     fn libc_sysconf(name: i32) -> i64;
+}
+
+#[cfg_attr(not(feature = "budget"), allow(dead_code))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_pointer_width = "64"
+))]
+pub(crate) fn thread_cpu_us() -> Option<u64> {
+    #[repr(C)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
+    unsafe extern "C" {
+        #[link_name = "clock_gettime"]
+        fn libc_clock_gettime(clock: i32, time: *mut Timespec) -> i32;
+    }
+    const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+
+    let mut time = Timespec { sec: 0, nsec: 0 };
+    let failed = unsafe { libc_clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut time) } != 0;
+    if failed || time.sec < 0 || time.nsec < 0 {
+        return None;
+    }
+    Some(time.sec as u64 * 1_000_000 + time.nsec as u64 / 1_000)
+}
+
+#[cfg_attr(not(feature = "budget"), allow(dead_code))]
+#[cfg(not(all(
+    any(target_os = "linux", target_os = "android"),
+    target_pointer_width = "64"
+)))]
+pub(crate) fn thread_cpu_us() -> Option<u64> {
+    None
+}
+
+#[cfg_attr(not(feature = "budget"), allow(dead_code))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn current_cpu() -> Option<usize> {
+    unsafe extern "C" {
+        #[link_name = "sched_getcpu"]
+        fn libc_sched_getcpu() -> i32;
+    }
+    let cpu = unsafe { libc_sched_getcpu() };
+    usize::try_from(cpu).ok()
+}
+
+#[cfg_attr(not(feature = "budget"), allow(dead_code))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) fn current_cpu() -> Option<usize> {
+    None
+}
+
+#[cfg_attr(not(feature = "budget"), allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn major_faults() -> Option<u64> {
+    if !CPU_METRICS {
+        return None;
+    }
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let (_, after) = stat.rsplit_once(')')?;
+    after.split_whitespace().nth(9)?.parse().ok()
 }
 
 pub(crate) fn core_count() -> usize {

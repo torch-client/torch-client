@@ -1887,6 +1887,8 @@ fn sync_entities(
     ),
 ) {
     crate::prof_span!("render:sync_entities");
+    #[cfg(feature = "budget")]
+    let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Entities);
     *variant_tick = variant_tick.wrapping_add(1);
     let recompute_variants = *variant_tick % 4 == 0;
     let origin = *origin;

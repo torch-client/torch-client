@@ -63,11 +63,12 @@ pub(crate) fn sync_native_pack(
         .filter(|l| l.native)
         .map(|l| l.name.clone());
     let revision = gui.shaderpacks.revision();
+    let editing = gui.screen == crate::gui::Screen::ShaderOptions;
     let dimension = crate::renderer::dimension::current();
 
     if let Some(running) = pending.as_mut() {
         if Some(&running.name) != wanted.as_ref()
-            || running.revision != revision
+            || (!editing && running.revision != revision)
             || running.dimension != dimension
         {
             *pending = None;
@@ -119,7 +120,7 @@ pub(crate) fn sync_native_pack(
         None => wanted.is_some(),
         Some(current) => {
             Some(&current.name) != wanted.as_ref()
-                || current.revision != revision
+                || (!editing && current.revision != revision)
                 || current.dimension != dimension
         }
     };

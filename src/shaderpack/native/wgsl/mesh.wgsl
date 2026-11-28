@@ -14,6 +14,8 @@ struct torch_mesh_in {
 
 const torch_shade_in_alpha: u32 = 1u;
 
+const torch_light_in_normal: u32 = 4u;
+
 const torch_sky_part_shift: u32 = 8u;
 
 struct torch_mesh {
@@ -46,7 +48,12 @@ fn torch_mesh_decode(torch_in: torch_mesh_in) -> torch_mesh {
         torch_color.a = 1.0;
     }
     torch_m.color = torch_color * torch_in.tint;
-    torch_m.light = torch_in.light / 240.0;
+    if (torch_in.flags & torch_light_in_normal) != 0u {
+        let torch_packed = u32(max(round(length(torch_in.normal)), 1.0)) - 1u;
+        torch_m.light = vec2<f32>(f32((torch_packed >> 4u) & 15u), f32(torch_packed & 15u)) / 15.0;
+    } else {
+        torch_m.light = torch_in.light / 240.0;
+    }
     torch_m.overlay = torch_in.overlay;
     return torch_m;
 }

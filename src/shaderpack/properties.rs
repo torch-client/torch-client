@@ -52,6 +52,11 @@ impl Properties {
         self.sliders.contains(option)
     }
 
+    #[cfg(feature = "native_shaders")]
+    pub(crate) fn add_slider(&mut self, option: &str) {
+        self.sliders.insert(option.to_owned());
+    }
+
     pub(crate) fn columns(&self, screen: &str) -> Option<u32> {
         self.columns.get(screen).copied()
     }

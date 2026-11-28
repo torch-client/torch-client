@@ -1,6 +1,6 @@
 [package]
 name = "torch-client"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 
 [lib]
@@ -45,6 +45,11 @@ web = [
     "seed_cracker",
     "ui_utils",
 ]
+web_legit = [
+    "explore_modrinth",
+    "benchmark_feature",
+    "screen_record",
+]
 web_mobile = [
     "explore_modrinth",
     "benchmark_feature",
@@ -61,6 +66,8 @@ android = [
     "lua_mods",
     "mobile_ui",
     "module_panel",
+    "native_shaders",
+    "singleplayer",
 ]
 
 update_checker = ["dep:reqwest", "dep:rustls", "dep:sha1"]
@@ -87,7 +94,7 @@ module_panel = ["click_gui"]
 
 lua_mods = ["click_gui", "dep:mlua", "dep:flate2", "dep:reqwest", "dep:rustls", "dep:azalea-crypto", "dep:sha1"]
 
-singleplayer = []
+singleplayer = ["dep:libloading", "asset_download", "dep:sha2"]
 
 seed_cracker = ["click_gui", "dep:seedcrack"]
 
@@ -191,6 +198,7 @@ azalea-physics = { path = "vendor/azalea/azalea-physics" }
 azalea-core = { path = "vendor/azalea/azalea-core" }
 azalea-buf = { path = "vendor/azalea/azalea-buf" }
 azalea-chat = { path = "vendor/azalea/azalea-chat", features = ["simdnbt"] }
+azalea-language = { path = "vendor/azalea/azalea-language" }
 azalea-registry = { path = "vendor/azalea/azalea-registry" }
 simdnbt = "0.10"
 parking_lot = "0.12"
@@ -391,6 +399,10 @@ arboard = { version = "3.6", default-features = false, features = ["wayland-data
 winit = { version = "0.30", default-features = false }
 
 mlua = { version = "0.11", features = ["luau", "vendored", "send"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.libloading]
+version = "0.8.9"
+optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = [

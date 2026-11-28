@@ -39,6 +39,15 @@ pub fn load(s: &Store) {
     for l in list::ALL {
         load_list(l, &root);
     }
+
+    if let Some(f) = root.get("favorites").and_then(Json::as_array) {
+        s.set_favorite_names(
+            f.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_string)
+                .collect(),
+        );
+    }
 }
 
 const VERSION: u64 = 2;
@@ -204,6 +213,10 @@ fn document(s: &Store) -> String {
         json!(Mode::NAMES[s.profile() as usize]),
     );
     root.insert("modules".to_string(), Json::Object(mods));
+    let favorites = s.favorite_names();
+    if !favorites.is_empty() {
+        root.insert("favorites".to_string(), json!(favorites));
+    }
     for l in list::ALL {
         if let Some(rows) = save_list(l) {
             root.insert(l.key.to_string(), rows);

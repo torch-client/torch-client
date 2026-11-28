@@ -1010,6 +1010,19 @@ pub(super) fn poll_module_binds(
     }
     #[cfg(feature = "ui_utils")]
     crate::modules::ui_utils::poll_restore(&keys, &buttons);
+    {
+        use crate::gui::keybinds::Bound;
+        use crate::modules::registry::lunge_swap as lunge_swap_setting;
+        use crate::modules::store;
+        let pressed = match store().key(lunge_swap_setting::KEY) {
+            Bound::Unbound => false,
+            Bound::Key(code) => keys.just_pressed(code),
+            Bound::Mouse(button) => buttons.just_pressed(button),
+        };
+        if pressed && crate::modules::lunge_swap::enabled() {
+            crate::modules::lunge_swap::press();
+        }
+    }
     #[cfg(lua_mods)]
     if crate::modules::script::wants_keys() {
         let pressed = (keys.get_just_pressed().map(|&k| Bound::Key(k)))

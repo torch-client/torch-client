@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use super::auto_mace::{AimPoint, MaceSlot};
+use super::lunge_swap::{CarrierSlot, SpearSlot};
 use super::auto_mine::{FluidRule, InvFull, LowHealth, MineMode, ReachMode};
 use super::auto_totem::TotemMode;
 use super::better_tooltips::{DEFAULT_DISPLAY as BETTER_TOOLTIPS_DISPLAY, DisplayWhen};
@@ -714,6 +715,22 @@ modules! {
         WALLS: "Through walls",
             "Hit a target with blocks in between, which no hand could aim at",
             Toggle { on: false };
+    }
+
+    LungeSwap / lunge_swap: Combat, Normal,
+        "Stabs with a spear using the carrier slot's attack speed, lunging faster than the spear alone allows" {
+        SPEAR: "Spear slot",
+            "Hotbar slot the spear is taken from. Auto uses the first spear found, or the one you're holding",
+            Enum<SpearSlot> { default: SpearSlot::Auto };
+        CARRIER: "Carrier slot",
+            "Hotbar slot held between lunges. Empty slot recharges in 5 ticks — the fastest possible lunge rate",
+            Enum<CarrierSlot> { default: CarrierSlot::Empty };
+        COOLDOWN: "Cooldown",
+            "Percent the carrier slot's attack must have recharged before the stab fires",
+            Slider { min: 0.0, max: 100.0, value: 95.0, decimals: 0 };
+        KEY: "Key",
+            "Press to fire one lunge",
+            Key { default: Bound::Key(KeyCode::KeyR) };
     }
 
     AutoTotem / auto_totem: Combat, Normal,

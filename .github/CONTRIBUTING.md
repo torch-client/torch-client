@@ -89,4 +89,4 @@ To build without the default features, add `--no-default-features` and list the 
 
 ## AI_assisted contributions
 - **Test it yourself**, untested code will be closed.
-- **Answer reviews yourself**, do not be a [meat proxy](https://meatproxy.me/).
+- **Answer reviews yourself**, do not be a [meat proxy](https://dontbeameatproxy.com/).

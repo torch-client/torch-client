@@ -86,3 +86,7 @@ Each release build is one preset, on top of the default features:
 | `android` | Android |
 
 To build without the default features, add `--no-default-features` and list the ones you want.
+
+## AI_assisted contributions
+- **Test it yourself**, untested code will be closed.
+- **Answer reviews yourself**, do not be a [meat proxy](https://meatproxy.me/).

@@ -28,6 +28,7 @@ use super::auto_mine::shared::{
     EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, breakable, gate, present, select_tool,
     solid, state_at,
 };
+use super::outline::{Outline, block_box};
 use super::pathfinder::{self, QuietGoal, QuietOpts, Travel};
 use super::place::stock::{self, Held};
 use super::place::{self, Click, Fired, Want};
@@ -36,7 +37,6 @@ use super::sent::{self, Look};
 use super::{Edge, MS_PER_TICK, Phase, Store, roll, store};
 use crate::blocks::state_is_air;
 use crate::platform::time::Instant;
-use crate::renderer::world_draw::{self, Node};
 use crate::session::{CameraAim, SharedMutex};
 use fly::{Fly, Grid};
 use plan::{
@@ -195,7 +195,7 @@ static LOOK_OUT: AtomicBool = AtomicBool::new(false);
 
 static FLY_KEYS: AtomicU8 = AtomicU8::new(0);
 
-static DRAWN: Mutex<Option<(BlockPos, u32)>> = Mutex::new(None);
+static DRAWN: Mutex<Outline> = Mutex::new(Outline::new(OWNER, true));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -4317,17 +4317,9 @@ fn publish(shared: &SharedMutex, look: Option<CameraAim>) {
 
 fn draw(target: Option<(BlockPos, u32)>) {
     let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
-    if *drawn == target {
-        return;
-    }
-    *drawn = target;
     match target {
-        Some((t, color)) => {
-            let min = [f64::from(t.x), f64::from(t.y), f64::from(t.z)];
-            let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
-            world_draw::set(OWNER, vec![Node::boxed(min, max, color, true)]);
-        }
-        None => world_draw::clear(OWNER),
+        Some((t, color)) => drawn.show(Some(block_box(t)), color),
+        None => drawn.clear(),
     }
 }
 

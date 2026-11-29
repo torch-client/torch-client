@@ -36,6 +36,7 @@ pub(crate) struct Built {
 pub(crate) struct BuiltShadow {
     pub(crate) resolution: u32,
     pub(crate) distance: f64,
+    pub(crate) interval: u32,
     pub(crate) color: Option<Format>,
     pub(crate) file: String,
     pub(crate) wgsl: String,
@@ -392,6 +393,7 @@ fn built_shadow(
     Some(BuiltShadow {
         resolution: table.resolution(values),
         distance: table.distance(values),
+        interval: table.interval(values),
         color: color.then_some(api::SHADOW_COLOR_FORMAT),
         file: module.file.clone(),
         wgsl: module.wgsl.clone(),

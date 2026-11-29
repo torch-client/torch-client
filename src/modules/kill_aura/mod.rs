@@ -9,12 +9,12 @@ use azalea::entity::EntityUuid;
 
 use self::targets::find;
 use self::weapons::{Weapon, weapon_of};
+use super::outline::Outline;
 use super::registry::{Id, kill_aura as setting, options};
 use super::sent::{Look, eye_next_tick, look_at, ray_hits, sent_ray};
 use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, Store, roll, store, turn};
-use crate::renderer::world_draw::{self, Node};
-use crate::session::{CameraAim, Gamemode, SharedMutex, SlotStack};
+use crate::session::{CameraAim, SharedMutex, SlotStack};
 use crate::util::mth::wrap_degrees;
 
 pub use self::weapons::WEAPONS;
@@ -81,7 +81,7 @@ struct Run {
     snap: Option<[f64; 3]>,
     snapped: bool,
     stuck: u32,
-    shown: Option<([f64; 3], [f64; 3])>,
+    outline: Outline,
 }
 
 impl Run {
@@ -98,7 +98,7 @@ impl Run {
         snap: None,
         snapped: false,
         stuck: 0,
-        shown: None,
+        outline: Outline::new(OWNER, false),
     };
 }
 
@@ -367,27 +367,18 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         && run.clock.snap_due(pace, me.strength, attacked, snapped))
     .then_some(body);
 
-    let shown = s
-        .flag(setting::RENDER)
-        .then_some((primary.min, primary.max));
-    if shown != run.shown {
-        run.shown = shown;
-        match shown {
-            Some((min, max)) => {
-                world_draw::set(OWNER, vec![Node::boxed(min, max, BOX_ARGB, false)])
-            }
-            None => world_draw::clear(OWNER),
-        }
-    }
+    run.outline.show(
+        s.flag(setting::RENDER)
+            .then_some((primary.min, primary.max)),
+        BOX_ARGB,
+    );
 }
 
 fn stop(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run) {
     run.aim = None;
     run.snap = None;
     run.target = None;
-    if run.shown.take().is_some() {
-        world_draw::clear(OWNER);
-    }
+    run.outline.clear();
     if !run.attacking {
         return;
     }
@@ -455,10 +446,7 @@ fn me(bot: &Client, shared: &SharedMutex) -> Option<Me> {
         full: st.session.attack_delay,
         attack_held: st.session.attack_held && !st.screen_open,
         crosshair: st.session.crosshair_entity,
-        hands_off: !st.in_world
-            || st.screen_open
-            || st.session.dead
-            || st.session.gamemode == Gamemode::Spectator,
+        hands_off: super::hands_off(&st),
         uuid,
     })
 }

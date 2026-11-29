@@ -174,6 +174,12 @@ pub fn edit_key(input: &mut GuiInput, key: &Key) -> bool {
     true
 }
 
+fn enter_key(input: &mut GuiInput) {
+    input.enter = true;
+    input.select = true;
+    input.edits.push(EditKey::Enter);
+}
+
 #[derive(Resource)]
 pub struct GuiShared(pub Arc<SharedMutex>);
 
@@ -826,9 +832,7 @@ pub(crate) fn collect_input(
         }
         match ev.key_code {
             KeyCode::Enter | KeyCode::NumpadEnter => {
-                input.enter = true;
-                input.select = true;
-                input.edits.push(EditKey::Enter);
+                enter_key(&mut input);
                 continue;
             }
             KeyCode::Tab => {
@@ -838,11 +842,7 @@ pub(crate) fn collect_input(
             _ => {}
         }
         match &ev.logical_key {
-            Key::Enter => {
-                input.enter = true;
-                input.select = true;
-                input.edits.push(EditKey::Enter);
-            }
+            Key::Enter => enter_key(&mut input),
             Key::Space => {
                 edit_key(&mut input, &ev.logical_key);
                 input.select = true;
@@ -871,15 +871,35 @@ pub(crate) fn collect_input(
         }
     }
 
+    crate::platform::keyboard::pump(state.options.keyboard_suggestions);
+    {
+        let mut typed = Vec::new();
+        crate::platform::keyboard::take_typed(&mut typed);
+        if !elsewhere {
+            for item in typed {
+                match item {
+                    crate::platform::keyboard::Typed::Char(c) => {
+                        edit_key(&mut input, &Key::Character(c.to_string().into()));
+                    }
+                    crate::platform::keyboard::Typed::Backspace => {
+                        edit_key(&mut input, &Key::Backspace);
+                    }
+                    crate::platform::keyboard::Typed::Delete => {
+                        edit_key(&mut input, &Key::Delete);
+                    }
+                    crate::platform::keyboard::Typed::Enter => enter_key(&mut input),
+                }
+            }
+        }
+    }
+
     if let Some(shift) = crate::platform::keyboard::take_tab() {
         input.tab = true;
         input.shift |= shift;
     }
 
     if !state.screen.chat_open() && crate::platform::keyboard::take_enter() {
-        input.enter = true;
-        input.select = true;
-        input.edits.push(EditKey::Enter);
+        enter_key(&mut input);
     }
 
     #[cfg(target_os = "android")]

@@ -186,6 +186,7 @@ fn parse_stage(name: &str) -> Option<Stage> {
 pub(crate) struct Shadow {
     pub(crate) resolution: Setting,
     pub(crate) distance: Setting,
+    pub(crate) interval: Setting,
     pub(crate) color: bool,
     pub(crate) file: Option<FileRef>,
     pub(crate) when: Option<Condition>,
@@ -194,6 +195,7 @@ pub(crate) struct Shadow {
 
 const SHADOW_RESOLUTION: f64 = 2048.0;
 const SHADOW_DISTANCE: f64 = 128.0;
+const SHADOW_INTERVAL: f64 = 1.0;
 
 impl Shadow {
     pub(crate) fn resolution(&self, values: &Values) -> u32 {
@@ -204,8 +206,12 @@ impl Shadow {
         self.distance.at(values, SHADOW_DISTANCE)
     }
 
+    pub(crate) fn interval(&self, values: &Values) -> u32 {
+        self.interval.at(values, SHADOW_INTERVAL) as u32
+    }
+
     fn options(&self) -> impl Iterator<Item = &str> {
-        [&self.resolution, &self.distance]
+        [&self.resolution, &self.distance, &self.interval]
             .into_iter()
             .filter_map(Setting::option)
     }
@@ -1446,6 +1452,9 @@ fn read_shadow(cx: &mut Ctx<'_>, entry: Entry<'_>, options: &Options) -> Option<
     let distance = f
         .get("distance")
         .and_then(|e| read_setting(cx, e, options, 16.0..=512.0, false));
+    let interval = f
+        .get("interval")
+        .and_then(|e| read_setting(cx, e, options, 1.0..=4.0, true));
     let color = f.get("color").and_then(|e| e.boolean(cx)).unwrap_or(false);
     let file_entry = f.get("file");
     let file = file_entry.and_then(|e| read_file_ref(cx, e, ".wgsl"));
@@ -1464,6 +1473,7 @@ fn read_shadow(cx: &mut Ctx<'_>, entry: Entry<'_>, options: &Options) -> Option<
     Some(Shadow {
         resolution: resolution.unwrap_or(Setting::Fixed(SHADOW_RESOLUTION)),
         distance: distance.unwrap_or(Setting::Fixed(SHADOW_DISTANCE)),
+        interval: interval.unwrap_or(Setting::Fixed(SHADOW_INTERVAL)),
         color,
         file,
         when,

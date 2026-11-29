@@ -110,9 +110,9 @@ impl Default for MenuState {
             scrollbar_drag: None,
             editing: None,
             name: TextBox::bordered(NAME_MAX_LEN, ""),
-            address: TextBox::bordered(ADDRESS_MAX_LEN, ""),
+            address: TextBox::bordered(ADDRESS_MAX_LEN, "").plain(),
             resource_packs: PackPolicy::default(),
-            direct: TextBox::bordered(ADDRESS_MAX_LEN, ""),
+            direct: TextBox::bordered(ADDRESS_MAX_LEN, "").plain(),
             confirm_delete: None,
             confirm_delete_text: String::new(),
             version_open: false,
@@ -120,7 +120,7 @@ impl Default for MenuState {
             #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
             custom_name: TextBox::bordered(NAME_MAX_LEN, ""),
             #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
-            custom_url: TextBox::bordered(ADDRESS_MAX_LEN, ""),
+            custom_url: TextBox::bordered(ADDRESS_MAX_LEN, "").plain(),
         }
     }
 }

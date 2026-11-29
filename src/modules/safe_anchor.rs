@@ -20,7 +20,7 @@ use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, roll, store, turn};
 use crate::play::interaction::{module_place, module_use_on, select_hotbar_slot};
 use crate::play::placement::{has_use_interaction, replaceable};
-use crate::session::{CameraAim, Gamemode, InteractionHand, SharedMutex};
+use crate::session::{CameraAim, InteractionHand, SharedMutex};
 
 const REACH: f64 = 4.5;
 const TIMEOUT: i64 = 40;
@@ -251,11 +251,7 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i6
     let shield = store().flag(setting::SHIELD);
     let (selected, hotbar) = {
         let st = shared.lock().unwrap();
-        if !st.in_world
-            || st.screen_open
-            || st.session.dead
-            || st.session.gamemode == Gamemode::Spectator
-        {
+        if super::hands_off(&st) {
             return true;
         }
         let selected = st.session.hotbar_selected;

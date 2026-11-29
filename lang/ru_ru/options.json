@@ -75,5 +75,8 @@
   "options.BlockFilter.Blacklist": "Чёрный список",
   "options.BlockFilter.Whitelist": "Белый список",
   "options.CrackMode.Normal": "Обычный",
-  "options.CrackMode.Fast": "Быстрый"
+  "options.CrackMode.Fast": "Быстрый",
+  "options.ShootMode.Off": "Выкл",
+  "options.ShootMode.Release": "Отпуск",
+  "options.ShootMode.Full": "Полный"
 }

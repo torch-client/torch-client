@@ -1,14 +1,81 @@
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only Android's editor is set up per kind")
+)]
+pub(crate) enum Kind {
+    #[default]
+    Prose,
+    Plain,
+    #[allow(
+        dead_code,
+        reason = "only the code editor asks for it, and not every build has one"
+    )]
+    Raw,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only Android's editor reads the setup")
+)]
+pub(crate) struct Field {
+    pub id: u32,
+    pub kind: Kind,
+    pub multiline: bool,
+    pub max_len: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only Android's raw fields produce typed input")
+)]
+pub(crate) enum Typed {
+    Char(char),
+    Backspace,
+    Delete,
+    #[allow(dead_code, reason = "a raw Enter is reported through take_enter")]
+    Enter,
+}
+
 #[cfg_attr(
     not(any(target_arch = "wasm32", target_os = "android")),
     allow(dead_code)
 )]
-pub(crate) fn show(text: &str, anchor: usize, cursor: usize) {
+pub(crate) fn show(field: Field, text: &str, anchor: usize, cursor: usize) {
     #[cfg(target_arch = "wasm32")]
-    web::show(text, anchor, cursor);
+    {
+        let _ = field;
+        web::show(text, anchor, cursor);
+    }
     #[cfg(target_os = "android")]
-    android::want(true);
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = (text, anchor, cursor);
+    android::show(field, text, anchor, cursor);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let _ = (field, text, anchor, cursor);
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn reconcile(field: Field, text: &str, anchor: usize, cursor: usize) {
+    android::reconcile(field, text, anchor, cursor);
+}
+
+#[cfg_attr(
+    not(any(target_arch = "wasm32", target_os = "android")),
+    allow(dead_code)
+)]
+pub(crate) fn release(id: u32) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = id;
+        web::hide();
+    }
+    #[cfg(target_os = "android")]
+    if android::release(id) {
+        android::set_dismissed(false);
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let _ = id;
 }
 
 pub(crate) fn hide() {
@@ -17,8 +84,24 @@ pub(crate) fn hide() {
     #[cfg(target_os = "android")]
     {
         android::set_dismissed(false);
-        android::want(false);
+        android::hide();
     }
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn pump(editor: bool) {
+    #[cfg(target_os = "android")]
+    android::pump(editor);
+    #[cfg(not(target_os = "android"))]
+    let _ = editor;
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn take_typed(out: &mut Vec<Typed>) {
+    #[cfg(target_os = "android")]
+    android::take_typed(out);
+    #[cfg(not(target_os = "android"))]
+    let _ = out;
 }
 
 pub(crate) fn arm() {
@@ -41,6 +124,8 @@ pub(crate) fn claim() {
     touch::unprime();
     #[cfg(all(target_arch = "wasm32", not(feature = "mobile_ui")))]
     web::note_claim();
+    #[cfg(target_os = "android")]
+    android::claim();
 }
 
 pub(crate) fn disarm() {
@@ -76,7 +161,7 @@ pub(crate) fn dismiss() {
             return;
         }
         android::set_dismissed(true);
-        android::want(false);
+        android::hide();
     }
 }
 
@@ -97,7 +182,7 @@ pub(crate) fn pin(on: bool) {
 pub(crate) fn reassert() {
     #[cfg(target_os = "android")]
     if android::wanted() && !android::dismissed() {
-        android::want(true);
+        android::reassert();
     }
 }
 
@@ -201,25 +286,40 @@ fn log_inset(px: f32) {
     }
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn poll() -> Option<(String, usize, usize)> {
+#[cfg_attr(
+    not(any(target_arch = "wasm32", target_os = "android")),
+    allow(dead_code)
+)]
+pub(crate) fn poll(id: u32) -> Option<(String, usize, usize)> {
     #[cfg(target_arch = "wasm32")]
-    return web::poll();
-    #[cfg(not(target_arch = "wasm32"))]
-    None
+    {
+        let _ = id;
+        return web::poll();
+    }
+    #[cfg(target_os = "android")]
+    return android::poll(id);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        let _ = id;
+        None
+    }
 }
 
 pub(crate) fn take_enter() -> bool {
     #[cfg(target_arch = "wasm32")]
     return web::take_enter();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
+    return android::take_enter();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     false
 }
 
 pub(crate) fn take_tab() -> Option<bool> {
     #[cfg(target_arch = "wasm32")]
     return web::take_tab();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
+    return android::take_tab();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     None
 }
 
@@ -242,14 +342,18 @@ pub(crate) struct Nav {
 pub(crate) fn take_escape() -> bool {
     #[cfg(target_arch = "wasm32")]
     return web::take_escape();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
+    return android::take_escape();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     false
 }
 
 pub(crate) fn take_nav() -> Nav {
     #[cfg(target_arch = "wasm32")]
     return web::take_nav();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
+    return android::take_nav();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     Nav::default()
 }
 
@@ -806,20 +910,169 @@ mod touch {
 
 #[cfg(target_os = "android")]
 pub(crate) mod android {
-    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+    use std::sync::{
+        Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
+    };
 
     use bevy::android::android_activity::AndroidApp;
-    use jni::{Env, JValue, JavaVM, errors::Result, jni_sig, jni_str, objects::JObject};
+    use jni::{
+        Env, JValue, JavaVM,
+        errors::Result,
+        jni_sig, jni_str,
+        objects::{Global, JClass, JObject, JObjectArray, JString},
+    };
+
+    use super::{Field, Nav, Typed};
+    use crate::platform::text_mirror::{Mirror, Op};
 
     static WANTED: AtomicBool = AtomicBool::new(false);
 
-    pub(super) fn want(on: bool) {
-        WANTED.store(on, Ordering::Relaxed);
-        crate::log_info!(
+    static MIRROR: Mutex<Mirror> = Mutex::new(Mirror::new());
+
+    static CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
+
+    fn mirror() -> MutexGuard<'static, Mirror> {
+        MIRROR.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn sync_wanted(m: &Mirror) {
+        let on = m.owner().is_some();
+        if WANTED.swap(on, Ordering::Relaxed) != on {
+            crate::log_info!(
+                "input",
+                "soft keyboard: {}",
+                if on { "show" } else { "hide" }
+            );
+        }
+    }
+
+    pub(super) fn show(field: Field, text: &str, anchor: usize, cursor: usize) {
+        let mut m = mirror();
+        m.show(field, text, anchor, cursor);
+        sync_wanted(&m);
+    }
+
+    pub(super) fn reconcile(field: Field, text: &str, anchor: usize, cursor: usize) {
+        mirror().reconcile(field, text, anchor, cursor);
+    }
+
+    pub(super) fn release(id: u32) -> bool {
+        let mut m = mirror();
+        let released = m.release(id);
+        sync_wanted(&m);
+        released
+    }
+
+    pub(super) fn hide() {
+        let mut m = mirror();
+        m.hide();
+        sync_wanted(&m);
+    }
+
+    pub(super) fn reassert() {
+        mirror().reassert();
+    }
+
+    pub(super) fn claim() {
+        mirror().claim();
+    }
+
+    pub(super) fn poll(id: u32) -> Option<(String, usize, usize)> {
+        mirror().poll(id)
+    }
+
+    pub(super) fn take_enter() -> bool {
+        mirror().take_enter()
+    }
+
+    pub(super) fn take_tab() -> Option<bool> {
+        mirror().take_tab()
+    }
+
+    pub(super) fn take_escape() -> bool {
+        mirror().take_escape()
+    }
+
+    pub(super) fn take_nav() -> Nav {
+        mirror().take_nav()
+    }
+
+    pub(super) fn take_typed(out: &mut Vec<Typed>) {
+        mirror().take_typed(out);
+    }
+
+    pub(super) fn pump(editor: bool) {
+        let (op, owned, failed) = {
+            let mut m = mirror();
+            let op = m.begin_pump(editor);
+            sync_wanted(&m);
+            (op, m.owner().is_some(), m.failed())
+        };
+        if let Some(op) = op {
+            if failed {
+                match op {
+                    Op::Apply { raise: true, .. } => plain(true),
+                    Op::Hide { .. } => plain(false),
+                    Op::Apply { .. } => {}
+                }
+            } else {
+                match send(&op) {
+                    Some(Ok(())) => {}
+                    Some(Err(e)) => fail(&e.to_string()),
+                    None => crate::log_warn!("input", "soft keyboard: no AndroidApp yet"),
+                }
+            }
+        }
+        if !owned || failed {
+            return;
+        }
+        let events = match drain() {
+            Some(Ok(events)) => events,
+            Some(Err(e)) => {
+                fail(&e.to_string());
+                return;
+            }
+            None => return,
+        };
+        if events.is_empty() {
+            return;
+        }
+        let failure = {
+            let mut m = mirror();
+            let mut failure = None;
+            for event in &events {
+                if let Some(message) = m.feed(event) {
+                    failure = Some(message);
+                }
+            }
+            failure
+        };
+        if let Some(message) = failure {
+            abandon(&message);
+        }
+    }
+
+    fn fail(message: &str) {
+        if mirror().set_failed() {
+            abandon(message);
+        }
+    }
+
+    fn abandon(message: &str) {
+        crate::log_warn!(
             "input",
-            "soft keyboard: {}",
-            if on { "show" } else { "hide" }
+            "soft keyboard: text editor failed, using plain key events from now on: {message}"
         );
+        let (owned, epoch) = {
+            let m = mirror();
+            (m.owner().is_some(), m.generation())
+        };
+        let _ = send(&Op::Hide { epoch });
+        plain(owned);
+    }
+
+    fn plain(on: bool) {
         let Some(app) = bevy::android::ANDROID_APP.get() else {
             crate::log_warn!("input", "soft keyboard: no AndroidApp yet");
             return;
@@ -829,6 +1082,95 @@ pub(crate) mod android {
         } else {
             app.hide_soft_input(false);
         }
+    }
+
+    fn class(
+        env: &mut Env<'_>,
+        activity: &JObject<'_>,
+    ) -> Result<&'static Global<JClass<'static>>> {
+        if let Some(class) = CLASS.get() {
+            return Ok(class);
+        }
+        let local =
+            crate::platform::java::app_class(env, activity, "com.torchclient.game.TextMirror")?;
+        let global = env.new_global_ref(&local)?;
+        Ok(CLASS.get_or_init(|| global))
+    }
+
+    fn send(op: &Op) -> Option<Result<()>> {
+        crate::platform::java::with_activity(|env, activity| {
+            let class = class(env, activity)?;
+            match op {
+                Op::Apply {
+                    epoch,
+                    mode,
+                    multiline,
+                    max_len,
+                    content,
+                    raise,
+                } => {
+                    let (text, sel_start, sel_end) = match content {
+                        Some((text, start, end)) => (text.as_str(), *start, *end),
+                        None => ("", 0, 0),
+                    };
+                    let text: JObject = env.new_string(text)?.into();
+                    let int = |v: usize| i32::try_from(v).unwrap_or(i32::MAX);
+                    env.call_static_method(
+                        class,
+                        jni_str!("apply"),
+                        jni_sig!("(Landroid/app/Activity;IIZIZLjava/lang/String;IIZ)V"),
+                        &[
+                            JValue::Object(activity),
+                            JValue::Int(*epoch as i32),
+                            JValue::Int(*mode as i32),
+                            JValue::Bool(*multiline),
+                            JValue::Int(int(*max_len)),
+                            JValue::Bool(content.is_some()),
+                            JValue::Object(&text),
+                            JValue::Int(int(sel_start)),
+                            JValue::Int(int(sel_end)),
+                            JValue::Bool(*raise),
+                        ],
+                    )?;
+                }
+                Op::Hide { epoch } => {
+                    env.call_static_method(
+                        class,
+                        jni_str!("hide"),
+                        jni_sig!("(Landroid/app/Activity;I)V"),
+                        &[JValue::Object(activity), JValue::Int(*epoch as i32)],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn drain() -> Option<Result<Vec<String>>> {
+        crate::platform::java::with_activity(|env, activity| {
+            let class = class(env, activity)?;
+            let array = env
+                .call_static_method(
+                    class,
+                    jni_str!("drain"),
+                    jni_sig!("()[Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            if array.is_null() {
+                return Ok(Vec::new());
+            }
+            let array = env.cast_local::<JObjectArray>(array)?;
+            let len = array.len(env)?;
+            let mut events = Vec::with_capacity(len);
+            for i in 0..len {
+                let event = array.get_element(env, i)?;
+                let event = env.cast_local::<JString>(event)?;
+                events.push(event.try_to_string(env)?);
+                env.delete_local_ref(event);
+            }
+            Ok(events)
+        })
     }
 
     pub(super) fn wanted() -> bool {

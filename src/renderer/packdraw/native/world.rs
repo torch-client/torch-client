@@ -205,6 +205,7 @@ pub(super) fn world_frame(
                 }
                 if let (Some(pass), Some(shadow_pipelines), Some(globals)) =
                     (&install.shadow.pass, &pipelines.shadow, &plan.shadow)
+                    && pass.draws()
                 {
                     let frame = ShadowFrame {
                         world,

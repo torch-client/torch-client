@@ -309,7 +309,7 @@ pub(super) fn click_on(
         .then_some(hit)
 }
 
-pub(super) fn sees_box(
+pub(crate) fn sees_box(
     w: &World,
     eye: [f64; 3],
     look: Look,
@@ -377,7 +377,12 @@ fn can_hit(eye: [f64; 3], (min, max): ([f64; 3], [f64; 3]), reach: f64) -> bool 
 const AIM_DEPTHS: [f64; 3] = [0.5, 0.25, 0.1];
 const AIM_SLACK: f64 = 0.05;
 
-fn aim_in_reach(eye: [f64; 3], min: [f64; 3], max: [f64; 3], reach: f64) -> Option<[f64; 3]> {
+pub(crate) fn aim_in_reach(
+    eye: [f64; 3],
+    min: [f64; 3],
+    max: [f64; 3],
+    reach: f64,
+) -> Option<[f64; 3]> {
     AIM_DEPTHS
         .iter()
         .map(|&depth| aim_into(eye, min, max, depth))

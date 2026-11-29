@@ -47,6 +47,7 @@ vertex = true
 [shadow]
 resolution = "shadow_resolution"
 distance = "shadow_distance"
+interval = "shadow_interval"
 when = "shadows"
 
 [[pass]]
@@ -99,6 +100,14 @@ step = 16.0
 name = "Shadow Distance"
 
 [[option]]
+id = "shadow_interval"
+type = "int"
+default = 1
+min = 1
+max = 2
+name = "Shadow Updates"
+
+[[option]]
 id = "shadow_filter"
 type = "choice"
 values = ["hard", "soft"]
@@ -138,17 +147,17 @@ name = "Ground Fog"
 [[preset]]
 id = "fast"
 name = "Fast"
-set = { shadows = true, shadow_resolution = 512, shadow_distance = 64.0, shadow_filter = "hard", bloom = false, specular = true, wind = true, waves = true, height_fog = true }
+set = { shadows = true, shadow_resolution = 512, shadow_distance = 64.0, shadow_interval = 2, shadow_filter = "hard", bloom = false, specular = true, wind = true, waves = true, height_fog = true }
 default_on = ["webgl2", "android"]
 
 [[preset]]
 id = "fancy"
 name = "Fancy"
-set = { shadows = true, shadow_resolution = 1024, shadow_distance = 96.0, shadow_filter = "soft", bloom = true, specular = true, wind = true, waves = true, height_fog = true }
+set = { shadows = true, shadow_resolution = 1024, shadow_distance = 96.0, shadow_interval = 1, shadow_filter = "soft", bloom = true, specular = true, wind = true, waves = true, height_fog = true }
 
 [[screen]]
 id = "main"
-items = ["shadows", "shadow_resolution", "shadow_distance", "shadow_filter", "bloom", "specular", "wind", "waves", "height_fog"]
+items = ["shadows", "shadow_resolution", "shadow_distance", "shadow_interval", "shadow_filter", "bloom", "specular", "wind", "waves", "height_fog"]
 
 [[material]]
 id = "water"

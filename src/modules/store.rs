@@ -381,6 +381,7 @@ impl Store {
         match show {
             Show::Always => true,
             Show::On(off) => !matches!(at(off), Some(Value::Bool(false))),
+            Show::Off(off) => !matches!(at(off), Some(Value::Bool(true))),
             Show::Is(off, mask) => match at(off) {
                 Some(Value::Choice(c)) => c < 32 && mask & 1 << c != 0,
                 _ => true,

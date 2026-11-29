@@ -295,7 +295,7 @@ impl Run {
     }
 }
 
-#[cfg(self_update)]
+#[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
 pub fn running() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }

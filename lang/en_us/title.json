@@ -3,6 +3,8 @@
   "title.disclaimer": "Not affiliated with Mojang or Microsoft.",
   "title.open_credits": "(Open Credits)",
   "title.update_available": "Update available: %s",
+  "title.update_check.title": "Check for updates?",
+  "title.update_check.message": "Torch Client can check github.com once a day to notify of a new release.\nReset update checker in Manage Storage asks this again.",
   "title.fullscreen": "Fullscreen",
   "title.exit_fullscreen": "Exit Fullscreen",
   "title.eagler_mode": "Eagler mode (wss:// enabled)",

@@ -95,6 +95,8 @@ pub mod toast;
 pub mod tooltip;
 #[cfg(feature = "tutorial")]
 pub mod tutorial;
+#[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+pub mod updatecheck;
 pub mod waypoint_style;
 pub mod widgets;
 pub mod winscreen;
@@ -120,6 +122,8 @@ pub enum Screen {
     AssetDownload,
     #[cfg(self_update)]
     SelfUpdate,
+    #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+    UpdateCheck,
     Accounts,
     EditProfile,
     Credits,
@@ -273,6 +277,10 @@ impl Screen {
         if self == Screen::SelfUpdate {
             return true;
         }
+        #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+        if self == Screen::UpdateCheck {
+            return true;
+        }
         #[cfg(feature = "online_mode")]
         {
             matches!(
@@ -410,6 +418,10 @@ impl Screen {
         }
         #[cfg(self_update)]
         if self == Screen::SelfUpdate {
+            return true;
+        }
+        #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+        if self == Screen::UpdateCheck {
             return true;
         }
         #[cfg(feature = "online_mode")]
@@ -635,6 +647,9 @@ pub struct GuiOptions {
     pub entity_shadows: bool,
     pub touch_movement: TouchMovement,
     pub touch_sneak: TouchSneak,
+    pub keyboard_suggestions: bool,
+    pub detect_mouse: bool,
+    pub mouse_hides_controls: bool,
     pub lod_distance: u32,
     pub lod_quality: LodQuality,
     pub allow_signed_chat: bool,
@@ -1077,6 +1092,15 @@ impl GuiOptions {
             touch_sneak: value("touchSneak")
                 .and_then(|v| v.as_str().and_then(TouchSneak::from_serialized_name))
                 .unwrap_or_default(),
+            keyboard_suggestions: value("keyboardSuggestions")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            detect_mouse: value("detectMouse")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            mouse_hides_controls: value("mouseHidesControls")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
             lod_distance: value("lodDistance")
                 .and_then(|v| v.as_u64())
                 .map(|v| v as u32)
@@ -1324,6 +1348,9 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         put("windowWidth", options.window_width.into());
         put("windowHeight", options.window_height.into());
         put("fullscreen", options.fullscreen.into());
+        put("keyboardSuggestions", options.keyboard_suggestions.into());
+        put("detectMouse", options.detect_mouse.into());
+        put("mouseHidesControls", options.mouse_hides_controls.into());
     }
     #[cfg(feature = "skins")]
     {
@@ -1427,6 +1454,8 @@ pub struct GuiState {
     pub confirm_clear_assets: bool,
     #[cfg(feature = "asset_download")]
     pub storage_nothing_missing: bool,
+    #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+    pub storage_update_checker_reset: bool,
     #[cfg(feature = "benchmark_feature")]
     pub benchmark: benchmark::Benchmark,
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]

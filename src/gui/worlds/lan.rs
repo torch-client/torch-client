@@ -109,7 +109,7 @@ impl State {
         self.initial_game_mode = self.game_mode;
         self.commands = current.is_some_and(|l| l.allow_commands);
         self.initial_commands = self.commands;
-        self.port_box = TextBox::bordered(PORT_MAX_LEN, "");
+        self.port_box = TextBox::bordered(PORT_MAX_LEN, "").plain();
         self.seen.clear();
         self.error = None;
         self.result = None;

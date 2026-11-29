@@ -913,7 +913,7 @@ const FIELD_W: f32 = 100.0;
 const LINE: f32 = 24.0;
 
 fn field(text: &str) -> TextBox {
-    let mut b = TextBox::bordered(11, "");
+    let mut b = TextBox::bordered(11, "").plain();
     b.set_text(text);
     b
 }

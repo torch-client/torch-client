@@ -578,7 +578,6 @@ impl KeyBinds {
         }
     }
 
-    #[cfg(not(feature = "mobile_ui"))]
     pub fn screen_owned(&self, action: Action, owned: &[MouseButton]) -> bool {
         matches!(self.bound(action), Bound::Mouse(button) if owned.contains(&button))
     }

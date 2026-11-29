@@ -58,7 +58,7 @@ impl Default for ProfileState {
             scroll: 0.0,
             scrollbar_drag: None,
             editing: None,
-            username: TextBox::bordered(USERNAME_MAX_LEN, ""),
+            username: TextBox::bordered(USERNAME_MAX_LEN, "").plain(),
             #[cfg(eagler_skins)]
             skin: Default::default(),
             confirm_delete: None,

@@ -2,6 +2,7 @@
 pub mod art;
 pub mod bedrock;
 pub mod look;
+pub mod mouse;
 pub mod pad;
 pub mod pointer;
 
@@ -127,6 +128,8 @@ pub fn register(app: &mut App) {
     );
     #[cfg(all(feature = "mobile_ui", feature = "asset_download"))]
     art::register(app);
+    #[cfg(target_os = "android")]
+    mouse::register(app);
 }
 
 fn pad_is_drawn(state: Res<GuiState>) -> bool {
@@ -169,13 +172,16 @@ fn mobile_input(
     let now = time.elapsed_secs();
     let base_fov = gui.options.fov as f32;
 
+    let mouse_is_finger = !mouse::active() || gui.screen.is_open();
     let ui = &mut gui.mobile;
     let cfg = ui.cfg;
     pointer::gather(
         &mut ui.pointers,
         &touches,
         &buttons,
-        window.physical_cursor_position(),
+        window
+            .physical_cursor_position()
+            .filter(|_| mouse_is_finger),
         scale,
         window.scale_factor(),
     );
@@ -498,11 +504,12 @@ fn mobile_input(
     crate::modules::zoom::set_touch(zoom_held || zoom.latched);
     if look_delta != Vec2::ZERO {
         let z = crate::modules::zoom::settings();
-        let sens = if z.on && base_fov > 0.0 {
+        let zoom_ratio = if z.on && base_fov > 0.0 {
             (z.fov / base_fov).min(1.0)
         } else {
             1.0
         };
+        let sens = zoom_ratio * crate::renderer::input::look_multiplier();
         apply_look(
             look_delta.x * cfg.look_deg_per_unit * sens,
             look_delta.y * cfg.look_deg_per_unit * sens,

@@ -1,5 +1,7 @@
 mod search;
 
+pub(crate) use search::{aim_in_reach, sees_box};
+
 use std::sync::Mutex;
 
 use azalea::Client;
@@ -11,14 +13,14 @@ use azalea_inventory::ItemStack;
 use azalea_inventory::components::EquipmentSlotGroup as Group;
 use azalea_registry::builtin::ItemKind;
 
-use self::search::{Body, Crystal, Rules, Scene, click_on, sees_box, top_click};
+use self::search::{Body, Crystal, Rules, Scene, click_on, top_click};
+use super::outline::{Outline, block_box};
 use super::registry::{Id, crystal_aura as setting, options};
 use super::sent::{Look, look_at, sent_view};
 use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, Store, delay_ticks, roll, store, turn};
 use crate::play::interaction::{module_use_on, select_hotbar_slot};
-use crate::renderer::world_draw::{self, Node};
-use crate::session::{Gamemode, InteractionHand, SharedMutex};
+use crate::session::{InteractionHand, SharedMutex};
 use crate::util::combat::{Defense, Worn};
 
 options! {
@@ -30,7 +32,7 @@ options! {
 }
 
 const BLOCK_REACH: f32 = 4.5;
-const ENTITY_REACH: f32 = 3.0;
+pub(crate) const ENTITY_REACH: f32 = 3.0;
 const RETRY_TICKS: i64 = 4;
 const OWN_TICKS: i64 = 20;
 const OWNER: &str = "crystal_aura";
@@ -51,7 +53,7 @@ struct Run {
     hits: Vec<Hit>,
     placed: Vec<(BlockPos, i64)>,
     base: Option<BlockPos>,
-    shown: Option<BlockPos>,
+    outline: Outline,
 }
 
 impl Run {
@@ -66,7 +68,7 @@ impl Run {
         hits: Vec::new(),
         placed: Vec::new(),
         base: None,
-        shown: None,
+        outline: Outline::new(OWNER, false),
     };
 }
 
@@ -158,11 +160,11 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     match EDGE.poll(s) {
         Phase::Off => return,
         Phase::Stopped => {
-            let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
+            let mut run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
             if let Some(r) = run.restore {
                 put_back(bot, r);
             }
-            world_draw::clear(OWNER);
+            run.outline.reset();
             return;
         }
         Phase::Started => *RUN.lock().unwrap() = Run::IDLE,
@@ -181,22 +183,12 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         run.restore = None;
     }
 
-    let shown = if s.flag(setting::RENDER) {
+    let base = if s.flag(setting::RENDER) {
         run.base
     } else {
         None
     };
-    if shown != run.shown {
-        run.shown = shown;
-        match shown {
-            Some(b) => {
-                let min = [b.x as f64, b.y as f64, b.z as f64];
-                let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
-                world_draw::set(OWNER, vec![Node::boxed(min, max, BOX_ARGB, false)]);
-            }
-            None => world_draw::clear(OWNER),
-        }
-    }
+    run.outline.show(base.map(block_box), BOX_ARGB);
 }
 
 fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -> bool {
@@ -446,11 +438,7 @@ fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<Me> {
     }
     let (health, resistance, weak, selected, hotbar_crystals, weapon) = {
         let st = shared.lock().unwrap();
-        if !st.in_world
-            || st.screen_open
-            || st.session.dead
-            || st.session.gamemode == Gamemode::Spectator
-        {
+        if super::hands_off(&st) {
             return None;
         }
         let effects = &st.session.active_effects;

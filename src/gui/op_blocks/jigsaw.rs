@@ -54,12 +54,12 @@ impl Default for State {
     fn default() -> State {
         State {
             pos: BlockPos::default(),
-            pool: TextBox::bordered(MAX_ID, ""),
-            name: TextBox::bordered(MAX_ID, ""),
-            target: TextBox::bordered(MAX_ID, ""),
-            final_state: TextBox::bordered(MAX_FINAL_STATE, ""),
-            selection_priority: TextBox::bordered(MAX_PRIORITY, ""),
-            placement_priority: TextBox::bordered(MAX_PRIORITY, ""),
+            pool: TextBox::bordered(MAX_ID, "").plain(),
+            name: TextBox::bordered(MAX_ID, "").plain(),
+            target: TextBox::bordered(MAX_ID, "").plain(),
+            final_state: TextBox::bordered(MAX_FINAL_STATE, "").plain(),
+            selection_priority: TextBox::bordered(MAX_PRIORITY, "").plain(),
+            placement_priority: TextBox::bordered(MAX_PRIORITY, "").plain(),
             joint: Joint::Rollable,
             vertical: false,
             levels: 0,

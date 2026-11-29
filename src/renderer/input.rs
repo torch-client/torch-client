@@ -537,7 +537,7 @@ pub(super) fn apply_gui_nav(
 
 pub(super) fn mouse_look(
     motion: Res<AccumulatedMouseMotion>,
-    #[cfg_attr(feature = "mobile_ui", allow(unused_mut))] mut angles: ResMut<CameraAngles>,
+    mut angles: ResMut<CameraAngles>,
     shared: Res<Shared>,
     camera: Res<CameraView>,
     state: Res<crate::gui::GuiState>,
@@ -546,11 +546,9 @@ pub(super) fn mouse_look(
     #[cfg(feature = "budget")]
     let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     #[cfg(feature = "mobile_ui")]
-    {
-        let _ = (motion, angles, shared, camera, state, time);
+    if !crate::mobile::mouse::active() {
         return;
     }
-    #[cfg(not(feature = "mobile_ui"))]
     {
         let hand = if state.screen.is_open() || !crate::platform::pointer::is_locked() {
             Vec2::ZERO
@@ -571,7 +569,6 @@ pub(super) fn mouse_look(
     }
 }
 
-#[cfg_attr(feature = "mobile_ui", allow(dead_code))]
 fn hand_turn(delta: Vec2, options: &crate::gui::GuiOptions) -> Vec2 {
     let mut hand = delta * look_scale() * crate::modules::zoom::look_ratio();
     if options.invert_mouse_x {
@@ -590,6 +587,10 @@ static LOOK_SCALE_BITS: std::sync::atomic::AtomicU32 =
 
 pub(crate) fn look_scale() -> f32 {
     f32::from_bits(LOOK_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub(crate) fn look_multiplier() -> f32 {
+    look_scale() / TURN_DEGREES_PER_UNIT
 }
 
 pub(crate) fn set_look_scale(sensitivity: f64) {
@@ -1164,15 +1165,12 @@ pub(crate) fn handle_mouse_input(
     #[cfg(feature = "budget")]
     let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     #[cfg(feature = "mobile_ui")]
-    {
-        let _ = (buttons, keys, shared, state, intent);
+    if !crate::mobile::mouse::active() {
         return;
     }
-    #[cfg(not(feature = "mobile_ui"))]
     handle_mouse_input_desktop(buttons, keys, shared, state, intent);
 }
 
-#[cfg(not(feature = "mobile_ui"))]
 fn handle_mouse_input_desktop(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -1290,10 +1288,14 @@ pub(crate) fn scroll_notches(
 }
 
 pub(crate) fn accumulate_scroll(acc: &mut (f64, f64), dx: f64, dy: f64) -> (i32, i32) {
-    if acc.0 != 0.0 && dx.signum() != acc.0.signum() {
+    if dx == 0.0 && dy == 0.0 {
+        return (0, 0);
+    }
+    let signum = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
+    if acc.0 != 0.0 && signum(dx) != signum(acc.0) {
         acc.0 = 0.0;
     }
-    if acc.1 != 0.0 && dy.signum() != acc.1.signum() {
+    if acc.1 != 0.0 && signum(dy) != signum(acc.1) {
         acc.1 = 0.0;
     }
     acc.0 += dx;
@@ -1961,6 +1963,14 @@ mod tests {
         assert_eq!(accumulate_scroll(&mut acc, 0.0, 0.9), (0, 0));
         assert_eq!(accumulate_scroll(&mut acc, 0.0, -0.9), (0, 0));
         assert_eq!(accumulate_scroll(&mut acc, 0.0, -0.2), (0, -1));
+    }
+
+    #[test]
+    fn scroll_accumulator_keeps_a_negative_fraction_over_idle_frames() {
+        let mut acc = (0.0, 0.0);
+        assert_eq!(accumulate_scroll(&mut acc, 0.0, -0.6), (0, 0));
+        assert_eq!(accumulate_scroll(&mut acc, 0.0, 0.0), (0, 0));
+        assert_eq!(accumulate_scroll(&mut acc, 0.0, -0.6), (0, -1));
     }
 
     #[test]

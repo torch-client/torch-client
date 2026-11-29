@@ -3362,7 +3362,7 @@ impl ClickGuiState {
             look.shadow,
         );
         if typeable && self.press(ui, hx, by, hw, NUMBER_H, active) {
-            let mut text = TextBox::new(NUMBER_LEN, "");
+            let mut text = TextBox::new(NUMBER_LEN, "").plain();
             text.set_text(&self.scratch);
             text.anchor = 0;
             self.owner = KeyOwner::Number(NumberEdit {

@@ -13,7 +13,7 @@ use super::sent::{
 };
 use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, roll, store, turn};
-use crate::session::{CameraAim, Gamemode, MOVE_FORWARD, MOVE_SPRINT, SharedMutex, SlotStack};
+use crate::session::{CameraAim, MOVE_FORWARD, MOVE_SPRINT, SharedMutex, SlotStack};
 use crate::util::fall::airborne_path;
 
 options! {
@@ -353,11 +353,7 @@ fn ready(bot: &Client, shared: &SharedMutex) -> Result<Ready, Reason> {
 
     let (camera, strength, delay, mace) = {
         let st = shared.lock().unwrap();
-        if !st.in_world
-            || st.screen_open
-            || st.session.dead
-            || st.session.gamemode == Gamemode::Spectator
-        {
+        if super::hands_off(&st) {
             return Err(Reason::Hands);
         }
         let mace = mace_slot(

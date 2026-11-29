@@ -299,7 +299,9 @@ where
 {
     let mut framed = FramedRead::new(stream, BytesCodec::new());
 
-    let Some(message) = future::block_on(future::poll_once(framed.next())) else {
+    let Some(message) = future::block_on(future::poll_once(tokio::task::unconstrained(
+        framed.next(),
+    ))) else {
         return Ok(None);
     };
     let Some(message) = message else {

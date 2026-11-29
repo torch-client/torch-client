@@ -42,6 +42,8 @@ slots! {
     SOUNDS_SKIPPED = "sounds_skipped.txt";
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
     UPDATE_CHECK = "update_check.json";
+    #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+    UPDATE_CONSENT = "update_consent.txt";
     #[cfg(lua_mods)]
     MODS_DISABLED = "mods_disabled.json";
     #[cfg(lua_mods)]

@@ -643,7 +643,8 @@ pub(crate) fn prepare_native(
 
     let texture = view_target.main_texture().size();
     let size = UVec2::new(texture.width, texture.height);
-    if install.sized.as_ref().is_none_or(|s| s.size != size) {
+    let resized = install.sized.as_ref().is_none_or(|s| s.size != size);
+    if resized {
         install.sized = Some(make_sized(
             &device,
             &install.installed.built,
@@ -667,14 +668,19 @@ pub(crate) fn prepare_native(
     );
     let light_floor = uniform::light_floor(lightmap_pixels.as_deref());
     let taken_over = takeover.is_some_and(|t| t.0) && install.draws_world();
-    let shadow = match install.shadow.pass.as_ref().filter(|_| taken_over) {
-        Some(pass) => pass.frame(
+    let shadow = match install.shadow.pass.as_mut() {
+        Some(pass) if taken_over => pass.frame(
             &install.inputs,
             &values,
             *origin,
             install.far,
+            resized,
             pack_view.as_deref_mut(),
         ),
+        Some(pass) => {
+            pass.forget();
+            cascade::none()
+        }
         None => cascade::none(),
     };
     let frame = uniform::frame(

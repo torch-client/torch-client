@@ -37,7 +37,7 @@ serde = { workspace = true, features = ["serde_derive"] }
 serde_json.workspace = true
 simdnbt.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 tokio-util = { workspace = true, features = ["codec"] }
 tracing.workspace = true
 hickory-resolver = { workspace = true, optional = true, features = ["tokio", "system-config"] }
@@ -66,5 +66,5 @@ harness = false
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 socks5-impl = { workspace = true, features = ["client"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 reqwest = { workspace = true, optional = true, features = ["socks"] }

@@ -29,11 +29,24 @@ pub struct TextBox {
     pub raw: bool,
     #[cfg_attr(
         not(any(target_arch = "wasm32", target_os = "android")),
-        allow(dead_code, reason = "read by the web bridge only")
+        allow(dead_code, reason = "read by the platform keyboard bridges only")
     )]
     pub(crate) multiline: bool,
     pub centered: bool,
+    #[cfg_attr(
+        not(any(target_arch = "wasm32", target_os = "android")),
+        allow(dead_code, reason = "read by the platform keyboard bridge only")
+    )]
+    pub keyboard: crate::platform::keyboard::Kind,
+    #[cfg_attr(
+        not(any(target_arch = "wasm32", target_os = "android")),
+        allow(dead_code, reason = "read by the platform keyboard bridge only")
+    )]
+    keyboard_id: u32,
 }
+
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+static NEXT_KEYBOARD_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 const BORDER_INSET: f32 = 4.0;
 
@@ -63,6 +76,11 @@ impl TextBox {
             browser_keyboard: false,
             ..TextBox::new(max_len, placeholder)
         }
+    }
+
+    pub fn plain(mut self) -> TextBox {
+        self.keyboard = crate::platform::keyboard::Kind::Plain;
+        self
     }
 
     pub fn clear(&mut self) {
@@ -211,10 +229,7 @@ impl TextBox {
     }
 
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-    fn sync_keyboard_inner(
-        &mut self,
-        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))] limit: Limit<'_>,
-    ) -> bool {
+    fn sync_keyboard_inner(&mut self, limit: Limit<'_>) -> bool {
         if self.keyboard_active && !crate::platform::keyboard::has_focus() {
             self.keyboard_active = false;
         }
@@ -228,23 +243,28 @@ impl TextBox {
         }
 
         if wants && !self.keyboard_active {
+            let field = self.field();
             let (text, anchor, cursor) = self.bridge();
-            crate::platform::keyboard::show(&text, anchor, cursor);
+            crate::platform::keyboard::show(field, &text, anchor, cursor);
             self.keyboard_active = true;
         } else if !wants && self.keyboard_active {
-            crate::platform::keyboard::hide();
+            crate::platform::keyboard::release(self.keyboard_id);
             self.keyboard_active = false;
+        }
+        #[cfg(target_os = "android")]
+        if self.keyboard_active {
+            return self.adopt_editor(limit);
         }
         #[cfg(target_arch = "wasm32")]
         if self.keyboard_active
             && self.multiline
-            && let Some((text, cursor, anchor)) = crate::platform::keyboard::poll()
+            && let Some((text, cursor, anchor)) = crate::platform::keyboard::poll(self.keyboard_id)
         {
             return self.adopt_flat(&text, cursor, anchor);
         }
         #[cfg(target_arch = "wasm32")]
         if self.keyboard_active
-            && let Some((text, cursor, anchor)) = crate::platform::keyboard::poll()
+            && let Some((text, cursor, anchor)) = crate::platform::keyboard::poll(self.keyboard_id)
         {
             let mut clamped: String = text
                 .chars()
@@ -269,6 +289,70 @@ impl TextBox {
             return changed;
         }
         false
+    }
+
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    fn field(&mut self) -> crate::platform::keyboard::Field {
+        if self.keyboard_id == 0 {
+            self.keyboard_id = NEXT_KEYBOARD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        crate::platform::keyboard::Field {
+            id: self.keyboard_id,
+            kind: self.keyboard,
+            multiline: self.multiline,
+            max_len: self.max_len,
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn adopt_editor(&mut self, limit: Limit<'_>) -> bool {
+        use crate::platform::keyboard;
+        let field = self.field();
+        {
+            let (text, anchor, cursor) = self.bridge();
+            keyboard::reconcile(field, &text, anchor, cursor);
+        }
+        let Some((text, cursor, anchor)) = keyboard::poll(field.id) else {
+            return false;
+        };
+        let (raw, multiline) = (self.raw, self.multiline);
+        let mut clamped = String::with_capacity(text.len());
+        let mut kept = 0;
+        let (mut caret_at, mut anchor_at) = (None, None);
+        for (i, c) in text.chars().enumerate() {
+            if i == cursor {
+                caret_at = Some(kept);
+            }
+            if i == anchor {
+                anchor_at = Some(kept);
+            }
+            let keep = if raw {
+                code_char(c)
+            } else {
+                allowed_char(c) || (multiline && c == '\n')
+            };
+            if keep && kept < self.max_len {
+                clamped.push(c);
+                kept += 1;
+            }
+        }
+        let (mut cursor, mut anchor) = (caret_at.unwrap_or(kept), anchor_at.unwrap_or(kept));
+        if let Some((font, max)) = limit
+            && font.width_str(&clamped) > max
+        {
+            clamped = self.text.clone();
+            (cursor, anchor) = (self.cursor, self.anchor);
+        }
+        let changed = clamped != self.text;
+        if changed {
+            self.text = clamped;
+        }
+        let len = self.char_count();
+        self.cursor = cursor.min(len);
+        self.anchor = anchor.min(len);
+        let (text, anchor, cursor) = self.bridge();
+        keyboard::reconcile(field, &text, anchor, cursor);
+        changed
     }
 
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -304,7 +388,7 @@ impl TextBox {
 
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     fn bridge(&self) -> (std::borrow::Cow<'_, str>, usize, usize) {
-        if !self.multiline {
+        if cfg!(target_os = "android") || !self.multiline {
             return (
                 std::borrow::Cow::Borrowed(&self.text),
                 self.anchor,
@@ -902,6 +986,7 @@ impl MultiLineTextBox {
         let mut b = MultiLineTextBox::new(max_len, 0);
         b.inner.raw = true;
         b.inner.browser_keyboard = false;
+        b.inner.keyboard = crate::platform::keyboard::Kind::Raw;
         b
     }
 
@@ -1132,7 +1217,7 @@ impl MultiLineTextBox {
         }
         crate::platform::keyboard::enter_is_text();
 
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let before = (self.line_limit > 0).then(|| {
             (
                 self.inner.text.clone(),
@@ -1142,7 +1227,7 @@ impl MultiLineTextBox {
         });
         let (mut changed, live) = self.inner.frame_input(input, None);
         self.stale |= changed;
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         if changed && let Some((text, cursor, anchor)) = before {
             vanilla_lines(font, &self.inner.text, width, &mut self.lines);
             self.stale = true;
@@ -1150,6 +1235,7 @@ impl MultiLineTextBox {
                 self.inner.text = text;
                 self.inner.cursor = cursor;
                 self.inner.anchor = anchor;
+                #[cfg(target_arch = "wasm32")]
                 self.inner.push_keyboard();
                 changed = false;
             }

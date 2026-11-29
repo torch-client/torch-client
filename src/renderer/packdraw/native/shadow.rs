@@ -1,5 +1,7 @@
 use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     AddressMode, BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutEntry, BindingType,
@@ -12,13 +14,13 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::{RenderContext, RenderDevice};
 use bevy::render::view::RetainedViewEntity;
 
-use super::super::compile::{EntityKind, Segment};
+use super::super::compile::EntityKind;
 use super::super::entities::{
     EntityFrame, EntityPasses, entity_instance_layout, entity_vertex_layout,
 };
 use super::super::inputs::Inputs;
 use super::super::node::record::{
-    SegmentTargets, color_attachment, depth_attachment, draw_pools, entity_segment,
+    color_attachment, depth_attachment, draw_pools, shadow_casters_into,
 };
 use super::super::pipelines::entity_topology;
 use super::super::targets::DEPTH_FORMAT;
@@ -119,6 +121,33 @@ pub(super) struct ShadowPass {
     color_array: Option<TextureView>,
     _textures: Vec<Texture>,
     _buffers: Vec<Buffer>,
+    interval: u32,
+    held: Option<Held>,
+    redraw: bool,
+    drawn: AtomicBool,
+}
+
+struct Held {
+    shadow: FrameShadow,
+    camera: DVec3,
+    far: f32,
+    forward: Vec3,
+    age: u32,
+}
+
+const HOLD_TURN_COS: f32 = 0.984_807_8;
+
+const HOLD_MOVE: f64 = 2.0;
+
+fn rebased(shadow: &FrameShadow, moved: Vec3) -> FrameShadow {
+    let shift = Mat4::from_translation(moved);
+    let rebase = |m: &[[f32; 4]; 4]| (Mat4::from_cols_array_2d(m) * shift).to_cols_array_2d();
+    let mut out = *shadow;
+    out.view = rebase(&shadow.view);
+    for cascade in &mut out.cascades[..(shadow.count as usize).min(api::MAX_CASCADES)] {
+        *cascade = rebase(&*cascade);
+    }
+    out
 }
 
 impl InstallShadow {
@@ -276,19 +305,43 @@ impl ShadowPass {
             color_array,
             _textures: textures,
             _buffers: buffers,
+            interval: shadow.interval.max(1),
+            held: None,
+            redraw: false,
+            drawn: AtomicBool::new(false),
         })
     }
 }
 
 impl ShadowPass {
     pub(super) fn frame(
-        &self,
+        &mut self,
         inputs: &Inputs,
         values: &FrameValues,
         origin: RenderOrigin,
         far: f32,
+        fresh: bool,
         pack_view: Option<&mut PackCullView>,
     ) -> FrameShadow {
+        let camera = origin.to_world(values.camera());
+        let forward = values
+            .view_rotation_inverse()
+            .transform_vector3(Vec3::NEG_Z)
+            .normalize_or(Vec3::NEG_Z);
+        let missed = self.redraw && !self.drawn.swap(false, Ordering::Relaxed);
+        if fresh || missed {
+            self.held = None;
+        }
+        if let Some(held) = self.held.as_mut()
+            && held.far == far
+            && held.age + 1 < self.interval
+            && held.forward.dot(forward) >= HOLD_TURN_COS
+            && held.camera.distance(camera) <= HOLD_MOVE
+        {
+            held.age += 1;
+            self.redraw = false;
+            return rebased(&held.shadow, (camera - held.camera).as_vec3());
+        }
         let toward_light = cascade::toward_light(inputs);
         let distance = cascade::reach(self.distance, far);
         if let Some(pack_view) = pack_view {
@@ -303,16 +356,34 @@ impl ShadowPass {
                 render_distance: far,
             }));
         }
-        let camera = origin.to_world(values.camera());
         let depth = cascade::depth_reach(self.distance);
-        cascade::fit(
+        let shadow = cascade::fit(
             toward_light,
             camera,
             self.resolution,
             distance,
             depth,
             self.depth_layers.len(),
-        )
+        );
+        self.held = Some(Held {
+            shadow,
+            camera,
+            far,
+            forward,
+            age: 0,
+        });
+        self.redraw = true;
+        shadow
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.held = None;
+        self.redraw = false;
+        self.drawn.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn draws(&self) -> bool {
+        self.redraw
     }
 }
 
@@ -488,37 +559,24 @@ pub(super) fn record_shadow(
     pipelines: &ShadowPipelines,
     frame: &ShadowFrame<'_>,
 ) {
+    pass.drawn.store(true, Ordering::Relaxed);
     for (c, (depth, draw)) in pass.depth_layers.iter().zip(&pass.draws).enumerate() {
-        let color = pass.color_layers.get(c);
-        let passes = pipelines.terrain.len().max(1);
-        for at in 0..passes {
-            let first = at == 0;
-            let color_load = if first {
-                LoadOp::Clear(CLEAR_COLOR)
-            } else {
-                LoadOp::Load
-            };
-            let depth_load = if first {
-                LoadOp::Clear(FAR)
-            } else {
-                LoadOp::Load
-            };
-            let attachments: Vec<_> = color
-                .and_then(|view| color_attachment(view, color_load))
-                .into_iter()
-                .map(Some)
-                .collect();
-            let mut encoder = render_context.begin_tracked_render_pass(RenderPassDescriptor {
-                label: Some(gpu_label!("native shadow")),
-                color_attachments: &attachments,
-                depth_stencil_attachment: Some(depth_attachment(depth, depth_load)),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let Some((stream, pipeline)) = pipelines.terrain.get(at) else {
-                continue;
-            };
+        let attachments: Vec<_> = pass
+            .color_layers
+            .get(c)
+            .and_then(|view| color_attachment(view, LoadOp::Clear(CLEAR_COLOR)))
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut encoder = render_context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some(gpu_label!("native shadow")),
+            color_attachments: &attachments,
+            depth_stencil_attachment: Some(depth_attachment(depth, LoadOp::Clear(FAR))),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        for (stream, pipeline) in &pipelines.terrain {
             encoder.set_render_pipeline(pipeline);
             encoder.set_bind_group(GLOBALS_GROUP as usize, frame.globals, &[]);
             encoder.set_bind_group(TERRAIN_GROUP as usize, frame.terrain_group, &[]);
@@ -527,19 +585,12 @@ pub(super) fn record_shadow(
                 let _ = draw_region(encoder, frame.sources, frame.key, pool, *stream);
             });
         }
-        let segment = SegmentTargets {
-            depth,
-            color: color.map(std::slice::from_ref),
-            draw_group: Some((SHADOW_DRAW_GROUP, draw)),
-        };
-        entity_segment(
-            render_context,
+        shadow_casters_into(
+            &mut encoder,
             frame.world,
             frame.entity_frame,
             frame.entity_passes,
-            Segment::Shadow,
-            depth,
-            Some(&segment),
+            (SHADOW_DRAW_GROUP, draw),
         );
     }
 }

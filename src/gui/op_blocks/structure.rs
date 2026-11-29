@@ -79,7 +79,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        let number = || TextBox::bordered(MAX_NUMBER, "");
+        let number = || TextBox::bordered(MAX_NUMBER, "").plain();
         State {
             pos: BlockPos::default(),
             mode: StructureMode::Data,
@@ -90,12 +90,12 @@ impl Default for State {
             strict: false,
             show_air: false,
             show_bounding_box: true,
-            name: TextBox::bordered(MAX_NAME, ""),
+            name: TextBox::bordered(MAX_NAME, "").plain(),
             position: [number(), number(), number()],
             size: [number(), number(), number()],
             integrity: number(),
-            seed: TextBox::bordered(MAX_SEED, ""),
-            data: TextBox::bordered(MAX_DATA, ""),
+            seed: TextBox::bordered(MAX_SEED, "").plain(),
+            data: TextBox::bordered(MAX_DATA, "").plain(),
         }
     }
 }

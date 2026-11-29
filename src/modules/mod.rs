@@ -1,6 +1,7 @@
 #![cfg_attr(not(feature = "click_gui"), allow(dead_code))]
 
 pub mod aim_assist;
+pub mod auto_bow;
 pub mod auto_mace;
 pub mod auto_mine;
 pub mod auto_sell;
@@ -35,6 +36,7 @@ pub mod new_chunks;
 pub mod no_fall;
 pub mod no_render;
 pub mod ore_miner;
+pub(crate) mod outline;
 pub mod pathfinder;
 #[cfg(feature = "click_gui")]
 pub mod persist;
@@ -73,6 +75,13 @@ pub mod zoom;
 pub use edge::{Edge, MS_PER_TICK, Phase, delay_ticks, roll};
 pub use store::{Store, flush_changed, save, store};
 pub use value::Value;
+
+pub(crate) fn hands_off(st: &crate::session::SharedState) -> bool {
+    !st.in_world
+        || st.screen_open
+        || st.session.dead
+        || st.session.gamemode == crate::session::Gamemode::Spectator
+}
 
 pub(crate) fn nearest_first(
     centre: (i32, i32),

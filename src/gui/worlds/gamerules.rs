@@ -65,7 +65,7 @@ impl State {
             .iter()
             .zip(&values)
             .map(|(rule, value)| {
-                let mut b = TextBox::bordered(MAX_LEN, "");
+                let mut b = TextBox::bordered(MAX_LEN, "").plain();
                 if matches!(rule.kind, Kind::Int { .. }) {
                     b.set_text(value);
                 }

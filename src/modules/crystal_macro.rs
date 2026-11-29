@@ -9,10 +9,13 @@ use azalea_core::hit_result::{BlockHitResult, HitResult};
 use azalea_core::position::Vec3;
 use azalea_registry::builtin::{BlockKind, EntityKind};
 
+use super::crystal_aura::{ENTITY_REACH, aim_in_reach, sees_box};
 use super::registry::{Id, crystal_macro as setting};
-use super::{Edge, Phase, delay_ticks, store};
+use super::sent::{Look, box_distance, look_at, sent_view};
+use super::turn::{self, Shape, SilentTurn};
+use super::{Edge, Phase, delay_ticks, roll, store};
 use crate::play::interaction::{is_using_item, module_use_on};
-use crate::session::{Gamemode, InteractionHand, SharedMutex};
+use crate::session::{InteractionHand, SharedMutex};
 
 const RETRY_TICKS: i64 = 4;
 const PENDING_TICKS: i64 = 20;
@@ -27,6 +30,10 @@ struct Run {
     last_hit: Option<(i32, i64)>,
     pending: Option<(azalea_core::position::BlockPos, i64)>,
     clock: i64,
+    target: Option<(i32, i64)>,
+    aim: Option<[f64; 3]>,
+    turn: f32,
+    silent: SilentTurn,
 }
 
 impl Run {
@@ -36,7 +43,38 @@ impl Run {
         last_hit: None,
         pending: None,
         clock: 0,
+        target: None,
+        aim: None,
+        turn: 0.0,
+        silent: SilentTurn::IDLE,
     };
+}
+
+pub fn enabled() -> bool {
+    store().enabled(Id::CrystalMacro)
+}
+
+pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
+    let mut run = RUN.lock().unwrap();
+    let want = match run.aim {
+        Some(aim) => {
+            let Ok(eye) = bot.eye_position() else {
+                run.silent.drop_out();
+                return None;
+            };
+            Some(look_at([eye.x, eye.y, eye.z], aim))
+        }
+        None => None,
+    };
+    let rate = run.turn;
+    let next = run
+        .silent
+        .next(bot, Look { yaw, pitch }, want, rate, Shape::Eased)?;
+    Some((
+        next.yaw,
+        next.pitch,
+        turn::walk_keys(flags, yaw, next.yaw, true),
+    ))
 }
 
 pub fn tick(
@@ -56,34 +94,31 @@ pub fn tick(
         Phase::Started => *RUN.lock().unwrap() = Run::IDLE,
         Phase::Running => {}
     }
-    let now = {
-        let mut run = RUN.lock().unwrap();
-        run.clock += 1;
-        run.clock
-    };
-    if !held || hands_busy || bot.is_mining() || is_using_item() {
-        return false;
-    }
-    {
+    let ready = held && !hands_busy && !bot.is_mining() && !is_using_item() && {
         let st = shared.lock().unwrap();
-        if !st.in_world
-            || st.screen_open
-            || st.session.dead
-            || st.session.gamemode == Gamemode::Spectator
-        {
-            return false;
-        }
-        let held_crystal = st
-            .session
-            .hotbar
-            .get(st.session.hotbar_selected as usize)
-            .is_some_and(|x| x.item == "end_crystal");
-        if !held_crystal {
-            return false;
-        }
-    }
+        !super::hands_off(&st)
+            && st
+                .session
+                .hotbar
+                .get(st.session.hotbar_selected as usize)
+                .is_some_and(|x| x.item == "end_crystal")
+    };
 
     let mut run = RUN.lock().unwrap();
+    run.clock += 1;
+    let now = run.clock;
+    if !ready {
+        run.target = None;
+        run.aim = None;
+        return false;
+    }
+
+    if !s.flag(setting::REQUIRE_LOOK) && silent_break(bot, shared, &mut run, crosshair, now) {
+        return true;
+    }
+    run.target = None;
+    run.aim = None;
+
     match crosshair {
         Some(HitResult::Entity(e)) => {
             if !bot
@@ -126,6 +161,103 @@ pub fn tick(
         }
         _ => false,
     }
+}
+
+fn silent_break(
+    bot: &Client,
+    shared: &SharedMutex,
+    run: &mut Run,
+    crosshair: Option<&HitResult>,
+    now: i64,
+) -> bool {
+    let s = store();
+    let Ok(eye) = bot.eye_position() else {
+        return false;
+    };
+    let eye = [eye.x, eye.y, eye.z];
+    let reach = f64::from(ENTITY_REACH);
+    let cells_above = |base: azalea_core::position::BlockPos| {
+        let min = Vec3::new(base.x as f64, base.y as f64 + 1.0, base.z as f64);
+        Aabb {
+            min,
+            max: min + Vec3::new(1.0, 2.0, 1.0),
+        }
+    };
+    let looked_entity = match crosshair {
+        Some(HitResult::Entity(e)) => Some(e.entity),
+        _ => None,
+    };
+    let looked_base = match crosshair {
+        Some(HitResult::Block(hit)) if !hit.miss => Some(cells_above(hit.block_pos)),
+        _ => None,
+    };
+    let pending_base = run
+        .pending
+        .filter(|&(_, at)| now - at < PENDING_TICKS)
+        .map(|(base, _)| cells_above(base));
+
+    let mut best: Option<(
+        i32,
+        azalea::ecs::entity::Entity,
+        [f64; 3],
+        [f64; 3],
+        [f64; 3],
+        f64,
+    )> = None;
+    let chosen = run.target.map(|(id, _)| id);
+    let mut kept = false;
+    super::nearby::each(bot, |e| {
+        if e.kind != EntityKind::EndCrystal {
+            return;
+        }
+        let b = &e.physics.bounding_box;
+        let on_base = |cells: &Option<Aabb>| cells.as_ref().is_some_and(|c| b.intersects_aabb(c));
+        if looked_entity != Some(e.entity) && !on_base(&looked_base) && !on_base(&pending_base) {
+            return;
+        }
+        let (min, max) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+        let Some(aim) = aim_in_reach(eye, min, max, reach) else {
+            return;
+        };
+        let d = box_distance(eye, min, max);
+        if chosen == Some(e.id) {
+            kept = true;
+            best = Some((e.id, e.entity, min, max, aim, d));
+        } else if !kept && best.as_ref().is_none_or(|x| d < x.5) {
+            best = Some((e.id, e.entity, min, max, aim, d));
+        }
+    });
+    let Some((id, entity, min, max, aim, _)) = best else {
+        run.target = None;
+        run.aim = None;
+        return false;
+    };
+
+    if run.target.is_none_or(|(t, _)| t != id) {
+        run.target = Some((id, now));
+        let (lo, hi) = s.range(setting::TURN);
+        run.turn = roll(lo, hi);
+    }
+    run.aim = Some(aim);
+    let chosen_at = run.target.map_or(now, |(_, at)| at);
+
+    let waited = now - chosen_at >= s.num(setting::SILENT_DELAY).round() as i64;
+    let fresh = !run
+        .last_hit
+        .is_some_and(|(last, at)| last == id && now - at < RETRY_TICKS);
+    if waited && fresh && bot.component::<AttackQueued>().is_err() {
+        let lands = sent_view(bot).is_some_and(|(sent_eye, look)| {
+            bot.world()
+                .is_ok_and(|world| sees_box(&world.read(), sent_eye, look, reach, min, max))
+        });
+        if lands {
+            bot.attack(entity);
+            crate::client::tick::swing_local_player(false, shared);
+            run.last_hit = Some((id, now));
+            run.pending = None;
+        }
+    }
+    true
 }
 
 fn can_place(bot: &Client, hit: &BlockHitResult) -> bool {

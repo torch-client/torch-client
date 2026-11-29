@@ -575,7 +575,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         let left_over = st.settings.layers.len();
         st.selected = (left_over > 0).then(|| i.min(left_over));
     } else if presets {
-        let mut export = TextBox::bordered(EXPORT_MAX_LEN, "");
+        let mut export = TextBox::bordered(EXPORT_MAX_LEN, "").plain();
         export.set_text(&st.settings.save());
         st.presets = Some(Presets {
             select_active: export.text.chars().count() > 1,

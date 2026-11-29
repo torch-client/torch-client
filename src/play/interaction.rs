@@ -31,6 +31,7 @@ static USE_ITEM: Mutex<UseItem> = Mutex::new(UseItem {
     item: None,
     consume: None,
     remaining: 0,
+    duration: 0,
     hand: InteractionHand::Main,
 });
 static SERVER_USING_ITEM: AtomicBool = AtomicBool::new(false);
@@ -41,6 +42,7 @@ struct UseItem {
     item: Option<ItemKind>,
     consume: Option<Consumption>,
     remaining: i32,
+    duration: i32,
     hand: InteractionHand,
 }
 static WAS_MINING: AtomicBool = AtomicBool::new(false);
@@ -89,6 +91,7 @@ pub(crate) fn reset_session_state() {
         use_item.item = None;
         use_item.consume = None;
         use_item.remaining = 0;
+        use_item.duration = 0;
         use_item.hand = InteractionHand::Main;
     }
     let local_break = match LOCAL_BREAK.try_lock() {
@@ -192,6 +195,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
         crate::modules::auto_mine::pick_gate(attack_held, attack_clicked, use_held, use_clicked);
     let (use_held, use_clicked) =
         crate::modules::safe_anchor::use_gate(bot, use_held, use_clicked, hand_hit.as_ref());
+    let (use_held, use_clicked) =
+        crate::modules::auto_bow::use_gate(bot, shared, use_held, use_clicked);
     let (attack_held, attack_clicked, use_held, use_clicked) = match freecam {
         FreecamClick::Swallow | FreecamClick::Nothing => (false, false, false, false),
         FreecamClick::Attached | FreecamClick::At(_) => {
@@ -1519,7 +1524,7 @@ fn pov_block_hit(
     (!hit.miss).then_some(hit)
 }
 
-fn has_ammo(bot: &Client, fireworks: bool) -> bool {
+pub(crate) fn has_ammo(bot: &Client, fireworks: bool) -> bool {
     if bot
         .component::<azalea::entity::PlayerAbilities>()
         .is_ok_and(|a| a.instant_break)
@@ -1559,6 +1564,12 @@ pub(crate) fn is_using_item() -> bool {
     USE_ITEM.lock().unwrap().started
 }
 
+pub(crate) fn use_ticks(kind: ItemKind) -> Option<i32> {
+    let use_item = USE_ITEM.lock().unwrap();
+    (use_item.started && use_item.item == Some(kind))
+        .then(|| use_item.duration - use_item.remaining)
+}
+
 pub(crate) fn using_hand() -> Option<InteractionHand> {
     let use_item = USE_ITEM.lock().unwrap();
     use_item.started.then_some(use_item.hand)
@@ -1578,6 +1589,7 @@ fn start_using_item(
     use_item.item = Some(kind);
     use_item.consume = consume;
     use_item.remaining = duration;
+    use_item.duration = duration;
     use_item.hand = hand;
 }
 
@@ -1587,6 +1599,7 @@ fn stop_using_item() {
     use_item.item = None;
     use_item.consume = None;
     use_item.remaining = 0;
+    use_item.duration = 0;
 }
 
 pub(crate) fn note_use_completed() {

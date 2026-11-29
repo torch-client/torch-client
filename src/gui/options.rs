@@ -156,6 +156,15 @@ const TOUCH_MOVEMENT: Key = Key::of("options_screen.touch_movement");
 #[cfg(feature = "mobile_ui")]
 const TOUCH_SNEAK: Key = Key::of("options_screen.touch_sneak");
 
+#[cfg(all(feature = "mobile_ui", target_os = "android"))]
+const KEYBOARD_SUGGESTIONS: Key = Key::of("options_screen.keyboard_suggestions");
+
+#[cfg(all(feature = "mobile_ui", target_os = "android"))]
+const DETECT_MOUSE: Key = Key::of("options_screen.detect_mouse");
+
+#[cfg(all(feature = "mobile_ui", target_os = "android"))]
+const MOUSE_HIDES_CONTROLS: Key = Key::of("options_screen.mouse_hides_controls");
+
 #[cfg(all(feature = "mobile_ui", feature = "asset_download"))]
 const BEDROCK_RETRY: Key = Key::of("options_screen.bedrock.retry");
 
@@ -201,6 +210,10 @@ const EXPORT_TOOLTIP: [Key; 5] = [
 ];
 #[cfg(self_update)]
 const ENABLE_SELF_UPDATE: Key = Key::of("options_screen.enable_self_update");
+#[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+const RESET_UPDATE_CHECKER: Key = Key::of("options_screen.reset_update_checker");
+#[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+const UPDATE_CHECKER_RESET: Key = Key::of("options_screen.update_checker_reset");
 
 const SPRINT_MODE: Key = Key::of("options_screen.sprint_mode");
 
@@ -989,6 +1002,39 @@ fn reset_touch_sneak(o: &mut crate::gui::GuiOptions) {
     crate::gui::save_options(o);
 }
 
+#[cfg(all(feature = "mobile_ui", target_os = "android"))]
+#[allow(clippy::too_many_arguments)]
+fn on_by_default_row(
+    p: &mut Painter,
+    ctx: &ScreenCtx,
+    options: &mut crate::gui::GuiOptions,
+    x: f32,
+    y: f32,
+    name: Key,
+    key: &str,
+    field: fn(&mut crate::gui::GuiOptions) -> &mut bool,
+) -> f32 {
+    let on = *field(options);
+    let label = generic_value(name.get(), if on { tr::on() } else { tr::off() });
+    if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &label).draw(p, ctx) {
+        *field(options) = !on;
+        crate::gui::save_options(options);
+    }
+    let reset = Button {
+        x: x + COLUMN_W + BIND_BUTTON_GAP,
+        y,
+        w: RESET_W,
+        h: WIDGET_HEIGHT,
+        label: tr::reset(),
+        active: !on,
+    };
+    if reset.draw(p, ctx) {
+        crate::gui::reset_options(options, |k| k == key);
+        crate::gui::save_options(options);
+    }
+    y + WIDGET_HEIGHT + ROW_SPACING
+}
+
 #[cfg(feature = "audio")]
 fn reset_audio_options(o: &mut crate::gui::GuiOptions) {
     crate::gui::reset_options(o, |key| {
@@ -1099,6 +1145,10 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
                     state.confirm_clear_assets = false;
                     state.storage_nothing_missing = false;
                 }
+                #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+                {
+                    state.storage_update_checker_reset = false;
+                }
                 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
                 {
                     state.asset_transfer.import_line = None;
@@ -1155,6 +1205,9 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
         count += 1;
     }
     if cfg!(self_update) {
+        count += 1;
+    }
+    if cfg!(all(feature = "update_checker", not(target_arch = "wasm32"))) {
         count += 1;
     }
     if cfg!(all(target_arch = "wasm32", feature = "asset_download")) {
@@ -1251,6 +1304,27 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
         };
         if enable.draw(p, ctx) {
             crate::client::self_update::enable();
+        }
+    }
+
+    #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+    {
+        use crate::client::update_checker::{self, Consent};
+        let (x, y) = cell(next);
+        next += 1;
+        let label = if state.storage_update_checker_reset {
+            UPDATE_CHECKER_RESET.get()
+        } else {
+            RESET_UPDATE_CHECKER.get()
+        };
+        let reset = Button {
+            active: !state.storage_update_checker_reset
+                && update_checker::consent() != Consent::Unanswered,
+            ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, label)
+        };
+        if reset.draw(p, ctx) {
+            update_checker::reset();
+            state.storage_update_checker_reset = true;
         }
     }
 
@@ -2084,6 +2158,22 @@ pub fn draw_touch_layout(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx)
         reset_touch_sneak(&mut state.options);
     }
     let y = y + WIDGET_HEIGHT + ROW_SPACING;
+
+    #[cfg(target_os = "android")]
+    let y = {
+        let rows: [(Key, &str, fn(&mut crate::gui::GuiOptions) -> &mut bool); 3] = [
+            (KEYBOARD_SUGGESTIONS, "keyboardSuggestions", |o| {
+                &mut o.keyboard_suggestions
+            }),
+            (DETECT_MOUSE, "detectMouse", |o| &mut o.detect_mouse),
+            (MOUSE_HIDES_CONTROLS, "mouseHidesControls", |o| {
+                &mut o.mouse_hides_controls
+            }),
+        ];
+        rows.into_iter().fold(y, |y, (name, key, field)| {
+            on_by_default_row(p, ctx, &mut state.options, x, y, name, key, field)
+        })
+    };
 
     #[cfg(feature = "asset_download")]
     let (y, retry) = if state.options.touch_movement.bedrock().is_some() {

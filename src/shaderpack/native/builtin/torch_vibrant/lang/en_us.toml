@@ -10,6 +10,10 @@ help = "The shadow map's side in pixels. Fancy uses 1024, Fast 512."
 name = "Shadow Distance"
 help = "How far from the camera shadows reach, in blocks. Fancy reaches 96, Fast 64."
 
+[option.shadow_interval]
+name = "Shadow Updates"
+help = "How often the shadow map is redrawn: 1 is every frame, 2 every other frame. Fancy uses 1, Fast 2."
+
 [option.shadow_filter]
 name = "Shadow Edges"
 help = "Hard takes one sample of the shadow map, soft takes four."

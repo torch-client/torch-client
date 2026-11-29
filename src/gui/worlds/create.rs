@@ -61,7 +61,7 @@ impl Default for State {
         State {
             settings: WorldSettings::default(),
             name: TextBox::bordered(EDIT_MAX_LEN, ""),
-            seed: TextBox::bordered(EDIT_MAX_LEN, ""),
+            seed: TextBox::bordered(EDIT_MAX_LEN, "").plain(),
             tab: GAME_TAB,
             target_folder: None,
             recreated: false,

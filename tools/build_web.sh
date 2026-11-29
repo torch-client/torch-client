@@ -198,6 +198,20 @@ mark "verify"
 echo "==> js"
 python3 tools/js_strip.py "$DIST/torch-client.js" $(find "$DIST/snippets" -name '*.js' 2>/dev/null)
 
+if [[ -d "$DIST/snippets" ]]; then
+  SNIPPET_HASH="$(cd "$DIST/snippets" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
+  mv "$DIST/snippets" "$DIST/.snippets"
+  mkdir "$DIST/snippets"
+  mv "$DIST/.snippets" "$DIST/snippets/$SNIPPET_HASH"
+  sed -i -E "/^import /s#(['\"])\./snippets/#\1./snippets/$SNIPPET_HASH/#g" "$DIST/torch-client.js"
+  while IFS= read -r ref; do
+    if [[ ! -f "$DIST/$ref" ]]; then
+      echo "the glue imports $ref, which is not in the build" >&2
+      exit 1
+    fi
+  done < <(grep -E '^import ' "$DIST/torch-client.js" | grep -oE "\./snippets/[^'\"]+")
+fi
+
 GLUE_HASH="$(sha256sum "$DIST/torch-client.js" | cut -c1-12)"
 GLUE="torch-client.$GLUE_HASH.js"
 mv "$DIST/torch-client.js" "$DIST/$GLUE"

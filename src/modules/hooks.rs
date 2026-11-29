@@ -2,8 +2,8 @@ use azalea::Client;
 
 use super::turn::{self, Shape};
 use super::{
-    aim_assist, auto_mace, auto_mine, auto_walk, builder, crystal_aura, farmer, kill_aura,
-    ore_miner, pathfinder, safe_anchor, scaffold, sneak,
+    aim_assist, auto_bow, auto_mace, auto_mine, auto_walk, builder, crystal_aura, crystal_macro,
+    farmer, kill_aura, ore_miner, pathfinder, safe_anchor, scaffold, sneak,
 };
 use crate::session::{SharedMutex, SharedState};
 
@@ -12,6 +12,7 @@ pub fn shapes_look() -> bool {
         || auto_mine::enabled()
         || auto_mace::drives_camera()
         || kill_aura::drives_camera()
+        || auto_bow::drives_camera()
         || safe_anchor::drives_camera()
         || pathfinder::drives_camera()
         || ore_miner::drives_camera()
@@ -23,6 +24,7 @@ pub fn drives_look() -> bool {
     auto_mine::enabled()
         || auto_mace::drives_camera()
         || kill_aura::drives_camera()
+        || auto_bow::drives_camera()
         || safe_anchor::drives_camera()
         || pathfinder::drives_camera()
         || ore_miner::drives_camera()
@@ -53,6 +55,7 @@ pub fn look_delta(s: &SharedState, yaw: f32, pitch: f32, dt: f32, hand: (f32, f3
             s.session.kill_aura,
             Shape::Eased,
         ),
+        (auto_bow::drives_camera(), s.session.auto_bow, Shape::Eased),
         (
             safe_anchor::drives_camera(),
             s.session.safe_anchor,
@@ -129,6 +132,11 @@ pub fn sent_look(
     }
     if safe_anchor::enabled()
         && let Some(sent) = safe_anchor::steer(bot, yaw, pitch, flags)
+    {
+        return sent;
+    }
+    if crystal_macro::enabled()
+        && let Some(sent) = crystal_macro::steer(bot, yaw, pitch, flags)
     {
         return sent;
     }

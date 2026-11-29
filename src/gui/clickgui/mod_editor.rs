@@ -41,7 +41,7 @@ impl ClickGuiState {
                 Err(why) => return script::set_install_note(why),
             },
         };
-        let mut name_box = TextBox::pinned(NAME_MAX, tr!("clickgui.mod_editor.name_hint"));
+        let mut name_box = TextBox::pinned(NAME_MAX, tr!("clickgui.mod_editor.name_hint")).plain();
         name_box.set_text(&name);
         let mut code_box = MultiLineTextBox::code(script::SOURCE_MAX);
         code_box.set_text(&code_text(&code));

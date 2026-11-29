@@ -27,6 +27,7 @@ pub(crate) mod pack;
 pub(crate) mod particle_assets;
 pub(crate) mod particles;
 pub(crate) mod placeholders;
+pub(crate) mod projectile;
 pub(crate) mod rail;
 pub(crate) mod reload;
 pub mod snbt;

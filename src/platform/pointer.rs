@@ -1,11 +1,39 @@
 pub(crate) fn lock() {
     #[cfg(target_arch = "wasm32")]
     web::lock();
+    #[cfg(target_os = "android")]
+    android::capture(true);
 }
 
 pub(crate) fn unlock() {
     #[cfg(target_arch = "wasm32")]
     web::unlock();
+    #[cfg(target_os = "android")]
+    android::capture(false);
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use jni::{JValue, jni_sig, jni_str};
+
+    pub(super) fn capture(on: bool) {
+        let result = crate::platform::java::with_activity(|env, activity| {
+            let class =
+                crate::platform::java::app_class(env, activity, "com.torchclient.game.Mouse")?;
+            env.call_static_method(
+                &class,
+                jni_str!("capture"),
+                jni_sig!("(Landroid/app/Activity;Z)V"),
+                &[JValue::Object(activity), JValue::Bool(on)],
+            )?;
+            Ok(())
+        });
+        match result {
+            None => crate::log_warn!("input", "pointer capture: no AndroidApp yet"),
+            Some(Err(e)) => crate::log_warn!("input", "pointer capture failed: {e}"),
+            Some(Ok(())) => {}
+        }
+    }
 }
 
 pub(crate) fn take_claimed() -> bool {

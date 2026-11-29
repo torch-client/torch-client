@@ -1978,7 +1978,11 @@ pub(super) fn apply_cursor(mut opts: Mut<CursorOptions>, grab: CursorGrabMode, v
 fn world_cursor() -> (CursorGrabMode, bool) {
     #[cfg(feature = "mobile_ui")]
     {
-        (CursorGrabMode::None, true)
+        if crate::mobile::mouse::active() {
+            (CursorGrabMode::Locked, false)
+        } else {
+            (CursorGrabMode::None, true)
+        }
     }
     #[cfg(not(feature = "mobile_ui"))]
     {

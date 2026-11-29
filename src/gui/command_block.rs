@@ -56,9 +56,9 @@ impl Default for CommandBlockState {
     fn default() -> CommandBlockState {
         CommandBlockState {
             target: Target::Block(BlockPos::default()),
-            field: suggestions::Field::new(TextBox::bordered(MAX_COMMAND, "")),
+            field: suggestions::Field::new(TextBox::bordered(MAX_COMMAND, "").plain()),
             previous: {
-                let mut previous = TextBox::bordered(MAX_COMMAND, "");
+                let mut previous = TextBox::bordered(MAX_COMMAND, "").plain();
                 previous.color = UNEDITABLE;
                 previous.browser_keyboard = false;
                 previous

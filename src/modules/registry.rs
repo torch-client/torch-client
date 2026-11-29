@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::auto_bow::ShootMode;
 use super::auto_mace::{AimPoint, MaceSlot};
 use super::auto_mine::{FluidRule, InvFull, LowHealth, MineMode, ReachMode};
 use super::auto_totem::TotemMode;
@@ -47,6 +48,7 @@ impl SettingDef {
 pub enum Show {
     Always,
     On(u8),
+    Off(u8),
     Is(u8, u32),
     Any(&'static [Show]),
     All(&'static [Show]),
@@ -694,6 +696,37 @@ modules! {
             Toggle { on: false };
     }
 
+    AutoBow / auto_bow: Combat, Normal,
+        "Aims your bow or crossbow where the shot will land on the target, and can fire it for you" {
+        TARGETS: "Targets",
+            "Which entity kinds may be aimed at, shared with TriggerBot and AimAssist",
+            List { list: &super::entities::LIST };
+        RANGE: "Range",
+            "Blocks from your eye to the target's hitbox",
+            Slider { min: 5.0, max: 100.0, value: 40.0, decimals: 0 };
+        FOV: "FOV",
+            "Width in degrees of the cone around your view a target must be inside, 360 for anywhere",
+            Slider { min: 10.0, max: 360.0, value: 120.0, decimals: 0 };
+        LOCK_DELAY: "Lock delay",
+            "Milliseconds a new target is outlined before the aim turns to it or a shot goes out, rolled inside this range",
+            Range { min: 0.0, max: 1000.0, low: 100.0, high: 250.0, decimals: 0, log: false };
+        TURN: "Turn speed",
+            "Degrees per second the camera may turn, rolled fresh inside this range for every target",
+            Range { min: 60.0, max: 1200.0, low: 250.0, high: 400.0, decimals: 0, log: false };
+        CHARGE: "Charge",
+            "Bow draw in ticks the aim is worked out for and Auto shoot waits for. 20 is a full draw. A crossbow is ready once loaded",
+            Slider { min: 3.0, max: 20.0, value: 20.0, decimals: 0 };
+        SHOOT: "Auto shoot",
+            "Off leaves firing to you. Release fires for you while you hold right click, once the shot will land. Full draws or loads and fires on its own",
+            Enum<ShootMode> { default: ShootMode::Off };
+        THROUGH_WALLS: "Through walls",
+            "Aim at a target with blocks in between. Auto shoot still waits for a clear flight",
+            Toggle { on: false };
+        RENDER: "Highlight",
+            "Outline the target's hitbox",
+            Toggle { on: true };
+    }
+
     AutoMace / auto_mace: Combat, Normal,
         "Smashes the nearest target with your mace while you fall, swapping to it for the hit" {
         TARGETS: "Targets",
@@ -956,9 +989,18 @@ modules! {
         PLACE_DELAY: "Place delay",
             "Milliseconds between placements, rolled fresh inside this range. A tick is 50",
             Range { min: 0.0, max: 500.0, low: 0.0, high: 50.0, decimals: 0, log: false };
+        REQUIRE_LOOK: "Require look",
+            "Only hit a crystal your crosshair is on. Off also hits the crystal on the block you look at by turning the look sent to the server onto it, which your camera does not show. Warning: anticheats that compare your rotations with your camera movement or check for fast turns before hits can flag it",
+            Toggle { on: true };
         BREAK_DELAY: "Break delay",
             "Milliseconds between hits, rolled fresh inside this range. A tick is 50",
-            Range { min: 0.0, max: 500.0, low: 0.0, high: 50.0, decimals: 0, log: false };
+            Range { min: 0.0, max: 500.0, low: 0.0, high: 50.0, decimals: 0, log: false } if Show::On(offset_of(crystal_macro::REQUIRE_LOOK.0));
+        SILENT_DELAY: "Silent delay",
+            "Ticks from a crystal appearing to the hit. The hit also waits until the turned look is on the crystal. Lower is faster and easier for an anticheat to flag",
+            Slider { min: 0.0, max: 10.0, value: 2.0, decimals: 0 } if Show::Off(offset_of(crystal_macro::REQUIRE_LOOK.0));
+        TURN: "Turn speed",
+            "Degrees per second the sent look may travel, rolled fresh for every crystal. The turn eases out like a hand, so even a high speed is not a snap",
+            Range { min: 90.0, max: 1800.0, low: 900.0, high: 1400.0, decimals: 0, log: false } if Show::Off(offset_of(crystal_macro::REQUIRE_LOOK.0));
     }
 
     Xray / xray: Render, Legit,

@@ -544,6 +544,12 @@ pub fn draw(
             crate::gui::selfupdate::draw(p, state, &ctx);
             None
         }
+        #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+        Screen::UpdateCheck => {
+            backdrop(p, state, &ctx);
+            crate::gui::updatecheck::draw(p, state, &ctx);
+            None
+        }
         Screen::Multiplayer => {
             multiplayer::draw(p, state, &ctx);
             None
@@ -931,7 +937,7 @@ pub fn draw(
                 ui: &state.mobile,
                 movement: state.options.touch_movement,
                 screen: state.screen,
-                hide_gui: state.hide_gui,
+                hide_gui: state.hide_gui || crate::mobile::mouse::hides_controls(&state.options),
                 in_menu,
                 editing: false,
             };

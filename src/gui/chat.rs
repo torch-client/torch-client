@@ -37,6 +37,10 @@ const MOBILE_UNFOCUSED_LINES: usize = 5;
 const TEXTING_TOP_GAP: f32 = 4.0;
 #[cfg(feature = "mobile_ui")]
 const MOBILE_FLASH_FRAMES: u32 = 60;
+#[cfg(feature = "mobile_ui")]
+const INPUT_TAP_SCALE_KEYBOARD_DOWN: f32 = 3.0;
+#[cfg(feature = "mobile_ui")]
+const INPUT_TAP_SCALE_KEYBOARD_UP: f32 = 2.0;
 const MAX_HISTORY: usize = 100;
 const SCROLL_LINES: i32 = 7;
 const MAX_MESSAGE_LEN: usize = 256;
@@ -52,6 +56,7 @@ const SECURE_INDICATOR: u32 = crate::text::GREEN;
 const MODIFIED_INDICATOR: u32 = crate::text::GOLD;
 
 const INPUT_TEXT_X: f32 = 4.0;
+const INPUT_H: f32 = 12.0;
 
 const USAGE_OFFSET_FROM_BOTTOM: f32 = 27.0;
 
@@ -601,6 +606,18 @@ fn keyboard_inset(ctx: &ScreenCtx) -> f32 {
     crate::platform::keyboard::inset_px() / ctx.input.scale
 }
 
+#[cfg(feature = "mobile_ui")]
+fn input_tap_band(ctx: &ScreenCtx) -> (f32, f32) {
+    let top = chat_base(ctx) - 14.0;
+    let scale = if keyboard_inset(ctx) > 0.0 {
+        INPUT_TAP_SCALE_KEYBOARD_UP
+    } else {
+        INPUT_TAP_SCALE_KEYBOARD_DOWN
+    };
+    let grow = INPUT_H * (scale - 1.0) / 2.0;
+    (top - grow, top + INPUT_H + grow)
+}
+
 pub fn draw(
     p: &mut Painter,
     chat: &mut ChatState,
@@ -614,6 +631,11 @@ pub fn draw(
 ) {
     let tick = p.frame;
     chat.field.input.focused = focused;
+    chat.field.input.keyboard = if chat.field.input.text.starts_with('/') {
+        crate::platform::keyboard::Kind::Plain
+    } else {
+        crate::platform::keyboard::Kind::Prose
+    };
 
     let width = chat_width(ctx.vw);
     let fonts = crate::renderer::reload::generation();
@@ -837,7 +859,10 @@ fn handle_input(p: &mut Painter, chat: &mut ChatState, ctx: &ScreenCtx, shared: 
         }
     }
 
+    #[cfg(not(feature = "mobile_ui"))]
     let input_top = chat_base(ctx) - 14.0;
+    #[cfg(feature = "mobile_ui")]
+    let (input_top, tap_bottom) = input_tap_band(ctx);
     let over_input = input.mouse.map(|m| m.y >= input_top).unwrap_or(false);
 
     #[cfg(feature = "mobile_ui")]
@@ -921,15 +946,28 @@ fn handle_input(p: &mut Painter, chat: &mut ChatState, ctx: &ScreenCtx, shared: 
     }
 
     let font = &p.atlas.font;
+    let (field_x, field_y, field_w) = (INPUT_TEXT_X, chat_base(ctx) - 14.0, ctx.vw - 8.0);
+    #[cfg(feature = "mobile_ui")]
+    let moved;
+    #[cfg(feature = "mobile_ui")]
+    let input = match input.mouse {
+        Some(m) if input.left_click && m.y >= input_top && m.y <= tap_bottom => {
+            let onto = bevy::math::Vec2::new(
+                m.x.clamp(field_x, field_x + field_w),
+                m.y.clamp(field_y, field_y + INPUT_H),
+            );
+            moved = GuiInput {
+                mouse: Some(onto),
+                ..input.clone()
+            };
+            &moved
+        }
+        _ => input,
+    };
     if !consumed.click {
-        chat.field.input.handle_mouse(
-            input,
-            font,
-            INPUT_TEXT_X,
-            chat_base(ctx) - 14.0,
-            ctx.vw - 8.0,
-            12.0,
-        );
+        chat.field
+            .input
+            .handle_mouse(input, font, field_x, field_y, field_w, INPUT_H);
     }
     if chat.just_opened {
         chat.just_opened = false;

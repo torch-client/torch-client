@@ -50,10 +50,10 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        let number = || TextBox::bordered(MAX_NUMBER, "");
+        let number = || TextBox::bordered(MAX_NUMBER, "").plain();
         State {
             pos: BlockPos::default(),
-            id: TextBox::bordered(MAX_ID, ""),
+            id: TextBox::bordered(MAX_ID, "").plain(),
             size: [number(), number(), number()],
             rotation: Rotation::None,
             include_entities: true,

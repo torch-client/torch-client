@@ -15,11 +15,11 @@ use super::auto_mine::shared::{
 };
 use super::auto_mine::{FluidRule, InvFull, LowHealth};
 use super::list::BitList;
+use super::outline::{Outline, block_box};
 use super::pathfinder::{self, QuietGoal, QuietOpts, Travel, near_success};
 use super::registry::{Id, options, ore_miner as setting};
 use super::seed_xray::table::Kind;
 use super::{ButtonAction, Edge, MS_PER_TICK, Phase, Store, roll, store};
-use crate::renderer::world_draw::{self, Node};
 use crate::session::{CameraAim, SharedMutex};
 
 mod find;
@@ -90,7 +90,7 @@ const HOME_LABEL_SECS: f32 = 2.0;
 
 static LOOK_OUT: AtomicBool = AtomicBool::new(false);
 
-static DRAWN: Mutex<Option<BlockPos>> = Mutex::new(None);
+static DRAWN: Mutex<Outline> = Mutex::new(Outline::new(OWNER, true));
 
 pub fn enabled() -> bool {
     store().enabled(Id::OreMiner)
@@ -808,19 +808,10 @@ fn publish(shared: &SharedMutex, look: Option<CameraAim>) {
 }
 
 fn draw(target: Option<BlockPos>) {
-    let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
-    if *drawn == target {
-        return;
-    }
-    *drawn = target;
-    match target {
-        Some(t) => {
-            let min = [f64::from(t.x), f64::from(t.y), f64::from(t.z)];
-            let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
-            world_draw::set(OWNER, vec![Node::boxed(min, max, TARGET_COLOR, true)]);
-        }
-        None => world_draw::clear(OWNER),
-    }
+    DRAWN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .show(target.map(block_box), TARGET_COLOR);
 }
 
 fn clear_draw() {

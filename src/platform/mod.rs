@@ -49,6 +49,8 @@ pub(crate) mod pointer;
 pub(crate) mod record;
 pub(crate) mod screenshot;
 pub(crate) mod storage;
+#[cfg(any(test, target_os = "android"))]
+mod text_mirror;
 pub(crate) mod time;
 #[cfg(all(
     target_arch = "wasm32",

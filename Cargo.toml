@@ -1,6 +1,6 @@
 [package]
 name = "torch-client"
-version = "0.1.10"
+version = "0.1.11"
 edition = "2024"
 
 [lib]
@@ -40,6 +40,7 @@ web = [
     "explore_modrinth",
     "benchmark_feature",
     "screen_record",
+    "small_audio",
     "click_gui",
     "lua_mods",
     "seed_cracker",
@@ -49,10 +50,12 @@ web_legit = [
     "explore_modrinth",
     "benchmark_feature",
     "screen_record",
+    "small_audio",
 ]
 web_mobile = [
     "explore_modrinth",
     "benchmark_feature",
+    "small_audio",
     "click_gui",
     "lua_mods",
     "seed_cracker",
@@ -68,6 +71,7 @@ android = [
     "module_panel",
     "native_shaders",
     "singleplayer",
+    "update_checker",
 ]
 
 update_checker = ["dep:reqwest", "dep:rustls", "dep:sha1"]
@@ -358,6 +362,7 @@ bevy_camera = { path = "vendor/bevy_camera" }
 simdnbt = { path = "vendor/simdnbt" }
 mlua-sys = { path = "vendor/mlua-sys" }
 mlua = { path = "vendor/mlua" }
+winit = { git = "https://github.com/xpncvr/winit", rev = "03a90ff23203d4418c2acc0ded6fcdf49616403a" }
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies.bevy]
 version = "0.19"

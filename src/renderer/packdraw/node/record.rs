@@ -2,8 +2,8 @@ use bevy::ecs::world::World;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_phase::TrackedRenderPass;
 use bevy::render::render_resource::{
-    BindGroup, LoadOp, Operations, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
-    RenderPassDescriptor, StoreOp, Texture, TextureView,
+    BindGroup, Buffer, LoadOp, Operations, RenderPassColorAttachment,
+    RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp, Texture, TextureView,
 };
 use bevy::render::renderer::RenderContext;
 
@@ -11,7 +11,7 @@ use super::super::compile::{PACK_QUADS_SET, PACK_SET, Segment};
 use super::super::entities::{
     ENTITY_INSTANCE_SIZE, EntityBatch, EntityFrame, EntityPasses, entity_layout_matches,
 };
-use super::super::plan::Attachment;
+use super::super::plan::{Attachment, EntityPass};
 use crate::renderer::terrain_pool::draw::StreamSources;
 
 pub(super) fn clear_op([r, g, b, a]: [f32; 4]) -> LoadOp<wgpu::Color> {
@@ -176,7 +176,6 @@ pub(in crate::renderer::packdraw) fn entity_segment_with(
         let Some(entities) = &passes[kind.index()] else {
             continue;
         };
-        let (opaque, blend) = (&entities.opaque, &entities.blend);
         let own = own.filter(|_| matches!(segment, Segment::Shadow | Segment::Display));
         let attachments: Vec<Option<RenderPassColorAttachment<'_>>> =
             match own.and_then(|s| s.color) {
@@ -217,41 +216,95 @@ pub(in crate::renderer::packdraw) fn entity_segment_with(
         if let Some((index, group)) = own.and_then(|s| s.draw_group) {
             encoder.set_bind_group(index as usize, group, &[]);
         }
-        for batch in batches {
-            let (Some(mesh), Some(vertices), Some(textured)) = (
-                meshes.get(batch.mesh),
-                allocator.mesh_vertex_slice(&batch.mesh),
-                entities.groups.get(&batch.texture),
-            ) else {
-                continue;
-            };
-            if !entity_layout_matches(mesh.layout.0.layout()) {
-                continue;
+        draw_batches(
+            &mut encoder,
+            meshes,
+            allocator,
+            instances,
+            entities,
+            batches,
+        );
+    }
+}
+
+#[cfg(feature = "native_shaders")]
+pub(in crate::renderer::packdraw) fn shadow_casters_into<'w>(
+    encoder: &mut TrackedRenderPass<'w>,
+    world: &'w World,
+    frame: &'w EntityFrame,
+    passes: &'w EntityPasses,
+    draw_group: (u32, &'w BindGroup),
+) {
+    let Some(instances) = frame.entity_buffer.as_ref() else {
+        return;
+    };
+    let range = segment_range(frame, Segment::Shadow);
+    if !any_pass(&frame.entity_batches[range.clone()], passes) {
+        return;
+    }
+    let meshes = world.resource::<RenderAssets<bevy::render::mesh::RenderMesh>>();
+    let allocator = world.resource::<bevy::render::mesh::allocator::MeshAllocator>();
+    encoder.set_bind_group(draw_group.0 as usize, draw_group.1, &[]);
+    let (mut at, end) = (range.start, range.end);
+    while at < end {
+        let kind = frame.entity_batches[at].pass;
+        let run = at
+            + frame.entity_batches[at..end]
+                .iter()
+                .take_while(|b| b.pass == kind)
+                .count();
+        let batches = &frame.entity_batches[at..run];
+        at = run;
+        let Some(entities) = &passes[kind.index()] else {
+            continue;
+        };
+        draw_batches(encoder, meshes, allocator, instances, entities, batches);
+    }
+}
+
+fn draw_batches<'w>(
+    encoder: &mut TrackedRenderPass<'w>,
+    meshes: &'w RenderAssets<bevy::render::mesh::RenderMesh>,
+    allocator: &'w bevy::render::mesh::allocator::MeshAllocator,
+    instances: &'w Buffer,
+    entities: &'w EntityPass,
+    batches: &[EntityBatch],
+) {
+    let (opaque, blend) = (&entities.opaque, &entities.blend);
+    for batch in batches {
+        let (Some(mesh), Some(vertices), Some(textured)) = (
+            meshes.get(batch.mesh),
+            allocator.mesh_vertex_slice(&batch.mesh),
+            entities.groups.get(&batch.texture),
+        ) else {
+            continue;
+        };
+        if !entity_layout_matches(mesh.layout.0.layout()) {
+            continue;
+        }
+        encoder.set_render_pipeline(if batch.blend { blend } else { opaque });
+        encoder.set_bind_group(PACK_SET as usize, textured, &[]);
+        encoder.set_vertex_buffer(0, vertices.buffer.slice(..));
+        let from = u64::from(batch.first) * ENTITY_INSTANCE_SIZE;
+        encoder.set_vertex_buffer(
+            1,
+            instances.slice(from..from + u64::from(batch.count) * ENTITY_INSTANCE_SIZE),
+        );
+        let base = vertices.range.start;
+        match &mesh.buffer_info {
+            bevy::render::mesh::RenderMeshBufferInfo::Indexed {
+                count,
+                index_format,
+            } => {
+                let Some(indices) = allocator.mesh_index_slice(&batch.mesh) else {
+                    continue;
+                };
+                encoder.set_index_buffer(indices.buffer.slice(..), *index_format);
+                let first = indices.range.start;
+                encoder.draw_indexed(first..first + count, base as i32, 0..batch.count);
             }
-            encoder.set_render_pipeline(if batch.blend { blend } else { opaque });
-            encoder.set_bind_group(PACK_SET as usize, textured, &[]);
-            encoder.set_vertex_buffer(0, vertices.buffer.slice(..));
-            let from = u64::from(batch.first) * ENTITY_INSTANCE_SIZE;
-            encoder.set_vertex_buffer(
-                1,
-                instances.slice(from..from + u64::from(batch.count) * ENTITY_INSTANCE_SIZE),
-            );
-            let base = vertices.range.start;
-            match &mesh.buffer_info {
-                bevy::render::mesh::RenderMeshBufferInfo::Indexed {
-                    count,
-                    index_format,
-                } => {
-                    let Some(indices) = allocator.mesh_index_slice(&batch.mesh) else {
-                        continue;
-                    };
-                    encoder.set_index_buffer(indices.buffer.slice(..), *index_format);
-                    let first = indices.range.start;
-                    encoder.draw_indexed(first..first + count, base as i32, 0..batch.count);
-                }
-                bevy::render::mesh::RenderMeshBufferInfo::NonIndexed => {
-                    encoder.draw(base..base + mesh.vertex_count, 0..batch.count);
-                }
+            bevy::render::mesh::RenderMeshBufferInfo::NonIndexed => {
+                encoder.draw(base..base + mesh.vertex_count, 0..batch.count);
             }
         }
     }

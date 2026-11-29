@@ -95,7 +95,7 @@ pub(in crate::gui) fn generic_value(caption: &str, value: &str) -> String {
     )
 }
 
-fn percent_value(caption: &str, value: i32) -> String {
+pub(in crate::gui) fn percent_value(caption: &str, value: i32) -> String {
     crate::gui::tooltip::translate(
         "options.percent_value",
         &[caption.to_owned(), value.to_string()],
@@ -1809,6 +1809,9 @@ pub fn draw_controls(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     }
     let advance = WIDGET_HEIGHT + ROW_SPACING;
     let (list_y, list_h) = (list_y + advance, (list_h - advance).max(0.0));
+    #[cfg(feature = "gamepad")]
+    let (list_y, list_h) =
+        crate::gui::gamepad_menu::controls_row(p, state, screen_ctx, list_y, list_h);
 
     scroll_input(
         &mut state.controls_scroll,

@@ -20,12 +20,24 @@ use crate::session::Gamemode;
 mod android;
 pub(crate) mod settings;
 
-use settings::{PadAction, Profile};
+use settings::{PadAction, Profile, STORE};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Axes {
     left: Vec2,
     right: Vec2,
+}
+
+impl Axes {
+    fn with_sticks_of(self, profile: &Profile) -> Axes {
+        if !profile.swap_sticks {
+            return self;
+        }
+        Axes {
+            left: self.right,
+            right: self.left,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -84,7 +96,7 @@ fn read_pads<'a>(
         axes.left = stronger(axes.left, screen(gamepad.left_stick()));
         axes.right = stronger(axes.right, screen(gamepad.right_stick()));
     }
-    (pressed, axes)
+    (pressed, axes.with_sticks_of(profile))
 }
 
 fn button_down(gamepad: &Gamepad, button: GamepadButton, profile: &Profile) -> bool {
@@ -180,6 +192,16 @@ impl Pad {
             self.respawns = respawns;
             self.sneak = false;
         }
+    }
+
+    fn capture(&mut self) -> Option<GamepadButton> {
+        let captured = settings::bindable().find(|button| self.buttons.just_pressed(*button))?;
+        let fresh: Vec<GamepadButton> = self.buttons.get_just_pressed().copied().collect();
+        for button in fresh {
+            self.blocked.insert(button);
+            self.buttons.reset(button);
+        }
+        Some(captured)
     }
 
     fn wants(&mut self, modes: Modes, map: &Profile) -> (Vec<Action>, bool) {
@@ -316,11 +338,26 @@ pub(crate) fn register(app: &mut App) {
 fn pad_keys(
     gamepads: Query<&Gamepad>,
     touches: Option<Res<Touches>>,
+    mut lifecycle: bevy::ecs::message::MessageReader<bevy::window::AppLifecycle>,
     mut state: ResMut<GuiState>,
     shared: Res<Shared>,
     mut pad: ResMut<Pad>,
 ) {
-    let profile = Profile::DEFAULT;
+    if lifecycle
+        .read()
+        .any(|e| *e == bevy::window::AppLifecycle::Suspended)
+    {
+        STORE.lock().unwrap().flush();
+    }
+    let on_settings = state.screen == crate::gui::Screen::GamepadSettings;
+    let (profile, capturing) = {
+        let mut store = STORE.lock().unwrap();
+        if !on_settings {
+            store.capturing = None;
+            store.flush();
+        }
+        (*store.profile(), store.capturing.is_some())
+    };
     let (pressed, axes) = read_pads(gamepads.iter(), &profile);
     let walk = stick_walk(axes.left, profile.move_deadzone());
     if !pressed.is_empty()
@@ -335,6 +372,13 @@ fn pad_keys(
     let pad = &mut *pad;
     pad.axes = axes;
     pad.advance(pressed, walk, !state.screen.is_open());
+    if capturing && let Some(button) = pad.capture() {
+        let mut store = STORE.lock().unwrap();
+        if let Some(action) = store.capturing.take() {
+            store.profile_mut().bind(action, button);
+            store.save();
+        }
+    }
     let (flying, respawns) = {
         let s = shared.0.lock().unwrap();
         (s.session.flying, s.respawns)
@@ -362,7 +406,7 @@ fn pad_play(
     if in_world != pad.in_world || !in_use() {
         return;
     }
-    let profile = Profile::DEFAULT;
+    let profile = *STORE.lock().unwrap().profile();
     let axes = pad.axes;
     let dt = time.delta_secs();
 
@@ -426,8 +470,8 @@ pub(crate) fn draw_cursor(p: &mut Painter, at: Vec2) {
 mod tests {
     use super::*;
     use GamepadButton::{
-        DPadDown, DPadRight, East, LeftThumb, LeftTrigger2, North, RightThumb, RightTrigger2,
-        South, Start,
+        DPadDown, DPadRight, East, LeftThumb, LeftTrigger, LeftTrigger2, North, RightThumb,
+        RightTrigger2, South, Start,
     };
     use bevy::input::gamepad::GamepadAxis;
 
@@ -476,6 +520,13 @@ mod tests {
         assert!(pressed.contains(&South) && pressed.contains(&East));
         assert_eq!(axes.left, Vec2::new(0.0, -1.0));
         assert_eq!(axes.right, Vec2::new(-0.8, 0.0));
+
+        let swapped = Profile {
+            swap_sticks: true,
+            ..Profile::DEFAULT
+        };
+        let (_, axes) = read_pads([&first, &second], &swapped);
+        assert_eq!(axes.right, Vec2::new(0.0, -1.0));
     }
 
     #[test]
@@ -581,6 +632,54 @@ mod tests {
             ..Profile::DEFAULT
         };
         assert_eq!(read(&profile), (vec![LeftTrigger2], STILL));
+    }
+
+    #[test]
+    fn swapped_sticks_trade_places() {
+        let axes = Axes {
+            left: Vec2::new(0.0, -1.0),
+            right: Vec2::new(1.0, 0.0),
+        };
+        assert_eq!(axes.with_sticks_of(DEFAULT), axes);
+        let profile = Profile {
+            swap_sticks: true,
+            ..Profile::DEFAULT
+        };
+        let held = axes.with_sticks_of(&profile);
+        assert_eq!((held.left, held.right), (axes.right, axes.left));
+    }
+
+    #[test]
+    fn a_rebound_action_follows_its_button() {
+        let mut profile = Profile::DEFAULT;
+        profile.bind(PadAction::Jump, East);
+        profile.bind(PadAction::Sneak, LeftTrigger);
+        let mut pad = pad_in_world();
+        pad.advance([East], STILL, true);
+        assert_eq!(pad.wants(ON_FOOT, &profile).0, [Action::Jump]);
+        pad.advance([South, RightThumb], STILL, true);
+        assert_eq!(pad.wants(ON_FOOT, &profile).0, [Action::Drop]);
+        pad.advance([LeftTrigger], STILL, true);
+        assert_eq!(pad.wants(ON_FOOT, &profile).0, [Action::Sneak]);
+    }
+
+    #[test]
+    fn a_captured_button_does_nothing_until_it_is_let_go() {
+        let mut pad = Pad::default();
+        pad.advance([], STILL, false);
+        assert_eq!(pad.capture(), None);
+        pad.advance([], FORWARD, false);
+        assert_eq!(pad.capture(), None);
+
+        pad.advance([East], STILL, false);
+        assert_eq!(pad.capture(), Some(East));
+        assert_eq!(pad.wants(ON_FOOT, DEFAULT), (vec![], false));
+        pad.advance([East], STILL, false);
+        assert!(!pad.down([East]) && pad.capture().is_none());
+        pad.advance([], STILL, false);
+        assert!(!pad.released([East]));
+        pad.advance([East], STILL, false);
+        assert_eq!(pad.wants(ON_FOOT, DEFAULT), (vec![], true));
     }
 
     #[test]

@@ -494,6 +494,12 @@ pub fn draw(
             crate::gui::benchmark::draw(p, state, &ctx);
             None
         }
+        #[cfg(feature = "gamepad")]
+        Screen::GamepadSettings => {
+            backdrop(p, state, &ctx);
+            crate::gui::gamepad_menu::draw(p, state, &ctx);
+            None
+        }
         #[cfg(feature = "mobile_ui")]
         Screen::TouchLayout => {
             if in_menu {

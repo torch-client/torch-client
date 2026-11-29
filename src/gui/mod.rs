@@ -178,6 +178,8 @@ pub enum Screen {
     VideoSettings,
     Controls,
     MouseSettings,
+    #[cfg(feature = "gamepad")]
+    GamepadSettings,
     #[cfg(feature = "mobile_ui")]
     TouchLayout,
     GameSettings,
@@ -340,6 +342,10 @@ impl Screen {
         }
         #[cfg(feature = "mobile_ui")]
         if self == Screen::TouchLayout {
+            return true;
+        }
+        #[cfg(feature = "gamepad")]
+        if self == Screen::GamepadSettings {
             return true;
         }
         #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -1434,6 +1440,10 @@ pub struct GuiState {
     pub controls_scroll_drag: Option<f32>,
     pub mouse_scroll: f32,
     pub mouse_scroll_drag: Option<f32>,
+    #[cfg(feature = "gamepad")]
+    pub gamepad_scroll: f32,
+    #[cfg(feature = "gamepad")]
+    pub gamepad_scroll_drag: Option<f32>,
     pub nav: Option<Screen>,
     pub screen_buttons: Vec<MouseButton>,
     pub death: death::DeathState,

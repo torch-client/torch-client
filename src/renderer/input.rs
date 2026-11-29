@@ -1573,6 +1573,8 @@ pub(super) fn toggle_screen(
                     #[cfg(feature = "mobile_ui")]
                     Screen::TouchLayout => Screen::Controls,
                     Screen::MouseSettings => Screen::Controls,
+                    #[cfg(feature = "gamepad")]
+                    Screen::GamepadSettings => Screen::Controls,
                     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
                     Screen::ExportAssets => Screen::ManageStorage,
                     #[cfg(feature = "benchmark_feature")]

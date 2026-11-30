@@ -365,7 +365,7 @@ bevy_camera = { path = "vendor/bevy_camera" }
 simdnbt = { path = "vendor/simdnbt" }
 mlua-sys = { path = "vendor/mlua-sys" }
 mlua = { path = "vendor/mlua" }
-winit = { git = "https://github.com/vizi0uz/winit", rev = "cb8da8d2b7765c4fcce257f3a10ae3f3bbc10ad9" }
+winit = { git = "https://github.com/xpncvr/winit", rev = "fc822188fbe7f39fff62a2b269266ef3cd84dc74" }
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies.bevy]
 version = "0.19"

@@ -393,7 +393,7 @@ pub static BINDS: LazyLock<Vec<BindDef>> = LazyLock::new(|| {
     binds
 });
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Action {
     Forward,
     Left,
@@ -454,11 +454,18 @@ pub const HOTBAR: [Action; 9] = [
     Action::Hotbar9,
 ];
 
+#[derive(Clone, Debug, Default)]
+pub struct PadInput {
+    pub held: ButtonInput<Action>,
+    pub back: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct KeyBinds {
     bound: Vec<Bound>,
     pub capturing: Option<usize>,
     pub escape_guard: bool,
+    pub pad: PadInput,
 }
 
 impl Default for KeyBinds {
@@ -481,6 +488,7 @@ impl Default for KeyBinds {
             bound,
             capturing: None,
             escape_guard: false,
+            pad: PadInput::default(),
         }
     }
 }
@@ -558,11 +566,12 @@ impl KeyBinds {
         keys: &ButtonInput<KeyCode>,
         buttons: &ButtonInput<MouseButton>,
     ) -> bool {
-        match self.bound(action) {
-            Bound::Unbound => false,
-            Bound::Key(code) => keys.pressed(code),
-            Bound::Mouse(button) => buttons.pressed(button),
-        }
+        self.pad.held.pressed(action)
+            || match self.bound(action) {
+                Bound::Unbound => false,
+                Bound::Key(code) => keys.pressed(code),
+                Bound::Mouse(button) => buttons.pressed(button),
+            }
     }
 
     pub fn just(
@@ -571,11 +580,12 @@ impl KeyBinds {
         keys: &ButtonInput<KeyCode>,
         buttons: &ButtonInput<MouseButton>,
     ) -> bool {
-        match self.bound(action) {
-            Bound::Unbound => false,
-            Bound::Key(code) => keys.just_pressed(code),
-            Bound::Mouse(button) => buttons.just_pressed(button),
-        }
+        self.pad.held.just_pressed(action)
+            || match self.bound(action) {
+                Bound::Unbound => false,
+                Bound::Key(code) => keys.just_pressed(code),
+                Bound::Mouse(button) => buttons.just_pressed(button),
+            }
     }
 
     pub fn screen_owned(&self, action: Action, owned: &[MouseButton]) -> bool {
@@ -595,7 +605,8 @@ impl KeyBinds {
                 n += 1;
             }
         }
-        match bound {
+        let pad = u32::from(self.pad.held.just_pressed(action));
+        pad + match bound {
             Bound::Mouse(button) => u32::from(buttons.just_pressed(button)),
             _ => n,
         }
@@ -607,17 +618,27 @@ impl KeyBinds {
         keys: &ButtonInput<KeyCode>,
         buttons: &ButtonInput<MouseButton>,
     ) -> bool {
-        match self.bound(action) {
-            Bound::Unbound => false,
-            Bound::Key(code) => keys.just_released(code),
-            Bound::Mouse(button) => buttons.just_released(button),
-        }
+        self.pad.held.just_released(action)
+            || match self.bound(action) {
+                Bound::Unbound => false,
+                Bound::Key(code) => keys.just_released(code),
+                Bound::Mouse(button) => buttons.just_released(button),
+            }
+    }
+
+    pub fn escape_pressed(&self, keys: &ButtonInput<KeyCode>) -> bool {
+        self.pad.back || keys.just_pressed(KeyCode::Escape)
     }
 
     pub fn resolve_capture(&mut self, key: Option<KeyCode>, button: Option<MouseButton>) -> bool {
         let Some(i) = self.capturing else {
             return false;
         };
+        if self.pad.back {
+            self.capturing = None;
+            self.escape_guard = true;
+            return true;
+        }
         if key == Some(KeyCode::Escape) {
             self.capturing = None;
             self.escape_guard = true;
@@ -678,6 +699,7 @@ mod tests {
             bound: BINDS.iter().map(|d| d.default).collect(),
             capturing: None,
             escape_guard: false,
+            pad: PadInput::default(),
         };
         let left = Action::Left as usize;
         let reload = Action::ReloadChunks as usize;
@@ -697,6 +719,7 @@ mod tests {
             bound: BINDS.iter().map(|d| d.default).collect(),
             capturing: None,
             escape_guard: false,
+            pad: PadInput::default(),
         };
         let forward = Action::Forward as usize;
         let jump = Action::Jump as usize;
@@ -739,6 +762,7 @@ mod tests {
             bound: BINDS.iter().map(|d| d.default).collect(),
             capturing: None,
             escape_guard: false,
+            pad: PadInput::default(),
         };
         let jump = Action::Jump as usize;
         binds.bound[jump] = Bound::Unbound;
@@ -771,6 +795,7 @@ mod tests {
             bound: BINDS.iter().map(|d| d.default).collect(),
             capturing: None,
             escape_guard: false,
+            pad: PadInput::default(),
         };
         let mut buttons = ButtonInput::<MouseButton>::default();
         assert_eq!(binds.clicks(Action::Drop, &events, &buttons), 3);
@@ -779,5 +804,56 @@ mod tests {
         assert_eq!(binds.clicks(Action::Drop, &events, &buttons), 0);
         buttons.press(MouseButton::Middle);
         assert_eq!(binds.clicks(Action::Drop, &events, &buttons), 1);
+    }
+
+    #[test]
+    fn the_gamepad_counts_for_an_action_bound_to_a_mouse_button() {
+        let mut binds = KeyBinds {
+            bound: BINDS.iter().map(|d| d.default).collect(),
+            capturing: None,
+            escape_guard: false,
+            pad: PadInput::default(),
+        };
+        let keys = ButtonInput::<KeyCode>::default();
+        let buttons = ButtonInput::<MouseButton>::default();
+        let attack = Action::Attack;
+        assert_eq!(binds.bound(attack), Bound::Mouse(MouseButton::Left));
+        assert!(!binds.down(attack, &keys, &buttons));
+
+        binds.pad.held.press(attack);
+        assert!(binds.down(attack, &keys, &buttons));
+        assert!(binds.just(attack, &keys, &buttons));
+        assert_eq!(binds.clicks(attack, std::iter::empty(), &buttons), 1);
+        assert!(!binds.down(Action::Use, &keys, &buttons));
+
+        binds.pad.held.clear();
+        assert!(binds.down(attack, &keys, &buttons));
+        assert!(!binds.just(attack, &keys, &buttons));
+        assert_eq!(binds.clicks(attack, std::iter::empty(), &buttons), 0);
+
+        binds.pad.held.release(attack);
+        assert!(binds.released(attack, &keys, &buttons));
+        assert!(!binds.down(attack, &keys, &buttons));
+    }
+
+    #[test]
+    fn back_cancels_a_capture_and_keeps_the_binding() {
+        let mut binds = KeyBinds {
+            bound: BINDS.iter().map(|d| d.default).collect(),
+            capturing: None,
+            escape_guard: false,
+            pad: PadInput::default(),
+        };
+        let jump = Action::Jump as usize;
+        let keys = ButtonInput::<KeyCode>::default();
+        assert!(!binds.escape_pressed(&keys));
+
+        binds.capturing = Some(jump);
+        binds.pad.back = true;
+        assert!(binds.escape_pressed(&keys));
+        assert!(binds.resolve_capture(None, None));
+        assert_eq!(binds.capturing, None);
+        assert!(binds.is_default(jump));
+        assert!(binds.escape_guard);
     }
 }

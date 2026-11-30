@@ -34,6 +34,8 @@ pub mod draw;
 pub mod explore_packs;
 pub mod focus;
 pub mod gamemode_switcher;
+#[cfg(feature = "gamepad")]
+pub mod gamepad_menu;
 pub mod health;
 pub mod hud;
 #[cfg(feature = "hud_editor")]

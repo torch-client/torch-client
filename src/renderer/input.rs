@@ -1165,7 +1165,13 @@ pub(crate) fn handle_mouse_input(
     #[cfg(feature = "budget")]
     let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Input);
     #[cfg(feature = "mobile_ui")]
-    if !crate::mobile::mouse::active() {
+    if !crate::mobile::mouse::active()
+        && !state
+            .keybinds
+            .pad
+            .held
+            .any_pressed([Action::Attack, Action::Use, Action::PickItem])
+    {
         return;
     }
     handle_mouse_input_desktop(buttons, keys, shared, state, intent);
@@ -1434,7 +1440,7 @@ pub(super) fn toggle_screen(
     let field_escape = !state.screen_is_menu() && crate::platform::keyboard::take_escape();
 
     let guard = std::mem::take(&mut state.keybinds.escape_guard);
-    if state.keybinds.capturing.is_some() || (guard && keys.just_pressed(KeyCode::Escape)) {
+    if state.keybinds.capturing.is_some() || (guard && state.keybinds.escape_pressed(&keys)) {
         return;
     }
 
@@ -1445,7 +1451,7 @@ pub(super) fn toggle_screen(
             #[cfg(lua_mods)]
             let click_gui = click_gui && !state.clickgui.typing();
             let escape =
-                (keys.just_pressed(KeyCode::Escape) || field_escape) && !state.clickgui.escape();
+                (state.keybinds.escape_pressed(&keys) || field_escape) && !state.clickgui.escape();
             if click_gui || escape {
                 let back = state.clickgui_parent;
                 enter_screen(back, &mut state, &shared, &mut windows, &buttons);
@@ -1470,7 +1476,7 @@ pub(super) fn toggle_screen(
         let hud_key = state.keybinds.just(Action::HudEditor, &keys, &buttons);
         if state.screen == Screen::HudEditor {
             let escape =
-                (keys.just_pressed(KeyCode::Escape) || field_escape) && !state.hud_state.escape();
+                (state.keybinds.escape_pressed(&keys) || field_escape) && !state.hud_state.escape();
             if hud_key || escape {
                 let back = state.hud_state.parent;
                 enter_screen(back, &mut state, &shared, &mut windows, &buttons);
@@ -1510,7 +1516,7 @@ pub(super) fn toggle_screen(
         && !creative_search_focused
         && !state.anvil_typing()
         && !ui_utils_typing;
-    let close_key = keys.just_pressed(KeyCode::Escape) || field_escape;
+    let close_key = state.keybinds.escape_pressed(&keys) || field_escape;
     #[cfg(feature = "ui_utils")]
     let close_key = close_key && !state.ui_utils.take_escape();
     #[cfg(lua_mods)]

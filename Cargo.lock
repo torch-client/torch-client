@@ -2877,7 +2877,7 @@ checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/xpncvr/winit?rev=03a90ff23203d4418c2acc0ded6fcdf49616403a#03a90ff23203d4418c2acc0ded6fcdf49616403a"
+source = "git+https://github.com/vizi0uz/winit?rev=cb8da8d2b7765c4fcce257f3a10ae3f3bbc10ad9#cb8da8d2b7765c4fcce257f3a10ae3f3bbc10ad9"
 
 [[package]]
 name = "either"
@@ -7616,7 +7616,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/xpncvr/winit?rev=03a90ff23203d4418c2acc0ded6fcdf49616403a#03a90ff23203d4418c2acc0ded6fcdf49616403a"
+source = "git+https://github.com/vizi0uz/winit?rev=cb8da8d2b7765c4fcce257f3a10ae3f3bbc10ad9#cb8da8d2b7765c4fcce257f3a10ae3f3bbc10ad9"
 dependencies = [
  "ahash",
  "android-activity",

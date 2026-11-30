@@ -15,7 +15,7 @@
 ///      charge reads against the carrier's delay next time.
 ///   5. After one tick, switch back to the carrier slot.
 ///
-/// The module is registered under `Movement / Blatant`.
+/// The module is registered under `Combat / Normal`.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -77,20 +77,44 @@ static EDGE: Edge = Edge::new(Id::LungeSwap);
 static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
 struct Run {
-    /// Tick on which the last stab was sent; used to enforce the 1-tick
-    /// settle delay before swapping back to the carrier.
-    stab_at: Option<i64>,
-    /// Hotbar slot we swapped away from (carrier); restore after 1 tick.
+    /// Phase of the swap-stab-restore sequence.
+    phase: Phase2,
+    /// Hotbar slot we swapped away from (carrier); restore after the stab.
     restore: Option<u8>,
     /// Spear slot we switched to for the stab.
     spear: Option<u8>,
+    /// Sound to play when the stab fires (read while still on the spear slot).
+    pending_sound: Option<azalea_registry::builtin::SoundEvent>,
+}
+
+/// Two-phase state machine so the slot-change packet always precedes the stab.
+///
+/// On the tick the key fires:
+///   1. Switch to spear slot → `ensure_has_sent_carried_item` will flush the
+///      slot-change packet at end of this tick.
+///   2. Record `SlotSwitched(now)` so the stab fires *next* tick (after the
+///      slot packet has gone out).
+///
+/// Next tick:
+///   3. `now > switched_at` → send the stab, record `StabSent(now)`.
+///
+/// Tick after that:
+///   4. `now > stab_at` → restore carrier slot.
+#[derive(Clone, Copy, Debug)]
+enum Phase2 {
+    Idle,
+    /// Slot switched on `tick`; stab deferred until the following tick.
+    SlotSwitched { switched_at: i64 },
+    /// Stab sent on `tick`; restore deferred until the following tick.
+    StabSent { stab_at: i64 },
 }
 
 impl Run {
     const IDLE: Run = Run {
-        stab_at: None,
+        phase: Phase2::Idle,
         restore: None,
         spear: None,
+        pending_sound: None,
     };
 }
 
@@ -110,9 +134,11 @@ pub fn tick(bot: &Client, shared: &SharedMutex) -> bool {
         Phase::Stopped => {
             // Restore the carrier slot if we were mid-swap when disabled.
             let mut run = RUN.lock().unwrap();
-            if let (Some(restore), Some(spear)) = (run.restore, run.spear) {
-                if bot.selected_hotbar_slot().is_ok_and(|slot| slot == spear) {
-                    let _ = bot.set_selected_hotbar_slot(restore);
+            if !matches!(run.phase, Phase2::Idle) {
+                if let (Some(restore), Some(spear)) = (run.restore, run.spear) {
+                    if bot.selected_hotbar_slot().is_ok_and(|slot| slot == spear) {
+                        let _ = bot.set_selected_hotbar_slot(restore);
+                    }
                 }
             }
             *run = Run::IDLE;
@@ -125,21 +151,34 @@ pub fn tick(bot: &Client, shared: &SharedMutex) -> bool {
     let now = game_time();
     let mut run = RUN.lock().unwrap();
 
-    // ── Settle: swap back to carrier one tick after the stab ─────────────────
-    if let (Some(stabbed_at), Some(restore)) = (run.stab_at, run.restore) {
-        if now > stabbed_at {
-            // Confirm we are still on the spear before restoring.
-            if let Some(spear) = run.spear {
+    // ── Phase state machine ───────────────────────────────────────────────────
+    match run.phase {
+        Phase2::SlotSwitched { switched_at } if now > switched_at => {
+            // Slot packet has gone out; send the stab this tick.
+            let sound = run.pending_sound.take();
+            crate::play::spear::stab(bot, shared, sound);
+            run.phase = Phase2::StabSent { stab_at: now };
+            return true;
+        }
+        Phase2::SlotSwitched { .. } => {
+            // Still the same tick as the slot switch; wait.
+            return false;
+        }
+        Phase2::StabSent { stab_at } if now > stab_at => {
+            // Restore carrier slot one tick after the stab.
+            if let (Some(restore), Some(spear)) = (run.restore, run.spear) {
                 if bot.selected_hotbar_slot().is_ok_and(|s| s == spear) {
                     let _ = bot.set_selected_hotbar_slot(restore);
                 }
             }
-            run.stab_at = None;
-            run.restore = None;
-            run.spear = None;
+            *run = Run::IDLE;
+            return false;
         }
-        // Still waiting for the settle tick; don't stab again.
-        return false;
+        Phase2::StabSent { .. } => {
+            // Still the same tick as the stab; wait.
+            return false;
+        }
+        Phase2::Idle => {}
     }
 
     // ── Gate checks ──────────────────────────────────────────────────────────
@@ -211,37 +250,38 @@ pub fn tick(bot: &Client, shared: &SharedMutex) -> bool {
         return false;
     };
 
-    // ── Execute: switch → spear, stab, record restore ────────────────────────
-    let restore = if current_slot != spear_slot {
+    // ── Execute: switch → spear, defer stab to next tick ────────────────────
+    // The stab packet (ServerboundPlayerAction { action: Stab }) is sent via
+    // client/outbox, which flushes `.before(azalea::inventory::ensure_has_sent_carried_item)`.
+    // The slot-change packet only goes out inside `ensure_has_sent_carried_item`, so
+    // sending the stab in the same tick as the slot switch would reach the server
+    // before the carrier change.  We switch slots here and defer the stab to the
+    // following tick, by which point the slot packet has already been flushed.
+    if current_slot != spear_slot {
         let _ = bot.set_selected_hotbar_slot(spear_slot);
-        Some(carrier_slot)
-    } else {
-        // Already holding the spear; carrier IS the restore target.
-        Some(carrier_slot)
-    };
+    }
 
-    // Fire the stab packet.  `play::spear::stab` sends ServerboundPlayerAction
-    // { action: Stab, … }, resets the attack-strength ticker, and plays the
-    // local arm swing.  Read the use_sound from the actual held item now that
-    // we've already switched to the spear slot.
+    // Read the use_sound now while we can confirm we're on the spear slot.
     let sound = bot
         .component::<azalea::entity::inventory::Inventory>()
         .ok()
         .and_then(|inv| {
             kinetic::kinetic(inv.held_item().as_present()?)?.use_sound
         });
-    crate::play::spear::stab(bot, shared, sound);
 
-    run.stab_at = Some(now);
-    run.restore = restore;
+    run.phase = Phase2::SlotSwitched { switched_at: now };
+    run.restore = Some(carrier_slot);
     run.spear = Some(spear_slot);
+    run.pending_sound = sound;
 
     crate::log_debug!(
         "lunge_swap",
-        "stab: spear={spear_slot} carrier={carrier_slot} strength={attack_strength:.2} delay={attack_delay:.1}"
+        "slot switch: spear={spear_slot} carrier={carrier_slot} strength={attack_strength:.2} delay={attack_delay:.1}"
     );
 
-    true
+    // Return false here — the stab hasn't fired yet; the phase machine will
+    // fire it next tick and return true then.
+    false
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -296,7 +336,10 @@ fn resolve_carrier(
     }
 }
 
-/// True for every spear tier and the trident.
+/// True for every spear tier.  Tridents are excluded: they have different
+/// mechanics (riptide, loyalty, impaling) and their own attack behaviour;
+/// treating them as spears causes Auto selection to switch to a trident and
+/// send a Stab packet, which the server rejects or mis-handles.
 fn is_spear_item(item: &str) -> bool {
     matches!(
         item,
@@ -307,6 +350,5 @@ fn is_spear_item(item: &str) -> bool {
             | "golden_spear"
             | "diamond_spear"
             | "netherite_spear"
-            | "trident"
     )
 }

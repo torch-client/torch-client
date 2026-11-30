@@ -249,7 +249,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::auto_mace::tick(bot, shared);
 
-    crate::modules::lunge_swap::tick(bot, shared);
+    let _lunge_stabbed = crate::modules::lunge_swap::tick(bot, shared);
 
     crate::modules::crystal_aura::tick(bot, shared);
 

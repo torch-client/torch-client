@@ -623,6 +623,13 @@ const NAMETAGS_ARMOR: Show = Show::Any(&[
 const PLAYER_ESP_ENTITIES: Show = Show::On(offset_of(player_esp::ENTITIES.0));
 const NAMETAGS_ITEMS: Show = Show::On(offset_of(nametags::ITEMS.0));
 
+// R is the wasm32 sprint key (gui/keybinds.rs); default to Unbound there to
+// avoid the conflict.
+#[cfg(target_arch = "wasm32")]
+const LUNGE_SWAP_DEFAULT_KEY: Bound = Bound::Unbound;
+#[cfg(not(target_arch = "wasm32"))]
+const LUNGE_SWAP_DEFAULT_KEY: Bound = Bound::Key(KeyCode::KeyR);
+
 modules! {
     TriggerBot / trigger_bot: Combat, Normal,
         "Attacks whatever the crosshair is on, as fast as you could" {
@@ -730,7 +737,7 @@ modules! {
             Slider { min: 0.0, max: 100.0, value: 95.0, decimals: 0 };
         KEY: "Key",
             "Press to fire one lunge",
-            Key { default: Bound::Key(KeyCode::KeyR) };
+            Key { default: LUNGE_SWAP_DEFAULT_KEY };
     }
 
     AutoTotem / auto_totem: Combat, Normal,

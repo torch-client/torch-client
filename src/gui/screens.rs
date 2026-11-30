@@ -494,6 +494,12 @@ pub fn draw(
             crate::gui::benchmark::draw(p, state, &ctx);
             None
         }
+        #[cfg(feature = "gamepad")]
+        Screen::GamepadSettings => {
+            backdrop(p, state, &ctx);
+            crate::gui::gamepad_menu::draw(p, state, &ctx);
+            None
+        }
         #[cfg(feature = "mobile_ui")]
         Screen::TouchLayout => {
             if in_menu {
@@ -932,6 +938,8 @@ pub fn draw(
         let editing = state.screen == Screen::HudEditor;
         #[cfg(not(feature = "hud_editor"))]
         let editing = false;
+        #[cfg(feature = "gamepad")]
+        let editing = editing || crate::gamepad::in_use();
         if !editing {
             let view = crate::mobile::View {
                 ui: &state.mobile,
@@ -949,6 +957,13 @@ pub fn draw(
             );
             crate::mobile::draw(p, &ctx, view, &mut controls);
         }
+    }
+
+    #[cfg(feature = "gamepad")]
+    if input.pad_cursor
+        && let Some(at) = input.mouse
+    {
+        crate::gamepad::draw_cursor(p, at);
     }
 
     if let Some(click) = state.book.lectern_click.take() {

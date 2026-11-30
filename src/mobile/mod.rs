@@ -626,6 +626,8 @@ fn close_target(gui: &mut GuiState) -> Screen {
             Screen::Options
         }
         Screen::MouseSettings => Screen::Controls,
+        #[cfg(feature = "gamepad")]
+        Screen::GamepadSettings => Screen::Controls,
         #[cfg(resource_packs)]
         Screen::ResourcePacks => Screen::Options,
         #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]

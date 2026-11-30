@@ -66,6 +66,7 @@ web_mobile = [
 
 android = [
     "click_gui",
+    "gamepad",
     "lua_mods",
     "mobile_ui",
     "module_panel",
@@ -91,6 +92,8 @@ alloc_diag = []
 budget = []
 
 mobile_ui = ["bevy/touch"]
+
+gamepad = ["bevy/gamepad"]
 
 click_gui = ["dep:sha2"]
 
@@ -362,7 +365,7 @@ bevy_camera = { path = "vendor/bevy_camera" }
 simdnbt = { path = "vendor/simdnbt" }
 mlua-sys = { path = "vendor/mlua-sys" }
 mlua = { path = "vendor/mlua" }
-winit = { git = "https://github.com/xpncvr/winit", rev = "03a90ff23203d4418c2acc0ded6fcdf49616403a" }
+winit = { git = "https://github.com/xpncvr/winit", rev = "fc822188fbe7f39fff62a2b269266ef3cd84dc74" }
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies.bevy]
 version = "0.19"
@@ -373,6 +376,10 @@ features = ["multi_threaded", "x11", "wayland"]
 version = "0.19"
 default-features = false
 features = ["multi_threaded", "android-native-activity"]
+
+[target.'cfg(target_os = "android")'.dependencies.winit]
+version = "0.30"
+default-features = false
 
 [target.'cfg(target_os = "android")'.dependencies.jni]
 version = "0.22"

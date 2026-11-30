@@ -20,6 +20,8 @@ compile_error!(
      or leave `online_mode` out of the web build."
 );
 mod entities;
+#[cfg(feature = "gamepad")]
+mod gamepad;
 mod generated_items;
 mod gui;
 mod items;

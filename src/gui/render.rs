@@ -51,6 +51,8 @@ pub enum EditKey {
 #[derive(Resource, Default, Clone)]
 pub struct GuiInput {
     pub mouse: Option<Vec2>,
+    #[cfg(feature = "gamepad")]
+    pub pad_cursor: bool,
     pub size: Vec2,
     pub scale: f32,
     pub time: f32,
@@ -699,6 +701,10 @@ pub(crate) fn collect_input(
     #[cfg(not(feature = "mobile_ui"))]
     let finger_lifted = false;
 
+    #[cfg(feature = "gamepad")]
+    {
+        input.pad_cursor = false;
+    }
     input.mouse = if grabbed || !state.screen.is_open() || finger_lifted {
         None
     } else if let Some((pos, ..)) = touch {
@@ -757,7 +763,7 @@ pub(crate) fn collect_input(
     input.typed.clear();
     input.edits.clear();
     input.defocus = false;
-    input.escape = !elsewhere && keys.just_pressed(KeyCode::Escape);
+    input.escape = !elsewhere && state.keybinds.escape_pressed(&keys);
     #[cfg(feature = "mobile_ui")]
     if input.left_click {
         crate::gui::widgets::touch_tap::note_press(input.mouse, input.time);

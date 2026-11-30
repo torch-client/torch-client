@@ -695,5 +695,15 @@
     "modules.ui_utils.BYPASS_PACK.name": "Bypass resource pack",
     "modules.ui_utils.BYPASS_PACK.tip": "Answer a required server resource pack as accepted and loaded without downloading it",
     "modules.ui_utils.FORCE_DENY.name": "Force deny",
-    "modules.ui_utils.FORCE_DENY.tip": "Bypass optional resource packs too, not only required ones"
+    "modules.ui_utils.FORCE_DENY.tip": "Bypass optional resource packs too, not only required ones",
+    "modules.lunge_swap.name": "LungeSwap",
+    "modules.lunge_swap.desc": "Stabs with a spear using the carrier slot's attack speed, lunging faster than the spear alone allows",
+    "modules.lunge_swap.SPEAR.name": "Spear slot",
+    "modules.lunge_swap.SPEAR.tip": "Hotbar slot the spear is taken from. Auto uses the first spear found, or the one you're holding",
+    "modules.lunge_swap.CARRIER.name": "Carrier slot",
+    "modules.lunge_swap.CARRIER.tip": "Hotbar slot held between lunges. Empty slot recharges in 5 ticks — the fastest possible lunge rate",
+    "modules.lunge_swap.COOLDOWN.name": "Cooldown",
+    "modules.lunge_swap.COOLDOWN.tip": "Percent the carrier slot's attack must have recharged before the stab fires",
+    "modules.lunge_swap.KEY.name": "Key",
+    "modules.lunge_swap.KEY.tip": "Press to fire one lunge"
 }

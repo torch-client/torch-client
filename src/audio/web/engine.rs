@@ -74,7 +74,7 @@ fn ensure(sounds: &Sounds, key: &str) -> bool {
         return true;
     }
     let Some(bytes) = sounds.read(key) else {
-        crate::log_warn!("audio", "no such sound in the set: {key}");
+        crate::log_warn_once!("audio", "no such sound in the set: {key}");
         return false;
     };
     js::mc_audio_load(key, &bytes)

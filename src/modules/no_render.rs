@@ -70,6 +70,14 @@ pub fn config() -> Hide {
     Hide(bits)
 }
 
+pub fn fake_air_pocket() -> u8 {
+    let s = store();
+    if !s.enabled(Id::NoRender) || !s.flag(setting::FAKE_AIR) {
+        return 0;
+    }
+    s.num(setting::POCKET_SIZE).round().clamp(1.0, 8.0) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,3 @@
+Android
+- Gamepad supportt added by vizi0uz
+- Fixed crash logger

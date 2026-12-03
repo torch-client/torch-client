@@ -28,6 +28,10 @@ use crate::gui::painter::{self, Painter};
 use crate::gui::render::GuiInput;
 use crate::gui::widgets::{MultiLineTextBox, TextBox};
 
+fn listed(id: ModuleIx) -> bool {
+    store().allowed(id) && !crate::modules::hidden::hidden(id)
+}
+
 const GAP: f32 = 4.0;
 const TOUCH: bool = cfg!(feature = "module_panel");
 const TOP_H: f32 = if TOUCH { 24.0 } else { 16.0 };
@@ -119,6 +123,10 @@ enum CfgRow {
         label: Key,
         field: fn(&mut Look) -> &mut bool,
     },
+    List {
+        label: Key,
+        list: &'static BitList,
+    },
 }
 
 fn cfg_shown(row: CfgRow) -> bool {
@@ -207,6 +215,10 @@ const CFG: &[CfgRow] = &[
         label: Key::of("clickgui.config.ui_sounds"),
         field: |l| &mut l.ui_sounds,
     },
+    CfgRow::List {
+        label: crate::modules::hidden::TITLE,
+        list: &crate::modules::hidden::LIST,
+    },
 ];
 
 #[cfg(not(feature = "module_panel"))]
@@ -293,7 +305,11 @@ impl Look {
                 CfgRow::Toggle { name, field, .. } => {
                     map.insert(name.into(), (*field(&mut look)).into());
                 }
-                CfgRow::Profile | CfgRow::Accent | CfgRow::Surface | CfgRow::Scale => {}
+                CfgRow::Profile
+                | CfgRow::Accent
+                | CfgRow::Surface
+                | CfgRow::Scale
+                | CfgRow::List { .. } => {}
             }
         }
         serde_json::Value::Object(map).to_string()
@@ -344,7 +360,11 @@ impl Look {
                         *field(&mut look) = on;
                     }
                 }
-                CfgRow::Profile | CfgRow::Accent | CfgRow::Surface | CfgRow::Scale => {}
+                CfgRow::Profile
+                | CfgRow::Accent
+                | CfgRow::Surface
+                | CfgRow::Scale
+                | CfgRow::List { .. } => {}
             }
         }
         (look, scale.is_some())
@@ -683,7 +703,7 @@ pub struct ClickGuiState {
     order: Vec<u8>,
     expanded: Option<ModuleIx>,
     dropdown: Option<Control>,
-    profile_seen: Mode,
+    profile_seen: (Mode, u32),
     lang_seen: u32,
     drag: Option<Drag>,
     focus: Focus,
@@ -753,7 +773,7 @@ impl Default for ClickGuiState {
             order: (0..COLUMNS as u8).collect(),
             expanded: None,
             dropdown: None,
-            profile_seen: store().profile(),
+            profile_seen: (store().profile(), crate::modules::hidden::LIST.generation()),
             lang_seen: 0,
             drag: None,
             focus: Focus::None,
@@ -891,7 +911,7 @@ impl ClickGuiState {
     fn contents(&mut self, p: &mut Painter, ui: &Ui) {
         self.tip = None;
         self.hits.clear();
-        let profile = store().profile();
+        let profile = (store().profile(), crate::modules::hidden::LIST.generation());
         if self.profile_seen != profile {
             self.profile_seen = profile;
             self.refresh_matches();
@@ -1063,7 +1083,7 @@ impl ClickGuiState {
     fn block_open(&self, id: ModuleIx) -> bool {
         self.tab == Tab::Modules
             && self.expanded == Some(id)
-            && store().allowed(id)
+            && listed(id)
             && !self.panels[module(id).category as usize].collapsed
     }
 
@@ -1380,7 +1400,7 @@ impl ClickGuiState {
         }
         let q = &self.field.text;
         for m in Category::ALL.iter().flat_map(|c| c.modules()) {
-            if store().allowed(m.id)
+            if listed(m.id)
                 && (contains_ci(m.label(), q)
                     || contains_ci(m.name, q)
                     || m.aliases().iter().any(|a| contains_ci(a, q)))
@@ -2417,6 +2437,7 @@ impl ClickGuiState {
             CfgRow::Accent | CfgRow::Surface => SWATCH_H,
             CfgRow::Scale | CfgRow::Slider { .. } => SLIDER_H,
             CfgRow::Toggle { .. } => TOGGLE_H,
+            CfgRow::List { .. } => LIST_H,
         }
     }
 
@@ -2575,6 +2596,9 @@ impl ClickGuiState {
                     if self.revert(p, ui, rx, text_y(cy, TOGGLE_H), on != was, active) {
                         *field(&mut self.look) = was;
                     }
+                }
+                CfgRow::List { label, list } => {
+                    self.list_button(p, ui, ix, cy, iw, label.get(), list, active);
                 }
             }
             cy += self.cfg_row_h(row);

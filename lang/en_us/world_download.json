@@ -1,0 +1,14 @@
+{
+  "world_download.recording": "World Download: recording %1$s chunks around chunk %2$s, %3$s. Load the ones marked orange",
+  "world_download.paused": "World Download: paused here; it continues when you are back in %1$s",
+  "world_download.resumed": "World Download: recording again",
+  "world_download.saving": "Saving %1$s chunks...",
+  "world_download.saved": "Downloaded %1$s chunks (%2$s MB) as %3$s",
+  "world_download.failed": "World download failed: %1$s",
+  "world_download.nothing": "No chunks in range are loaded yet",
+  "world_download.cancelled": "No file chosen, so World Download is off",
+  "world_download.web_cap": "In the browser the radius is at most %1$s chunks; using that",
+  "world_download.disconnected": "the connection ended while recording",
+  "world_download.not_saved": "No file chosen, nothing saved",
+  "world_download.queued": "Another save is still running; this one follows it"
+}

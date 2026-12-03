@@ -91,14 +91,16 @@ pub mod world_draw;
 pub mod world_text;
 
 pub use anim::{AnimInput, Armor, HeldItem, HumanoidAnim};
+pub(crate) use atlas::is_fully_opaque;
 pub use atlas::{
     AtlasGrid, AtlasTables, MeshTiles, SpriteTile, Sprites, Textures, build_block_atlas,
     placeholder_atlas,
 };
 pub use frame_view::{FrameView, FrameViewSystems};
 pub use mesh::{
-    MeshBuf, build_section_mesh, cutout_leaves_enabled, lighting_enabled, set_cutout_leaves,
-    set_lighting_enabled, set_smooth_lighting, smooth_lighting_enabled,
+    MeshBuf, build_section_mesh, cutout_leaves_enabled, fake_air_pocket, lighting_enabled,
+    set_cutout_leaves, set_fake_air_pocket, set_lighting_enabled, set_smooth_lighting,
+    smooth_lighting_enabled,
 };
 pub use occupancy::Occupancy;
 pub use origin::RenderOrigin;
@@ -195,6 +197,7 @@ pub struct RenderedBlock {
     pub is_solid: bool,
     pub waterlogged: bool,
     pub full_cube: bool,
+    pub cull_all: bool,
     pub emission: u8,
     pub emissive: bool,
     pub cull_group: u32,

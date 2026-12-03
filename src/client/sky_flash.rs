@@ -55,10 +55,18 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
             let mut s = shared.lock().unwrap();
             let bolts = &mut s.session.lightning;
             bolts.retain(|bolt| bolt.id != p.id.0);
-            if bolts.len() >= MAX_BOLTS {
-                bolts.remove(0);
-            }
+            let evicted = (bolts.len() >= MAX_BOLTS).then(|| bolts.remove(0).id);
             bolts.push(Bolt::new(p.id.0));
+            drop(s);
+            let mut hidden = crate::play::item_pickup::taken().lock().unwrap();
+            hidden.remove(&p.id.0);
+            hidden.extend(evicted);
+        }
+        ClientboundGamePacket::AddEntity(p) => {
+            let mut hidden = crate::play::item_pickup::taken().lock().unwrap();
+            if !hidden.is_empty() {
+                hidden.remove(&p.id.0);
+            }
         }
         ClientboundGamePacket::RemoveEntities(p) => {
             let mut s = shared.lock().unwrap();
@@ -80,14 +88,24 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
 
 pub(crate) fn tick(session: &mut SessionState, world_tick: &WorldTick) {
     let mut lit = false;
+    let mut spent = Vec::new();
     session.lightning.retain_mut(|bolt| {
         if !world_tick.entity_ticks(bolt.id) {
             return true;
         }
         let (alive, flash) = bolt.tick();
         lit |= flash;
+        if !alive {
+            spent.push(bolt.id);
+        }
         alive
     });
+    if !spent.is_empty() {
+        crate::play::item_pickup::taken()
+            .lock()
+            .unwrap()
+            .extend(spent);
+    }
     if lit {
         session.sky_flash_time = FLASH_TICKS;
     }

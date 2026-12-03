@@ -1065,6 +1065,16 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             drops.reserve(queued.len());
             let menu_at = 36 + hotbar_sel as usize;
             for drop in queued {
+                let held_item = s
+                    .session
+                    .hotbar
+                    .get(hotbar_sel as usize)
+                    .filter(|st| st.count != 0)
+                    .or_else(|| s.session.menu_slots.get(menu_at))
+                    .map_or("", |st| st.item);
+                if !crate::modules::inventory_tweaks::may_drop(held_item) {
+                    continue;
+                }
                 let remove_from = |slot: &mut SlotStack| {
                     if slot.count == 0 {
                         return;

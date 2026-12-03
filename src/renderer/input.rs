@@ -724,7 +724,7 @@ pub(crate) fn bot_movement_input(
         (s.session.flying, blind)
     };
     let now = time.elapsed_secs();
-    if binds.just(Action::Forward, &keys, &buttons) {
+    if state.options.double_tap_sprint && binds.just(Action::Forward, &keys, &buttons) {
         if last_forward_tap.is_some_and(|t| now - t <= FLY_DOUBLE_TAP_SECS) {
             *sprint_latch = !toggle_mode || !*sprint_latch;
             *last_forward_tap = None;
@@ -1033,11 +1033,13 @@ pub(super) fn poll_module_binds(
 
     #[cfg(lua_mods)]
     crate::modules::script::poll_keys(&keys, &buttons, state.screen.is_open());
+    crate::modules::inventory_tweaks::poll_override(&keys, &buttons);
     if state.screen.is_open() {
         return;
     }
     #[cfg(feature = "ui_utils")]
     crate::modules::ui_utils::poll_restore(&keys, &buttons);
+    crate::modules::lunge_swap::poll_key(&keys, &buttons);
     #[cfg(lua_mods)]
     if crate::modules::script::wants_keys() {
         let pressed = (keys.get_just_pressed().map(|&k| Bound::Key(k)))

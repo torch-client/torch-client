@@ -1167,7 +1167,7 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         })
         .collect::<HashMap<_, _>>();
 
-    crate::log_info!(
+    crate::log_debug!(
         "atlas",
         "gui {}×{}, {} sprites, {} sheets, {} item icons, {:.0} ms",
         width,

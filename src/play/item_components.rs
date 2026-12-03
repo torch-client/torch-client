@@ -529,7 +529,7 @@ fn list_of(items: Vec<NbtTag>) -> NbtList {
     }
 }
 
-fn text_tag(t: &FormattedText) -> NbtTag {
+pub(crate) fn text_tag(t: &FormattedText) -> NbtTag {
     use simdnbt::Serialize;
     NbtTag::Compound(t.clone().to_compound())
 }

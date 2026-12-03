@@ -388,8 +388,8 @@ mod web {
 
     use super::{Ending, Response, Url, allowed, parse_response, request_bytes, split_url};
     use crate::eagler::proxy::{self, Proxy};
+    use crate::log_warn;
     use crate::platform::time::{Instant, SystemTime, UNIX_EPOCH};
-    use crate::{log_info, log_warn};
 
     const REQUEST_TIMEOUT: Duration = crate::eagler::handshake::STEP_TIMEOUT;
 
@@ -441,7 +441,7 @@ mod web {
         };
         let ms = started.elapsed().as_millis();
         match &outcome {
-            Ok(response) => log_info!(
+            Ok(response) => crate::log_debug!(
                 "auth",
                 "{} https://{}{} -> {} in {ms} ms through {}",
                 request.method,

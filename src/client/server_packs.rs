@@ -753,7 +753,7 @@ pub(crate) fn send_replies(
     replies: Vec<(Uuid, Reply)>,
 ) {
     for (id, reply) in replies {
-        crate::log_info!("resourcepacks", "server pack {id}: {reply:?}");
+        crate::log_debug!("resourcepacks", "server pack {id}: {reply:?}");
         if in_config {
             use azalea_protocol::packets::config::s_resource_pack::{
                 Action, ServerboundResourcePack,

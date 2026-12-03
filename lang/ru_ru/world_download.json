@@ -1,0 +1,14 @@
+{
+  "world_download.recording": "Скачать мир: записываю %1$s чанков вокруг чанка %2$s, %3$s. Загрузите отмеченные оранжевым",
+  "world_download.paused": "Скачать мир: пауза; запись продолжится, когда вы вернётесь в %1$s",
+  "world_download.resumed": "Скачать мир: запись продолжается",
+  "world_download.saving": "Сохраняю чанков: %1$s...",
+  "world_download.saved": "Скачано чанков: %1$s (%2$s МБ), файл %3$s",
+  "world_download.failed": "Не удалось скачать мир: %1$s",
+  "world_download.nothing": "В радиусе пока нет загруженных чанков",
+  "world_download.cancelled": "Файл не выбран, модуль «Скачать мир» выключен",
+  "world_download.web_cap": "В браузере радиус не больше %1$s чанков; используется он",
+  "world_download.disconnected": "соединение прервалось во время записи",
+  "world_download.not_saved": "Файл не выбран, ничего не сохранено",
+  "world_download.queued": "Идёт другое сохранение; это начнётся после него"
+}

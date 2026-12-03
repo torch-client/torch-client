@@ -2,7 +2,6 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
 use super::{LANGUAGES_KEY, META_KEY, Stage, call_page, download, pack, store};
-use crate::log_info;
 use crate::log_warn;
 
 const EXPORT_KEY: &str = ".export";
@@ -187,7 +186,7 @@ pub(crate) fn export(on: [bool; 6]) -> Vec<u8> {
         ));
     }
     out.push((EXPORT_KEY.to_owned(), words(parts, "\n").into_bytes()));
-    log_info!("assets", "exporting {}", words(parts, ", "));
+    crate::log_debug!("assets", "exporting {}", words(parts, ", "));
     pack(out)
 }
 
@@ -276,7 +275,7 @@ fn apply_language(entries: &mut Vec<(String, Vec<u8>)>) {
         .ok()
         .and_then(|s| super::super::language::import_stored(&s))
     {
-        Some(code) => log_info!("assets", "imported language {code}"),
+        Some(code) => crate::log_debug!("assets", "imported language {code}"),
         None => log_warn!("assets", "the imported language could not be applied"),
     }
 }
@@ -302,14 +301,14 @@ pub(crate) fn import_for_install(bytes: &[u8]) -> Result<Prepared, Refused> {
     let (mut entries, parts) = validate(bytes)?;
     apply_language(&mut entries);
     if parts & Part::Jar.bit() != 0 {
-        log_info!("assets", "imported a whole set: {}", words(parts, ", "));
+        crate::log_debug!("assets", "imported a whole set: {}", words(parts, ", "));
         *KEPT.lock().unwrap() = None;
         keep(entries);
         download().set(Stage::Done);
         return Ok(Prepared::Installed);
     }
     let kept = parts & !Part::Language.bit();
-    log_info!("assets", "keeping {} for the install", words(kept, ", "));
+    crate::log_debug!("assets", "keeping {} for the install", words(kept, ", "));
     *KEPT.lock().unwrap() = Some((entries, kept));
     Ok(Prepared::Kept(words(kept, " ")))
 }
@@ -398,7 +397,7 @@ pub(crate) fn import_into_running(bytes: &[u8]) -> Result<String, Refused> {
         const { crate::lang::Key::of("asset_export.imported") }
     };
     let args = [words(parts, ", ")];
-    log_info!(
+    crate::log_debug!(
         "assets",
         "{}",
         crate::util::placeholders::substitute(key.english(), &args)

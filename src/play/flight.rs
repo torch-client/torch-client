@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use azalea::app::{App, Plugin};
 use azalea::ecs::prelude::*;
+use azalea::entity::inventory::Inventory;
 use azalea::entity::metadata::Sprinting;
 use azalea::entity::{
     ActiveEffects, HasClientLoaded, LastSentPosition, LocalEntity, LookDirection, Physics,
@@ -19,6 +20,7 @@ use azalea_protocol::packets::game::s_player_abilities::ServerboundPlayerAbiliti
 
 use crate::session::{MOVE_DESCEND, MOVE_JUMP};
 
+use crate::modules::elytra_fly;
 use crate::modules::flight as module;
 
 const DEFAULT_FLYING_SPEED: f32 = 0.05;
@@ -105,6 +107,7 @@ pub(crate) fn flight_pre_travel(
             &ActiveEffects,
             Option<&Sprinting>,
             Option<&GameMode>,
+            Option<&Inventory>,
         ),
         (With<LocalEntity>, With<HasClientLoaded>),
     >,
@@ -142,15 +145,25 @@ pub(crate) fn flight_pre_travel(
         active_effects,
         sprinting,
         gamemode,
+        inventory,
     ) in &mut query
     {
         let may_fly = may_fly(&abilities, gamemode);
         let spectator = is_spectator(gamemode);
         let was_flying = abilities.flying;
 
-        let forced = match demand {
-            module::State::On(speed) if !spectator => Some(speed),
-            module::State::Release | module::State::Drop => {
+        let elytra = elytra_fly::packet_flight(
+            physics.on_ground(),
+            inventory.is_some_and(elytra_fly::chest_glider),
+        );
+        let forced = match (demand, elytra) {
+            (module::State::On(speed), _) | (_, elytra_fly::PacketFlight::On(speed))
+                if !spectator =>
+            {
+                Some(speed)
+            }
+            (module::State::Release | module::State::Drop, _)
+            | (_, elytra_fly::PacketFlight::Release) => {
                 abilities.flying = false;
                 abilities.can_fly = may_fly;
                 abilities.flying_speed = DEFAULT_FLYING_SPEED;
@@ -180,7 +193,10 @@ pub(crate) fn flight_pre_travel(
             just_toggled.toggled = true;
         }
 
-        if abilities.flying != was_flying && matches!(demand, module::State::Idle) {
+        if abilities.flying != was_flying
+            && matches!(demand, module::State::Idle)
+            && matches!(elytra, elytra_fly::PacketFlight::Idle)
+        {
             commands.trigger(SendGamePacketEvent::new(
                 entity,
                 ServerboundPlayerAbilities {
@@ -268,7 +284,11 @@ pub(crate) fn flight_post_travel(
 
         physics.velocity.y = pre_y * VERTICAL_DRAG;
 
-        if physics.on_ground() && !is_spectator(gamemode) && !module::forcing() {
+        if physics.on_ground()
+            && !is_spectator(gamemode)
+            && !module::forcing()
+            && !elytra_fly::packet_forcing()
+        {
             abilities.flying = false;
             commands.trigger(SendGamePacketEvent::new(
                 entity,

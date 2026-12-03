@@ -22,15 +22,16 @@ mod runtime;
 mod stats;
 mod watchdog;
 
-pub use layer::custom_layers;
+pub use layer::{custom_layers, fmt_layer};
 pub use runtime::{CPU_METRICS, MEMORY_METRICS, Runtime, runtime};
 pub use stats::{Counts, Stat, add, bump, counts, get};
+#[cfg(not(target_arch = "wasm32"))]
+pub use watchdog::light_thread_died;
 pub use watchdog::{
-    Phase, TickGuard, force_disconnect_pending, light_thread_died, note_bot_stopped,
-    note_bot_update, note_cache_center, note_chunk_packet, note_event, note_frame, note_packet,
-    note_packet_detail, note_sent_packet, note_view, on_chunk_received, on_connected,
-    on_disconnected, on_spawned, set_watching, start_watchdog, timed, trace_enabled,
-    tracing_packets,
+    Phase, TickGuard, force_disconnect_pending, note_bot_stopped, note_bot_update,
+    note_cache_center, note_chunk_packet, note_event, note_frame, note_packet, note_packet_detail,
+    note_sent_packet, note_view, on_chunk_received, on_connected, on_disconnected, on_spawned,
+    set_watching, start_watchdog, timed, trace_enabled, tracing_packets,
 };
 
 #[cfg_attr(not(feature = "profiling"), allow(unused_imports))]
@@ -93,7 +94,19 @@ fn emit(level: Level, out: &str) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "android")]
+fn emit(level: Level, out: &str) {
+    use crate::platform::logcat;
+    let priority = match level {
+        Level::Debug => logcat::DEBUG,
+        Level::Info => logcat::INFO,
+        Level::Warn => logcat::WARN,
+        Level::Error => logcat::ERROR,
+    };
+    logcat::log(priority, out);
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn emit(_level: Level, out: &str) {
     use std::io::Write as _;
     let mut err = std::io::stderr().lock();
@@ -143,6 +156,28 @@ macro_rules! log_error {
     ($tag:expr, $($arg:tt)*) => {
         $crate::diag::line($crate::diag::Level::Error, $tag, &format!($($arg)*))
     };
+}
+
+pub fn first_time(tag: &str, msg: &str) -> bool {
+    use std::hash::{Hash, Hasher};
+    const LIMIT: usize = 4096;
+    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<u64>>> =
+        std::sync::Mutex::new(None);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (tag, msg).hash(&mut hasher);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(Default::default);
+    seen.len() < LIMIT && seen.insert(hasher.finish())
+}
+
+#[macro_export]
+macro_rules! log_warn_once {
+    ($tag:expr, $($arg:tt)*) => {{
+        let msg = format!($($arg)*);
+        if $crate::diag::first_time($tag, &msg) {
+            $crate::diag::line($crate::diag::Level::Warn, $tag, &msg);
+        }
+    }};
 }
 
 #[macro_export]

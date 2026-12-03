@@ -111,6 +111,7 @@
   "commands.nbt.unknown_component": "Неизвестный компонент %s",
   "commands.nbt.count_range": "Количество: целое число от %1$s до %2$s",
   "commands.server.tip": "Показывает, что сервер сообщил о себе: бренд, версию, игроков, дальности и правила",
+  "commands.downloadworld.tip": "Сразу сохраняет чанки вокруг вас в .litematic или то, что уже записал модуль %s",
   "commands.server.offline": "Нет подключения к серверу",
   "commands.server.unsent": "не прислано",
   "commands.server.yes": "да",

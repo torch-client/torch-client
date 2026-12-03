@@ -30,9 +30,14 @@
   "modmsg.gamemode.spectator": "Spectator",
   "modmsg.gamemode.changed": "%1$s changed gamemode: %2$s -> %3$s",
 
+  "modmsg.elytra_fly.pitch40_upper": "ElytraFly: Pitch40 needs you above its upper bound to start",
+  "modmsg.elytra_fly.pitch40_lower": "ElytraFly: Pitch40 needs you at least 40 blocks above its lower bound to start",
+
   "modmsg.ui_utils.sent": "Sent %s packets.",
   "modmsg.ui_utils.dropped": "Dropped %s packets (Send packets is off).",
   "modmsg.ui_utils.status_disconnected": "Disconnected",
+  "modmsg.inventory_tweaks.steal": "Steal",
+  "modmsg.inventory_tweaks.store": "Store",
   "modmsg.ui_utils.disconnect_reason": "Disconnecting (UI-UTILS)",
   "modmsg.ui_utils.mount_no_save": "UI Utils: a mount's inventory cannot be saved.",
   "modmsg.ui_utils.saved": "UI Utils: GUI saved.",

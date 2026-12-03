@@ -177,6 +177,7 @@ impl Entry {
 
 fn keeps_tag(kind: BlockEntityKind) -> bool {
     cfg!(lua_mods)
+        || cfg!(feature = "world_download")
         || matches!(
             kind,
             BlockEntityKind::StructureBlock
@@ -197,6 +198,25 @@ pub fn raw_at(pos: [i32; 3]) -> Option<(String, Arc<Nbt>)> {
     let store = store();
     let entry = store.entries.get(&pos)?;
     Some((entry.kind.to_string(), entry.raw.clone()?))
+}
+
+#[cfg(feature = "world_download")]
+pub fn raw_by_column(
+    want: impl Fn((i32, i32)) -> bool,
+) -> HashMap<(i32, i32), Vec<([i32; 3], String, Arc<Nbt>)>> {
+    let store = store();
+    let mut out: HashMap<(i32, i32), Vec<([i32; 3], String, Arc<Nbt>)>> = HashMap::new();
+    for (pos, entry) in &store.entries {
+        let column = (pos[0] >> 4, pos[2] >> 4);
+        if let Some(raw) = &entry.raw
+            && want(column)
+        {
+            out.entry(column)
+                .or_default()
+                .push((*pos, entry.kind.to_string(), raw.clone()));
+        }
+    }
+    out
 }
 
 #[derive(Default)]

@@ -61,6 +61,7 @@ async fn run_client(
         .add_plugins(crate::client::tick_rate::TickRatePlugin)
         .add_plugins(flight::FlightPlugin)
         .add_plugins(crate::play::elytra::ElytraPlugin)
+        .add_plugins(crate::play::elytra_fly::ElytraFlyPlugin)
         .add_plugins(crate::play::riptide::RiptidePlugin)
         .add_plugins(crate::play::geyser::GeyserPlugin)
         .add_plugins(crate::play::push::PushPlugin)
@@ -597,7 +598,7 @@ fn start(
                     );
                 }
                 if BOT_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != self.generation {
-                    let _ = LEAKED_BOT_THREADS.fetch_update(
+                    let _ = LEAKED_BOT_THREADS.try_update(
                         std::sync::atomic::Ordering::Relaxed,
                         std::sync::atomic::Ordering::Relaxed,
                         |n| Some(n.saturating_sub(1)),
@@ -956,6 +957,8 @@ fn reset_session_side_tables(blocking: bool) {
     crate::modules::seed_cracker::disconnected();
     crate::modules::sound_esp::disconnected();
     crate::modules::basefinder::disconnected();
+    #[cfg(feature = "world_download")]
+    crate::modules::world_download::disconnected();
     if blocking {
         reset_chunk_tracking();
     } else {

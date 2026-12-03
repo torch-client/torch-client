@@ -5,7 +5,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use azalea::block::properties::{KelpAge, Lit, SugarCaneAge, TwistingVinesAge, WeepingVinesAge};
 use azalea::block::{BlockState, Property};
-use azalea_core::position::ChunkPos;
 use azalea_registry::builtin::BlockKind;
 use azalea_registry::tags::blocks as tags;
 

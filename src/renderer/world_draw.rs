@@ -42,42 +42,76 @@ impl Node {
     }
 }
 
-struct Scene {
-    owners: BTreeMap<&'static str, Arc<Vec<Node>>>,
-    merged: Option<Arc<Vec<Node>>>,
+#[derive(Clone, Debug)]
+pub struct Label {
+    pub pos: [f64; 3],
+    pub text: Arc<str>,
+    pub sub: Arc<str>,
+    pub focus: Arc<str>,
+    pub distance: bool,
+    pub argb: u32,
+    pub scale: f32,
+    pub range: f32,
 }
 
-static SCENE: Mutex<Scene> = Mutex::new(Scene {
-    owners: BTreeMap::new(),
-    merged: None,
-});
+struct Layer<T> {
+    owners: BTreeMap<&'static str, Arc<Vec<T>>>,
+    merged: Option<Arc<Vec<T>>>,
+}
 
-fn lock() -> MutexGuard<'static, Scene> {
-    SCENE.lock().unwrap_or_else(PoisonError::into_inner)
+impl<T: Clone> Layer<T> {
+    const fn new() -> Self {
+        Layer {
+            owners: BTreeMap::new(),
+            merged: None,
+        }
+    }
+
+    fn set(&mut self, owner: &'static str, items: Vec<T>) {
+        if items.is_empty() {
+            if self.owners.remove(owner).is_none() {
+                return;
+            }
+        } else {
+            self.owners.insert(owner, Arc::new(items));
+        }
+        self.merged = match self.owners.len() {
+            0 => None,
+            1 => self.owners.values().next().cloned(),
+            _ => Some(Arc::new(
+                self.owners
+                    .values()
+                    .flat_map(|n| n.iter().cloned())
+                    .collect(),
+            )),
+        };
+    }
+}
+
+static SCENE: Mutex<Layer<Node>> = Mutex::new(Layer::new());
+static LABELS: Mutex<Layer<Label>> = Mutex::new(Layer::new());
+
+fn lock<T>(m: &'static Mutex<Layer<T>>) -> MutexGuard<'static, Layer<T>> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn set(owner: &'static str, nodes: Vec<Node>) {
-    let mut s = lock();
-    if nodes.is_empty() {
-        if s.owners.remove(owner).is_none() {
-            return;
-        }
-    } else {
-        s.owners.insert(owner, Arc::new(nodes));
-    }
-    s.merged = match s.owners.len() {
-        0 => None,
-        1 => s.owners.values().next().cloned(),
-        _ => Some(Arc::new(
-            s.owners.values().flat_map(|n| n.iter().copied()).collect(),
-        )),
-    };
+    lock(&SCENE).set(owner, nodes);
 }
 
 pub fn clear(owner: &'static str) {
     set(owner, Vec::new());
+    set_labels(owner, Vec::new());
 }
 
 pub fn scene() -> Option<Arc<Vec<Node>>> {
-    lock().merged.clone()
+    lock(&SCENE).merged.clone()
+}
+
+pub fn set_labels(owner: &'static str, labels: Vec<Label>) {
+    lock(&LABELS).set(owner, labels);
+}
+
+pub fn labels() -> Option<Arc<Vec<Label>>> {
+    lock(&LABELS).merged.clone()
 }

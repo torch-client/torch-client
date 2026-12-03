@@ -49,6 +49,7 @@ pub struct BakedQuad {
     pub shaded: bool,
     pub tint: i32,
     pub opaque: bool,
+    pub light_emission: u8,
 }
 
 impl BakedQuad {
@@ -67,8 +68,6 @@ pub struct BakedModel {
     pub quads: Vec<BakedQuad>,
     #[allow(dead_code, reason = "read by the block coverage sweep in tests")]
     pub had_elements: bool,
-    pub occludes: bool,
-    pub full_cube: bool,
     pub ambient_occlusion: bool,
     pub missing_textures: u32,
     pub particle_uv: Option<[f32; 4]>,
@@ -79,8 +78,6 @@ impl Default for BakedModel {
         Self {
             quads: Vec::new(),
             had_elements: false,
-            occludes: false,
-            full_cube: false,
             ambient_occlusion: true,
             missing_textures: 0,
             particle_uv: None,
@@ -111,8 +108,7 @@ impl BakedSlot {
 #[derive(Debug)]
 pub struct BakedBlock {
     pub parts: Vec<BakedSlot>,
-    pub is_solid: bool,
-    pub full_cube: bool,
+    pub cull_all: bool,
     pub ambient_occlusion: bool,
     pub randomized: bool,
 }
@@ -121,8 +117,7 @@ impl Default for BakedBlock {
     fn default() -> Self {
         Self {
             parts: Vec::new(),
-            is_solid: false,
-            full_cube: false,
+            cull_all: true,
             ambient_occlusion: true,
             randomized: false,
         }
@@ -179,18 +174,6 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
                 None => out.missing_textures += 1,
             }
         }
-
-        let full_element = is_full_cube(elem)
-            && faces.iter().enumerate().all(|(dir, f)| match f {
-                Some((face, _, _)) => face.cull == Some(dir),
-                None => false,
-            });
-        let occluding_element = full_element
-            && faces
-                .iter()
-                .all(|f| matches!(f, Some((_, _, opaque)) if *opaque));
-        out.full_cube |= full_element;
-        out.occludes |= occluding_element;
 
         for (dir, face) in faces.iter().enumerate() {
             let Some((face, tile, _)) = face else {
@@ -259,10 +242,37 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
                 shaded: elem.shade,
                 tint: face.tint,
                 opaque: face_opaque,
+                light_emission: elem.light_emission,
             });
         }
     }
     out
+}
+
+pub(super) fn shape_flags(
+    resolved: &Resolved,
+    texture: impl Fn(&str) -> Option<bool>,
+) -> (bool, bool) {
+    let (mut occludes, mut full_cube) = (false, false);
+    for elem in &resolved.elements {
+        let mut faces: [Option<(&FaceDef, bool)>; 6] = [None; 6];
+        for face in &elem.faces {
+            if let Some(opaque) = resolved
+                .texture_path(&face.texture)
+                .and_then(|path| texture(path.as_str()))
+            {
+                faces[face.dir] = Some((face, opaque));
+            }
+        }
+        let full_element = is_full_cube(elem)
+            && faces
+                .iter()
+                .enumerate()
+                .all(|(dir, f)| f.is_some_and(|(face, _)| face.cull == Some(dir)));
+        full_cube |= full_element;
+        occludes |= full_element && faces.iter().all(|f| f.is_some_and(|(_, opaque)| opaque));
+    }
+    (occludes, full_cube)
 }
 
 fn is_full_cube(elem: &Elem) -> bool {

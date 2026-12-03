@@ -12,6 +12,7 @@
   "ore_miner.end.no_kinds": "OreMiner: stopped, no ore family is switched on in Ores; mined %s, not ore %s, unreachable %s",
   "ore_miner.end.no_ore": "OreMiner: no ore in range; mined %s, not ore %s, unreachable %s",
   "ore_miner.end.no_route": "OreMiner: stopped, no route reaches the ores; mined %s, not ore %s, unreachable %s",
+  "ore_miner.end.no_tool": "OreMiner: stopped, no tool in the hotbar gets drops from %s; mined %s, not ore %s, unreachable %s",
   "ore_miner.end.stalled": "OreMiner: stopped, blocks are not breaking; mined %s, not ore %s, unreachable %s",
   "ore_miner.home_set": "Home set",
   "ore_miner.home_set_at": "OreMiner: home set at %s %s %s",

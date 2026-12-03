@@ -850,6 +850,12 @@ fn process_job(
             &hidden_cells,
         );
     }
+    let pocket = crate::renderer::fake_air_pocket();
+    if pocket != 0 {
+        occ.seal_air_pockets(pocket as usize, |cell| {
+            !hidden_cells.is_empty() && hidden_cells.contains(&cell)
+        });
+    }
 
     let tiles = cache.sprites().mesh_tiles();
     let mut results: Vec<PendingSection> = Vec::with_capacity((sec_hi - sec_lo) as usize);
@@ -898,7 +904,7 @@ fn process_job(
                             }
                             let z = z_base + lz as i32;
                             let rb = cache.get(state);
-                            if rb.is_solid && occ.enclosed(x, y, z) {
+                            if rb.is_solid && rb.cull_all && occ.enclosed(x, y, z) {
                                 continue;
                             }
                             blocks.push((x, y, z, state));
@@ -1150,6 +1156,7 @@ fn fill_occupancy(
                     }
                     let rb = cache.get(state);
                     let z = oz + lz as i32;
+                    occ.set_filled(x, y, z);
                     occ.set_cull_group(x, y, z, rb.cull_group);
                     let cell = &mut biome_cells
                         [(ly as usize / 4) * 16 + (lz as usize / 4) * 4 + lx as usize / 4];

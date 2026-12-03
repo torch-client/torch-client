@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use super::lighter::{self, QuadLight};
 use super::{AtlasGrid, BlockGeom, MeshTiles, Occupancy, RenderedBlock, SpriteTile};
@@ -34,6 +34,16 @@ pub fn cutout_leaves_enabled() -> bool {
 
 pub fn set_cutout_leaves(enabled: bool) {
     CUTOUT_LEAVES.store(enabled, Ordering::Relaxed);
+}
+
+static FAKE_AIR_POCKET: AtomicU8 = AtomicU8::new(0);
+
+pub fn fake_air_pocket() -> u8 {
+    FAKE_AIR_POCKET.load(Ordering::Relaxed)
+}
+
+pub fn set_fake_air_pocket(max: u8) {
+    FAKE_AIR_POCKET.store(max, Ordering::Relaxed);
 }
 
 fn uv_horizontal(x0: f32, z0: f32, x1: f32, z1: f32, uv: [f32; 4]) -> [[f32; 2]; 4] {
@@ -733,7 +743,7 @@ fn emit_baked(
                 }
             }
             let face_shade = quad.shade(cardinal);
-            let lit = if smooth {
+            let mut lit = if smooth {
                 lighter::ambient_occlusion(
                     occ,
                     (bx, by, bz),
@@ -750,6 +760,14 @@ fn emit_baked(
                 };
                 QuadLight::flat(face_shade, flat_light_coords(occ, (bx, by, bz), light_at))
             };
+            if quad.light_emission > 0 {
+                let floor = f32::from(quad.light_emission);
+                for corner in &mut lit.light {
+                    for channel in corner.iter_mut() {
+                        *channel = (*channel / 16.0).floor().max(floor) * 16.0;
+                    }
+                }
+            }
             let quad_tint = if quad.tint >= 0 {
                 tint
             } else {

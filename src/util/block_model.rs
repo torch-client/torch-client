@@ -147,6 +147,7 @@ pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> Ren
             is_solid: false,
             waterlogged: false,
             full_cube: false,
+            cull_all: true,
             emission: 0,
             emissive: false,
             cull_group,
@@ -181,6 +182,7 @@ pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> Ren
             is_solid: false,
             waterlogged: false,
             full_cube: false,
+            cull_all: false,
             emission: light.emission,
             emissive: false,
             cull_group,
@@ -195,8 +197,11 @@ pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> Ren
     }
 
     let baked = blocks.baked(state.id(), name, &props);
-    let is_solid = baked.is_solid;
-    let full_cube = baked.full_cube;
+    let crate::blocks::shape::Shape {
+        is_solid,
+        full_cube,
+    } = crate::blocks::shape::of(state).unwrap_or_default();
+    let cull_all = baked.cull_all;
     #[cfg(feature = "builtin_shaders")]
     let sways = sways(baked.ambient_occlusion);
     let light = crate::lighting::props::of(state);
@@ -204,6 +209,7 @@ pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> Ren
         geom: BlockGeom::Model(baked),
         is_solid,
         full_cube,
+        cull_all,
         emission: light.emission,
         emissive: emissive_rendering(name, &props),
         waterlogged: !is_solid
@@ -236,16 +242,18 @@ pub fn is_solid(state: azalea::block::BlockState) -> bool {
     static CACHE: [AtomicU8; STATES] = [const { AtomicU8::new(UNKNOWN) }; STATES];
 
     let Some(slot) = CACHE.get(state.id() as usize) else {
-        return block_visual(state).is_solid;
+        return crate::blocks::shape::of(state).is_some_and(|s| s.is_solid);
     };
     match slot.load(Relaxed) {
         SOLID => true,
         OPEN => false,
-        _ => {
-            let solid = block_visual(state).is_solid;
-            slot.store(if solid { SOLID } else { OPEN }, Relaxed);
-            solid
-        }
+        _ => match crate::blocks::shape::of(state) {
+            Some(shape) => {
+                slot.store(if shape.is_solid { SOLID } else { OPEN }, Relaxed);
+                shape.is_solid
+            }
+            None => false,
+        },
     }
 }
 

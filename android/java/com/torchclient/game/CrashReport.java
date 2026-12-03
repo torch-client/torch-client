@@ -42,6 +42,12 @@ public final class CrashReport extends Activity {
     private static final String SEEN_LINE = "seen_line";
     private static final String SEEN_PANIC = "seen_panic";
     private static final int LOG_LINES = 1000;
+    private static final int GAME_LOG_LINES = 300;
+    private static final int CRASH_LINES = 200;
+    private static final String RELEASES_URL = "https://github.com/torch-client/torch-client/releases/latest";
+    private static final String OPENGL_APK = "torch-client-android-arm64-opengl.apk";
+
+    private boolean vulkanCrash;
     private static final int TRACE_CHARS = 100_000;
 
     @Override
@@ -75,7 +81,6 @@ public final class CrashReport extends Activity {
         SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         SharedPreferences.Editor seen = prefs.edit();
         StringBuilder found = new StringBuilder();
-        List<String> log = null;
 
         File panic = newestPanic();
         if (panic != null && panic.lastModified() > prefs.getLong(SEEN_PANIC, 0)) {
@@ -90,7 +95,7 @@ public final class CrashReport extends Activity {
                 found.insert(0, exitText(exit));
             }
         } else {
-            log = ownLog();
+            List<String> log = ownLog();
             String last = null;
             String me = " " + Process.myPid() + " ";
             for (String line : log) {
@@ -108,9 +113,13 @@ public final class CrashReport extends Activity {
             return null;
         }
         seen.apply();
+        List<String> crash = crashLog();
+        List<String> log = gameLog();
+        vulkanCrash = isVulkanCrash(found.toString(), crash, log);
         StringBuilder out = header();
         out.append(found);
-        appendLog(out, log != null ? log : ownLog());
+        appendSection(out, "crash", crash);
+        appendSection(out, "log", log);
         return out.toString();
     }
 
@@ -134,12 +143,16 @@ public final class CrashReport extends Activity {
         return out.toString();
     }
 
-    private File newestPanic() {
+    private File logsDir() {
         File base = getExternalFilesDir(null);
         if (base == null) {
             base = getFilesDir();
         }
-        File[] files = new File(base, "logs").listFiles((dir, name) -> name.endsWith("-crash-log.txt"));
+        return new File(base, "logs");
+    }
+
+    private File newestPanic() {
+        File[] files = logsDir().listFiles((dir, name) -> name.endsWith("-crash-log.txt"));
         File newest = null;
         if (files != null) {
             for (File f : files) {
@@ -214,6 +227,113 @@ public final class CrashReport extends Activity {
         }
     }
 
+    private static boolean isVulkanCrash(String found, List<String> crash, List<String> log) {
+        String[] markers = {"vulkan.", "libvulkan", "libGLES_mali", "libufwriter", "/vulkan/"};
+        StringBuilder text = new StringBuilder(found);
+        for (String line : crash) {
+            text.append('\n').append(line);
+        }
+        String all = text.toString();
+        for (String m : markers) {
+            if (all.contains(m)) {
+                return true;
+            }
+        }
+        for (String line : log) {
+            if (line.contains("Surface::configure") || line.contains("Invalid surface")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isOpenGlBuild() {
+        try (InputStream in = getAssets().open("opengl")) {
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private List<String> gameLog() {
+        List<String> lines = new ArrayList<>();
+        for (String name : new String[] {"latest.1.log", "latest.log"}) {
+            File f = new File(logsDir(), name);
+            if (!f.isFile()) {
+                continue;
+            }
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    lines.add(line);
+                    if (lines.size() > GAME_LOG_LINES) {
+                        lines.remove(0);
+                    }
+                }
+            } catch (Throwable t) {
+                lines.add(name + " could not be read: " + t);
+            }
+        }
+        if (lines.isEmpty()) {
+            lines.add("no log file: the game did not get as far as opening it");
+        }
+        return lines;
+    }
+
+    private static List<String> crashLog() {
+        List<String> raw = new ArrayList<>();
+        try {
+            java.lang.Process p = Runtime.getRuntime().exec(new String[] {"logcat", "-d", "-b", "crash", "-v", "tag"});
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    raw.add(line);
+                }
+            }
+            p.waitFor();
+        } catch (Throwable t) {
+            List<String> failed = new ArrayList<>();
+            failed.add("logcat could not be read: " + t);
+            return failed;
+        }
+        int start = -1;
+        for (int i = 0; i < raw.size(); i++) {
+            String line = raw.get(i);
+            if (line.contains("Fatal signal") || line.contains("FATAL EXCEPTION")) {
+                start = i;
+            }
+        }
+        List<String> out = new ArrayList<>();
+        if (start < 0) {
+            out.add("nothing in the crash buffer");
+            return out;
+        }
+        for (int i = start; i < raw.size() && out.size() < CRASH_LINES; i++) {
+            String line = raw.get(i);
+            int colon = line.indexOf(": ");
+            String tag = colon > 2 ? line.substring(2, colon).trim() : "";
+            String msg = colon >= 0 ? line.substring(colon + 2) : line;
+            if (tag.equals("DEBUG")) {
+                msg = tombstoneLine(msg.trim());
+                if (msg == null) {
+                    continue;
+                }
+            }
+            out.add(msg);
+        }
+        return out;
+    }
+
+    private static String tombstoneLine(String msg) {
+        if (msg.startsWith("#")) {
+            return msg.replaceAll(" \\(BuildId: [0-9a-f]+\\)", "").replaceAll(" /\\S*/", " ");
+        }
+        if (msg.startsWith("pid:") || msg.startsWith("signal ") || msg.startsWith("Abort message") || msg.startsWith("Cause:")) {
+            return msg;
+        }
+        return null;
+    }
+
     private static List<String> ownLog() {
         List<String> lines = new ArrayList<>();
         try {
@@ -242,11 +362,12 @@ public final class CrashReport extends Activity {
         out.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
         out.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
         out.append("ABI: ").append(Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "?").append('\n');
+        out.append("Renderer: ").append(isOpenGlBuild() ? "OpenGL ES build" : "Vulkan").append('\n');
         return out;
     }
 
-    private static void appendLog(StringBuilder out, List<String> log) {
-        out.append("\n--- log ---\n");
+    private static void appendSection(StringBuilder out, String name, List<String> log) {
+        out.append("\n--- ").append(name).append(" ---\n");
         for (String line : log) {
             out.append(line).append('\n');
         }
@@ -296,6 +417,26 @@ public final class CrashReport extends Activity {
         hint.setTextColor(Color.LTGRAY);
         hint.setPadding(0, pad / 2, 0, pad / 2);
         root.addView(hint);
+
+        if (vulkanCrash && !isOpenGlBuild()) {
+            TextView gl = new TextView(this);
+            gl.setText("This crash came from your phone's graphics driver (Vulkan). "
+                + "Try the OpenGL version: download " + OPENGL_APK + " from the releases page "
+                + "and install it. It replaces this one and keeps your worlds and settings.");
+            gl.setTextColor(Color.rgb(255, 200, 80));
+            gl.setPadding(0, 0, 0, pad / 2);
+            root.addView(gl);
+            Button open = button("Open the releases page", v -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASES_URL)));
+                } catch (Throwable t) {
+                    Toast.makeText(this, RELEASES_URL, Toast.LENGTH_LONG).show();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = pad / 2;
+            root.addView(open, lp);
+        }
 
         TextView body = new TextView(this);
         body.setText(report);

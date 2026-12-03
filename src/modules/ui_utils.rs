@@ -17,6 +17,7 @@ use super::chat_math::{GREEN, RED, show_local_colored};
 use super::registry::{Id, ui_utils as setting};
 use super::{Edge, Phase, store};
 use crate::gui::keybinds::Bound;
+use crate::gui::overlay_mask;
 use crate::gui::painter::Painter;
 use crate::gui::render::GuiInput;
 use crate::gui::widgets::{Button, TextBox, WIDGET_HEIGHT};
@@ -566,39 +567,18 @@ pub fn mask(state: &mut GuiState, input: &GuiInput) -> Option<GuiInput> {
         return None;
     };
     let form = state.ui_utils.form.is_some();
-    let over = input.mouse.is_some_and(|m| {
-        rects(set)
-            .iter()
-            .any(|&(x, y, w, h)| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h)
-    });
+    let hit = overlay_mask::hit(&mut state.ui_utils.press_on_overlay, input, rects(set));
     let keys = state.ui_utils.holds_keyboard();
-    if over && (input.left_click || input.right_click) {
-        state.ui_utils.press_on_overlay = true;
-    }
-    let held = state.ui_utils.press_on_overlay;
-    if input.left_release || input.right_release {
-        state.ui_utils.press_on_overlay = false;
-    }
-    if !form && !over && !keys && !held {
+    if !form && !hit.over && !keys && !hit.held {
         return None;
     }
     let mut masked = input.clone();
-    if held {
-        masked.left_release = false;
-        masked.right_release = false;
-    }
-    if form || over {
-        masked.left_click = false;
-        masked.right_click = false;
-        masked.middle_click = false;
-        masked.double_click = false;
-        if form || !state.slots.drag.active() {
-            masked.left_release = false;
-            masked.right_release = false;
-        }
-        masked.scroll = 0.0;
-        masked.scroll_x = 0.0;
-    }
+    overlay_mask::strip(
+        &mut masked,
+        hit,
+        form || hit.over,
+        !form && state.slots.drag.active(),
+    );
     if form {
         masked.mouse = None;
     }

@@ -56,6 +56,7 @@ pub mod multiplayer;
 pub mod now_playing;
 pub mod op_blocks;
 pub mod options;
+pub mod overlay_mask;
 #[cfg(any(resource_packs, feature = "shader_support"))]
 pub mod packdrop;
 pub mod painter;
@@ -637,6 +638,7 @@ pub struct GuiOptions {
     pub inactivity_fps_limit: InactivityFpsLimit,
     pub auto_jump: bool,
     pub toggle_sprint: bool,
+    pub double_tap_sprint: bool,
     pub mouse_sensitivity: f64,
     pub invert_mouse_x: bool,
     pub invert_mouse_y: bool,
@@ -1038,6 +1040,9 @@ impl GuiOptions {
             toggle_sprint: value("toggleSprint")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(TOGGLE_SPRINT_DEFAULT),
+            double_tap_sprint: value("doubleTapSprint")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             mouse_sensitivity: value("mouseSensitivity")
                 .and_then(|v| v.as_f64())
                 .filter(|v| v.is_finite())
@@ -1320,6 +1325,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "inactivityFpsLimit": options.inactivity_fps_limit.name(),
         "autoJump": options.auto_jump,
         "toggleSprint": options.toggle_sprint,
+        "doubleTapSprint": options.double_tap_sprint,
         "mainHand": if options.main_hand_left { "left" } else { "right" },
         "fpsCounter": options.fps_counter,
         "shaders": options.shaders_enabled,
@@ -1422,6 +1428,7 @@ pub struct GuiState {
     pub recipe_book: recipe_book::RecipeBookUi,
     #[cfg(feature = "ui_utils")]
     pub ui_utils: crate::modules::ui_utils::Overlay,
+    pub inventory_tweaks: crate::modules::inventory_tweaks::Overlay,
     pub ghost: recipe_book_ghost::GhostSlots,
     pub book_requests: Vec<crate::client::recipes::BookRequest>,
     pub book_clock: Option<f32>,
@@ -1545,12 +1552,18 @@ impl GuiState {
         }
         #[cfg(feature = "click_gui")]
         {
-            self.screen == Screen::ClickGui && self.clickgui_parent.is_menu()
+            self.screen == Screen::ClickGui && self.clickgui_over_menu()
         }
         #[cfg(not(feature = "click_gui"))]
         {
             false
         }
+    }
+
+    #[cfg(feature = "click_gui")]
+    pub fn clickgui_over_menu(&self) -> bool {
+        self.clickgui_parent.is_menu()
+            || (self.clickgui_parent.is_options() && self.options_parent.is_menu())
     }
 }
 

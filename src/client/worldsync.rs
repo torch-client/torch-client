@@ -754,20 +754,26 @@ fn skipped_over(received: impl Fn((i32, i32)) -> bool, x: i32, z: i32, reach: i3
     (toward(-1, 0) && toward(1, 0)) || (toward(0, -1) && toward(0, 1))
 }
 
-pub(crate) fn mesh_waiting_columns(bot: &Client) {
-    static TICKS: AtomicU32 = AtomicU32::new(0);
-    if TICKS.fetch_add(1, Ordering::Relaxed) % FALLBACK_SCAN_EVERY != 0 {
-        return;
-    }
+pub(crate) fn streamed_radius(bot: &Client) -> Option<u32> {
     let server = azalea_world::retain::server_radius();
     if server == 0 {
-        return;
+        return None;
     }
     let requested = bot
         .component::<azalea::ClientInformation>()
         .map(|info| info.view_distance as u32)
         .unwrap_or(server);
-    let radius = requested.clamp(2, server.max(2));
+    Some(requested.clamp(2, server.max(2)))
+}
+
+pub(crate) fn mesh_waiting_columns(bot: &Client) {
+    static TICKS: AtomicU32 = AtomicU32::new(0);
+    if TICKS.fetch_add(1, Ordering::Relaxed) % FALLBACK_SCAN_EVERY != 0 {
+        return;
+    }
+    let Some(radius) = streamed_radius(bot) else {
+        return;
+    };
     let (Ok(pos), Ok(world)) = (bot.position(), bot.world()) else {
         return;
     };
@@ -1377,6 +1383,8 @@ pub(crate) fn set_dimension(
     crate::modules::seed_xray::spawned(common.seed);
     crate::modules::sound_esp::spawned(&common.dimension.to_string());
     crate::modules::basefinder::spawned(&common.dimension.to_string());
+    #[cfg(feature = "world_download")]
+    crate::modules::world_download::spawned(&common.dimension.to_string());
 }
 
 #[cfg(test)]

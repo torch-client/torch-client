@@ -4,6 +4,7 @@ pub(crate) mod commands;
 pub(crate) mod dialog;
 pub(crate) mod effect_particles;
 pub(crate) mod elytra;
+pub(crate) mod elytra_fly;
 pub(crate) mod emit;
 pub(crate) mod entity_feed;
 #[cfg(feature = "audio")]

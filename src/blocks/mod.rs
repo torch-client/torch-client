@@ -14,6 +14,7 @@ pub mod direction;
 pub mod facing;
 pub mod rand;
 pub mod rotation;
+pub mod shape;
 #[cfg(feature = "audio")]
 pub mod sound_types;
 pub mod state;
@@ -160,8 +161,10 @@ impl Blocks {
         let mut out = BakedBlock::default();
         for slot in def.select(props) {
             let part = bake::bake_slot(slot, |r| self.model(r));
-            out.is_solid |= part.choices.iter().all(|m| m.occludes);
-            out.full_cube |= part.choices.iter().all(|m| m.full_cube);
+            out.cull_all &= part
+                .choices
+                .iter()
+                .all(|m| m.quads.iter().all(|q| q.cull.is_some()));
             out.ambient_occlusion &= part.choices.iter().all(|m| m.ambient_occlusion);
             out.randomized |= part.choices.len() > 1;
             out.parts.push(part);

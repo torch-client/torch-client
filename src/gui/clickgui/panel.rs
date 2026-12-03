@@ -2,8 +2,8 @@ use bevy::prelude::Vec2;
 
 use super::{
     ClickGuiState, Control, Drag, FIELD_H, Focus, GAP, HINT_H, Overlay, PILL_H, PILL_W, Panel,
-    SLIDER_H, STRIP_PAD, TAB_PAD, TAB_RADIUS, TABS, Ui, Window, inside, pill, search_field, text_y,
-    theme,
+    SLIDER_H, STRIP_PAD, TAB_PAD, TAB_RADIUS, TABS, Ui, Window, inside, listed, pill, search_field,
+    text_y, theme,
 };
 use crate::gui::painter::{ClipGuard, Painter};
 use crate::modules::registry::{Category, ModuleIx, module};
@@ -399,12 +399,12 @@ impl ClickGuiState {
     pub(super) fn module_panel(&mut self, p: &mut Painter, ui: &Ui) {
         let look = self.look;
         let active = self.focus == Focus::On(Window::Grid) && self.drag.is_none();
-        if self.expanded.is_some_and(|id| !store().allowed(id)) {
+        if self.expanded.is_some_and(|id| !listed(id)) {
             self.close_sheet();
         }
 
         let mut favs = store().favorites();
-        favs.retain(|&id| store().allowed(id));
+        favs.retain(|&id| listed(id));
         if favs.is_empty() && self.modules.cat == FAVORITES {
             self.modules.cat = self.expanded.map_or(0, |id| {
                 let c = module(id).category;
@@ -528,7 +528,7 @@ impl ClickGuiState {
                 let cat = Category::ALL[sel as usize];
                 let armed = cat
                     .modules()
-                    .filter(|m| store().allowed(m.id) && store().armed(m.id))
+                    .filter(|m| listed(m.id) && store().armed(m.id))
                     .count();
                 (cat.label(), armed)
             };
@@ -569,7 +569,7 @@ impl ClickGuiState {
         } else if fav_view {
             favs.len()
         } else {
-            cat.modules().filter(|m| store().allowed(m.id)).count()
+            cat.modules().filter(|m| listed(m.id)).count()
         };
         let inner = w - 2.0 * PAD;
         let cols = ((inner + PAD) / (CARD_MIN_W + PAD)).floor().max(1.0);
@@ -588,7 +588,7 @@ impl ClickGuiState {
         let in_fav = favs.iter().copied().filter(move |_| !searching && fav_view);
         let in_cat = cat
             .modules()
-            .filter(move |m| !searching && !fav_view && store().allowed(m.id))
+            .filter(move |m| !searching && !fav_view && listed(m.id))
             .map(|m| m.id);
         let cols = cols as usize;
         for (i, id) in matches

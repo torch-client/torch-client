@@ -215,7 +215,7 @@ mod store {
 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
 pub(crate) fn clear_web_cache() -> Result<(), String> {
     call_page("clearStoredAssets")?;
-    log_info!("assets", "asked the page to clear the stored archive");
+    crate::log_debug!("assets", "asked the page to clear the stored archive");
     Ok(())
 }
 
@@ -889,6 +889,16 @@ impl Download {
             self.settle(result, "the missing objects");
             return;
         }
+        #[cfg(all(singleplayer, target_arch = "wasm32"))]
+        if missing() & piece::SINGLEPLAYER != 0 {
+            let result = if self.saves_singleplayer() {
+                self.repair_web_singleplayer(version).await
+            } else {
+                Ok(true)
+            };
+            self.settle(result, "the singleplayer part");
+            return;
+        }
         #[cfg(all(feature = "audio", target_arch = "wasm32"))]
         if missing() & piece::SOUNDS != 0 {
             let result = self.repair_web_sounds(version).await;
@@ -962,7 +972,7 @@ impl Download {
         Ok(true)
     }
 
-    #[cfg(singleplayer)]
+    #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
     async fn repair_singleplayer(&self, meta: &serde_json::Value) -> Result<bool, Failure> {
         let client = &meta["downloads"]["client"];
         let url = client["url"]
@@ -986,11 +996,11 @@ impl Download {
     fn settle(&self, result: Result<bool, Failure>, what: &str) {
         match result {
             Ok(true) => {
-                log_info!("assets", "{what} installed");
+                crate::log_debug!("assets", "{what} installed");
                 self.set(Stage::Done);
             }
             Ok(false) => {
-                log_info!("assets", "download cancelled");
+                crate::log_debug!("assets", "download cancelled");
                 self.done.store(0, Ordering::Relaxed);
                 self.total.store(0, Ordering::Relaxed);
                 self.set(Stage::Cancelled);
@@ -1039,12 +1049,14 @@ impl Download {
             return Ok(false);
         };
         drop(jar);
-        #[cfg(singleplayer)]
+        #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
         if singleplayer {
             crate::singleplayer::worldgen_data::install(&collected.singleplayer)
                 .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
         }
         let mut entries = collected.base;
+        #[cfg(target_arch = "wasm32")]
+        entries.extend(collected.singleplayer);
 
         let wants_objects = wanted_objects(|key| {
             entries
@@ -1106,7 +1118,7 @@ impl Download {
             match web_sounds.finish().await {
                 Ok(Some(sounds)) => entries.extend(sounds),
                 Ok(None) if self.cancelled() => return Ok(false),
-                Ok(None) => log_info!("assets", "installing without sounds"),
+                Ok(None) => crate::log_debug!("assets", "installing without sounds"),
                 Err(e) => {
                     log_warn!("assets", "no sounds: {}", e.detail);
                     self.skip_sounds();
@@ -1288,7 +1300,7 @@ impl Download {
     fn settle_sounds(&self, result: Result<bool, Failure>) -> Result<bool, Failure> {
         match result {
             Ok(false) if !self.cancelled() => {
-                log_info!(
+                crate::log_debug!(
                     "assets",
                     "sounds skipped; the client will be silent until asked again"
                 );
@@ -1303,7 +1315,7 @@ impl Download {
     #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
     async fn install_sounds(&self, index_url: &str, index_id: &str) -> Result<bool, Failure> {
         if crate::audio::store::installed(index_id) {
-            log_info!("assets", "the sound set for index {index_id} is installed");
+            crate::log_debug!("assets", "the sound set for index {index_id} is installed");
             return Ok(true);
         }
         if self.sound_skip.load(Ordering::Relaxed) {
@@ -1520,6 +1532,40 @@ impl Download {
         store::save_version(version, &pack(entries)).map_err(|e| Failure::new(CANNOT_WRITE, e))?;
         if let Err(e) = call_page("keepStoredAssets") {
             log_warn!("assets", "{e}; the assets last until the tab closes");
+        }
+        MISSING.store(0, Ordering::Relaxed);
+        RESTART_PENDING.store(true, Ordering::Relaxed);
+        Ok(true)
+    }
+
+    #[cfg(all(singleplayer, target_arch = "wasm32"))]
+    async fn repair_web_singleplayer(&'static self, version: &str) -> Result<bool, Failure> {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
+        self.set(Stage::Asking);
+        let manifest = get_json(VERSION_MANIFEST).await?;
+        let meta = get_json(&pick_version(&manifest, version)?).await?;
+        let client = &meta["downloads"]["client"];
+        let url = client["url"]
+            .as_str()
+            .ok_or_else(|| Failure::plain(NO_LINK))?;
+        let sha1 = client["sha1"].as_str().unwrap_or("");
+        let size = client["size"].as_u64().unwrap_or(0);
+        self.total.store(size, Ordering::Relaxed);
+        let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
+            return Ok(false);
+        };
+        let Some(collected) = self.collect(&jar, false, true)? else {
+            return Ok(false);
+        };
+        drop(jar);
+        let mut entries = transfer::current_entries();
+        fold(&mut entries, collected.singleplayer);
+        store::save_version(version, &pack(entries)).map_err(|e| Failure::new(CANNOT_WRITE, e))?;
+        if call_page("keepStoredAssetsAndReload").is_err() {
+            if let Err(e) = call_page("keepStoredAssets") {
+                log_warn!("assets", "{e}; the assets last until the tab closes");
+            }
         }
         MISSING.store(0, Ordering::Relaxed);
         RESTART_PENDING.store(true, Ordering::Relaxed);

@@ -1,6 +1,6 @@
 use super::{
     ClickGuiState, FIELD_H, Focus, HEADER_H, HINT_H, PAD_BOTTOM, Panel, SEARCH_ROWS, Ui, Window,
-    search_field, text_y, theme,
+    listed, search_field, text_y, theme,
 };
 use crate::gui::painter::Painter;
 use crate::modules::registry::{Category, ModuleDef, ModuleIx, module};
@@ -61,7 +61,7 @@ impl ClickGuiState {
         let outlined = self.outlined();
         let mut cy = y + HEADER_H - scroll;
         for m in cat.modules() {
-            if !store().allowed(m.id) {
+            if !listed(m.id) {
                 continue;
             }
             let hovered = self.module_row(
@@ -150,11 +150,11 @@ impl ClickGuiState {
             return 0.0;
         }
         let cat = Category::ALL[pi];
-        let rows = cat.modules().filter(|m| store().allowed(m.id)).count();
+        let rows = cat.modules().filter(|m| listed(m.id)).count();
         let mut h = rows as f32 * self.look.row_h + PAD_BOTTOM;
         if let Some(id) = self.expanded
             && module(id).category == cat
-            && store().allowed(id)
+            && listed(id)
         {
             h += self.settings_height(id);
         }

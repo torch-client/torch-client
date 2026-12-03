@@ -25,8 +25,8 @@ use azalea_registry::builtin::ItemKind;
 use azalea_world::World;
 
 use super::auto_mine::shared::{
-    EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, breakable, gate, present, select_tool,
-    solid, state_at,
+    EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, breakable, creative_tool, gate,
+    present, select_tool, solid, state_at,
 };
 use super::outline::{Outline, block_box};
 use super::pathfinder::{self, QuietGoal, QuietOpts, Travel};
@@ -3483,23 +3483,6 @@ fn break_stage(
         turn: roll(lo, hi),
         tool,
     }
-}
-
-fn creative_tool(bot: &Client, selected: u8) -> Option<u8> {
-    let inv = bot.component::<Inventory>().ok()?;
-    let menu = &inv.inventory_menu;
-    let first = *menu.hotbar_slots_range().start();
-    let breaks = |h: u8| {
-        menu.slot(first + usize::from(h)).is_none_or(|s| {
-            s.as_present()
-                .and_then(|d| d.get_unless_removed::<azalea_inventory::components::Tool>())
-                .is_none_or(|t| t.can_destroy_blocks_in_creative)
-        })
-    };
-    if breaks(selected) {
-        return None;
-    }
-    (0..9u8).find(|&h| breaks(h))
 }
 
 #[allow(clippy::too_many_arguments)]

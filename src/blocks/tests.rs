@@ -2,7 +2,7 @@ use crate::platform::time::Instant;
 use std::collections::HashMap;
 use std::sync::Once;
 
-use super::bake::bake_resolved;
+use super::bake::{bake_resolved, shape_flags};
 use super::rand::position_seed;
 use super::rotation;
 use super::state::{Rot, StateDef};
@@ -519,23 +519,49 @@ fn element_rotation_rescale_stretches_the_plane_out_to_the_cell() {
 
 #[test]
 fn a_full_opaque_cube_occludes_and_glass_does_not() {
-    atlas_once();
-    let assets = assets();
-    let blocks = super::registry();
-    let sprites = blocks.sprites();
-    let stone = super::bake::bake_model(&assets, "block/stone", Rot::default(), sprites);
-    assert!(stone.occludes, "stone is a full cube of opaque sprites");
-    let glass = super::bake::bake_model(&assets, "block/glass", Rot::default(), sprites);
+    use azalea::block::BlockState;
+    use azalea::registry::builtin::BlockKind;
+
+    let shape = |kind: BlockKind| super::shape::of(BlockState::from(kind)).expect("game assets");
+    let stone = shape(BlockKind::Stone);
+    assert!(stone.is_solid, "stone is a full cube of opaque sprites");
+    assert!(stone.full_cube);
+    let glass = shape(BlockKind::Glass);
     assert!(
-        !glass.occludes,
+        !glass.is_solid,
         "glass is a full cube, but its sprite has holes"
     );
-    let leaves = super::bake::bake_model(&assets, "block/oak_leaves", Rot::default(), sprites);
-    assert!(!leaves.occludes);
-    let slab = super::bake::bake_model(&assets, "block/stone_slab", Rot::default(), sprites);
+    assert!(glass.full_cube, "the holes do not change the outline");
+    let leaves = shape(BlockKind::OakLeaves);
+    assert!(!leaves.is_solid);
+    assert!(leaves.full_cube);
+    let slab = shape(BlockKind::StoneSlab);
     assert!(
-        !slab.occludes,
+        !slab.is_solid && !slab.full_cube,
         "a half-height element cannot occlude the cell"
+    );
+}
+
+#[test]
+fn base_opacity_matches_the_block_atlas() {
+    atlas_once();
+    let sprites = super::registry().sprites();
+    let dir = crate::textures_dir().to_string_lossy().into_owned();
+    let textures = crate::renderer::Textures::blocks(&dir);
+    assert!(!textures.block.is_empty());
+    let mut differ = Vec::new();
+    for stem in textures.block.keys() {
+        let atlas = sprites.tile(stem).map(|_| sprites.is_opaque(stem));
+        let base = super::shape::base_opaque(&format!("block/{stem}"));
+        if atlas != base {
+            differ.push(format!("{stem}: atlas {atlas:?}, base {base:?}"));
+        }
+    }
+    assert!(differ.is_empty(), "{differ:?}");
+    assert_eq!(
+        super::shape::base_opaque("item/diamond"),
+        None,
+        "only block/ is in the atlas"
     );
 }
 
@@ -717,7 +743,7 @@ fn every_block_state_bakes() {
             .iter()
             .map(|p| p.choices[0].quads.len() as u64)
             .sum::<u64>();
-        solid += baked.is_solid as u32;
+        solid += super::shape::of(state).expect("game assets").is_solid as u32;
         randomized += baked.randomized as u32;
         let drew_nothing = baked
             .parts
@@ -815,4 +841,135 @@ fn every_blockstate_file_parses() {
     );
     assert!(total > 1000);
     assert!(multipart > 50, "the multipart path has to be exercised");
+}
+
+fn cube_all(cullface: bool) -> String {
+    let faces: Vec<String> = ["down", "up", "north", "south", "west", "east"]
+        .iter()
+        .map(|dir| {
+            let cull = if cullface {
+                format!(r#", "cullface": "{dir}""#)
+            } else {
+                String::new()
+            };
+            format!(r##""{dir}": {{"texture": "#all"{cull}}}"##)
+        })
+        .collect();
+    format!(
+        r#"{{"textures": {{"all": "block/stone"}},
+            "elements": [{{"from": [0, 0, 0], "to": [16, 16, 16], "faces": {{{}}}}}]}}"#,
+        faces.join(", ")
+    )
+}
+
+#[test]
+fn a_culled_opaque_cube_occludes_and_fills_the_cell() {
+    let model = resolve_inline(&cube_all(true));
+    assert_eq!(shape_flags(&model, |_| Some(true)), (true, true));
+    assert_eq!(
+        shape_flags(&model, |_| Some(false)),
+        (false, true),
+        "a sprite with holes keeps the outline full but stops occlusion"
+    );
+    assert_eq!(
+        shape_flags(&model, |_| None),
+        (false, false),
+        "a face with no sprite is dropped, so the cube is not whole"
+    );
+}
+
+#[test]
+fn a_cube_without_cullfaces_neither_occludes_nor_culls() {
+    let model = resolve_inline(&cube_all(false));
+    assert_eq!(shape_flags(&model, |_| Some(true)), (false, false));
+    assert!(
+        model
+            .elements
+            .iter()
+            .flat_map(|e| &e.faces)
+            .all(|f| f.cull.is_none()),
+        "every quad baked from it would be drawn whatever its neighbours"
+    );
+}
+
+#[test]
+fn an_xray_frame_is_not_a_full_cube() {
+    let model = resolve_inline(
+        r##"{
+        "textures": {
+            "north": "block/stone", "south": "block/stone", "east": "block/stone",
+            "west": "block/stone", "up": "block/stone", "down": "block/stone"
+        },
+        "elements": [
+            {"from": [0, 0, 0], "to": [16, 16, 0.5], "light_emission": 15, "faces": {
+                "east": {"uv": [15.5, 0, 16, 16], "texture": "#east", "cullface": "east"},
+                "west": {"uv": [0, 0, 0.5, 16], "texture": "#west", "cullface": "west"},
+                "up": {"uv": [0, 15.5, 16, 16], "texture": "#up", "cullface": "up"},
+                "down": {"uv": [0, 0, 16, 0.5], "texture": "#down", "cullface": "down"}}},
+            {"from": [0, 0, 15.5], "to": [16, 16, 16], "light_emission": 15, "faces": {
+                "east": {"uv": [0, 0, 0.5, 16], "texture": "#east", "cullface": "east"},
+                "west": {"uv": [15.5, 0, 16, 16], "texture": "#west", "cullface": "west"},
+                "up": {"uv": [0, 0, 16, 0.5], "texture": "#up", "cullface": "up"},
+                "down": {"uv": [0, 15.5, 16, 16], "texture": "#down", "cullface": "down"}}},
+            {"from": [0, 15.5, 0], "to": [16, 16, 16], "light_emission": 15, "faces": {
+                "north": {"uv": [0, 0, 16, 0.5], "texture": "#north", "cullface": "north"},
+                "east": {"uv": [0, 0, 16, 0.5], "texture": "#east", "cullface": "east"},
+                "south": {"uv": [0, 0, 16, 0.5], "texture": "#south", "cullface": "south"},
+                "west": {"uv": [0, 0, 16, 0.5], "texture": "#west", "cullface": "west"}}},
+            {"from": [0, 0, 0], "to": [16, 0.5, 16], "light_emission": 15, "faces": {
+                "north": {"uv": [0, 15.5, 16, 16], "texture": "#north", "cullface": "north"},
+                "east": {"uv": [0, 15.5, 16, 16], "texture": "#east", "cullface": "east"},
+                "south": {"uv": [0, 15.5, 16, 16], "texture": "#south", "cullface": "south"},
+                "west": {"uv": [0, 15.5, 16, 16], "texture": "#west", "cullface": "west"}}},
+            {"from": [0, 0, 0], "to": [0.5, 16, 16], "light_emission": 15, "faces": {
+                "north": {"uv": [15.5, 0, 16, 16], "texture": "#north", "cullface": "north"},
+                "south": {"uv": [0, 0, 0.5, 16], "texture": "#south", "cullface": "south"},
+                "up": {"uv": [0, 16, 0.5, 0], "texture": "#up", "cullface": "up"},
+                "down": {"uv": [0, 16, 0.5, 0], "texture": "#down", "cullface": "down"}}},
+            {"from": [15.5, 0, 0], "to": [16, 16, 16], "light_emission": 15, "faces": {
+                "north": {"uv": [0, 0, 0.5, 16], "texture": "#north", "cullface": "north"},
+                "south": {"uv": [15.5, 0, 16, 16], "texture": "#south", "cullface": "south"},
+                "up": {"uv": [15.5, 16, 16, 0], "texture": "#up", "cullface": "up"},
+                "down": {"uv": [15.5, 16, 16, 0], "texture": "#down", "cullface": "down"}}}
+        ]}"##,
+    );
+    assert_eq!(model.elements.len(), 6);
+    assert_eq!(shape_flags(&model, |_| Some(true)), (false, false));
+    assert!(model.elements.iter().all(|e| e.light_emission == 15));
+}
+
+#[test]
+fn light_emission_reads_only_an_integer_from_0_to_15() {
+    let emission = |field: &str| {
+        let json = format!(r#"[{{"from": [0, 0, 0], "to": [16, 16, 16]{field}, "faces": {{}}}}]"#);
+        crate::items::model::parse_elements(&Json::parse(&json).expect("parse"))[0].light_emission
+    };
+    assert_eq!(emission(""), 0);
+    assert_eq!(emission(r#", "light_emission": 15"#), 15);
+    assert_eq!(emission(r#", "light_emission": 0"#), 0);
+    assert_eq!(emission(r#", "light_emission": 16"#), 0);
+    assert_eq!(emission(r#", "light_emission": -1"#), 0);
+    assert_eq!(emission(r#", "light_emission": 7.5"#), 0);
+    assert_eq!(emission(r#", "light_emission": "15""#), 0);
+}
+
+#[test]
+fn cull_all_needs_a_cullface_on_every_quad() {
+    use azalea::block::{BlockState, BlockTrait};
+    use azalea::registry::builtin::BlockKind;
+
+    atlas_once();
+    let baked = |kind: BlockKind| {
+        let state = BlockState::from(kind);
+        let block: Box<dyn BlockTrait> = Box::<dyn BlockTrait>::from(state);
+        super::registry().baked(state.id(), block.id(), &block.property_map())
+    };
+    assert!(
+        baked(BlockKind::Stone).cull_all,
+        "every face of stone is culled"
+    );
+    assert!(
+        !baked(BlockKind::Torch).cull_all,
+        "a torch's faces have no cullface"
+    );
 }

@@ -32,10 +32,12 @@ pub(super) async fn open(url: &str, server: &ServerAddr) -> eyre::Result<(Socket
                 }
             }
             Some(Frame::Close(Some(reason))) => {
-                eyre::bail!("the proxy closed the connection: {reason}")
+                return Err(eyre::eyre!("the proxy closed the connection: {reason}"));
             }
             Some(Frame::Close(None)) | None => {
-                eyre::bail!("the proxy closed the connection without saying why")
+                return Err(eyre::eyre!(
+                    "the proxy closed the connection without saying why"
+                ));
             }
             Some(Frame::Text(_) | Frame::Other) => {}
         }

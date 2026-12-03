@@ -1,16 +1,21 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::platform::executor;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::platform::http::{self, Fetched};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::util::hash;
 
-#[cfg(singleplayer)]
+#[cfg(all(singleplayer, not(target_arch = "wasm32")))]
 pub(crate) fn tag_api(tag: &str) -> String {
     format!("https://api.github.com/repos/torch-client/torch-client/releases/tags/{tag}")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ReleaseAsset {
     pub tag: String,
@@ -19,6 +24,7 @@ pub(crate) struct ReleaseAsset {
     pub sha256: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn release_asset(doc: &Value, name: &str) -> Result<ReleaseAsset, String> {
     let tag = doc
         .get("tag_name")
@@ -50,6 +56,7 @@ pub(crate) fn release_asset(doc: &Value, name: &str) -> Result<ReleaseAsset, Str
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn lookup(api: &str, name: &str) -> Result<ReleaseAsset, String> {
     let body = executor::block_on(http::get_string(api))
         .map_err(|e| format!("Could not reach GitHub: {e}"))?;
@@ -89,18 +96,21 @@ impl Progress {
     pub(crate) fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+
+    pub(crate) fn report(&self, done: u64, total: u64) -> bool {
+        self.done.store(done, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+        !self.cancel.load(Ordering::Relaxed)
+    }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn download(
     asset: &ReleaseAsset,
     name: &str,
     progress: &Progress,
 ) -> Result<Option<Vec<u8>>, String> {
-    let mut report = |done: u64, total: u64| {
-        progress.done.store(done, Ordering::Relaxed);
-        progress.total.store(total, Ordering::Relaxed);
-        !progress.cancel.load(Ordering::Relaxed)
-    };
+    let mut report = |done: u64, total: u64| progress.report(done, total);
     let fetched = executor::block_on(http::get_bytes(&asset.url, asset.size, &mut report))
         .map_err(|e| format!("The download failed: {e}"))?;
     let bytes = match fetched {

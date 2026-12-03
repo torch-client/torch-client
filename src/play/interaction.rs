@@ -233,6 +233,9 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::basefinder::tick(bot, shared);
 
+    #[cfg(feature = "world_download")]
+    crate::modules::world_download::tick(bot, shared);
+
     crate::modules::new_chunks::tick(shared);
     crate::modules::coord_logger::tick();
     crate::modules::gamemode_notifier::tick(bot);
@@ -245,6 +248,15 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::auto_totem::tick(bot, shared);
 
+    crate::modules::auto_armor::tick(bot, shared);
+
+    crate::modules::elytra_fly::tick(bot, shared);
+
+    crate::modules::air_place::tick(bot);
+
+    crate::modules::inventory_tweaks::tick(bot, shared);
+    crate::modules::xcarry::tick(bot);
+
     let hand_attack_held = attack_held;
     let attack_held = crate::modules::auto_mine::tick(bot, shared, hit.as_ref()) || attack_held;
     let attack_held = crate::modules::pathfinder::attack(shared, hit.as_ref()) || attack_held;
@@ -253,6 +265,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     let attack_held = crate::modules::farmer::tick(bot, shared, hit.as_ref()) || attack_held;
 
     crate::modules::auto_mace::tick(bot, shared);
+
+    crate::modules::lunge_swap::tick(bot, shared);
 
     crate::modules::crystal_aura::tick(bot, shared);
 
@@ -803,7 +817,32 @@ enum Used {
     Done { swing: bool },
 }
 
+fn anti_drop_use(bot: &Client, hand: InteractionHand, hit: Option<&HitResult>) -> bool {
+    use azalea_registry::builtin::{BlockKind, EntityKind};
+
+    let Some(stack) = hand_stack(bot, hand) else {
+        return false;
+    };
+    if !crate::modules::inventory_tweaks::guards_frames(stack.kind) {
+        return false;
+    }
+    match hit {
+        Some(HitResult::Entity(h)) => bot
+            .entity_component::<azalea::entity::EntityKindComponent>(h.entity)
+            .is_ok_and(|k| matches!(**k, EntityKind::ItemFrame | EntityKind::GlowItemFrame)),
+        Some(HitResult::Block(h)) if !h.miss && hand == InteractionHand::Main => bot
+            .world()
+            .ok()
+            .and_then(|w| w.read().get_block_state(h.block_pos))
+            .is_some_and(|s| s.as_block_kind() == BlockKind::DecoratedPot),
+        _ => false,
+    }
+}
+
 fn use_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand, click: &Click) -> Used {
+    if anti_drop_use(bot, hand, click.hit) {
+        return Used::Done { swing: false };
+    }
     if predict_place(bot, shared, click.secondary_use, hand) {
         consume_held_item(bot, hand);
         item_used(shared, hand);
@@ -895,6 +934,17 @@ fn use_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand, click: &C
             }
         }
         _ => {}
+    }
+    let missed = match click.hit {
+        Some(HitResult::Block(hit)) => hit.miss,
+        Some(HitResult::Entity(_)) => false,
+        None => true,
+    };
+    if missed
+        && !click.spectator
+        && crate::modules::air_place::use_on_air(bot, shared, hand, fall_flying(bot))
+    {
+        return Used::Done { swing: false };
     }
     match stack {
         Some(stack) => use_item(bot, shared, hand, stack, click),
@@ -2196,30 +2246,40 @@ pub(crate) fn module_place(
     look: (f32, f32),
     secondary_use: bool,
 ) -> bool {
+    module_place_in(bot, shared, hit, look, secondary_use, InteractionHand::Main)
+}
+
+pub(crate) fn module_place_in(
+    bot: &Client,
+    shared: &SharedMutex,
+    hit: &BlockHitResult,
+    look: (f32, f32),
+    secondary_use: bool,
+    hand: InteractionHand,
+) -> bool {
     use azalea_protocol::packets::game::s_use_item_on::ServerboundUseItemOn;
 
-    let main = InteractionHand::Main;
     let Some(predicted) = predict_use(
         bot,
         shared,
         UseKind::Place,
         secondary_use,
         Some((hit.clone(), look)),
-        main,
+        hand,
     ) else {
         return false;
     };
     crate::client::outbox::send(
         bot,
         ServerboundUseItemOn {
-            hand: main.packet(),
+            hand: hand.packet(),
             block_hit: (&predicted.hit).into(),
             seq: predicted.seq,
         },
     );
-    consume_held_item(bot, main);
-    item_used(shared, main);
-    swing_hand(bot, shared, main);
+    consume_held_item(bot, hand);
+    item_used(shared, hand);
+    swing_hand(bot, shared, hand);
     true
 }
 
@@ -2333,7 +2393,7 @@ fn next_sequence(bot: &Client) -> Option<u32> {
     Some(handler.start_predicting())
 }
 
-fn send_use_item(bot: &Client, hand: InteractionHand) {
+pub(crate) fn send_use_item(bot: &Client, hand: InteractionHand) {
     use azalea_protocol::packets::game::ServerboundUseItem;
 
     let Ok(look) = bot.component::<azalea::entity::LookDirection>() else {

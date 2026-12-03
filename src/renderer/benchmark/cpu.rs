@@ -195,7 +195,10 @@ fn prepare(i: usize, visuals: &[RenderedBlock]) -> Section {
         for x in x_base..x_base + 16 {
             for z in z_base..z_base + 16 {
                 let Some(b) = block_at(x, y, z) else { continue };
-                if visuals[usize::from(b)].is_solid && occ.enclosed(x, y, z) {
+                if visuals[usize::from(b)].is_solid
+                    && visuals[usize::from(b)].cull_all
+                    && occ.enclosed(x, y, z)
+                {
                     continue;
                 }
                 blocks.push((x, y, z, b));

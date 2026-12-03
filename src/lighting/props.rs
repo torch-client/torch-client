@@ -146,10 +146,18 @@ pub fn air() -> &'static LightProps {
 
 #[inline]
 pub fn of(state: BlockState) -> &'static LightProps {
-    match by_state().get(state.id() as usize) {
-        Some(slot) => slot.get_or_init(|| intern(build(state))),
-        None => intern(build(state)),
+    let Some(slot) = by_state().get(state.id() as usize) else {
+        return intern(build(state).0);
+    };
+    if let Some(hit) = slot.get() {
+        return hit;
     }
+    let (built, known) = build(state);
+    let built = intern(built);
+    if known {
+        let _ = slot.set(built);
+    }
+    built
 }
 
 #[cold]
@@ -162,7 +170,7 @@ fn intern(built: LightProps) -> &'static LightProps {
         .or_insert_with(|| &*Box::leak(Box::new(built)))
 }
 
-fn build(state: BlockState) -> LightProps {
+fn build(state: BlockState) -> (LightProps, bool) {
     let block: Box<dyn BlockTrait> = Box::<dyn BlockTrait>::from(state);
     let name = block.id();
     let p = block.property_map();
@@ -183,33 +191,38 @@ fn build(state: BlockState) -> LightProps {
         }
     }
 
-    LightProps {
+    let (dampening, known) = match dampening(state, name, &p) {
+        Some(d) => (d, true),
+        None => (0, false),
+    };
+    let props = LightProps {
         emission,
-        dampening: dampening(state, name, &p),
+        dampening,
         empty_shape: shape.is_none(),
         faces,
-    }
+    };
+    (props, known)
 }
 
-fn dampening(state: BlockState, name: &str, p: &HashMap<&str, &str>) -> u8 {
+fn dampening(state: BlockState, name: &str, p: &HashMap<&str, &str>) -> Option<u8> {
     if name == "tinted_glass" {
-        return 15;
+        return Some(15);
     }
     if name.ends_with("_leaves") {
-        return 1;
+        return Some(1);
     }
     if matches!(name, "water" | "lava" | "bubble_column") {
-        return 1;
+        return Some(1);
     }
 
-    let baked = crate::blocks::registry().baked(state.id(), name, p);
-    if baked.is_solid {
-        return 15;
+    let shape = crate::blocks::shape::of(state)?;
+    if shape.is_solid {
+        return Some(15);
     }
-    if propagates_skylight_down(name, p, baked.full_cube) {
-        0
+    if propagates_skylight_down(name, p, shape.full_cube) {
+        Some(0)
     } else {
-        1
+        Some(1)
     }
 }
 

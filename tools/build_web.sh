@@ -65,8 +65,18 @@ if [[ -n "$RUSTC_COMMIT" ]]; then
 fi
 export RUSTFLAGS="${RUSTFLAGS:-} $REMAP"
 
+RING_CC=0
 if python3 tools/artifact_name.py has microsoft_web "$@" \
     && [[ -z "${CC_wasm32_unknown_unknown:-}${TARGET_CC:-}" ]]; then
+  RING_CC=1
+fi
+WORLD=0
+if python3 tools/artifact_name.py has singleplayer "$@"; then
+  WORLD=1
+fi
+WORLD_CC=
+WORLD_AR=
+if (( RING_CC || WORLD )); then
   wasm_cc=
   if [[ -n "${WASM_CLANG:-}" ]]; then
     wasm_cc=$(command -v "$WASM_CLANG" || echo "$WASM_CLANG")
@@ -95,18 +105,24 @@ if python3 tools/artifact_name.py has microsoft_web "$@" \
   fi
   if [[ -z "$wasm_cc" || ! -x "$wasm_cc" ]] \
       || ! "$wasm_cc" --print-targets 2>/dev/null | grep wasm32 >/dev/null; then
-    echo "microsoft_web needs a clang with the wasm32 backend to build ring, and none was found${wasm_cc:+ ($wasm_cc is missing or has no wasm32 target)}; set WASM_CLANG to one" >&2
+    echo "this build needs a clang with the wasm32 backend for C code (ring, zstd), and none was found${wasm_cc:+ ($wasm_cc is missing or has no wasm32 target)}; set WASM_CLANG to one" >&2
     exit 1
   fi
   wasm_ar="$(dirname "$wasm_cc")/llvm-ar${wasm_cc##*/clang}"
   [[ -x "$wasm_ar" ]] || wasm_ar="$(dirname "$wasm_cc")/llvm-ar"
   [[ -x "$wasm_ar" ]] || wasm_ar=$(command -v llvm-ar || true)
   if [[ -z "$wasm_ar" ]]; then
-    echo "microsoft_web needs llvm-ar to build ring for wasm32, and there is none beside $wasm_cc or on PATH" >&2
+    echo "this build needs llvm-ar for C code on wasm32, and there is none beside $wasm_cc or on PATH" >&2
     exit 1
   fi
-  export CC_wasm32_unknown_unknown="$wasm_cc" AR_wasm32_unknown_unknown="$wasm_ar"
-  echo "==> ring's C for wasm32: $wasm_cc, $wasm_ar"
+  if (( RING_CC )); then
+    export CC_wasm32_unknown_unknown="$wasm_cc" AR_wasm32_unknown_unknown="$wasm_ar"
+    echo "==> ring's C for wasm32: $wasm_cc, $wasm_ar"
+  fi
+  if (( WORLD )); then
+    WORLD_CC="$wasm_cc"
+    WORLD_AR="$wasm_ar"
+  fi
 fi
 
 echo "==> cargo rustc --lib --crate-type cdylib --profile $PROFILE --target $TARGET $*"
@@ -131,6 +147,50 @@ print(os.path.dirname(pkgs[0]["manifest_path"]))
   SEED_WASM_OUT="$DIST/seedcrack_wasm.wasm"
   cp "$SEED_TARGET/$TARGET/release/seedcrack_wasm.wasm" "$SEED_WASM_OUT"
   mark "seedcrack-wasm"
+fi
+
+WORLD_SHA=
+WORLD_GZ=
+WORLD_WORKER=
+if (( WORLD )); then
+  WORLD_CRATE="${TORCH_WORLD:-../torch-world}"
+  [ -f "$WORLD_CRATE/Cargo.toml" ] || { echo "no torch-world crate at $WORLD_CRATE; set TORCH_WORLD to its directory" >&2; exit 1; }
+  WORLD_TARGET="$PWD/target/torch-world-wasm"
+  WORLD_CHANNEL=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$WORLD_CRATE/rust-toolchain.toml" 2>/dev/null | head -n1)
+  if [[ -z "$WORLD_CHANNEL" ]]; then
+    echo "$WORLD_CRATE/rust-toolchain.toml names no channel" >&2
+    exit 1
+  fi
+  WORLD_SYSROOT=$(rustc "+$WORLD_CHANNEL" --print sysroot 2>/dev/null || true)
+  if [[ -z "$WORLD_SYSROOT" || ! -d "$WORLD_SYSROOT/lib/rustlib/wasm32-wasip1-threads" ]]; then
+    echo "the $WORLD_CHANNEL toolchain has no wasm32-wasip1-threads target; install it with:" >&2
+    echo "  rustup target add wasm32-wasip1-threads --toolchain $WORLD_CHANNEL" >&2
+    exit 1
+  fi
+  world_env=(
+    "RUSTFLAGS=$RUSTFLAGS --cfg tokio_unstable -C target-feature=+simd128 -C link-arg=--max-memory=2147483648"
+    "CC_wasm32_wasip1_threads=$WORLD_CC"
+    "CFLAGS_wasm32_wasip1_threads=-matomics -mbulk-memory -mmutable-globals"
+  )
+  if [[ -x "$(dirname "$WORLD_CC")/llvm-ar" ]]; then
+    world_env+=("AR_wasm32_wasip1_threads=$(dirname "$WORLD_CC")/llvm-ar")
+  else
+    world_env+=("AR_wasm32_wasip1_threads=$WORLD_AR")
+  fi
+  WORLD_SIMDNBT="$PWD/vendor/simdnbt"
+  mkdir -p "$WORLD_TARGET"
+  cp "$WORLD_CRATE/Cargo.lock" "$WORLD_TARGET/Cargo.lock.kept"
+  echo "==> torch-world ($WORLD_CRATE, toolchain $WORLD_CHANNEL)"
+  world_status=0
+  ( cd "$WORLD_CRATE" && env "${world_env[@]}" cargo build --release --target wasm32-wasip1-threads --target-dir "$WORLD_TARGET" \
+      --config "patch.crates-io.simdnbt.path='$WORLD_SIMDNBT'" ) || world_status=$?
+  cp "$WORLD_TARGET/Cargo.lock.kept" "$WORLD_CRATE/Cargo.lock"
+  if (( world_status )); then
+    echo "the torch-world build failed" >&2
+    exit "$world_status"
+  fi
+  cp "$WORLD_TARGET/wasm32-wasip1-threads/release/torch_world.wasm" "$DIST/torch_world.wasm"
+  mark "torch-world"
 fi
 
 echo "==> wasm-bindgen"
@@ -290,6 +350,26 @@ if (( SEED )); then
   echo "    $SEED_WORKER, $SEED_WASM"
 fi
 
+if (( WORLD )); then
+  WORLD_SHA=$(sha256sum "$DIST/torch_world.wasm" | cut -d' ' -f1)
+  gzip -9 -f "$DIST/torch_world.wasm"
+  WORLD_GZ="torch_world.$(sha256sum "$DIST/torch_world.wasm.gz" | cut -c1-12).wasm.gz"
+  mv "$DIST/torch_world.wasm.gz" "$DIST/$WORLD_GZ"
+  [[ -f web/world_worker.js ]] || { echo "web/world_worker.js is missing" >&2; exit 1; }
+  WORLD_WORKER="world_worker.$(sha256sum web/world_worker.js | cut -c1-12).js"
+  cp web/world_worker.js "$DIST/$WORLD_WORKER"
+  sed -i -E \
+    -e "s#\./world_worker\.js#./$WORLD_WORKER#g" \
+    -e "s#\./torch_world\.wasm\.gz#./$WORLD_GZ#g" \
+    -e "s#(torchWorldSha256 ?= ?)\"\"#\1\"$WORLD_SHA\"#" \
+    "$DIST/index.html"
+  if ! grep -q "$WORLD_WORKER" "$DIST/index.html" || ! grep -q "$WORLD_GZ" "$DIST/index.html" || ! grep -q "$WORLD_SHA" "$DIST/index.html"; then
+    echo "the page does not name $WORLD_WORKER, $WORLD_GZ and the module hash; the torchWorld lines in web/index.html changed" >&2
+    exit 1
+  fi
+  echo "    $WORLD_WORKER, $WORLD_GZ"
+fi
+
 if (( CHROMEBOOK || APPLE )); then
   cp web/chromebook/manifest.webmanifest web/chromebook/icon-*.png "$DIST/"
 fi
@@ -300,6 +380,9 @@ if (( CHROMEBOOK )); then
   fi
   if (( SEED )); then
     cached+=("$SEED_WORKER" "$SEED_WASM")
+  fi
+  if (( WORLD )); then
+    cached+=("$WORLD_WORKER")
   fi
   while IFS= read -r f; do
     cached+=("${f#"$DIST/"}")
@@ -322,6 +405,10 @@ mark "page"
 
 echo "==> headers"
 cat > "$DIST/_headers" <<HEADERS
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
+
 /$MODULE
   Cache-Control: public, max-age=31536000, immutable
 
@@ -347,6 +434,16 @@ if (( SEED )); then
   Cache-Control: public, max-age=31536000, immutable
 
 /$SEED_WASM
+  Cache-Control: public, max-age=31536000, immutable
+HEADERS
+fi
+if (( WORLD )); then
+  cat >> "$DIST/_headers" <<HEADERS
+
+/$WORLD_WORKER
+  Cache-Control: public, max-age=31536000, immutable
+
+/$WORLD_GZ
   Cache-Control: public, max-age=31536000, immutable
 HEADERS
 fi
@@ -396,7 +493,7 @@ echo "time:"
 printf '  %s\n' "${TIMINGS[@]}"
 echo
 echo "symbols:   $SYMBOLS   (keep it, do not upload it)"
-echo "serve it:  python3 -m http.server 8080 --directory $DIST"
+echo "serve it:  python3 tools/serve_web.py $DIST 8080"
 echo "deploy it: upload $DIST as the site root; index.html needs nothing else"
 echo "pack it:   python3 tools/pack_single_html.py $DIST   (writes dist/$RELEASE)"
 if (( ! HARDEN )); then

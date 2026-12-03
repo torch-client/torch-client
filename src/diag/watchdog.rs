@@ -77,6 +77,7 @@ pub fn on_chunk_received() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn light_thread_died() {
     LIGHT_DEAD.store(true, Ordering::Relaxed);
 }

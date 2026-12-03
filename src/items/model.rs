@@ -115,6 +115,7 @@ pub struct Elem {
     pub to: [f32; 3],
     pub rotation: Option<ElemRot>,
     pub shade: bool,
+    pub light_emission: u8,
     pub faces: Vec<FaceDef>,
 }
 
@@ -311,6 +312,7 @@ pub struct Assets {
     models: Mutex<HashMap<String, Arc<Resolved>>>,
     textures: Mutex<HashMap<String, Option<Arc<Tex>>>>,
     permutations: std::sync::OnceLock<Box<[Permutations]>>,
+    base: bool,
 }
 
 struct Permutations {
@@ -328,6 +330,14 @@ impl Assets {
             models: Mutex::new(HashMap::new()),
             textures: Mutex::new(HashMap::new()),
             permutations: std::sync::OnceLock::new(),
+            base: false,
+        }
+    }
+
+    pub fn base(root: &Path) -> Assets {
+        Assets {
+            base: true,
+            ..Assets::new(root)
         }
     }
 
@@ -428,9 +438,13 @@ impl Assets {
         if let Some(hit) = self.files.lock().unwrap().get(relative) {
             return hit.clone();
         }
-        let parsed = crate::platform::assets::read_to_string(self.root.join(relative))
-            .and_then(|text| Json::parse(&text))
-            .map(Arc::new);
+        let path = self.root.join(relative);
+        let text = if self.base {
+            crate::platform::assets::read_to_string_base(path)
+        } else {
+            crate::platform::assets::read_to_string(path)
+        };
+        let parsed = text.and_then(|text| Json::parse(&text)).map(Arc::new);
         self.files
             .lock()
             .unwrap()
@@ -593,6 +607,10 @@ pub(crate) fn parse_elements(node: &Json) -> Vec<Elem> {
             })
         });
         let shade = e.get("shade").and_then(Json::as_bool).unwrap_or(true);
+        let light_emission = match e.get("light_emission") {
+            Some(Json::Num(n)) if n.fract() == 0.0 && (0.0..=15.0).contains(n) => *n as u8,
+            _ => 0,
+        };
         let mut faces = Vec::new();
         if let Some(Json::Obj(fields)) = e.get("faces") {
             for (name, face) in fields {
@@ -621,6 +639,7 @@ pub(crate) fn parse_elements(node: &Json) -> Vec<Elem> {
             to,
             rotation,
             shade,
+            light_emission,
             faces,
         });
     }

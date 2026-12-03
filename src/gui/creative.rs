@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use crate::generated_items::{CREATIVE_TABS, TabRow, item};
 use crate::gui::container::LABEL_COLOR;
 use crate::gui::painter::Painter;
+use crate::gui::render::EditKey;
 use crate::gui::screens::dim_background;
 use crate::gui::slots::{self, Drag, Layout, MenuModel, Mode, SlotClick, SlotState};
 use crate::gui::tooltip::label;
@@ -532,6 +533,21 @@ fn subtract_input_from_scroll(scroll: f32, input: f32, len: usize) -> f32 {
     (scroll - input / rows as f32).clamp(0.0, 1.0)
 }
 
+fn quick_swap_hovered(st: &CreativeState, ctx: &ScreenCtx, left: f32, top: f32) -> bool {
+    let Some(m) = ctx.mouse() else {
+        return false;
+    };
+    let over_item = grid_cell_at(m.x, m.y, left, top).is_some_and(|cell| {
+        let base = row_index_for_scroll(st.scroll, st.visible.len()) * COLS;
+        st.visible.get(base + cell).is_some()
+    });
+    over_item
+        || (36..45).any(|slot| {
+            creative_slot_pos(st.tab, slot, left, top)
+                .is_some_and(|(x, y)| ctx.hovering(x - 1.0, y - 1.0, PITCH, PITCH))
+        })
+}
+
 fn grid_cell_at(mx: f32, my: f32, left: f32, top: f32) -> Option<usize> {
     let rx = mx - (left + GRID_X - 1.0);
     let ry = my - (top + GRID_Y - 1.0);
@@ -608,12 +624,28 @@ pub fn draw(
         st.search
             .note_tap(ctx.hovering(left + SEARCH_X, top + SEARCH_Y, SEARCH_W, SEARCH_H));
     }
+    let digitless;
+    let search_input = if st.tab == TAB_SEARCH
+        && ctx.input.hotbar_keys.contains(&true)
+        && slot_state.cursor(snap).is_empty()
+        && quick_swap_hovered(st, ctx, left, top)
+    {
+        let mut masked = ctx.input.clone();
+        masked.typed.retain(|c| !c.is_ascii_digit());
+        masked
+            .edits
+            .retain(|e| !matches!(e, EditKey::Char(c) if c.is_ascii_digit()));
+        digitless = masked;
+        &digitless
+    } else {
+        ctx.input
+    };
     if std::mem::take(&mut st.just_opened) {
         st.search.focused = st.tab == TAB_SEARCH;
         st.search.sync_keyboard();
     } else if st.tab != TAB_SEARCH {
         st.search.focused = false;
-    } else if st.search.handle_input(ctx.input) {
+    } else if st.search.handle_input(search_input) {
         st.dirty = true;
         st.scroll = 0.0;
     }

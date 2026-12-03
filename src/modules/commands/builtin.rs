@@ -125,7 +125,10 @@ impl Call<'_> {
 
 const DEV_BUILTINS: usize = 0;
 
-pub static BUILTINS: [Builtin; 17 + cfg!(feature = "seed_cracker") as usize + DEV_BUILTINS] = [
+pub static BUILTINS: [Builtin;
+    17 + cfg!(feature = "seed_cracker") as usize
+        + cfg!(feature = "world_download") as usize
+        + DEV_BUILTINS] = [
     Builtin {
         name: "help",
         aliases: &[],
@@ -289,10 +292,25 @@ pub static BUILTINS: [Builtin; 17 + cfg!(feature = "seed_cracker") as usize + DE
         shape: Shape::Choice(&[]),
         run: server,
     },
+    #[cfg(feature = "world_download")]
+    Builtin {
+        name: "downloadworld",
+        aliases: &[],
+        usage: Key::NONE,
+        tip: Key::of("commands.downloadworld.tip"),
+        tip_names: world_download_name,
+        shape: Shape::Choice(&[]),
+        run: downloadworld,
+    },
 ];
 
 fn no_names() -> Vec<&'static str> {
     Vec::new()
+}
+
+#[cfg(feature = "world_download")]
+fn world_download_name() -> Vec<&'static str> {
+    vec![registry::module(registry::Id::WorldDownload).label()]
 }
 
 fn seed_xray_name() -> Vec<&'static str> {
@@ -971,6 +989,14 @@ fn nbt(c: &mut Call) {
         _ => return c.err(usage),
     };
     c.edit = Some(edit);
+}
+
+#[cfg(feature = "world_download")]
+fn downloadworld(c: &mut Call) {
+    if !c.shared.lock().unwrap().in_world {
+        return c.err(tr!("commands.server.offline"));
+    }
+    crate::modules::world_download::request();
 }
 
 fn server(c: &mut Call) {

@@ -931,6 +931,7 @@ pub fn bake_item_icons(assets: &Path) -> ItemIcons {
             .unwrap_or(4)
             .clamp(1, 12)
     };
+    #[cfg(not(target_arch = "wasm32"))]
     let chunk = ids.len().div_ceil(threads.max(1)).max(1);
     let mut results: Vec<(Vec<(u32, RgbaImage)>, Dispatch, Source)> = Vec::with_capacity(ids.len());
 

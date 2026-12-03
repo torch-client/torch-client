@@ -198,7 +198,7 @@ pub fn set_mod_enabled(id: String, on: bool) {
         };
         if changed {
             store_disabled(&ids);
-            crate::log_info!("mods", "{} {id}", if on { "enabled" } else { "disabled" });
+            crate::log_debug!("mods", "{} {id}", if on { "enabled" } else { "disabled" });
         }
         let world = in_world();
         load(world, world);

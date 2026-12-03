@@ -523,6 +523,8 @@ pub struct SlotState {
     bundle_click_pending: bool,
     stow_bundle_answer: bool,
     pub rest: Option<(f32, f32)>,
+    pub hovered: Option<usize>,
+    pub shift_drag_last: Option<usize>,
     #[cfg(feature = "mobile_ui")]
     pub touch_slots: Vec<[f32; 4]>,
     #[cfg(feature = "mobile_ui")]
@@ -542,6 +544,8 @@ impl SlotState {
         self.wheel_on_bundle = false;
         self.bundle_click_pending = false;
         self.rest = None;
+        self.hovered = None;
+        self.shift_drag_last = None;
     }
 
     pub fn stop_hovering(&mut self, slots: &[SlotStack]) -> Option<InvAction> {
@@ -1434,12 +1438,15 @@ pub fn slot_clicks(
     cursor: &SlotStack,
     out: &mut Vec<InvAction>,
 ) -> (SlotStack, Option<Vec<SlotStack>>) {
-    let clicks = resolve_slot_clicks(
+    let mut clicks = resolve_slot_clicks(
         input,
         cursor.is_empty(),
         snap.is_creative(),
         !snap.slot(slot).is_empty(),
     );
+    if !crate::modules::inventory_tweaks::may_drop(snap.slot(slot).item) {
+        clicks.retain(|c| !matches!(c, SlotClick::Throw { .. }));
+    }
     if clicks.is_empty() {
         return (cursor.clone(), None);
     }
@@ -1485,6 +1492,7 @@ pub fn panel(
         });
         nearest_slot(ctx, at)
     });
+    state.hovered = hovered_index;
     if let Some(i) = hovered_index {
         let (sx, sy) = layout.slot_pos(i);
         state.rest = Some((left + sx, top + sy));
@@ -1554,6 +1562,7 @@ pub fn panel(
             }
         }
     }
+    shift_drag(ctx, snap, layout, mode, click_slot, state, &mut cursor, out);
 
     let (w, h) = layout.size();
     let outside = !ctx.hovering(
@@ -1562,7 +1571,11 @@ pub fn panel(
         w + 2.0 * THROW_MARGIN,
         h + 2.0 * THROW_MARGIN,
     );
-    if outside && !drag_consumed_click && !state.clicks_held() {
+    if outside
+        && !drag_consumed_click
+        && !state.clicks_held()
+        && crate::modules::inventory_tweaks::may_drop(cursor.item)
+    {
         for right in [false, true] {
             let released = if right {
                 ctx.input.right_release
@@ -1604,6 +1617,55 @@ pub fn panel(
     state.note_bundle_click(out);
     state.set_cursor(cursor, snap);
     hovered
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shift_drag(
+    ctx: &ScreenCtx,
+    snap: &Snapshot,
+    layout: Layout,
+    mode: Mode,
+    slot: Option<usize>,
+    state: &mut SlotState,
+    cursor: &mut SlotStack,
+    out: &mut Vec<InvAction>,
+) {
+    let input = ctx.input;
+    if !input.left_down || !input.shift {
+        state.shift_drag_last = None;
+        return;
+    }
+    let Some(i) = slot else {
+        return;
+    };
+    if state.shift_drag_last == Some(i) {
+        return;
+    }
+    state.shift_drag_last = Some(i);
+    if input.left_click
+        || mode != Mode::Protocol
+        || !cursor.is_empty()
+        || snap.slot(i).is_empty()
+        || !layout.may_pickup(i)
+        || !crate::modules::inventory_tweaks::shift_drag()
+    {
+        return;
+    }
+    let click = GuiInput {
+        left_click: true,
+        right_click: false,
+        middle_click: false,
+        double_click: false,
+        hotbar_keys: [false; 9],
+        drop_key: false,
+        swap_key: false,
+        ..input.clone()
+    };
+    let (new_cursor, preview) = slot_clicks(&click, mode, layout, i, snap, cursor, out);
+    *cursor = new_cursor;
+    if let Some(slots) = preview {
+        state.menu_preview.set(slots, snap);
+    }
 }
 
 pub(crate) fn bundle_mouse(

@@ -698,7 +698,11 @@ fn next_selection(selected: i32, size: usize, step: i8) -> Option<i32> {
     if step == 0 {
         return Some(NO_SELECTED_ITEM);
     }
-    let shown = number_of_items_to_show(size) as i32;
+    let shown = if crate::modules::inventory_tweaks::uncapped_bundles() {
+        size as i32
+    } else {
+        number_of_items_to_show(size) as i32
+    };
     if shown == 0 {
         return None;
     }
@@ -991,6 +995,9 @@ pub(crate) fn apply_inv_actions(
                     .component::<azalea::entity::inventory::Inventory>()
                     .map(|i| i.id)
                     .unwrap_or(0);
+                if id == 0 && crate::modules::xcarry::hold_close() {
+                    continue;
+                }
                 bot.ecs
                     .write()
                     .trigger(azalea::inventory::CloseContainerEvent {

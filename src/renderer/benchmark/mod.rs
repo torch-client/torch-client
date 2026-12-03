@@ -9,7 +9,9 @@ use crate::gui::benchmark::{BenchResult, CpuStats, Phase};
 use crate::gui::{GuiState, Screen};
 use crate::platform::time::Instant;
 
-pub(crate) use gpu::{BenchImage, BenchmarkCamera};
+pub(crate) use gpu::BenchImage;
+#[cfg(feature = "builtin_shaders")]
+pub(crate) use gpu::BenchmarkCamera;
 
 const CPU_SHARE: f32 = 0.3;
 

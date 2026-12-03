@@ -8,6 +8,8 @@ pub struct Occupancy {
     y_base: i32,
     y_count: i32,
     solid: Vec<u64>,
+    filled: Vec<u64>,
+    seen: Vec<u64>,
     full: Vec<u64>,
     light: Vec<u8>,
     emission: Vec<u8>,
@@ -25,6 +27,8 @@ impl Occupancy {
             y_base: 0,
             y_count: 0,
             solid: Vec::new(),
+            filled: Vec::new(),
+            seen: Vec::new(),
             full: Vec::new(),
             light: Vec::new(),
             emission: Vec::new(),
@@ -45,6 +49,8 @@ impl Occupancy {
         let cells = (LAYER * y_count) as usize;
         self.solid.clear();
         self.solid.resize(cells.div_ceil(64), 0);
+        self.filled.clear();
+        self.filled.resize(cells.div_ceil(64), 0);
         self.full.clear();
         self.full.resize(cells.div_ceil(64), 0);
         self.fluid.clear();
@@ -81,6 +87,13 @@ impl Occupancy {
     pub fn set_solid(&mut self, x: i32, y: i32, z: i32) {
         if let Some(i) = self.index(x, y, z) {
             bit_set(&mut self.solid, i);
+        }
+    }
+
+    #[inline]
+    pub fn set_filled(&mut self, x: i32, y: i32, z: i32) {
+        if let Some(i) = self.index(x, y, z) {
+            bit_set(&mut self.filled, i);
         }
     }
 
@@ -272,6 +285,80 @@ impl Occupancy {
             && self.is_solid(x - 1, y, z)
             && self.is_solid(x, y, z + 1)
             && self.is_solid(x, y, z - 1)
+    }
+}
+
+impl Occupancy {
+    pub fn seal_air_pockets(&mut self, max: usize, hidden: impl Fn([i32; 3]) -> bool) {
+        let cells = (LAYER * self.y_count) as usize;
+        self.seen.clear();
+        self.seen.resize(cells.div_ceil(64), 0);
+        let max = max.clamp(1, 8);
+        let mut pocket = [0usize; 8];
+        for w in 0..self.filled.len() {
+            let mut open = !(self.filled[w] | self.solid[w]);
+            let tail = cells - w * 64;
+            if tail < 64 {
+                open &= (1u64 << tail) - 1;
+            }
+            while open != 0 {
+                let start = w * 64 + open.trailing_zeros() as usize;
+                open &= open - 1;
+                if bit_get(&self.seen, start) {
+                    continue;
+                }
+                bit_set(&mut self.seen, start);
+                pocket[0] = start;
+                let mut len = 1;
+                let mut head = 0;
+                let mut sealed = true;
+                'grow: while head < len {
+                    let cell = pocket[head];
+                    head += 1;
+                    for next in self.neighbours(cell).into_iter().flatten() {
+                        if bit_get(&self.solid, next) || pocket[..len].contains(&next) {
+                            continue;
+                        }
+                        if bit_get(&self.filled, next) || bit_get(&self.seen, next) || len == max {
+                            sealed = false;
+                            break 'grow;
+                        }
+                        bit_set(&mut self.seen, next);
+                        pocket[len] = next;
+                        len += 1;
+                    }
+                }
+                if sealed && !pocket[..len].iter().any(|&i| hidden(self.world(i))) {
+                    for &i in &pocket[..len] {
+                        bit_set(&mut self.solid, i);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn neighbours(&self, i: usize) -> [Option<usize>; 6] {
+        let i = i as i32;
+        let (py, rest) = (i / LAYER, i % LAYER);
+        let (px, pz) = (rest / W, rest % W);
+        let at = |ok: bool, j: i32| ok.then_some(j as usize);
+        [
+            at(pz > 0, i - 1),
+            at(pz < W - 1, i + 1),
+            at(px > 0, i - W),
+            at(px < W - 1, i + W),
+            at(py > 0, i - LAYER),
+            at(py < self.y_count - 1, i + LAYER),
+        ]
+    }
+
+    #[inline]
+    fn world(&self, i: usize) -> [i32; 3] {
+        let i = i as i32;
+        let (py, rest) = (i / LAYER, i % LAYER);
+        let (px, pz) = (rest / W, rest % W);
+        [px + self.x_base - 1, py + self.y_base, pz + self.z_base - 1]
     }
 }
 

@@ -496,7 +496,7 @@ fn load(url: &str, kind: Kind) -> Option<RgbaImage> {
     let image = match image::load_from_memory(&bytes) {
         Ok(image) => image.to_rgba8(),
         Err(e) => {
-            log_warn!("skins", "{url}: not an image ({e})");
+            crate::log_warn_once!("skins", "{url}: not an image ({e})");
             return None;
         }
     };
@@ -520,11 +520,11 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
     )) {
         Ok(Fetched::Body(body)) => Some(body),
         Ok(Fetched::Cancelled) => {
-            log_warn!("skins", "{url}: body over {MAX_BODY} bytes, dropped");
+            crate::log_warn_once!("skins", "{url}: body over {MAX_BODY} bytes, dropped");
             None
         }
         Err(e) => {
-            log_warn!("skins", "{url}: {e}");
+            crate::log_warn_once!("skins", "{url}: {e}");
             None
         }
     }
@@ -550,7 +550,7 @@ fn cache_path(url: &str) -> Option<std::path::PathBuf> {
 pub(crate) fn process_legacy_skin(mut image: RgbaImage, url: &str) -> Option<RgbaImage> {
     let (w, h) = image.dimensions();
     if w != SKIN_W || (h != LEGACY_SKIN_H && h != SKIN_H) {
-        log_warn!("skins", "{url}: discarding {w}x{h} skin");
+        crate::log_warn_once!("skins", "{url}: discarding {w}x{h} skin");
         return None;
     }
 

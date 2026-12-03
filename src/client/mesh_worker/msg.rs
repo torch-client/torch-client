@@ -121,6 +121,7 @@ pub enum ToWorker {
         lighting: bool,
         smooth: bool,
         cutout_leaves: bool,
+        fake_air: u8,
     },
     Level {
         dim: u8,
@@ -169,6 +170,7 @@ impl ToWorker {
             lighting: crate::renderer::lighting_enabled(),
             smooth: crate::renderer::smooth_lighting_enabled(),
             cutout_leaves: crate::renderer::cutout_leaves_enabled(),
+            fake_air: crate::renderer::fake_air_pocket(),
         }
     }
 
@@ -199,11 +201,13 @@ impl ToWorker {
                 lighting,
                 smooth,
                 cutout_leaves,
+                fake_air,
             } => {
                 let mut w = Writer::new(TO_OPTIONS);
                 w.bool(*lighting);
                 w.bool(*smooth);
                 w.bool(*cutout_leaves);
+                w.u8(*fake_air);
                 w.finish()
             }
             ToWorker::Level { dim, min_y, height } => {
@@ -325,6 +329,7 @@ impl ToWorker {
                 lighting: r.bool()?,
                 smooth: r.bool()?,
                 cutout_leaves: r.bool()?,
+                fake_air: r.u8()?,
             },
             TO_LEVEL => ToWorker::Level {
                 dim: r.u8()?,

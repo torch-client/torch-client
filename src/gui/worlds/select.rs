@@ -328,13 +328,20 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             if confirmed {
                 let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
                 let out = slot.clone();
+                let delete = move || {
+                    let result = store::delete(&folder);
+                    *out.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
+                };
+                #[cfg(target_arch = "wasm32")]
+                let spawned: std::io::Result<()> = {
+                    delete();
+                    Ok(())
+                };
+                #[cfg(not(target_arch = "wasm32"))]
                 let spawned = std::thread::Builder::new()
                     .name("world-delete".into())
-                    .spawn(move || {
-                        let result = store::delete(&folder);
-                        *out.lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
-                    });
+                    .spawn(delete);
                 match spawned {
                     Ok(_) => st.deleting = Some(slot),
                     Err(e) => {

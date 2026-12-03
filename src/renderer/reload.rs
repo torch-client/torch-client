@@ -25,7 +25,7 @@ pub(crate) fn build_atlases() -> Atlases {
     let gui_work = || {
         let t = Instant::now();
         let gui = crate::gui::atlas::build_gui_atlas(crate::assets_root());
-        crate::log_info!("assets", "gui atlas + item icons: {:.0} ms", ms(t));
+        crate::log_debug!("assets", "gui atlas + item icons: {:.0} ms", ms(t));
         gui
     };
     let block_work = || {
@@ -35,7 +35,7 @@ pub(crate) fn build_atlases() -> Atlases {
         let decoded = ms(t);
         let atlas = crate::renderer::build_block_atlas(&textures, &textures_dir, true);
         let blocks = Blocks::load(atlas.sprites);
-        crate::log_info!(
+        crate::log_debug!(
             "assets",
             "block atlas: {:.0} ms ({decoded:.0} ms decoding {} block sprites)",
             ms(t),
@@ -259,7 +259,7 @@ fn start(world: &mut World) {
         .is_some_and(|a| a.is_built());
 
     BUILDING.store(true, Ordering::Release);
-    crate::log_info!("resourcepacks", "reloading resources");
+    crate::log_debug!("resourcepacks", "reloading resources");
     let work = move || {
         let _guard = BuildGuard {
             #[cfg(resource_packs)]
@@ -393,7 +393,7 @@ fn finish_first_install(world: &mut World) {
         .resource::<crate::gui::render::AfterDownloadScreen>()
         .0;
     world.resource_mut::<crate::gui::GuiState>().screen = next;
-    crate::log_info!("assets", "the downloaded set is live");
+    crate::log_debug!("assets", "the downloaded set is live");
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
     crate::client::update_checker::spawn();
     #[cfg(lua_mods)]
@@ -410,7 +410,7 @@ fn touch_due() -> bool {
 }
 
 fn count_down_touch() {
-    let _ = TOUCH.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+    let _ = TOUCH.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
 }
 
 fn touch<M: Asset>(mut materials: ResMut<Assets<M>>) {

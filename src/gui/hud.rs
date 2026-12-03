@@ -76,6 +76,15 @@ pub struct NameTag {
     pub item_count: i32,
 }
 
+#[derive(Clone, Debug)]
+pub struct WorldLabel {
+    pub label: crate::renderer::world_draw::Label,
+    pub x: f32,
+    pub y: f32,
+    pub distance: f32,
+    pub focused: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TagGamemode {
     #[default]
@@ -109,6 +118,7 @@ pub struct HudInfo {
     pub runtime: crate::diag::Runtime,
     pub frame_history: VecDeque<f32>,
     pub nametags: Vec<NameTag>,
+    pub world_labels: Vec<WorldLabel>,
     pub active_effects: Vec<crate::play::mob_effects::MobEffectInstance>,
     pub debug: Option<DebugInfo>,
 }
@@ -1241,6 +1251,72 @@ pub fn draw_nametags(p: &mut Painter, _ctx: &ScreenCtx, tags: &[NameTag]) {
                     cfg.durability,
                     cfg.enchants,
                     &mut armor_scratch,
+                );
+            }
+        });
+    }
+}
+
+const WORLD_LABEL_BG: u32 = 0xA000_0000;
+const WORLD_LABEL_PAD: f32 = 2.0;
+const WORLD_LABEL_BOX_TOP: f32 = -6.0;
+const WORLD_LABEL_BOX_H: f32 = 11.0;
+const WORLD_LABEL_TEXT_Y: f32 = -4.0;
+const WORLD_LABEL_SUB_Y: f32 = 8.0;
+
+pub fn draw_world_labels(p: &mut Painter, labels: &[WorldLabel]) {
+    use std::fmt::Write;
+    let mut line = String::new();
+    for l in labels {
+        let w = &l.label;
+        let rgb = w.argb & 0x00FF_FFFF;
+        let outline = if w.argb >> 24 == 0 {
+            0xFF00_0000 | rgb
+        } else {
+            w.argb
+        };
+        line.clear();
+        let base: &str = if l.focused && !w.focus.is_empty() {
+            &w.focus
+        } else {
+            &w.sub
+        };
+        line.push_str(base);
+        if w.distance {
+            let d = l.distance as i64;
+            let _ = if base.is_empty() {
+                write!(line, "{d}m")
+            } else {
+                write!(line, " ({d}m)")
+            };
+        }
+        p.scaled(w.scale, l.x, l.y, |p| {
+            let tw = p.atlas.font.width_str(&w.text);
+            let bx = -(tw / 2.0).floor() - WORLD_LABEL_PAD;
+            let bw = tw + 2.0 * WORLD_LABEL_PAD;
+            p.fill(
+                bx,
+                WORLD_LABEL_BOX_TOP,
+                bw,
+                WORLD_LABEL_BOX_H,
+                WORLD_LABEL_BG,
+            );
+            p.outline(bx, WORLD_LABEL_BOX_TOP, bw, WORLD_LABEL_BOX_H, outline);
+            p.text_plain(
+                &w.text,
+                bx + WORLD_LABEL_PAD,
+                WORLD_LABEL_TEXT_Y,
+                rgb,
+                false,
+            );
+            if !line.is_empty() {
+                let lw = p.atlas.font.width_str(&line);
+                p.text_plain(
+                    &line,
+                    -(lw / 2.0).floor(),
+                    WORLD_LABEL_SUB_Y,
+                    0xFF_FFFF,
+                    false,
                 );
             }
         });

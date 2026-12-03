@@ -45,12 +45,12 @@ mod native {
             match tokio_tungstenite::connect_async(request).await {
                 Ok((socket, _response)) => Ok(Self(socket)),
                 Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
-                    eyre::bail!(
+                    return Err(eyre::eyre!(
                         "{url} answered with HTTP {} instead of upgrading to a websocket, so it \
                          is not an Eaglercraft endpoint. The endpoint is often on a subdomain or \
                          a path rather than the site root.",
                         response.status()
-                    )
+                    ));
                 }
                 Err(e) => Err(e.into()),
             }
@@ -178,14 +178,22 @@ mod web {
 
             match rx.events.recv().await {
                 Some(Event::Open) => Ok(Self { tx: Tx(socket), rx }),
-                Some(Event::Failed(e)) => eyre::bail!("could not open a websocket to {url}: {e}"),
+                Some(Event::Failed(e)) => {
+                    return Err(eyre::eyre!("could not open a websocket to {url}: {e}"));
+                }
                 Some(Event::Frame(Frame::Close(reason))) => match reason {
                     Some(reason) => {
-                        eyre::bail!("{url} closed the websocket before it opened: {reason}")
+                        return Err(eyre::eyre!(
+                            "{url} closed the websocket before it opened: {reason}"
+                        ));
                     }
-                    None => eyre::bail!("{url} closed the websocket before it opened"),
+                    None => return Err(eyre::eyre!("{url} closed the websocket before it opened")),
                 },
-                _ => eyre::bail!("the websocket to {url} neither opened nor failed"),
+                _ => {
+                    return Err(eyre::eyre!(
+                        "the websocket to {url} neither opened nor failed"
+                    ));
+                }
             }
         }
 

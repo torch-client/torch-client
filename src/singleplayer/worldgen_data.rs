@@ -1,6 +1,10 @@
-use std::path::{Component, Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::{Component, PathBuf};
 
-use crate::platform::{assets, storage};
+use crate::platform::assets;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::storage;
 
 struct Set {
     name: &'static str,
@@ -26,6 +30,7 @@ const STRUCTURE: Set = Set {
 
 const SETS: [&Set; 2] = [&WORLDGEN, &STRUCTURE];
 
+#[cfg(not(target_arch = "wasm32"))]
 const DATA_KEY: &str = "data/minecraft/";
 
 pub(crate) enum Error {
@@ -36,8 +41,11 @@ pub(crate) enum Error {
 pub(crate) struct Folders {
     pub(crate) worldgen: PathBuf,
     pub(crate) structure: PathBuf,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) packed: Vec<u8>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn ensure() -> Result<Folders, Error> {
     Ok(Folders {
         worldgen: ensure_set(&WORLDGEN)?,
@@ -45,10 +53,42 @@ pub(crate) fn ensure() -> Result<Folders, Error> {
     })
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn ensure() -> Result<Folders, Error> {
+    Ok(Folders {
+        worldgen: PathBuf::from("/data").join(WORLDGEN.name),
+        structure: PathBuf::from("/data").join(STRUCTURE.name),
+        packed: packed()?,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn packed() -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    for set in SETS {
+        let files = collect(set)?;
+        for (relative, bytes) in &files {
+            let parts: Vec<&str> = relative
+                .components()
+                .filter_map(|c| c.as_os_str().to_str())
+                .collect();
+            let path = format!("{}/{}", set.name, parts.join("/"));
+            for field in [path.as_bytes(), bytes.as_slice()] {
+                let len = u32::try_from(field.len())
+                    .map_err(|_| Error::Io(format!("{path} is too large to pack")))?;
+                out.extend_from_slice(&len.to_le_bytes());
+                out.extend_from_slice(field);
+            }
+        }
+        crate::log_info!("worlds", "packed {} {} files", files.len(), set.name);
+    }
+    Ok(out)
+}
+
 pub(crate) fn available() -> bool {
     let data = crate::datapack_root();
     SETS.iter().all(|set| {
-        target(set).is_dir()
+        extracted(set)
             || set
                 .dirs
                 .iter()
@@ -56,6 +96,17 @@ pub(crate) fn available() -> bool {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn extracted(set: &Set) -> bool {
+    target(set).is_dir()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn extracted(_: &Set) -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn install(entries: &[(String, Vec<u8>)]) -> Result<(), String> {
     for set in SETS {
         if target(set).is_dir() {
@@ -83,6 +134,7 @@ pub(crate) fn install(entries: &[(String, Vec<u8>)]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn clear() -> Result<(), String> {
     let mut first_failure = None;
     for set in SETS {
@@ -98,15 +150,18 @@ pub(crate) fn clear() -> Result<(), String> {
     first_failure.map_or(Ok(()), Err)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn root(set: &Set) -> PathBuf {
     let root = storage::dir().join("singleplayer").join(set.name);
     std::path::absolute(&root).unwrap_or(root)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn target(set: &Set) -> PathBuf {
     root(set).join(crate::ASSET_VERSION)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn ensure_set(set: &Set) -> Result<PathBuf, Error> {
     let target = target(set);
     if target.is_dir() {
@@ -116,6 +171,7 @@ fn ensure_set(set: &Set) -> Result<PathBuf, Error> {
     write_set(set, &files).map_err(Error::Io)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf, String> {
     let root = root(set);
     let target = root.join(crate::ASSET_VERSION);
@@ -175,6 +231,7 @@ fn collect(set: &Set) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     Ok(out)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_all(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> std::io::Result<()> {
     for (relative, bytes) in files {
         let path = dir.join(relative);

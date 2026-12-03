@@ -10,7 +10,7 @@ pub(crate) fn read(path: impl AsRef<Path>) -> Option<Cow<'static, [u8]>> {
     read_base(path)
 }
 
-fn read_base(path: &Path) -> Option<Cow<'static, [u8]>> {
+pub(crate) fn read_base(path: &Path) -> Option<Cow<'static, [u8]>> {
     if let Some(key) = archive_key(path) {
         return archive::get(&key).map(Cow::Borrowed);
     }
@@ -24,6 +24,10 @@ fn read_base(path: &Path) -> Option<Cow<'static, [u8]>> {
 
 pub(crate) fn read_to_string(path: impl AsRef<Path>) -> Option<Cow<'static, str>> {
     utf8(read(path)?)
+}
+
+pub(crate) fn read_to_string_base(path: impl AsRef<Path>) -> Option<Cow<'static, str>> {
+    utf8(read_base(path.as_ref())?)
 }
 
 fn utf8(bytes: Cow<'static, [u8]>) -> Option<Cow<'static, str>> {
@@ -687,7 +691,7 @@ pub(crate) mod android {
             if key.is_empty() {
                 continue;
             }
-            crate::step(&format!("{source}: {key}={value}"));
+            crate::step(&format!("{source}: {key} set"));
             unsafe { std::env::set_var(key, value) };
         }
     }

@@ -77,20 +77,23 @@ fn save(image: &image::RgbImage) -> Result<String, String> {
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
 
-    let (name, path) = free_name(&dir);
+    let (name, path) = free_name(&dir, &timestamp(epoch_secs()), "png");
     std::fs::write(&path, &png).map_err(|e| format!("could not write {}: {e}", path.display()))?;
     Ok(name)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn free_name(dir: &std::path::Path) -> (String, std::path::PathBuf) {
-    let stamp = timestamp(epoch_secs());
+pub(crate) fn free_name(
+    dir: &std::path::Path,
+    stamp: &str,
+    ext: &str,
+) -> (String, std::path::PathBuf) {
     let mut n = 0u32;
     loop {
         let name = if n == 0 {
-            format!("{stamp}.png")
+            format!("{stamp}.{ext}")
         } else {
-            format!("{stamp}_{n}.png")
+            format!("{stamp}_{n}.{ext}")
         };
         let path = dir.join(&name);
         if !path.exists() {
@@ -100,7 +103,11 @@ fn free_name(dir: &std::path::Path) -> (String, std::path::PathBuf) {
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "screen_record"))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    feature = "screen_record",
+    feature = "world_download"
+))]
 pub(crate) fn epoch_secs() -> i64 {
     crate::platform::time::SystemTime::now()
         .duration_since(crate::platform::time::UNIX_EPOCH)
@@ -117,6 +124,15 @@ pub(crate) fn timestamp(secs: i64) -> String {
     let (year, month, day) = crate::util::calendar::civil_from_days(days);
 
     format!("{year:04}-{month:02}-{day:02}_{hour:02}.{minute:02}.{second:02}")
+}
+
+#[cfg(feature = "world_download")]
+pub(crate) fn eu_timestamp(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let (year, month, day) = crate::util::calendar::civil_from_days(days);
+    format!("{hour:02}.{minute:02}.{second:02}_{day:02}-{month:02}-{year:04}")
 }
 
 #[cfg(target_arch = "wasm32")]

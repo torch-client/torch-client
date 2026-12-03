@@ -96,7 +96,13 @@ pub(super) fn load_module<'a>(
     settings: impl Iterator<Item = (usize, &'a str, Kind)>,
     moved: &[(&str, Value)],
 ) {
-    if let Some(on) = saved.get("on").and_then(Json::as_bool) {
+    #[cfg(feature = "world_download")]
+    let restore = id != ModuleIx::from(super::registry::Id::WorldDownload);
+    #[cfg(not(feature = "world_download"))]
+    let restore = true;
+    if let Some(on) = saved.get("on").and_then(Json::as_bool)
+        && restore
+    {
         s.set_enabled(id, on);
     }
     if let Some(key) = saved.get("bind").and_then(Json::as_str) {

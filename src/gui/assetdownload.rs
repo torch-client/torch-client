@@ -284,7 +284,8 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
         Stage::Done if top_up => {
             crate::client::assets::adopt_sounds();
-            if !crate::client::assets::needs_restart() || FOR_WORLDS.load(Ordering::Relaxed) {
+            let for_worlds = FOR_WORLDS.load(Ordering::Relaxed) && !cfg!(target_arch = "wasm32");
+            if !crate::client::assets::needs_restart() || for_worlds {
                 finish(state);
                 return;
             }

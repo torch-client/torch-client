@@ -28,6 +28,7 @@ const PREFIXES: &[&str] = &[
     "entity.arrow.shoot",
     "entity.arrow.hit",
     "item.bow.",
+    "item.totem.use",
     "block.wooden_door.",
     "block.iron_door.",
     "block.chest.",
@@ -188,7 +189,7 @@ pub(crate) fn trim(text: &str) -> Result<String, String> {
     }
     let redirected = redirects.len();
     kept.extend(redirects);
-    crate::log_info!(
+    crate::log_debug!(
         "audio",
         "sound subset: {} of {} events, {redirected} of them redirected",
         kept.len(),

@@ -1312,20 +1312,13 @@ impl TagProjector {
         self.origin.to_render_array(feet) + Vec3::Y * lift
     }
 
-    fn project(
-        &self,
-        name: &std::sync::Arc<[crate::text::Span]>,
-        below: Option<&std::sync::Arc<[crate::text::Span]>>,
-        at: Vec3,
-        range: f32,
-        below_range: f32,
-    ) -> Option<crate::gui::hud::NameTag> {
+    fn place(&self, at: Vec3, range: f32) -> Option<(f32, f32, f32, f32)> {
         let Self {
+            units_per_block: _,
             eye,
             forward,
             view_from_world,
             clip_from_view,
-            units_per_block,
             view,
             origin: _,
         } = *self;
@@ -1344,15 +1337,32 @@ impl TagProjector {
         if ndc.x.abs() > NDC_CULL || ndc.y.abs() > NDC_CULL {
             return None;
         }
+        Some((
+            (ndc.x * 0.5 + 0.5) * view.x,
+            (0.5 - ndc.y * 0.5) * view.y,
+            depth,
+            distance,
+        ))
+    }
+
+    fn project(
+        &self,
+        name: &std::sync::Arc<[crate::text::Span]>,
+        below: Option<&std::sync::Arc<[crate::text::Span]>>,
+        at: Vec3,
+        range: f32,
+        below_range: f32,
+    ) -> Option<crate::gui::hud::NameTag> {
+        let (x, y, depth, distance) = self.place(at, range)?;
         Some(crate::gui::hud::NameTag {
             name: name.clone(),
             below: match below {
                 Some(below) if distance <= below_range => below.clone(),
                 _ => std::sync::Arc::default(),
             },
-            x: (ndc.x * 0.5 + 0.5) * view.x,
-            y: (0.5 - ndc.y * 0.5) * view.y,
-            scale: NAME_TAG_SCALE * units_per_block / depth,
+            x,
+            y,
+            scale: NAME_TAG_SCALE * self.units_per_block / depth,
             distance,
             health: None,
             max_health: crate::session::VANILLA_MAX_HEALTH,
@@ -1517,6 +1527,34 @@ fn collect_nametags(
     tags.sort_by(|a, b| b.distance.total_cmp(&a.distance));
 }
 
+const LABEL_FOCUS: Vec2 = Vec2::new(30.0, 20.0);
+
+fn collect_world_labels(projector: &TagProjector, out: &mut Vec<crate::gui::hud::WorldLabel>) {
+    let Some(labels) = super::world_draw::labels() else {
+        return;
+    };
+    let centre = projector.view * 0.5;
+    for l in labels.iter() {
+        let range = if l.range > 0.0 {
+            l.range
+        } else {
+            f32::INFINITY
+        };
+        let Some((x, y, _, distance)) = projector.place(projector.anchor(l.pos, 0.0), range) else {
+            continue;
+        };
+        let off = (Vec2::new(x, y) - centre).abs();
+        out.push(crate::gui::hud::WorldLabel {
+            label: l.clone(),
+            x,
+            y,
+            distance,
+            focused: off.x < LABEL_FOCUS.x && off.y < LABEL_FOCUS.y,
+        });
+    }
+    out.sort_by(|a, b| b.distance.total_cmp(&a.distance));
+}
+
 fn collect_hud_info(
     shared: Res<Shared>,
     view: Res<FrameView>,
@@ -1547,6 +1585,8 @@ fn collect_hud_info(
     let camera = camera_q.single().ok();
     let mut nametags = std::mem::take(&mut state.hud.nametags);
     nametags.clear();
+    let mut world_labels = std::mem::take(&mut state.hud.world_labels);
+    world_labels.clear();
     let mut frame_history = std::mem::take(&mut state.hud.frame_history);
 
     let (pos, gamemode, flying, in_world) =
@@ -1596,6 +1636,7 @@ fn collect_hud_info(
             projector,
             &mut nametags,
         );
+        collect_world_labels(projector, &mut world_labels);
     }
 
     #[cfg(feature = "budget")]
@@ -1693,6 +1734,7 @@ fn collect_hud_info(
         runtime,
         frame_history,
         nametags,
+        world_labels,
         active_effects,
         debug,
     };
@@ -2684,6 +2726,20 @@ fn sync_cutout_leaves(
     }
 }
 
+fn sync_fake_air(shared: Res<Shared>, mut last: Local<Option<u8>>) {
+    let wanted = crate::modules::no_render::fake_air_pocket();
+    if *last == Some(wanted) {
+        return;
+    }
+    let had_previous_value = last.is_some();
+    *last = Some(wanted);
+    crate::renderer::set_fake_air_pocket(wanted);
+    forward_lighting_options();
+    if had_previous_value {
+        shared.0.lock().unwrap().remesh_chunks_requested = true;
+    }
+}
+
 fn sync_lighting_enabled(
     state: Res<crate::gui::GuiState>,
     shared: Res<Shared>,
@@ -2870,6 +2926,13 @@ fn instance_flags() -> bevy::render::settings::InstanceFlags {
         .with_env()
 }
 
+fn backends() -> Option<bevy::render::settings::Backends> {
+    #[cfg(feature = "opengl")]
+    return Some(bevy::render::settings::Backends::GL);
+    #[cfg(not(feature = "opengl"))]
+    bevy::render::settings::WgpuSettings::default().backends
+}
+
 fn withheld_features() -> Option<bevy::render::settings::WgpuFeatures> {
     use bevy::render::settings::WgpuFeatures;
     let withheld = if cfg!(target_os = "android") {
@@ -3001,11 +3064,13 @@ pub fn run(
             })
             .set(bevy::log::LogPlugin {
                 custom_layer: crate::diag::custom_layers,
+                fmt_layer: crate::diag::fmt_layer,
                 ..default()
             })
             .set(bevy::render::RenderPlugin {
                 render_creation: bevy::render::settings::RenderCreation::Automatic(Box::new(
                     bevy::render::settings::WgpuSettings {
+                        backends: backends(),
                         disabled_features: withheld_features(),
                         constrained_limits: constrained_limits(),
                         instance_flags: instance_flags(),
@@ -3162,6 +3227,7 @@ pub fn run(
         .add_systems(Update, sync_mouse_options.before(mouse_look))
         .add_systems(Update, sync_lighting_enabled)
         .add_systems(Update, sync_cutout_leaves)
+        .add_systems(Update, sync_fake_air)
         .add_systems(Update, toggle_screen.after(apply_gui_nav))
         .add_systems(
             Update,

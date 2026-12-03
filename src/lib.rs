@@ -19,6 +19,9 @@ compile_error!(
      Microsoft and Mojang sign-in hosts any other way. Add `microsoft_web` to --features, \
      or leave `online_mode` out of the web build."
 );
+
+#[cfg(all(feature = "opengl", not(target_os = "android")))]
+compile_error!("`opengl` is an Android build option: use it with --features android,opengl.");
 mod entities;
 #[cfg(feature = "gamepad")]
 mod gamepad;
@@ -403,6 +406,7 @@ fn android_run(app: bevy::android::android_activity::AndroidApp) {
     step("android_main entered");
     let _ = bevy::android::ANDROID_APP.set(app.clone());
     platform::storage::android_move_to_public();
+    platform::logcat::open_file();
     platform::fullscreen::android_init();
 
     match platform::assets::android::read_apk_archive(&app) {
@@ -415,21 +419,18 @@ fn android_run(app: bevy::android::android_activity::AndroidApp) {
                 return step(&format!("assets refused: {e}"));
             }
         }
-        Err(_) if cfg!(feature = "asset_download") => {
-            step("no bundled assets; mounting a downloaded set or asking for one");
-        }
+        Err(_) if cfg!(feature = "asset_download") => {}
         Err(e) => return step(&format!("no assets in the apk: {e}")),
     }
 
     platform::assets::android::apply_env(&app);
 
     let (username, address) = platform::assets::android::launch_target(&app);
-    step(&format!(
-        "assets ready, starting the client (address: {})",
-        address
-            .as_deref()
-            .unwrap_or("none, opening the title screen")
-    ));
+    step(if address.is_some() {
+        "assets ready, starting the client (joining the built-in address)"
+    } else {
+        "assets ready, starting the client (title screen)"
+    });
     if let Err(e) = start(username, address) {
         step(&format!("client exited: {e}"));
     }
@@ -532,18 +533,12 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     }
     log_info!(
         "net",
-        "Torch Client ({} mode)",
-        if online { "online" } else { "offline" }
-    );
-    log_info!(
-        "net",
-        "protocol {PROTOCOL_VERSION} (MC {})",
+        "Torch Client ({} mode), protocol {PROTOCOL_VERSION} (MC {})",
+        if online { "online" } else { "offline" },
         azalea_protocol::packets::VERSION_NAME
     );
     if needs_account {
         log_info!("net", "no account yet: opening the account screen");
-    } else {
-        log_info!("net", "joining as {}", client::bot::username());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -562,7 +557,6 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
                 .build()
         });
         log_info!("net", "compute pool: {threads} threads");
-        step("compute pool ready");
     }
 
     #[cfg(feature = "asset_download")]
@@ -574,16 +568,13 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
                 "mounted the installed set in {:.0} ms",
                 started.elapsed().as_secs_f32() * 1000.0
             );
-            step("mounted the downloaded assets");
         }
     }
     #[cfg(all(feature = "audio", target_arch = "wasm32"))]
     audio::init_from_archive();
 
     let assets_root = assets_root();
-    let textures_dir = textures_dir().to_string_lossy().into_owned();
     log_info!("assets", "root {}", assets_root.display());
-    log_info!("assets", "textures {textures_dir}");
 
     let have_assets = assets_present();
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
@@ -606,7 +597,6 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
         (block, Arc::new(gui))
     } else {
         log_info!("assets", "no asset set found; opening the download screen");
-        step("no assets: building the boot atlas");
         (
             renderer::placeholder_atlas(),
             Arc::new(gui::atlas::GuiAtlas::boot()),
@@ -620,7 +610,6 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     CHUNK_Q
         .set(client::worker::spawn_chunk_workers(shared.clone()))
         .ok();
-    step("starting workers");
     client::worldsync::start_light_thread();
     client::worldsync::install_block_change_hook();
     azalea_world::chunk::set_decode_failure_hook(client::worldsync::chunk_decode_failed);

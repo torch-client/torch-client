@@ -103,7 +103,7 @@ pub fn start(assets: Vec<u8>) {
     }
     let started = crate::platform::time::Instant::now();
     crate::bake_block_lookups();
-    log_info!(
+    crate::log_debug!(
         "mesh",
         "worker baked the block atlas in {:.0} ms",
         started.elapsed().as_secs_f32() * 1000.0
@@ -203,12 +203,15 @@ impl Mirror {
                 lighting,
                 smooth,
                 cutout_leaves,
+                fake_air,
             } => {
                 crate::renderer::set_lighting_enabled(lighting);
                 let moved = crate::renderer::smooth_lighting_enabled() != smooth
-                    || crate::renderer::cutout_leaves_enabled() != cutout_leaves;
+                    || crate::renderer::cutout_leaves_enabled() != cutout_leaves
+                    || crate::renderer::fake_air_pocket() != fake_air;
                 crate::renderer::set_smooth_lighting(smooth);
                 crate::renderer::set_cutout_leaves(cutout_leaves);
+                crate::renderer::set_fake_air_pocket(fake_air);
                 if moved {
                     self.remesh_meshed();
                 }

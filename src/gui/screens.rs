@@ -265,6 +265,7 @@ pub fn draw(
             &mut elements,
         );
         hud::draw_nametags(p, &ctx, &state.hud.nametags);
+        hud::draw_world_labels(p, &state.hud.world_labels);
         let show_fps = state.options.fps_counter && state.hud.debug.is_none();
         let no_sidebar;
         let sidebar = if no_render.has(NoRenderPart::Scoreboard) {
@@ -433,6 +434,12 @@ pub fn draw(
     let ctx = match &ui_utils_input {
         Some(masked) => raw_ctx.with_input(masked),
         None => raw_ctx.with_input(raw_ctx.input),
+    };
+    let tweaks_input = crate::modules::inventory_tweaks::mask(state, &ctx, &snap, shared);
+    let tweaks_ctx = ctx.with_input(ctx.input);
+    let ctx = match &tweaks_input {
+        Some(masked) => tweaks_ctx.with_input(masked),
+        None => tweaks_ctx.with_input(tweaks_ctx.input),
     };
     let hovered: Option<SlotStack> = match state.screen {
         Screen::None | Screen::Chat => None,
@@ -683,7 +690,7 @@ pub fn draw(
         }
         #[cfg(feature = "click_gui")]
         Screen::ClickGui => {
-            if state.clickgui_parent.is_menu() {
+            if state.clickgui_over_menu() {
                 crate::gui::menu::background(p, ctx.vw, ctx.vh);
             }
             crate::gui::clickgui::draw(p, &mut state.clickgui, &ctx);
@@ -848,6 +855,7 @@ pub fn draw(
             None
         }
     };
+    crate::modules::inventory_tweaks::draw(p, state.screen, &tweaks_ctx, shared);
     #[cfg(feature = "ui_utils")]
     crate::modules::ui_utils::draw(p, state, &raw_ctx, shared);
     #[cfg(feature = "mobile_ui")]

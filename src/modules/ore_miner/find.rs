@@ -145,11 +145,13 @@ fn from_frame(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn vein(
     bot: &Client,
     from: BlockPos,
     want: &Want,
     group: u8,
+    dug: &HashSet<BlockPos>,
     bad: &HashSet<BlockPos>,
     y: (i32, i32),
     cap: usize,
@@ -167,6 +169,10 @@ pub(super) fn vein(
                 for dz in -1..=1 {
                     let q = BlockPos::new(p.x + dx, p.y + dy, p.z + dz);
                     if !seen.insert(q) || bad.contains(&q) || !(y.0..=y.1).contains(&q.y) {
+                        continue;
+                    }
+                    if dug.contains(&q) {
+                        queue.push_back(q);
                         continue;
                     }
                     if w.get_block_state(q).and_then(|st| want.group(st)) == Some(group) {

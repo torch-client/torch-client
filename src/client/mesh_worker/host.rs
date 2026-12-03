@@ -173,7 +173,7 @@ fn on_message(event: web_sys::MessageEvent) {
 
 fn apply(msg: FromWorker) {
     match msg {
-        FromWorker::Ready => log_info!("mesh", "the mesh worker is ready"),
+        FromWorker::Ready => crate::log_debug!("mesh", "the mesh worker is ready"),
         FromWorker::Failed(message) => {
             deactivate();
             log_error!("mesh", "the mesh worker gave up: {message}");

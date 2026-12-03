@@ -1,9 +1,19 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use crate::client::release::{self, Progress};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::client::release;
+use crate::client::release::Progress;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::platform::storage;
 
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{start, supported};
+
+#[cfg(not(target_arch = "wasm32"))]
 const STAGED_SUFFIX: &str = ".new";
 
 #[derive(Clone, PartialEq, Eq)]
@@ -19,15 +29,18 @@ pub(crate) enum Stage {
 static STAGE: Mutex<Stage> = Mutex::new(Stage::Idle);
 static PROGRESS: Progress = Progress::new();
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn asset_name() -> String {
     use std::env::consts::{ARCH, DLL_EXTENSION, OS};
     format!("torch_world-{OS}-{ARCH}.{DLL_EXTENSION}")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn supported() -> bool {
     !cfg!(target_os = "android")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn path() -> Option<PathBuf> {
     supported().then(|| {
         storage::dir()
@@ -53,17 +66,25 @@ pub(crate) fn progress() -> (u64, u64) {
     PROGRESS.get()
 }
 
-pub(crate) fn start() {
+fn begin() -> bool {
     {
         let mut stage = STAGE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !matches!(*stage, Stage::Idle | Stage::Failed(_)) {
-            return;
+            return false;
         }
         *stage = Stage::Asking;
     }
     PROGRESS.reset();
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn start() {
+    if !begin() {
+        return;
+    }
     let started = std::thread::Builder::new()
         .name("world-library-install".into())
         .spawn(|| {
@@ -94,6 +115,7 @@ pub(crate) fn dismiss() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn install() -> Result<bool, String> {
     let Some(target) = path() else {
         return Err("This platform does not install the singleplayer library".to_owned());
@@ -125,6 +147,7 @@ fn install() -> Result<bool, String> {
     Ok(true)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn store(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)?;
@@ -141,13 +164,13 @@ fn store(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_arch = "wasm32")))]
 fn restrict(path: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(target_arch = "wasm32")))]
 fn restrict(_: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }

@@ -91,7 +91,7 @@ pub(super) fn changed() -> bool {
 pub(super) fn open() -> Option<(rodio::OutputStream, rodio::OutputStreamHandle)> {
     CHANGED.store(false, Ordering::Release);
     if SUSPENDED.load(Ordering::Acquire) {
-        crate::log_info!("audio", "in the background; output closed");
+        crate::log_debug!("audio", "in the background; output closed");
         return None;
     }
     let wanted = *WANTED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -99,7 +99,7 @@ pub(super) fn open() -> Option<(rodio::OutputStream, rodio::OutputStreamHandle)>
         match open_named(name) {
             Ok(pair) => {
                 FELL_BACK.store(false, Ordering::Relaxed);
-                crate::log_info!("audio", "output device: {name}");
+                crate::log_debug!("audio", "output device: {name}");
                 return Some(pair);
             }
             Err(e) => crate::log_warn!(

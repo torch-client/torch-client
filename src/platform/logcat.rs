@@ -1,7 +1,75 @@
 use std::ffi::CString;
 
-const INFO: i32 = 4;
-const WARN: i32 = 5;
+pub(crate) const DEBUG: i32 = 3;
+pub(crate) const INFO: i32 = 4;
+pub(crate) const WARN: i32 = 5;
+pub(crate) const ERROR: i32 = 6;
+
+struct LogFile {
+    file: std::fs::File,
+    dir: std::path::PathBuf,
+    written: u64,
+    start: std::time::Instant,
+    last: String,
+    repeats: u32,
+}
+
+static FILE: std::sync::Mutex<Option<LogFile>> = std::sync::Mutex::new(None);
+
+const FILE_LIMIT: u64 = 4 << 20;
+
+pub(crate) fn open_file() {
+    let dir = crate::platform::storage::dir().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::remove_file(dir.join("latest.1.log"));
+    let created = std::fs::File::create(dir.join("latest.log"));
+    match created {
+        Ok(file) => {
+            *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(LogFile {
+                file,
+                dir,
+                written: 0,
+                start: std::time::Instant::now(),
+                last: String::new(),
+                repeats: 0,
+            });
+        }
+        Err(e) => log(WARN, &format!("logs/latest.log could not be created: {e}")),
+    }
+}
+
+pub(crate) fn to_file(message: &str) {
+    use std::io::Write as _;
+    let mut guard = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(log) = guard.as_mut() else {
+        return;
+    };
+    if message == log.last {
+        log.repeats += 1;
+        return;
+    }
+    let mut line = String::new();
+    if log.repeats > 0 {
+        line = format!("         (repeated {} more times)\n", log.repeats);
+        log.repeats = 0;
+    }
+    message.clone_into(&mut log.last);
+    line.push_str(&format!(
+        "{:8.3} {message}\n",
+        log.start.elapsed().as_secs_f32()
+    ));
+    if log.written + line.len() as u64 > FILE_LIMIT {
+        if std::fs::rename(log.dir.join("latest.log"), log.dir.join("latest.1.log")).is_ok() {
+            if let Ok(file) = std::fs::File::create(log.dir.join("latest.log")) {
+                log.file = file;
+                log.written = 0;
+            }
+        }
+    }
+    if log.file.write_all(line.as_bytes()).is_ok() {
+        log.written += line.len() as u64;
+    }
+}
 
 unsafe extern "C" {
     fn __android_log_write(
@@ -17,7 +85,8 @@ pub(crate) fn write(message: &str) {
     log(INFO, message);
 }
 
-fn log(priority: i32, message: &str) {
+pub(crate) fn log(priority: i32, message: &str) {
+    to_file(message);
     let text = match CString::new(message) {
         Ok(text) => text,
         Err(e) => {

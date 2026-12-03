@@ -305,8 +305,8 @@ impl Models {
             .clone()
     }
 
-    fn solid(&mut self, blocks: &Blocks, id: u16) -> bool {
-        id != 0 && self.get(blocks, id).is_some_and(|b| b.is_solid)
+    fn solid(id: u16) -> bool {
+        id != 0 && BlockState::try_from(u32::from(id)).is_ok_and(crate::util::block_model::is_solid)
     }
 }
 
@@ -406,7 +406,7 @@ fn build(
                         if let Some(d) = quad.cull {
                             let [dx, dy, dz] = DIRS[d as usize];
                             let n = occupant(x + dx, y + dy, z + dz);
-                            if models.solid(blocks, n) {
+                            if Models::solid(n) {
                                 continue;
                             }
                         }

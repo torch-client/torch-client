@@ -140,6 +140,9 @@ pub(crate) fn handle_packet(
     if matches!(packet, ClientboundGamePacket::PlayerPosition(_)) {
         crate::play::player_sounds::forget_step_origin();
     }
+    if matches!(packet, ClientboundGamePacket::PlayerPosition(_)) {
+        crate::modules::elytra_fly::note_teleport();
+    }
     if let ClientboundGamePacket::PlayerPosition(p) = packet
         && !p.relative.x
         && !p.relative.z
@@ -1246,6 +1249,10 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
             }
             let mut map = equipment().lock().unwrap();
             let entry = map.entry(p.entity_id.0).or_default();
+            #[cfg(feature = "world_download")]
+            for (slot, stack) in &p.slots.slots {
+                entry.stacks[*slot as usize] = stack.clone();
+            }
             let foil = |stack: &azalea_inventory::ItemStack| {
                 stack
                     .as_present()
@@ -1607,6 +1614,8 @@ fn level_lifecycle(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbou
             #[cfg(feature = "seed_cracker")]
             crate::modules::seed_cracker::logged_in();
             crate::modules::basefinder::logged_in();
+            #[cfg(feature = "world_download")]
+            crate::modules::world_download::logged_in();
             worldsync::set_dimension(world, &p.common);
             worldsync::reset_level(world, shared);
             worldsync::drop_maps(shared);

@@ -140,7 +140,7 @@ async fn pump(
                 let frame = match (frame, wisp.as_mut()) {
                     (Frame::Binary(message), Some(stream)) => match stream.receive(&message) {
                         wisp::Inbound::Data(bytes) => Frame::Binary(bytes),
-                        wisp::Inbound::Closed(reason) => eyre::bail!("{reason}"),
+                        wisp::Inbound::Closed(reason) => return Err(eyre::eyre!("{reason}")),
                         wisp::Inbound::Nothing => Frame::Other,
                     },
                     (frame, _) => frame,

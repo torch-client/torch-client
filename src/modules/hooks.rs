@@ -3,7 +3,7 @@ use azalea::Client;
 use super::turn::{self, Shape};
 use super::{
     aim_assist, auto_bow, auto_mace, auto_mine, auto_walk, builder, crystal_aura, crystal_macro,
-    farmer, kill_aura, ore_miner, pathfinder, safe_anchor, scaffold, sneak,
+    elytra_fly, farmer, kill_aura, ore_miner, pathfinder, safe_anchor, scaffold, sneak,
 };
 use crate::session::{SharedMutex, SharedState};
 
@@ -18,6 +18,7 @@ pub fn shapes_look() -> bool {
         || ore_miner::drives_camera()
         || builder::drives_camera()
         || farmer::drives_camera()
+        || elytra_fly::drives_camera()
 }
 
 pub fn drives_look() -> bool {
@@ -30,6 +31,7 @@ pub fn drives_look() -> bool {
         || ore_miner::drives_camera()
         || builder::drives_camera()
         || farmer::drives_camera()
+        || elytra_fly::drives_camera()
         || aim_assist::pulls()
 }
 
@@ -78,14 +80,23 @@ pub fn look_delta(s: &SharedState, yaw: f32, pitch: f32, dt: f32, hand: (f32, f3
         ),
         (farmer::drives_camera(), s.session.farmer_look, Shape::Eased),
     ];
-    aims.into_iter().fold(d, |d, (on, aim, shape)| match aim {
+    let d = aims.into_iter().fold(d, |d, (on, aim, shape)| match aim {
         Some(a) if on => turn::look_toward_by(s, yaw, pitch, dt, d, a.aim, a.turn, shape),
         _ => d,
-    })
+    });
+    if elytra_fly::drives_camera() {
+        elytra_fly::look_step(yaw, pitch, dt, d)
+    } else {
+        d
+    }
 }
 
 pub fn shapes_movement() -> bool {
-    sneak::enabled() || auto_mine::enabled() || auto_walk::enabled() || builder::fly_keys() != 0
+    sneak::enabled()
+        || auto_mine::enabled()
+        || auto_walk::enabled()
+        || builder::fly_keys() != 0
+        || elytra_fly::fly_keys() != 0
 }
 
 pub fn move_flags(s: &SharedState, keys: u8) -> u8 {
@@ -100,6 +111,7 @@ pub fn move_flags(s: &SharedState, keys: u8) -> u8 {
         flags |= auto_walk::flags(s);
     }
     flags |= builder::fly_keys();
+    flags |= elytra_fly::fly_keys();
     flags
 }
 

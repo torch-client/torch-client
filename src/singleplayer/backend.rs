@@ -1,12 +1,16 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::platform::time::Instant;
 
 use super::library::{self, World};
 use super::store;
 
 const SIMULATION_DISTANCE: u32 = 12;
 const MIN_VIEW_DISTANCE: u32 = 2;
+#[cfg(not(target_arch = "wasm32"))]
 const EXIT_WAIT: Duration = Duration::from_secs(30);
+#[cfg(not(target_arch = "wasm32"))]
 const EXIT_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, PartialEq, Debug)]
@@ -72,10 +76,14 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
     let mut summary = store::read(folder)?;
     summary.last_played = store::now_millis();
     summary.version = crate::ASSET_VERSION.to_string();
-    let config = config(&summary, view_distance)?;
+    let data = data()?;
+    let config = config(&summary, view_distance, &data);
     summary.rules_applied = true;
     store::save(&summary)?;
+    #[cfg(not(target_arch = "wasm32"))]
     let world = World::start(&config)?;
+    #[cfg(target_arch = "wasm32")]
+    let world = World::start(&config, data.packed)?;
     crate::log_info!("worlds", "opening {folder}");
     *slot = Some(Local {
         name: summary.settings.name,
@@ -90,14 +98,37 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
     Ok(())
 }
 
-const WORLD_THREADS: Option<usize> = if cfg!(target_os = "android") {
-    Some(2)
-} else {
-    None
-};
+#[cfg(not(target_arch = "wasm32"))]
+fn world_threads() -> Option<usize> {
+    if cfg!(target_os = "android") {
+        Some(2)
+    } else {
+        None
+    }
+}
 
-fn config(summary: &store::WorldSummary, view_distance: u32) -> Result<String, String> {
-    let data = super::worldgen_data::ensure().map_err(|e| match e {
+#[cfg(target_arch = "wasm32")]
+fn world_threads() -> Option<usize> {
+    let cores = web_sys::window().map_or(0.0, |w| w.navigator().hardware_concurrency());
+    Some(((cores as usize) / 2).clamp(2, 4))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_path(folder: &str) -> String {
+    let dir = store::world_dir(folder);
+    std::path::absolute(&dir)
+        .unwrap_or(dir)
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn save_path(folder: &str) -> String {
+    format!("/saves/{folder}")
+}
+
+fn data() -> Result<super::worldgen_data::Folders, String> {
+    super::worldgen_data::ensure().map_err(|e| match e {
         super::worldgen_data::Error::Missing(dir) => {
             crate::log_error!("worlds", "no {dir} in the game files");
             crate::lang::tr!("singleplayer.worldgen.missing").to_owned()
@@ -106,10 +137,15 @@ fn config(summary: &store::WorldSummary, view_distance: u32) -> Result<String, S
             crate::log_error!("worlds", "could not prepare the worldgen data: {detail}");
             crate::lang::trf!("singleplayer.worldgen.failed", detail)
         }
-    })?;
+    })
+}
+
+fn config(
+    summary: &store::WorldSummary,
+    view_distance: u32,
+    data: &super::worldgen_data::Folders,
+) -> String {
     let s = &summary.settings;
-    let dir = store::world_dir(&summary.folder);
-    let dir = std::path::absolute(&dir).unwrap_or(dir);
     let view = view_distance.max(MIN_VIEW_DISTANCE);
     let rules: serde_json::Map<String, serde_json::Value> = s
         .game_rules
@@ -126,8 +162,8 @@ fn config(summary: &store::WorldSummary, view_distance: u32) -> Result<String, S
             (k.clone(), value)
         })
         .collect();
-    Ok(serde_json::json!({
-        "save_path": dir.to_string_lossy(),
+    serde_json::json!({
+        "save_path": save_path(&summary.folder),
         "worldgen_data": data.worldgen.to_string_lossy(),
         "structure_data": data.structure.to_string_lossy(),
         "seed": s.seed,
@@ -139,9 +175,9 @@ fn config(summary: &store::WorldSummary, view_distance: u32) -> Result<String, S
         "view_distance": view,
         "simulation_distance": SIMULATION_DISTANCE.min(view),
         "player_name": crate::client::bot::username(),
-        "threads": WORLD_THREADS,
+        "threads": world_threads(),
     })
-    .to_string())
+    .to_string()
 }
 
 pub(crate) fn is_local() -> bool {
@@ -352,6 +388,7 @@ pub(crate) fn save_and_quit() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn shutdown() {
     let Some(local) = LOCAL.lock().unwrap().take() else {
         return;
@@ -373,5 +410,15 @@ pub(crate) fn shutdown() {
             }
             Some(_) => std::thread::sleep(EXIT_POLL),
         }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn shutdown() {
+    let mut slot = LOCAL.lock().unwrap();
+    let Some(local) = slot.as_mut() else { return };
+    if local.stage != Stage::Saving {
+        local.stage = Stage::Saving;
+        local.world.stop();
     }
 }

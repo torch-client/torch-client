@@ -8,6 +8,8 @@ use azalea_registry::builtin::ItemKind;
 use super::list::{BitList, Built, Entry};
 use crate::lang::Key;
 
+const TITLE: Key = Key::of("lists.items.title");
+
 static GROUPS: [Key; 1] = [Key::of("lists.items.group.items")];
 
 fn build() -> Built {
@@ -33,15 +35,17 @@ fn build() -> Built {
     (entries, Vec::new())
 }
 
-pub static LIST: BitList = BitList::new(
-    "items",
-    Key::of("lists.items.title"),
-    214.0,
-    &GROUPS,
-    false,
-    &[],
-    build,
-);
+pub static LIST: BitList = BitList::new("items", TITLE, 214.0, &GROUPS, false, &[], build);
+
+pub static STEAL: BitList = BitList::new("steal_items", TITLE, 214.0, &GROUPS, false, &[], build);
+
+pub static STORE: BitList = BitList::new("store_items", TITLE, 214.0, &GROUPS, false, &[], build);
+
+pub static NO_DROP: BitList =
+    BitList::new("no_drop_items", TITLE, 214.0, &GROUPS, false, &[], build);
+
+pub static AUTO_DROP: BitList =
+    BitList::new("auto_drop_items", TITLE, 214.0, &GROUPS, false, &[], build);
 
 static BY_NAME: OnceLock<HashMap<String, u16>> = OnceLock::new();
 
@@ -54,8 +58,12 @@ fn by_name() -> &'static HashMap<String, u16> {
 }
 
 pub fn item_selected(item: &str) -> bool {
+    in_list(&LIST, item)
+}
+
+pub fn in_list(list: &BitList, item: &str) -> bool {
     match by_name().get(item) {
-        Some(&i) => LIST.enabled(i as usize),
+        Some(&i) => list.enabled(i as usize),
         None => false,
     }
 }

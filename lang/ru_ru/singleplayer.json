@@ -1,6 +1,7 @@
 {
   "singleplayer.bad_config": "Библиотека одиночной игры отклонила настройки мира.",
   "singleplayer.busy": "Другой мир ещё открыт или сохраняется.",
+  "singleplayer.data.prompt": "Для одиночной игры нужно %s дополнительных файлов игры. Они берутся из загрузки игры размером около 38 МБ. Скачать их сейчас?",
   "singleplayer.export.button": "Экспорт мира",
   "singleplayer.export.done": "Мир экспортирован",
   "singleplayer.export.failed": "Не удалось экспортировать мир",
@@ -16,8 +17,16 @@
   "singleplayer.install.looking_up": "Поиск выпуска",
   "singleplayer.install.title": "Однократная установка",
   "singleplayer.library_missing": "Библиотека одиночной игры не найдена рядом с игрой.",
+  "singleplayer.size.measuring": "Измерение мира...",
+  "singleplayer.size.tip": "Размер мира: %s МБ",
   "singleplayer.unsupported": "Пока не поддерживается в одиночной игре.",
-  "singleplayer.data.prompt": "Для одиночной игры нужно %s дополнительных файлов игры. Они берутся из загрузки игры размером около 38 МБ. Скачать их сейчас?",
+  "singleplayer.web.damaged": "Скачанный сервер мира повреждён. Попробуйте ещё раз.",
+  "singleplayer.web.download_failed": "Загрузка не удалась: %s",
+  "singleplayer.web.no_module": "В этой сборке игры нет сервера мира для одиночной игры.",
+  "singleplayer.web.no_worker": "Не удалось запустить сервер мира: %s",
+  "singleplayer.web.not_isolated": "Для одиночной игры эта страница должна отдаваться с заголовками COOP и COEP, которые включают изоляцию от других источников. Этот сервер их не отправляет.",
+  "singleplayer.web.not_kept": "Браузер не сохранил сервер мира: %s",
+  "singleplayer.web.unavailable": "Одиночная игра недоступна на этой странице.",
   "singleplayer.worldgen.failed": "Не удалось подготовить данные генерации мира: %s",
   "singleplayer.worldgen.missing": "В файлах игры нет данных генерации мира. Очистите кэш ресурсов в настройках, чтобы скачать их заново."
 }

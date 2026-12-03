@@ -113,24 +113,29 @@ async fn ask(
     let mut socket =
         match crate::platform::time::timeout(CONNECT_TIMEOUT, Socket::connect(url)).await {
             Ok(socket) => socket?,
-            Err(()) => eyre::bail!(
-                "no websocket handshake from {url} within {} seconds",
-                CONNECT_TIMEOUT.as_secs()
-            ),
+            Err(()) => {
+                return Err(eyre::eyre!(
+                    "no websocket handshake from {url} within {} seconds",
+                    CONNECT_TIMEOUT.as_secs()
+                ));
+            }
         };
     socket
         .send_text(format!("Accept: {}", name.to_uppercase()))
         .await?;
 
-    let json =
-        match crate::platform::time::timeout(REPLY_TIMEOUT, reply(&mut socket, url, name)).await {
-            Ok(reply) => reply?,
-            Err(()) => eyre::bail!(
+    let json = match crate::platform::time::timeout(REPLY_TIMEOUT, reply(&mut socket, url, name))
+        .await
+    {
+        Ok(reply) => reply?,
+        Err(()) => {
+            return Err(eyre::eyre!(
                 "{url} did not answer `{name}` within {} seconds. A server ignores a query type it \
              does not serve rather than refusing it, and holds the socket open; see REPLY_TIMEOUT.",
                 REPLY_TIMEOUT.as_secs()
-            ),
-        };
+            ));
+        }
+    };
 
     let promised = json
         .get("data")
@@ -163,12 +168,16 @@ async fn icon_frame(socket: &mut Socket) -> eyre::Result<Vec<u8>> {
         match message {
             Frame::Binary(payload) if payload.len() == ICON_BYTES => return Ok(payload),
             Frame::Binary(payload) => {
-                eyre::bail!(
+                return Err(eyre::eyre!(
                     "the icon frame was {} bytes, not the {ICON_BYTES} a 64x64 image is",
                     payload.len()
-                )
+                ));
             }
-            Frame::Close(_) => eyre::bail!("the server closed the connection before the icon"),
+            Frame::Close(_) => {
+                return Err(eyre::eyre!(
+                    "the server closed the connection before the icon"
+                ));
+            }
             Frame::Text(_) | Frame::Other => {}
         }
     }
@@ -198,11 +207,15 @@ async fn reply(socket: &mut Socket, url: &str, name: &str) -> eyre::Result<serde
                 ignored += 1;
             }
             Frame::Close(reason) => match reason {
-                Some(reason) => eyre::bail!(
-                    "the server closed the connection without answering `{name}`: {reason}"
-                ),
+                Some(reason) => {
+                    return Err(eyre::eyre!(
+                        "the server closed the connection without answering `{name}`: {reason}"
+                    ));
+                }
                 None => {
-                    eyre::bail!("the server closed the connection without answering `{name}`")
+                    return Err(eyre::eyre!(
+                        "the server closed the connection without answering `{name}`"
+                    ));
                 }
             },
             Frame::Other => ignored += 1,

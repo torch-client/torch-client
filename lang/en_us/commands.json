@@ -129,6 +129,7 @@
   "commands.nbt.unknown_component": "Unknown component %s",
   "commands.nbt.count_range": "A count is a whole number from %1$s to %2$s",
   "commands.server.tip": "Shows what the server has said about itself: brand, version, players, distances and rules",
+  "commands.downloadworld.tip": "Saves the chunks around you to a .litematic now, or what %s has recorded so far",
   "commands.server.offline": "Not connected to a server",
   "commands.server.unsent": "not sent",
   "commands.server.yes": "yes",

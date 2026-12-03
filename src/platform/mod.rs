@@ -6,7 +6,11 @@ pub(crate) mod clipboard;
 pub(crate) mod device;
 #[cfg(all(
     target_arch = "wasm32",
-    any(feature = "asset_download", feature = "screen_record")
+    any(
+        feature = "asset_download",
+        feature = "screen_record",
+        feature = "world_download"
+    )
 ))]
 pub(crate) mod download;
 #[cfg(all(target_os = "android", singleplayer))]

@@ -4,7 +4,7 @@ use mlua::{Error, Lua, Table, UserData, UserDataMethods, Value};
 
 use super::api::Ctx;
 use super::game::game_fn;
-use crate::renderer::world_draw::{self, Node, Shape};
+use crate::renderer::world_draw::{self, Label, Node, Shape};
 
 const OWNER: &str = "lua";
 
@@ -12,11 +12,20 @@ const PER_MODULE: usize = 4096;
 const LINE_WIDTH: f64 = 0.05;
 const MAX_WIDTH: f64 = 1.0;
 const DEFAULT_COLOR: u32 = 0x40FF_FFFF;
+const LABEL_CHARS: usize = 256;
+const LABEL_SCALE_MIN: f64 = 0.25;
+const LABEL_SCALE_MAX: f64 = 8.0;
+
+#[derive(Clone)]
+enum Item {
+    Node(Node),
+    Label(Label),
+}
 
 struct Entry {
     id: u64,
     owner: usize,
-    node: Option<Node>,
+    node: Option<Item>,
 }
 
 struct Store {
@@ -57,9 +66,20 @@ pub(super) fn publish() {
         return;
     }
     let mut nodes = Vec::with_capacity(s.entries.len());
-    s.entries
-        .retain(|e| e.node.inspect(|n| nodes.push(*n)).is_some());
+    let mut labels = Vec::new();
+    s.entries.retain(|e| match &e.node {
+        Some(Item::Node(n)) => {
+            nodes.push(*n);
+            true
+        }
+        Some(Item::Label(l)) => {
+            labels.push(l.clone());
+            true
+        }
+        None => false,
+    });
     world_draw::set(OWNER, nodes);
+    world_draw::set_labels(OWNER, labels);
 }
 
 pub(super) fn drop_owner(owner: usize) {
@@ -91,7 +111,14 @@ impl UserData for Handle {
             let Some(e) = s.find(h.0) else {
                 return Ok(false);
             };
-            e.node = Some(read(&spec, e.node, "node:set")?);
+            let next = match &e.node {
+                Some(Item::Label(l)) => {
+                    Item::Label(read_label(&spec, Some(l.clone()), "node:set")?)
+                }
+                Some(Item::Node(n)) => Item::Node(read(&spec, Some(*n), "node:set")?),
+                None => return Ok(false),
+            };
+            e.node = Some(next);
             s.dirty = true;
             Ok(true)
         });
@@ -207,6 +234,86 @@ fn read(spec: &Table, base: Option<Node>, what: &str) -> mlua::Result<Node> {
     })
 }
 
+const LABEL_FIELDS: [&str; 8] = [
+    "pos", "text", "sub", "focus", "distance", "color", "scale", "range",
+];
+
+fn label_text(spec: &Table, k: &str, what: &str) -> mlua::Result<Option<std::sync::Arc<str>>> {
+    match spec.raw_get::<Value>(k)? {
+        Value::Nil => Ok(None),
+        Value::String(t) => {
+            let t = t.to_string_lossy();
+            let cut = t
+                .char_indices()
+                .nth(LABEL_CHARS)
+                .map_or(t.len(), |(i, _)| i);
+            Ok(Some(std::sync::Arc::from(&t[..cut])))
+        }
+        _ => Err(Error::runtime(format!("{what}: `{k}` is a string"))),
+    }
+}
+
+fn read_label(spec: &Table, base: Option<Label>, what: &str) -> mlua::Result<Label> {
+    known(spec, &LABEL_FIELDS, what)?;
+    let pos = match (spec.raw_get::<Value>("pos")?, &base) {
+        (Value::Nil, Some(b)) => b.pos,
+        (Value::Nil, None) => return Err(Error::runtime(format!("{what}: a label needs pos"))),
+        (v, _) => point(v, "pos", what)?,
+    };
+    let text = match (label_text(spec, "text", what)?, &base) {
+        (Some(t), _) => t,
+        (None, Some(b)) => b.text.clone(),
+        (None, None) => return Err(Error::runtime(format!("{what}: a label needs text"))),
+    };
+    let keep = |k: &str, old: Option<&std::sync::Arc<str>>| -> mlua::Result<std::sync::Arc<str>> {
+        Ok(label_text(spec, k, what)?
+            .or_else(|| old.cloned())
+            .unwrap_or_default())
+    };
+    let sub = keep("sub", base.as_ref().map(|b| &b.sub))?;
+    let focus = keep("focus", base.as_ref().map(|b| &b.focus))?;
+    let argb = match spec.raw_get::<Option<f64>>("color")? {
+        Some(c) if (0.0..=f64::from(u32::MAX)).contains(&c) && c.fract() == 0.0 => c as u32,
+        Some(c) => {
+            return Err(Error::runtime(format!(
+                "{what}: a colour is 0xAARRGGBB, not {c}"
+            )));
+        }
+        None => base.as_ref().map_or(0xFFFF_FFFF, |b| b.argb),
+    };
+    let scale = match spec.raw_get::<Option<f64>>("scale")? {
+        None => base.as_ref().map_or(1.0, |b| b.scale),
+        Some(v) if (LABEL_SCALE_MIN..=LABEL_SCALE_MAX).contains(&v) => v as f32,
+        Some(v) => {
+            return Err(Error::runtime(format!(
+                "{what}: scale is {LABEL_SCALE_MIN} to {LABEL_SCALE_MAX}, not {v}"
+            )));
+        }
+    };
+    let range = match spec.raw_get::<Option<f64>>("range")? {
+        None => base.as_ref().map_or(0.0, |b| b.range),
+        Some(v) if v >= 0.0 && v.is_finite() => v as f32,
+        Some(v) => {
+            return Err(Error::runtime(format!(
+                "{what}: range is 0 (no limit) or more blocks, not {v}"
+            )));
+        }
+    };
+    let distance = spec
+        .raw_get::<Option<bool>>("distance")?
+        .unwrap_or(base.as_ref().is_some_and(|b| b.distance));
+    Ok(Label {
+        pos,
+        text,
+        sub,
+        focus,
+        distance,
+        argb,
+        scale,
+        range,
+    })
+}
+
 fn width_of(spec: &Table, default: f64, what: &str) -> mlua::Result<f64> {
     match spec.raw_get::<Option<f64>>("width")? {
         None => Ok(default),
@@ -217,7 +324,7 @@ fn width_of(spec: &Table, default: f64, what: &str) -> mlua::Result<f64> {
     }
 }
 
-fn add(ctx: &Ctx, what: &str, node: Node) -> mlua::Result<Handle> {
+fn add(ctx: &Ctx, what: &str, node: Item) -> mlua::Result<Handle> {
     let (k, _) = ctx.caller(what)?;
     let mut s = store();
     let count = s.count(k);
@@ -244,7 +351,7 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
         "box",
         game_fn(lua, ctx, "torch.render.box", |_, ctx, spec: Table| {
             let what = "torch.render.box";
-            add(ctx, what, read(&spec, None, what)?)
+            add(ctx, what, Item::Node(read(&spec, None, what)?))
         })?,
     )?;
     t.raw_set(
@@ -263,7 +370,14 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
                 outline: false,
                 through: false,
             };
-            add(ctx, what, read(&spec, Some(base), what)?)
+            add(ctx, what, Item::Node(read(&spec, Some(base), what)?))
+        })?,
+    )?;
+    t.raw_set(
+        "label",
+        game_fn(lua, ctx, "torch.render.label", |_, ctx, spec: Table| {
+            let what = "torch.render.label";
+            add(ctx, what, Item::Label(read_label(&spec, None, what)?))
         })?,
     )?;
     t.raw_set("capture", super::capture::function(lua, ctx)?)?;

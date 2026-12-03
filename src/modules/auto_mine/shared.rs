@@ -187,6 +187,23 @@ pub(in crate::modules) fn best_tool(bot: &Client, state: BlockState) -> Option<u
     Some(best_tool_in_hotbar_for_block(state, &inv.inventory_menu).index as u8)
 }
 
+pub(in crate::modules) fn creative_tool(bot: &Client, selected: u8) -> Option<u8> {
+    let inv = bot.component::<Inventory>().ok()?;
+    let menu = &inv.inventory_menu;
+    let first = *menu.hotbar_slots_range().start();
+    let breaks = |h: u8| {
+        menu.slot(first + usize::from(h)).is_none_or(|s| {
+            s.as_present()
+                .and_then(|d| d.get_unless_removed::<azalea_inventory::components::Tool>())
+                .is_none_or(|t| t.can_destroy_blocks_in_creative)
+        })
+    };
+    if breaks(selected) {
+        return None;
+    }
+    (0..9u8).find(|&h| breaks(h))
+}
+
 pub(in crate::modules) fn harvests(bot: &Client, state: BlockState, slot: Option<u8>) -> bool {
     let (Some(slot), Ok(inv)) = (slot, bot.component::<Inventory>()) else {
         return true;

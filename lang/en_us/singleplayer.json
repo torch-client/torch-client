@@ -17,7 +17,16 @@
   "singleplayer.install.looking_up": "Looking up the release",
   "singleplayer.install.title": "One-time installation",
   "singleplayer.library_missing": "The singleplayer library was not found next to the game.",
+  "singleplayer.size.measuring": "Measuring the world...",
+  "singleplayer.size.tip": "World size: %s MB",
   "singleplayer.unsupported": "Not supported in singleplayer yet.",
+  "singleplayer.web.damaged": "The downloaded world server is damaged. Try again.",
+  "singleplayer.web.download_failed": "The download failed: %s",
+  "singleplayer.web.no_module": "This build of the game has no singleplayer world server.",
+  "singleplayer.web.no_worker": "Could not start the world server: %s",
+  "singleplayer.web.not_isolated": "Singleplayer needs this page to be served with the COOP and COEP headers, which make it cross-origin isolated. This server does not send them.",
+  "singleplayer.web.not_kept": "The browser did not keep the world server: %s",
+  "singleplayer.web.unavailable": "Singleplayer is not available on this page.",
   "singleplayer.worldgen.failed": "Could not prepare the world generation data: %s",
   "singleplayer.worldgen.missing": "The game files have no world generation data. Clear the cached assets in Options so they are downloaded again."
 }

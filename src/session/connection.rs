@@ -50,6 +50,7 @@ pub struct SessionState {
     pub inv_actions: Vec<InvAction>,
     #[cfg(feature = "ui_utils")]
     pub ui_utils: crate::modules::ui_utils::SessionUi,
+    pub inventory_tweaks: crate::modules::inventory_tweaks::SessionTweaks,
     pub hotbar_selected: u8,
     pub health: f32,
     pub health_display: HealthDisplay,

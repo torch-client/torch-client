@@ -1,6 +1,6 @@
 #[cfg(target_arch = "wasm32")]
 mod host;
-#[cfg(all(target_arch = "wasm32", feature = "seed_cracker"))]
+#[cfg(all(target_arch = "wasm32", any(feature = "seed_cracker", singleplayer)))]
 pub(crate) use host::{error_text, page_url, to_buffer};
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod mirror;

@@ -17,6 +17,7 @@ const NAME_MAX_LEN: usize = 32;
 const GRAY: u32 = 0xAAAAAA;
 const RED: u32 = 0xFF5555;
 const MIB: f64 = 1_048_576.0;
+const HAS_FOLDER: bool = !cfg!(target_arch = "wasm32");
 
 const LABEL_Y: f32 = 25.0;
 const NAME_Y: f32 = 39.0;
@@ -39,6 +40,7 @@ impl State {
         self.name.focus();
         self.has_icon = world.icon.is_some();
         self.error = None;
+        store::measure(&world.folder);
     }
 }
 
@@ -76,7 +78,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         vec![(
             label!("selectWorld.edit.openFolder"),
             true,
-            true,
+            HAS_FOLDER,
             Action::OpenFolder,
         )],
         vec![(
@@ -88,7 +90,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         vec![(
             label!("selectWorld.edit.backupFolder"),
             true,
-            true,
+            HAS_FOLDER,
             Action::BackupFolder,
         )],
     ];
@@ -113,6 +115,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let mut action = None;
     let mut unsupported_hover = false;
+    let mut optimize_hover = false;
 
     p.text_plain(
         label!("selectWorld.enterName"),
@@ -136,6 +139,9 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             };
             if !backed && ctx.hovering(bx, y, w, WIDGET_HEIGHT) {
                 unsupported_hover = true;
+            }
+            if matches!(act, Action::Optimize) && ctx.hovering(bx, y, w, WIDGET_HEIGHT) {
+                optimize_hover = true;
             }
             if button.draw(p, ctx) {
                 action = Some(act);
@@ -184,6 +190,15 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     if unsupported_hover {
         super::unsupported_tip(p, ctx);
+    } else if optimize_hover {
+        let tip = match store::measured(&edit.folder) {
+            Some(bytes) => crate::lang::trf!(
+                "singleplayer.size.tip",
+                format!("{:.1}", bytes as f64 / MIB)
+            ),
+            None => crate::lang::tr!("singleplayer.size.measuring").to_owned(),
+        };
+        super::hover_tooltip(p, ctx, &tip);
     }
 
     match action {
@@ -196,10 +211,14 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             Ok(()) => edit.has_icon = false,
             Err(e) => edit.error = Some(e),
         },
+        #[cfg(not(target_arch = "wasm32"))]
         Some(Action::OpenFolder) => {
             crate::platform::url::open_folder(&store::world_dir(&edit.folder))
         }
+        #[cfg(not(target_arch = "wasm32"))]
         Some(Action::BackupFolder) => crate::platform::url::open_folder(&store::backups_dir()),
+        #[cfg(target_arch = "wasm32")]
+        Some(Action::OpenFolder | Action::BackupFolder) => {}
         #[cfg(target_os = "android")]
         Some(Action::Export) => super::transfer::export(&edit.folder),
         Some(Action::Backup) => {

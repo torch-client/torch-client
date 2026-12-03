@@ -23,7 +23,7 @@ PROFILE=android
 MIN_SDK=28
 TARGET_SDK=36
 LIB=libtorch_client.so
-APK="dist/$(python3 tools/artifact_name.py name android)"
+APK="dist/$(python3 tools/artifact_name.py name android "$@")"
 
 SINGLEPLAYER=0
 PRESET=0
@@ -147,7 +147,7 @@ if [ "$SINGLEPLAYER" = 1 ]; then
     exit 1
   }
   echo "==> cargo +$TW_TOOLCHAIN -Z trim-paths build --release --target $TARGET --manifest-path $TW_DIR/Cargo.toml"
-  CARGO_PROFILE_RELEASE_TRIM_PATHS=all \
+  CARGO_PROFILE_RELEASE_TRIM_PATHS=all CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo "+$TW_TOOLCHAIN" -Z trim-paths build --release --target "$TARGET" --manifest-path "$TW_DIR/Cargo.toml" \
     ${cargo_extra[@]+"${cargo_extra[@]}"}
   TW_SO="$TW_DIR/target/$TARGET/release/libtorch_world.so"
@@ -179,6 +179,10 @@ fi
 if [ -n "${MC_ADDRESS:-}" ]; then
   echo "==> launch target $MC_ADDRESS"
   printf '%s\n%s\n' "$MC_ADDRESS" "${MC_USERNAME:-}" > "$STAGE/assets/launch.txt"
+fi
+
+if python3 tools/artifact_name.py has opengl "$@"; then
+  : > "$STAGE/assets/opengl"
 fi
 
 if [ -n "${MC_ENV:-}" ]; then

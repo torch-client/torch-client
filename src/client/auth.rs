@@ -73,7 +73,7 @@ pub fn state() -> Option<Auth> {
 }
 
 pub fn cancel() {
-    log_info!("auth", "sign-in cancelled");
+    crate::log_debug!("auth", "sign-in cancelled");
     clear();
 }
 
@@ -109,11 +109,7 @@ pub fn sign_in_with_token(token: String) -> Result<String, String> {
             )
         })?;
     let name = profile.name.clone();
-    log_info!(
-        "auth",
-        "the access token belongs to {name} ({})",
-        profile.id
-    );
+    log_info!("auth", "the access token is valid");
     let _ = CLI_SESSION.set(CliSession {
         name: name.clone(),
         uuid: profile.id,
@@ -187,7 +183,7 @@ async fn run(generation: u64) {
 
     let name = profile.name;
     let uuid = profile.id.to_string();
-    log_info!("auth", "signed in as {name} ({uuid})");
+    log_info!("auth", "signed in");
     publish(
         generation,
         Auth::Done {
@@ -269,7 +265,7 @@ pub async fn account() -> Result<azalea::account::Account, String> {
             &crate::client::bot::username(),
         ));
     };
-    log_info!("auth", "joining as {} ({})", session.name, session.source);
+    log_info!("auth", "joining with a session from {}", session.source);
     Ok(MicrosoftAccount::new(session.name, session.uuid, session.token, session.refresh).into())
 }
 
@@ -325,7 +321,7 @@ pub(crate) async fn active_session() -> Result<Option<ActiveSession>, String> {
         }));
     }
 
-    log_info!("auth", "renewing the session for {}", entry.name);
+    log_info!("auth", "renewing the session");
     let session = sign_in(&refresh, &entry.name).await?;
     accountlist::update_tokens(
         &uuid.to_string(),
@@ -447,7 +443,7 @@ impl azalea::account::AccountTrait for MicrosoftAccount {
                 &minecraft.minecraft_access_token,
                 minecraft.mca.expires_at,
             );
-            log_info!("auth", "renewed the session for {}", self.username);
+            log_info!("auth", "renewed the session");
             Ok(())
         })
     }

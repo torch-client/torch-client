@@ -6479,7 +6479,7 @@ dependencies = [
 
 [[package]]
 name = "torch-client"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "alsa",
  "arboard",
@@ -7187,6 +7187,7 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.18",
  "wgpu-core-deps-apple",
+ "wgpu-core-deps-emscripten",
  "wgpu-core-deps-wasm",
  "wgpu-core-deps-windows-linux-android",
  "wgpu-hal",
@@ -7199,6 +7200,15 @@ name = "wgpu-core-deps-apple"
 version = "29.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f5e39e26c4c0e07589e67d18546cf79ff45383659fc72fca4dd293358a0347f3"
+dependencies = [
+ "wgpu-hal",
+]
+
+[[package]]
+name = "wgpu-core-deps-emscripten"
+version = "29.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01e09be551dc939498bdd5f6b2c66e55ab275dad25825267a08605a80fc9f0af"
 dependencies = [
  "wgpu-hal",
 ]
@@ -7617,7 +7627,6 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 name = "winit"
 version = "0.30.13"
 source = "git+https://github.com/xpncvr/winit?rev=fc822188fbe7f39fff62a2b269266ef3cd84dc74#fc822188fbe7f39fff62a2b269266ef3cd84dc74"
-
 dependencies = [
  "ahash",
  "android-activity",

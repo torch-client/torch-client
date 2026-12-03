@@ -4,14 +4,16 @@ use std::sync::{Mutex, PoisonError};
 
 use azalea::Client;
 use azalea::block::BlockState;
+use azalea::interact::BlockStatePredictionHandler;
 use azalea::mining::MineBlockPos;
 use azalea::pathfinder::player_pos_to_block_pos;
+use azalea_core::game_type::GameMode;
 use azalea_core::hit_result::{BlockHitResult, HitResult};
 use azalea_core::position::BlockPos;
 
 use super::auto_mine::shared::{
-    self, EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, exposes_fluid, harvests,
-    inventory_full, present, select_tool, solid, state_at,
+    self, EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, creative_tool, exposes_fluid,
+    harvests, inventory_full, present, select_tool, solid, state_at,
 };
 use super::auto_mine::{FluidRule, InvFull, LowHealth};
 use super::list::BitList;
@@ -50,6 +52,10 @@ const CAP: usize = 32;
 const VEIN_CAP: usize = 64;
 
 const REVEAL_TICKS: i64 = 10;
+
+const VEIN_WAIT: i64 = 20;
+
+const VEIN_GRACE: i64 = 2;
 
 const TRAVEL_IDLE: i64 = 300;
 
@@ -192,6 +198,7 @@ struct Run {
     fallback_said: bool,
     tool_said: bool,
     rest: Vec<BlockPos>,
+    dug: HashSet<BlockPos>,
 }
 
 #[derive(Clone, Copy)]
@@ -216,6 +223,12 @@ enum Stage {
         turn: f32,
         tool: Option<u8>,
     },
+    Vein {
+        from: BlockPos,
+        group: u8,
+        until: i64,
+        acked: Option<i64>,
+    },
     Home {
         pos: BlockPos,
         leg: Option<(i64, BlockPos)>,
@@ -238,6 +251,7 @@ impl Run {
             fallback_said: false,
             tool_said: false,
             rest: Vec::new(),
+            dug: HashSet::new(),
         }
     }
 
@@ -258,6 +272,7 @@ enum Halt {
     NoKinds,
     NoRoute,
     Stalled,
+    NoTool(String),
     Hazard,
     Full,
     NeedEsp,
@@ -409,6 +424,38 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
                 }
                 break;
             }
+            Stage::Vein {
+                from,
+                group,
+                until,
+                acked,
+            } => {
+                let acked = acked.or_else(|| (!predicting(bot, from)).then_some(now));
+                if acked.is_none_or(|at| now < at + VEIN_GRACE) && now < until {
+                    run.stage = Stage::Vein {
+                        from,
+                        group,
+                        until,
+                        acked,
+                    };
+                    break;
+                }
+                let vein = find::vein(
+                    bot,
+                    from,
+                    &run.want,
+                    group,
+                    &run.dug,
+                    &run.bad,
+                    y_limits(s),
+                    VEIN_CAP,
+                );
+                let near = in_reach(&vein, feet, eye);
+                run.rest = vein.into_iter().filter(|p| !near.contains(p)).collect();
+                run.list = near;
+                run.stage = Stage::Choose { arrived: false };
+                continue;
+            }
             Stage::Home { pos: home, leg } => {
                 halt = home_step(bot, run, s, home, leg, feet, now);
                 break;
@@ -450,16 +497,18 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
                         halt = Some(Halt::Done(HomeNote::Off));
                         break;
                     }
-                    run.list = if s.flag(setting::VEIN) {
-                        let vein =
-                            find::vein(bot, t, &run.want, group, &run.bad, y_limits(s), VEIN_CAP);
-                        let near = in_reach(&vein, feet, eye);
-                        run.rest = vein.into_iter().filter(|p| !near.contains(p)).collect();
-                        near
+                    if s.flag(setting::VEIN) {
+                        run.dug.insert(t);
+                        run.stage = Stage::Vein {
+                            from: t,
+                            group,
+                            until: now + VEIN_WAIT,
+                            acked: None,
+                        };
                     } else {
-                        Vec::new()
-                    };
-                    run.stage = Stage::Choose { arrived: false };
+                        run.list.clear();
+                        run.stage = Stage::Choose { arrived: false };
+                    }
                     continue;
                 }
                 let ready = select_tool(bot, tool);
@@ -542,9 +591,15 @@ fn choose(
         run.rest.clear();
     }
     let amount = limit(s);
+    let in_creative = creative(bot);
     let mut arrived = arrived;
     for _ in 0..8 {
+        if run.list.is_empty() && matches!(run.want, Want::Ores(_)) {
+            let rest = std::mem::take(&mut run.rest);
+            run.list = rest.into_iter().filter(|p| !run.bad.contains(p)).collect();
+        }
         if run.list.is_empty() {
+            run.dug.clear();
             match find::candidates(
                 bot,
                 shared,
@@ -616,15 +671,13 @@ fn choose(
                     FluidRule::Stop => return Next::Halt(Halt::Hazard),
                 }
             }
-            let stage = mine_stage(bot, s, t, state, group, aim, now);
+            let stage = mine_stage(bot, s, t, state, group, aim, now, in_creative);
             if let Stage::Mine { tool, .. } = stage
+                && !in_creative
                 && !harvests(bot, state, tool)
             {
-                run.drop_block(t);
-                run.unreachable += 1;
-                if !run.tool_said {
-                    run.tool_said = true;
-                    say(shared, crate::lang::tr!("ore_miner.no_tool"));
+                if let Some(h) = refuse(shared, run, t) {
+                    return Next::Halt(h);
                 }
                 continue;
             }
@@ -640,11 +693,47 @@ fn choose(
         if run.list.is_empty() {
             continue;
         }
+        if !in_creative {
+            let states: Vec<(BlockPos, BlockState)> = {
+                let Ok(world) = bot.world() else {
+                    return Next::Wait;
+                };
+                let w = world.read();
+                run.list
+                    .iter()
+                    .filter_map(|p| w.get_block_state(*p).map(|st| (*p, st)))
+                    .collect()
+            };
+            for (p, st) in states {
+                if run.want.group(st).is_some() && !harvests(bot, st, best_tool(bot, st)) {
+                    if let Some(h) = refuse(shared, run, p) {
+                        return Next::Halt(h);
+                    }
+                }
+            }
+            if run.list.is_empty() {
+                continue;
+            }
+        }
         return Next::Travel;
     }
     Next::Wait
 }
 
+fn refuse(shared: &SharedMutex, run: &mut Run, t: BlockPos) -> Option<Halt> {
+    if let Some(name) = run.want.single_name() {
+        return Some(Halt::NoTool(name));
+    }
+    run.drop_block(t);
+    run.unreachable += 1;
+    if !run.tool_said {
+        run.tool_said = true;
+        say(shared, crate::lang::tr!("ore_miner.no_tool"));
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 fn mine_stage(
     bot: &Client,
     s: &Store,
@@ -653,6 +742,7 @@ fn mine_stage(
     group: u8,
     aim: [f64; 3],
     now: i64,
+    creative: bool,
 ) -> Stage {
     let (lo, hi) = s.range(setting::TURN);
     let (dlo, dhi) = s.range(setting::DELAY);
@@ -663,8 +753,17 @@ fn mine_stage(
         arm_at: now + (roll(dlo, dhi) / MS_PER_TICK).round() as i64,
         stall_at: now + STALL_TICKS,
         turn: roll(lo, hi),
-        tool: best_tool(bot, state),
+        tool: if creative {
+            creative_tool(bot, bot.selected_hotbar_slot().unwrap_or(0))
+        } else {
+            best_tool(bot, state)
+        },
     }
+}
+
+fn creative(bot: &Client) -> bool {
+    bot.component::<GameMode>()
+        .is_ok_and(|gm| *gm == GameMode::Creative)
 }
 
 fn route_watch(
@@ -766,6 +865,11 @@ fn wants(mask: u16, kind: Kind) -> bool {
     mask >> kind as u16 & 1 != 0
 }
 
+fn predicting(bot: &Client, pos: BlockPos) -> bool {
+    bot.component::<BlockStatePredictionHandler>()
+        .is_ok_and(|h| h.is_predicting(pos))
+}
+
 fn nearest(list: &[BlockPos], feet: BlockPos) -> Option<BlockPos> {
     list.iter().copied().min_by_key(|p| find::dist2(*p, feet))
 }
@@ -776,6 +880,7 @@ fn pause(bot: &Client, run: &mut Run) {
     }
     run.stage = match run.stage {
         Stage::Home { pos, .. } => Stage::Home { pos, leg: None },
+        Stage::Vein { .. } => run.stage,
         _ => Stage::Choose { arrived: false },
     };
 }
@@ -859,6 +964,9 @@ fn stop(
         }
         Halt::Stalled => {
             crate::lang::trf!("ore_miner.end.stalled", t.0, t.1, t.2)
+        }
+        Halt::NoTool(name) => {
+            crate::lang::trf!("ore_miner.end.no_tool", name, t.0, t.1, t.2)
         }
         Halt::Hazard => {
             crate::lang::trf!("ore_miner.end.hazard", t.0, t.1, t.2)

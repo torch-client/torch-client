@@ -5,13 +5,18 @@ use std::task::{Context, Poll};
 
 use azalea_protocol::connect::{Connection, transport};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::UnboundedReceiver;
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::library::World;
 
+#[cfg(not(target_arch = "wasm32"))]
 const READ_WAIT_MS: u32 = 50;
+#[cfg(not(target_arch = "wasm32"))]
 const READ_CHUNK: usize = 64 * 1024;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn connect(world: Arc<World>) -> Result<transport::HandshakeConn, String> {
     let (to_client, incoming) = unbounded_channel();
     let reader = Arc::clone(&world);
@@ -19,15 +24,28 @@ pub(super) fn connect(world: Arc<World>) -> Result<transport::HandshakeConn, Str
         .name("world pipe".into())
         .spawn(move || pump(&reader, &to_client))
         .map_err(|e| format!("could not start the world pipe thread: {e}"))?;
-    Ok(Connection::wrap_stream(Pipe {
+    Ok(wrap(world, incoming))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn connect(world: Arc<World>) -> Result<transport::HandshakeConn, String> {
+    let incoming = world
+        .take_incoming()
+        .ok_or_else(|| "the world's connection was taken already".to_owned())?;
+    Ok(wrap(world, incoming))
+}
+
+fn wrap(world: Arc<World>, incoming: UnboundedReceiver<Vec<u8>>) -> transport::HandshakeConn {
+    Connection::wrap_stream(Pipe {
         world,
         incoming,
         pending: Vec::new(),
         taken: 0,
         closed: false,
-    }))
+    })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn pump(world: &World, to_client: &UnboundedSender<Vec<u8>>) {
     let mut buf = vec![0u8; READ_CHUNK];
     while !to_client.is_closed() {

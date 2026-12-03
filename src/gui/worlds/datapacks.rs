@@ -240,6 +240,9 @@ impl State {
 }
 
 fn dir() -> PathBuf {
+    #[cfg(target_arch = "wasm32")]
+    return PathBuf::from("datapacks");
+    #[cfg(not(target_arch = "wasm32"))]
     crate::platform::storage::dir().join("datapacks")
 }
 

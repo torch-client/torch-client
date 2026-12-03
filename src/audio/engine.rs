@@ -238,7 +238,7 @@ fn run(index_id: &str) {
         let decoder = match rodio::Decoder::new(cursor) {
             Ok(decoder) => decoder,
             Err(e) => {
-                crate::log_warn!("audio", "{} will not decode: {e}", sound.key);
+                crate::log_warn_once!("audio", "{} will not decode: {e}", sound.key);
                 continue;
             }
         };
@@ -379,7 +379,7 @@ impl Drop for LoopVoice {
 fn load(pack: &mut Pack, key: &str, stream: bool) -> Option<std::io::Cursor<Arc<[u8]>>> {
     let bytes = pack.read(key, stream);
     if bytes.is_none() {
-        crate::log_warn!("audio", "no such sound in the pack: {key}");
+        crate::log_warn_once!("audio", "no such sound in the pack: {key}");
     }
     bytes.map(std::io::Cursor::new)
 }
@@ -437,7 +437,7 @@ fn voice_source(
     match source {
         Ok(source) => Some(source),
         Err(e) => {
-            crate::log_warn!("audio", "{key} will not decode: {e}");
+            crate::log_warn_once!("audio", "{key} will not decode: {e}");
             None
         }
     }

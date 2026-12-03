@@ -150,7 +150,7 @@ pub fn poll(state: &mut GuiState) {
 fn over_click_gui(state: &GuiState) -> bool {
     #[cfg(feature = "click_gui")]
     {
-        state.screen == Screen::ClickGui && !state.clickgui_parent.is_menu()
+        state.screen == Screen::ClickGui && !state.clickgui_over_menu()
     }
     #[cfg(not(feature = "click_gui"))]
     {

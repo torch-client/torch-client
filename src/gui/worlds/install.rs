@@ -121,7 +121,11 @@ fn progress(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, stage: &Stag
 }
 
 fn failed(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, error: &str) {
-    let message = format!("{}\n{error}", tr!("singleplayer.library_missing"));
+    #[cfg(not(target_arch = "wasm32"))]
+    let missing = tr!("singleplayer.library_missing");
+    #[cfg(target_arch = "wasm32")]
+    let missing = tr!("singleplayer.web.unavailable");
+    let message = format!("{missing}\n{error}");
     let buttons = [
         tr!("install.try_again").to_owned(),
         label!("gui.back").to_owned(),

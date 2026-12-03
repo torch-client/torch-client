@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::auto_armor::ArmorProtection;
 use super::auto_bow::ShootMode;
 use super::auto_mace::{AimPoint, MaceSlot};
 use super::auto_mine::{FluidRule, InvFull, LowHealth, MineMode, ReachMode};
@@ -7,14 +8,17 @@ use super::auto_totem::TotemMode;
 use super::better_tooltips::{DEFAULT_DISPLAY as BETTER_TOOLTIPS_DISPLAY, DisplayWhen};
 use super::builder::{BreakMode, BuildMode};
 use super::crystal_aura::CrystalSwitch;
+use super::elytra_fly::{ElytraMode, YawLock};
 use super::esp::Shape;
 use super::extra_hud::{Durability, Shown};
 use super::farmer::Crop;
 use super::flight::AntiKick;
 use super::freecam::InputMode;
 use super::fullbright::FullbrightMode;
+use super::inventory_tweaks::{AutoMove, ItemFilter};
 use super::kill_aura::{AgeFilter, AttackItems, Priority, RotateMode, ShieldMode};
 use super::list::BitList;
+use super::lunge_swap::{Carrier, SpearSlot};
 use super::nametags::{Health, Sizing};
 use super::ore_miner::OreSource;
 use super::scaffold::{BlockFilter, ScaffoldMode, Tower};
@@ -234,15 +238,16 @@ impl Category {
     }
 
     pub fn label(self) -> &'static str {
-        const KEYS: [Key; 5] = [
-            Key::of("modules.category.combat"),
-            Key::of("modules.category.render"),
-            Key::of("modules.category.world"),
-            Key::of("modules.category.movement"),
-            Key::of("modules.category.misc"),
-        ];
-        KEYS[self as usize].get()
+        Self::KEYS[self as usize].get()
     }
+
+    pub(crate) const KEYS: [Key; 5] = [
+        Key::of("modules.category.combat"),
+        Key::of("modules.category.render"),
+        Key::of("modules.category.world"),
+        Key::of("modules.category.movement"),
+        Key::of("modules.category.misc"),
+    ];
 
     pub fn modules(self) -> impl Iterator<Item = &'static ModuleDef> {
         modules().filter(move |m| m.category == self)
@@ -560,6 +565,9 @@ const TOTEM_CHECKS: Show = Show::Any(&[
     Show::On(offset_of(auto_totem::MAINHAND.0)),
 ]);
 
+const AUTO_ARMOR_BREAK: Show = Show::On(offset_of(auto_armor::ANTI_BREAK.0));
+const AUTO_ARMOR_LEGIT: Show = Show::Off(offset_of(auto_armor::ILLEGIT.0));
+
 const SCAFFOLD_LEGIT: Show = Show::is(scaffold::MODE.0, &[ScaffoldMode::Legit as u8]);
 const SCAFFOLD_BRIDGE: Show = Show::is(
     scaffold::MODE.0,
@@ -586,9 +594,55 @@ const BETTER_TOOLTIPS_KEYBIND: Show = Show::is(
 );
 const BETTER_TOOLTIPS_MAPS: Show = Show::On(offset_of(better_tooltips::MAPS.0));
 
+const LUNGE_SWAP_SETTLE: Show = Show::is(lunge_swap::CARRIER.0, &[Carrier::Empty as u8]);
+
 const UI_UTILS_BYPASS: Show = Show::On(offset_of(ui_utils::BYPASS_PACK.0));
 
+const ELYTRA_STEERED: Show = Show::is(
+    elytra_fly::MODE.0,
+    &[ElytraMode::Vanilla as u8, ElytraMode::Packet as u8],
+);
+const ELYTRA_NOT_BOUNCE: Show = Show::is(
+    elytra_fly::MODE.0,
+    &[
+        ElytraMode::Vanilla as u8,
+        ElytraMode::Packet as u8,
+        ElytraMode::Pitch40 as u8,
+    ],
+);
+const ELYTRA_PITCH40: Show = Show::is(elytra_fly::MODE.0, &[ElytraMode::Pitch40 as u8]);
+const ELYTRA_BOUNCE: Show = Show::is(elytra_fly::MODE.0, &[ElytraMode::Bounce as u8]);
+const ELYTRA_ACCELERATION: Show = Show::All(&[
+    ELYTRA_STEERED,
+    Show::On(offset_of(elytra_fly::ACCELERATION.0)),
+]);
+const ELYTRA_CRASH: Show = Show::All(&[
+    ELYTRA_NOT_BOUNCE,
+    Show::On(offset_of(elytra_fly::NO_CRASH.0)),
+]);
+const ELYTRA_YAW: Show = Show::All(&[
+    ELYTRA_BOUNCE,
+    Show::is(elytra_fly::YAW_LOCK.0, &[YawLock::Simple as u8]),
+]);
+const ELYTRA_PITCH: Show =
+    Show::All(&[ELYTRA_BOUNCE, Show::On(offset_of(elytra_fly::PITCH_LOCK.0))]);
+const ELYTRA_RESTART: Show =
+    Show::All(&[ELYTRA_BOUNCE, Show::On(offset_of(elytra_fly::RESTART.0))]);
+const ELYTRA_PILOT: Show = Show::All(&[
+    ELYTRA_STEERED,
+    Show::On(offset_of(elytra_fly::AUTO_PILOT.0)),
+]);
+const ELYTRA_FIREWORKS: Show = Show::All(&[
+    ELYTRA_STEERED,
+    Show::On(offset_of(elytra_fly::AUTO_PILOT.0)),
+    Show::On(offset_of(elytra_fly::USE_FIREWORKS.0)),
+]);
+
+const AIR_PLACE_RANGE: Show = Show::On(offset_of(air_place::CUSTOM_RANGE.0));
+
 const COORD_LOGGER_LINE: Show = Show::On(offset_of(coord_logger::LINE.0));
+
+const WORLD_DOWNLOAD_RADIUS: Show = Show::Off(offset_of(world_download::LOADED.0));
 
 const AUTO_MINE_AREA: Show = Show::is(auto_mine::MODE.0, &[MineMode::Area as u8]);
 const AUTO_MINE_CORRIDOR: Show = Show::is(auto_mine::MODE.0, &[MineMode::Corridor as u8]);
@@ -773,6 +827,22 @@ modules! {
             Toggle { on: false };
     }
 
+    LungeSwap / lunge_swap: Combat, Normal,
+        "Stabs with a Lunge spear from another hotbar slot, at the attack speed of the item you hold" {
+        SPEAR: "Spear slot",
+            "Hotbar slot the Lunge spear is taken from. Auto keeps a held one, else takes the first",
+            Enum<SpearSlot> { default: SpearSlot::Auto };
+        CARRIER: "Carrier",
+            "Empty slot needs a free hotbar slot and has the server hold an empty hand for the Settle ticks, which charges at once. Held item waits on the held item's own charge",
+            Enum<Carrier> { default: Carrier::Empty };
+        SETTLE: "Settle",
+            "Ticks the server holds the empty slot before the stab",
+            Slider { min: 1.0, max: 5.0, value: 1.0, decimals: 0 } if LUNGE_SWAP_SETTLE;
+        KEY: "Key",
+            "Stabs once per press, with no screen open",
+            Key { default: Bound::Key(KeyCode::KeyG) };
+    }
+
     AutoTotem / auto_totem: Combat, Normal,
         "Keeps a Totem of Undying in your offhand, always or when the next hit could kill" {
         MODE: "Mode",
@@ -799,6 +869,43 @@ modules! {
         DELAY: "Delay",
             "Milliseconds after a move before the next one, rolled fresh inside this range",
             Range { min: 0.0, max: 500.0, low: 0.0, high: 100.0, decimals: 0, log: false };
+    }
+
+    AutoArmor / auto_armor: Combat, Normal,
+        "Wears the best armour in your inventory, one piece per move" {
+        PROTECTION: "Protection",
+            "The protection enchantment weighed three times in the score",
+            Enum<ArmorProtection> { default: ArmorProtection::Protection };
+        BLAST_LEGGINGS: "Blast leggings",
+            "Weigh Blast Protection on leggings whatever Protection says",
+            Toggle { on: true };
+        AVOID_BINDING: "Avoid binding",
+            "Never put on a piece with Curse of Binding, and rank a worn one lower",
+            Toggle { on: true };
+        AVOID_FROST_WALKER: "Avoid frost walker",
+            "Never put on boots with Frost Walker, and rank worn ones lower",
+            Toggle { on: true };
+        ANTI_BREAK: "Anti break",
+            "Skip pieces about to break, and take a worn one off when nothing replaces it",
+            Toggle { on: false };
+        BREAK_AT: "Break at",
+            "Uses left at or under which a piece counts as about to break",
+            Slider { min: 1.0, max: 100.0, value: 10.0, decimals: 0 } if AUTO_ARMOR_BREAK;
+        KEEP_ELYTRA: "Keep elytra",
+            "Never replace a worn elytra with a chestplate",
+            Toggle { on: true };
+        HOTBAR: "Hotbar",
+            "With no screen open and the crosshair on nothing, right-click a better piece from the hotbar",
+            Toggle { on: true } if AUTO_ARMOR_LEGIT;
+        INVENTORY: "Inventory",
+            "With your inventory open and the cursor empty, shift-click or number-key a better piece on",
+            Toggle { on: true } if AUTO_ARMOR_LEGIT;
+        ILLEGIT: "Illegit",
+            "Click armour on in your own inventory under any screen but a container's, or none, instead of only the moves a hand can make",
+            Toggle { on: false };
+        DELAY: "Delay",
+            "Milliseconds after a move before the next one, rolled fresh inside this range",
+            Range { min: 0.0, max: 1000.0, low: 150.0, high: 300.0, decimals: 0, log: false };
     }
 
     CrystalAura / crystal_aura: Combat, Blatant,
@@ -1142,6 +1249,16 @@ modules! {
             Slider { min: 4.0, max: 128.0, value: 32.0, decimals: 0 };
     }
 
+    WorldDownload / world_download: World, Legit,
+        "Saves the chunks around you to a .litematic. Chunks still to load are marked orange; it saves and turns off once all are in" if built(feature = "world_download") {
+        LOADED: "Loaded area",
+            "Save the area the server sends you. Off uses Radius",
+            Toggle { on: true };
+        RADIUS: "Radius",
+            "How far from where you turned it on, in chunks. At most 32 in the browser",
+            Slider { min: 1.0, max: 64.0, value: 32.0, decimals: 0 } if WORLD_DOWNLOAD_RADIUS;
+    }
+
     SeedCracker / seed_cracker: World, Legit,
         "Works out the world seed from structures, End pillars and decorations" {
         FINDERS: "Finders",
@@ -1335,6 +1452,12 @@ modules! {
             Toggle { on: false };
         LIGHTNING: "Lightning flash", "No sky flash when lightning strikes",
             Toggle { on: false };
+        FAKE_AIR: "Fake air filter",
+            "No faces inside small air pockets sealed in solid blocks, the kind an anti-xray scatters through terrain",
+            Toggle { on: false };
+        POCKET_SIZE: "Pocket size",
+            "The largest sealed pocket, in blocks, that counts as fake",
+            Slider { min: 1.0, max: 8.0, value: 1.0, decimals: 0 } if Show::On(offset_of(no_render::FAKE_AIR.0));
     }
 
     Freecam / freecam: World, Legit,
@@ -1567,6 +1690,19 @@ modules! {
             Slider { min: 2.0, max: 6.0, value: 4.4, decimals: 1 };
     }
 
+    AirPlace / air_place: World, Blatant,
+        "Places the held block where your crosshair points, with nothing there to place against" {
+        RENDER: "Render",
+            "Outline the cell a right click would fill",
+            Toggle { on: true };
+        CUSTOM_RANGE: "Custom range",
+            "Reach the cell at Range instead of your block reach",
+            Toggle { on: false };
+        RANGE: "Range",
+            "Blocks from your eye to the cell. The server allows your block reach, 4.5 in survival, plus 1",
+            Slider { min: 0.0, max: 6.0, value: 5.0, decimals: 1 } if AIR_PLACE_RANGE;
+    }
+
     Flight / flight: Movement, Blatant,
         "Flies without the server having granted it, at creative speed" {
         SPEED: "Speed",
@@ -1581,6 +1717,112 @@ modules! {
         FOR: "Anti kick for",
             "Ticks each reset lasts, which under Drop is how far you sag. Packet always uses at least 3",
             Slider { min: 1.0, max: 20.0, value: 1.0, decimals: 0 };
+    }
+
+    ElytraFly / elytra_fly: Movement, Blatant,
+        "Gives you more control over your elytra" {
+        MODE: "Mode",
+            "Vanilla steers the glide with the walk keys. Packet adds a creative-flight claim and glide packets. Pitch40 gains and spends height on its own. Bounce skims the ground, reopening the glide each time it closes",
+            Enum<ElytraMode> { default: ElytraMode::Vanilla };
+        AUTO_TAKE_OFF: "Auto take off",
+            "Open the glide once jump has been held for 8 ticks, with no second press",
+            Toggle { on: false } if ELYTRA_STEERED;
+        FALL_MULTIPLIER: "Fall multiplier",
+            "Share of the glide's own descent kept each tick. 0 holds your height",
+            Slider { min: 0.0, max: 1.0, value: 0.01, decimals: 2 } if ELYTRA_STEERED;
+        HORIZONTAL_SPEED: "Horizontal speed",
+            "Blocks a tick while a walk key is held",
+            Slider { min: 0.0, max: 10.0, value: 1.0, decimals: 2 } if ELYTRA_STEERED;
+        VERTICAL_SPEED: "Vertical speed",
+            "Twice the blocks a tick added while jump or sneak is held",
+            Slider { min: 0.0, max: 10.0, value: 1.0, decimals: 2 } if ELYTRA_STEERED;
+        ACCELERATION: "Acceleration",
+            "Build up to Horizontal speed instead of starting at it",
+            Toggle { on: false } if ELYTRA_STEERED;
+        ACCELERATION_STEP: "Acceleration step",
+            "Tenths of a block a tick added to the speed each tick a walk key is held",
+            Slider { min: 0.1, max: 5.0, value: 1.0, decimals: 1 } if ELYTRA_ACCELERATION;
+        ACCELERATION_START: "Acceleration start",
+            "Blocks a tick added on top of each step",
+            Slider { min: 0.0, max: 5.0, value: 0.0, decimals: 2 } if ELYTRA_ACCELERATION;
+        STOP_IN_WATER: "Stop in water",
+            "Close the glide on touching water",
+            Toggle { on: true } if ELYTRA_NOT_BOUNCE;
+        NO_UNLOADED_CHUNKS: "No unloaded chunks",
+            "Stop short of chunks that have not arrived yet",
+            Toggle { on: true };
+        AUTO_HOVER: "Auto hover",
+            "While sneak is held, sink to 0.3 above the ground and hold there",
+            Toggle { on: false } if ELYTRA_NOT_BOUNCE;
+        NO_CRASH: "No crash",
+            "Stop moving forward when a block lies ahead",
+            Toggle { on: false } if ELYTRA_NOT_BOUNCE;
+        CRASH_LOOK_AHEAD: "Crash look ahead",
+            "Blocks ahead No crash looks for a wall",
+            Slider { min: 1.0, max: 15.0, value: 5.0, decimals: 0 } if ELYTRA_CRASH;
+        INSTA_DROP: "Insta drop",
+            "When switched off mid-glide, claim the ground until the server closes the glide",
+            Toggle { on: false } if ELYTRA_NOT_BOUNCE;
+        PITCH40_LOWER: "Pitch40 lower bounds",
+            "Height at which the dive turns into a climb",
+            Slider { min: -128.0, max: 360.0, value: 80.0, decimals: 0 } if ELYTRA_PITCH40;
+        PITCH40_UPPER: "Pitch40 upper bounds",
+            "Height at which the climb turns back into a dive. You must be above it to start",
+            Slider { min: -128.0, max: 360.0, value: 120.0, decimals: 0 } if ELYTRA_PITCH40;
+        PITCH40_SPEED: "Pitch40 rotate speed",
+            "Degrees a tick the pitch rises while climbing",
+            Slider { min: 1.0, max: 20.0, value: 15.0, decimals: 0 } if ELYTRA_PITCH40;
+        AUTO_JUMP: "Auto jump",
+            "Hold jump for you",
+            Toggle { on: true } if ELYTRA_BOUNCE;
+        YAW_LOCK: "Yaw lock",
+            "None leaves the yaw alone, Smart turns to the nearest eighth of a turn, Simple to Yaw",
+            Enum<YawLock> { default: YawLock::Smart } if ELYTRA_BOUNCE;
+        YAW: "Yaw",
+            "The yaw Simple turns to",
+            Slider { min: 0.0, max: 360.0, value: 0.0, decimals: 0 } if ELYTRA_YAW;
+        PITCH_LOCK: "Pitch lock",
+            "Hold the pitch at Pitch",
+            Toggle { on: true } if ELYTRA_BOUNCE;
+        PITCH: "Pitch",
+            "Degrees below level to look",
+            Slider { min: 0.0, max: 90.0, value: 85.0, decimals: 0 } if ELYTRA_PITCH;
+        RESTART: "Restart",
+            "Reopen the glide after the server pulls you back",
+            Toggle { on: true } if ELYTRA_BOUNCE;
+        RESTART_DELAY: "Restart delay",
+            "Ticks to wait before reopening the glide after the server pulls you back",
+            Slider { min: 0.0, max: 20.0, value: 7.0, decimals: 0 } if ELYTRA_RESTART;
+        SPRINT: "Sprint constantly",
+            "Sprint in the air too. Off sprints only on the ground while gliding, which some anticheats need",
+            Toggle { on: true } if ELYTRA_BOUNCE;
+        MANUAL_TAKEOFF: "Manual takeoff",
+            "Leave opening the glide to you",
+            Toggle { on: false } if ELYTRA_BOUNCE;
+        REPLACE: "Elytra replace",
+            "Swap a worn elytra near breaking for a healthier one from your inventory",
+            Toggle { on: false };
+        REPLACE_DURABILITY: "Replace durability",
+            "Uses left at which the worn elytra is swapped",
+            Slider { min: 1.0, max: 431.0, value: 2.0, decimals: 0 } if Show::On(offset_of(elytra_fly::REPLACE.0));
+        REPLENISH: "Replenish fireworks",
+            "Move rockets into Replenish slot when the hotbar has none",
+            Toggle { on: false };
+        REPLENISH_SLOT: "Replenish slot",
+            "Hotbar slot, 1 to 9, the rockets go to",
+            Slider { min: 1.0, max: 9.0, value: 9.0, decimals: 0 } if Show::On(offset_of(elytra_fly::REPLENISH.0));
+        AUTO_PILOT: "Auto pilot",
+            "Hold forward while gliding above Minimum height",
+            Toggle { on: false } if ELYTRA_STEERED;
+        USE_FIREWORKS: "Use fireworks",
+            "Use a rocket from the hotbar every Firework delay seconds of glide",
+            Toggle { on: false } if ELYTRA_PILOT;
+        FIREWORK_DELAY: "Firework delay",
+            "Seconds between rockets",
+            Slider { min: 1.0, max: 20.0, value: 8.0, decimals: 1 } if ELYTRA_FIREWORKS;
+        MIN_HEIGHT: "Minimum height",
+            "Height below which Auto pilot lets go of forward",
+            Slider { min: -128.0, max: 260.0, value: 120.0, decimals: 0 } if ELYTRA_PILOT;
     }
 
     Sneak / sneak: Movement, Legit,
@@ -1664,6 +1906,71 @@ modules! {
         COMMAND: "Command",
             "Sent once per sale, %s replaced with the item's id. A leading / is optional and stripped either way",
             Text { max_len: 128, default: "sellall inventory %s", expand: false, hint: "Type a command" };
+    }
+
+    InventoryTweaks / inventory_tweaks: Misc, Normal,
+        "Steal and Store on chests and shulker boxes, middle-click sorting, shift-drag moves, anti-drop and auto-drop" {
+        BUTTONS: "Buttons",
+            "Show Steal and Store beside chest and shulker box screens",
+            Toggle { on: true };
+        AUTO: "Auto",
+            "Steal or store everything the filters allow as soon as a chest or shulker box opens",
+            Enum<AutoMove> { default: AutoMove::Off };
+        STEAL_FILTER: "Steal filter",
+            "Which stacks Steal takes: all of them, only the Steal items, or all but those",
+            Enum<ItemFilter> { default: ItemFilter::All };
+        STEAL_ITEMS: "Steal items",
+            "The items Steal filter reads",
+            List { list: &super::items::STEAL };
+        STORE_FILTER: "Store filter",
+            "Which stacks Store puts away: all of them, only the Store items, or all but those",
+            Enum<ItemFilter> { default: ItemFilter::All };
+        STORE_ITEMS: "Store items",
+            "The items Store filter reads",
+            List { list: &super::items::STORE };
+        DELAY: "Delay",
+            "Milliseconds between two moves, rolled fresh inside this range. Applies to sorting too",
+            Range { min: 0.0, max: 1000.0, low: 20.0, high: 70.0, decimals: 0, log: false };
+        FIRST_DELAY: "First delay",
+            "Milliseconds after Steal, Store or opening before the first stack moves",
+            Slider { min: 0.0, max: 1000.0, value: 50.0, decimals: 0 };
+        SORT: "Middle-click sort",
+            "Middle-click a chest, a shulker box or your main inventory to stack and sort that part by item id. Off in creative, where middle click copies",
+            Toggle { on: true };
+        STEAL_DROP: "Steal drops",
+            "Steal throws each stack on the ground instead of taking it",
+            Toggle { on: false };
+        SHIFT_DRAG: "Shift-drag move",
+            "Hold Shift and drag with the left button to shift-click every stack the pointer passes over",
+            Toggle { on: true };
+        UNCAP_BUNDLE: "Uncap bundle scroll",
+            "Scrolling over a bundle selects any stack in it, not only the ones its tooltip has room for",
+            Toggle { on: true };
+        NO_DROP_ITEMS: "Anti-drop items",
+            "Items the drop keys and a click outside a screen will not throw. Not in the creative inventory",
+            List { list: &super::items::NO_DROP };
+        NO_DROP_FRAMES: "Anti-drop frames",
+            "Also keep anti-drop items out of item frames and decorated pots",
+            Toggle { on: true };
+        NO_DROP_OVERRIDE: "Anti-drop override",
+            "Hold to drop anti-drop items anyway",
+            Key { default: Bound::Unbound };
+        AUTO_DROP_ITEMS: "Auto-drop items",
+            "Thrown out of your inventory every tick while no slot screen is open",
+            List { list: &super::items::AUTO_DROP };
+        AUTO_DROP_SKIP_HOTBAR: "Auto-drop skips hotbar",
+            "Leave auto-drop items in the hotbar",
+            Toggle { on: false };
+        AUTO_DROP_SKIP_EQUIPPED: "Auto-drop skips armour",
+            "Leave auto-drop items in the armour slots",
+            Toggle { on: true };
+        AUTO_DROP_ONLY_FULL: "Auto-drop full stacks",
+            "Only throw a full stack",
+            Toggle { on: false };
+    }
+
+    XCarry / xcarry: Misc, Blatant,
+        "Keeps up to four stacks in your inventory's crafting grid by never telling the server the inventory closed" {
     }
 
     GamemodeNotifier / gamemode_notifier: Misc, Legit,

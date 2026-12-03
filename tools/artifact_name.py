@@ -57,7 +57,8 @@ def name(platform, on):
     if platform == "windows":
         return "torch-client%s-windows-x86_64.exe.zip" % gui
     if platform == "android":
-        return "torch-client-android-arm64.apk"
+        gl = "-opengl" if "opengl" in on else ""
+        return "torch-client-android-arm64%s.apk" % gl
     if platform == "web":
         mobile = "-mobile" if "mobile_ui" in on else ""
         legit = "" if "click_gui" in on else "-legit"

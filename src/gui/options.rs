@@ -217,6 +217,8 @@ const UPDATE_CHECKER_RESET: Key = Key::of("options_screen.update_checker_reset")
 
 const SPRINT_MODE: Key = Key::of("options_screen.sprint_mode");
 
+const DOUBLE_TAP_SPRINT: Key = Key::of("options_screen.double_tap_sprint");
+
 const ALWAYS_OP_ITEMS: Key = Key::of("options_screen.always_op_items");
 
 #[cfg(feature = "skins")]
@@ -610,7 +612,8 @@ pub(in crate::gui) fn draw_scrollbar(
 
 const Y_GAME_ROW_0: f32 = 0.0;
 const Y_GAME_ROW_1: f32 = Y_GAME_ROW_0 + ROW_H;
-const Y_CHAT_HEADER: f32 = Y_GAME_ROW_1 + ROW_H;
+const Y_GAME_ROW_2: f32 = Y_GAME_ROW_1 + ROW_H;
+const Y_CHAT_HEADER: f32 = Y_GAME_ROW_2 + ROW_H;
 const Y_CHAT_ROW_0: f32 = Y_CHAT_HEADER + HEADER_PAD_TOP + HEADER_H;
 const Y_TOAST_HEADER: f32 = Y_CHAT_ROW_0 + ROW_H;
 const Y_TOAST_ROW_0: f32 = Y_TOAST_HEADER + HEADER_PAD_TOP + HEADER_H;
@@ -961,6 +964,7 @@ const VIDEO_KEYS: &[&str] = &[
 const GAME_KEYS: &[&str] = &[
     "autoJump",
     "toggleSprint",
+    "doubleTapSprint",
     "mainHand",
     "allowSignedChat",
     "alwaysShowOpItems",
@@ -1089,6 +1093,8 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         Packs,
         #[cfg(feature = "hud_editor")]
         Hud,
+        #[cfg(feature = "module_panel")]
+        ClickGui,
     }
 
     let mut entries = vec![
@@ -1106,6 +1112,11 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     #[cfg(feature = "hud_editor")]
     entries.push((crate::lang::tr!("options_screen.edit_hud"), Entry::Hud));
     entries.push((MANAGE_STORAGE.get(), Entry::Screen(Screen::ManageStorage)));
+    #[cfg(feature = "module_panel")]
+    entries.push((
+        crate::lang::tr!("options_screen.open_clickgui"),
+        Entry::ClickGui,
+    ));
 
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let top = LAYOUT.content_y(ctx.vh, menu_content_h(entries.len()));
@@ -1172,6 +1183,11 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
                 state.hud_state.parent = Screen::Options;
                 state.hud_state.over_menu = state.in_menu();
                 state.nav = Some(Screen::HudEditor);
+            }
+            #[cfg(feature = "module_panel")]
+            Entry::ClickGui => {
+                state.clickgui_parent = Screen::Options;
+                state.nav = Some(Screen::ClickGui);
             }
         }
     }
@@ -2349,6 +2365,9 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     }
 
     let (x, y) = cell(1.0, Y_GAME_ROW_1);
+    opt_toggle!(p, ctx, state; x, y, DOUBLE_TAP_SPRINT.get(), double_tap_sprint);
+
+    let (x, y) = cell(0.0, Y_GAME_ROW_2);
     opt_toggle!(p, ctx, state; x, y, ALWAYS_OP_ITEMS.get(), always_show_op_items);
 
     p.text_plain(

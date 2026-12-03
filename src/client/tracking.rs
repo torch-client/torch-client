@@ -88,6 +88,8 @@ pub struct Equipment {
     pub body_block: Option<u32>,
     pub saddle: Option<&'static str>,
     pub saddle_block: Option<u32>,
+    #[cfg(feature = "world_download")]
+    pub stacks: [azalea_inventory::ItemStack; 8],
 }
 
 impl Equipment {

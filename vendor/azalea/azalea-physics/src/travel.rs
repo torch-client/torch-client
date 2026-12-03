@@ -39,6 +39,13 @@ pub fn set_full_water_efficiency_hook(hook: fn() -> bool) -> Result<(), fn() -> 
     FULL_WATER_EFFICIENCY.set(hook)
 }
 
+type GlideMoveHook = fn(&World, Vec3, Vec3) -> Option<Vec3>;
+static GLIDE_MOVE: std::sync::OnceLock<GlideMoveHook> = std::sync::OnceLock::new();
+
+pub fn set_glide_move_hook(hook: GlideMoveHook) -> Result<(), GlideMoveHook> {
+    GLIDE_MOVE.set(hook)
+}
+
 #[allow(clippy::type_complexity)]
 pub fn travel(
     mut query: Query<
@@ -169,7 +176,11 @@ fn travel_fall_flying(ctx: &mut MoveCtx) {
 
     ctx.physics.velocity = update_fall_flying_movement(ctx);
     let velocity = ctx.physics.velocity;
-    move_colliding(ctx, velocity);
+    let movement = GLIDE_MOVE
+        .get()
+        .and_then(|hook| hook(ctx.world, **ctx.position, velocity))
+        .unwrap_or(velocity);
+    move_colliding(ctx, movement);
 
 }
 

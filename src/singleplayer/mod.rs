@@ -2,6 +2,9 @@ pub(crate) mod backed;
 pub(crate) mod backend;
 pub(crate) mod gamerules;
 pub(crate) mod install;
+#[cfg(target_arch = "wasm32")]
+mod js;
+#[cfg_attr(target_arch = "wasm32", path = "library_web.rs")]
 mod library;
 mod pipe;
 pub(crate) mod store;

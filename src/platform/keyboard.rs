@@ -240,7 +240,7 @@ pub(crate) fn note_tap(inside: bool) {
 pub(crate) fn resolve_taps() {
     #[cfg(target_os = "android")]
     if android::take_outside_tap() {
-        crate::log_info!(
+        crate::log_debug!(
             "input",
             "tap outside the text field: dismissing the keyboard"
         );
@@ -440,7 +440,7 @@ mod web {
         }
         if UNCLAIMED.fetch_add(1, Ordering::Relaxed) + 1 >= UNCLAIMED_FRAMES {
             UNCLAIMED.store(0, Ordering::Relaxed);
-            crate::log_info!(
+            crate::log_debug!(
                 "input",
                 "no text field claimed the keyboard: returning it to the canvas"
             );
@@ -814,7 +814,7 @@ mod touch {
         let fy = ((f64::from(touch.client_y()) - rect.top()) / rect.height()) as f32;
         let [x, y, w, h] = [0, 1, 2, 3].map(|i| f32::from_bits(ZONE[i].load(Ordering::Relaxed)));
         let inside = fx >= x && fx <= x + w && fy >= y && fy <= y + h;
-        crate::log_info!(
+        crate::log_debug!(
             "input",
             "keyboard zone {}: ({fx:.3}, {fy:.3}) against ({x:.3}, {y:.3}) {w:.3}x{h:.3}, inside: {inside}",
             event.type_(),

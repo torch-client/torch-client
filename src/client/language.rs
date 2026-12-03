@@ -123,7 +123,7 @@ fn commit(applied: Applied) -> bool {
     } else {
         format!("{}\n{}", applied.code, applied.text)
     };
-    log_info!("language", "applied {}", applied.code);
+    crate::log_debug!("language", "applied {}", applied.code);
     crate::lang::set_code(&applied.code);
     *APPLIED.lock() = Some(applied);
     storage::LANGUAGE.store(&stored);
@@ -270,7 +270,7 @@ pub(crate) fn english_only() -> Arc<Vec<Language>> {
 pub(crate) fn adopt(bytes: &[u8]) {
     let languages = parse_table(bytes);
     match &languages {
-        Some(languages) => log_info!("language", "{} languages listed", languages.len()),
+        Some(languages) => crate::log_debug!("language", "{} languages listed", languages.len()),
         None => log_warn!("language", "the installed language list is unreadable"),
     }
     *LIST.lock() = languages.map(Arc::new);
@@ -291,7 +291,7 @@ fn follow_locale() {
         log_info!("language", "the system language {code} is not in the list");
         return;
     };
-    log_info!("language", "following the system language to {code}");
+    crate::log_debug!("language", "following the system language to {code}");
     apply(&row);
 }
 
@@ -345,7 +345,7 @@ pub(super) async fn table_from_index(
         out.push(Language::english());
     }
     out.sort_by(|a, b| a.code.cmp(&b.code));
-    log_info!("language", "{} languages for the archive", out.len());
+    crate::log_debug!("language", "{} languages for the archive", out.len());
     Ok(Some(write_table(&out)))
 }
 

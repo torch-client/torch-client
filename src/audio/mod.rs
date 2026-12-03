@@ -87,7 +87,7 @@ pub fn init(index_id: &str) {
         return;
     }
     if !store::installed(index_id) {
-        crate::log_info!(
+        crate::log_debug!(
             "audio",
             "no sound set for index {index_id}; the client will be silent"
         );

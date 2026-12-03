@@ -454,7 +454,7 @@ fn upload_server_icons(
     }
 
     if written > 0 {
-        crate::log_info!("gui", "wrote {written} server icon(s) into the atlas");
+        crate::log_debug!("gui", "wrote {written} server icon(s) into the atlas");
     }
 }
 
@@ -628,7 +628,7 @@ fn drop_under_keyboard(
         return touch;
     }
     if pressed {
-        crate::log_info!(
+        crate::log_debug!(
             "input",
             "touch at y {y:.0} of {h:.0} is under the soft keyboard ({inset:.0}px): ignored"
         );
@@ -821,8 +821,35 @@ pub(crate) fn collect_input(
         input.double_click = *click_run == 2;
         input.triple_click = *click_run == 3;
     }
+    let numeric = |action: keybinds::Action| {
+        matches!(
+            binds.bound(action),
+            keybinds::Bound::Key(
+                KeyCode::Digit0
+                    | KeyCode::Digit1
+                    | KeyCode::Digit2
+                    | KeyCode::Digit3
+                    | KeyCode::Digit4
+                    | KeyCode::Digit5
+                    | KeyCode::Digit6
+                    | KeyCode::Digit7
+                    | KeyCode::Digit8
+                    | KeyCode::Digit9
+                    | KeyCode::Numpad0
+                    | KeyCode::Numpad1
+                    | KeyCode::Numpad2
+                    | KeyCode::Numpad3
+                    | KeyCode::Numpad4
+                    | KeyCode::Numpad5
+                    | KeyCode::Numpad6
+                    | KeyCode::Numpad7
+                    | KeyCode::Numpad8
+                    | KeyCode::Numpad9
+            )
+        )
+    };
     for (i, action) in keybinds::HOTBAR.into_iter().enumerate() {
-        input.hotbar_keys[i] = slot_key(action);
+        input.hotbar_keys[i] = slot_key(action) && !(search_eats(action) && !numeric(action));
     }
 
     for ev in key_events.read() {
@@ -856,7 +883,7 @@ pub(crate) fn collect_input(
             #[cfg(target_os = "android")]
             Key::BrowserBack => {
                 let keyboard_up = crate::platform::keyboard::has_focus();
-                crate::log_info!(
+                crate::log_debug!(
                     "input",
                     "back key: {}",
                     if keyboard_up {
@@ -915,7 +942,7 @@ pub(crate) fn collect_input(
         } else if crate::platform::keyboard::inset_px() > 0.0 {
             *keyboard_seen = true;
         } else if std::mem::take(&mut *keyboard_seen) {
-            crate::log_info!("input", "soft keyboard hid itself: dismissing the field");
+            crate::log_debug!("input", "soft keyboard hid itself: dismissing the field");
             input.defocus = true;
         }
     }
@@ -943,7 +970,7 @@ pub(crate) fn collect_input(
             && held
             && crate::platform::keyboard::soft()
         {
-            crate::log_info!("input", "enter key: dismissing the keyboard");
+            crate::log_debug!("input", "enter key: dismissing the keyboard");
             input.enter = false;
             input.select = false;
             input.defocus = true;

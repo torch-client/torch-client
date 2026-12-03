@@ -77,6 +77,9 @@
   globalThis.torchWorker = "./worker.js";
   globalThis.torchSeedWorker = "./seed_worker.js";
   globalThis.torchSeedWasm = "./seedcrack_wasm.wasm";
+  globalThis.torchWorldWorker = "./world_worker.js";
+  globalThis.torchWorldWasm = "./torch_world.wasm.gz";
+  globalThis.torchWorldSha256 = "";
 
   const status = document.getElementById("status");
   const label = document.getElementById("label");
@@ -232,6 +235,10 @@
 
   window.keepStoredAssets = () => keepAssets();
 
+  window.keepStoredAssetsAndReload = async () => {
+    if (await keepAssets()) location.reload();
+  };
+
   const MODS_DB = "torch-client-mods";
   const MODS_STORE = "files";
 
@@ -273,15 +280,17 @@
   async function keepAssets() {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const bytes = take_web_assets();
-    if (!bytes) return;
+    if (!bytes) return false;
     try {
       const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
       const packed = await new Response(stream).blob();
       const key = asset_cache_key();
       await idb("readwrite", (store) => store.put(packed, key));
       console.info(`stored ${(packed.size / 1048576).toFixed(1)} MB of assets as ${key}`);
+      return true;
     } catch (e) {
       console.warn("could not store the assets:", e);
+      return false;
     }
   }
 

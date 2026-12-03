@@ -31,7 +31,7 @@ const SLOTS: [EquipmentSlot; 6] = [
 ];
 
 #[derive(Resource, Default)]
-struct WasJumping(bool);
+pub(crate) struct WasJumping(bool);
 
 pub struct ElytraPlugin;
 
@@ -74,7 +74,7 @@ pub(crate) fn next_damage_will_break(stack: &ItemStack) -> bool {
     stack.get_component::<Unbreakable>().is_none() && damage.amount >= max.amount - 1
 }
 
-fn wearing_glider(inventory: &Inventory) -> bool {
+pub(crate) fn wearing_glider(inventory: &Inventory) -> bool {
     SLOTS.iter().any(|&slot| {
         inventory
             .get_equipment(slot)
@@ -83,7 +83,7 @@ fn wearing_glider(inventory: &Inventory) -> bool {
 }
 
 #[allow(clippy::type_complexity)]
-fn start_fall_flying(
+pub(crate) fn start_fall_flying(
     mut query: Query<
         (
             Entity,

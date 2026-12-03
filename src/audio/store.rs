@@ -29,7 +29,7 @@ pub(crate) fn installed(index_id: &str) -> bool {
 pub(crate) fn save(index_id: &str, pack: &[u8], defs: &str) -> Result<(), String> {
     let write = |path: PathBuf, bytes: &[u8]| -> Result<(), String> {
         crate::client::assets::write_whole(&path, bytes)?;
-        crate::log_info!("audio", "wrote {} ({} bytes)", path.display(), bytes.len());
+        crate::log_debug!("audio", "wrote {} ({} bytes)", path.display(), bytes.len());
         Ok(())
     };
     write(pack_path(index_id), pack)?;
@@ -70,7 +70,7 @@ impl Pack {
             offset += length as u64;
         }
 
-        crate::log_info!("audio", "sound pack {index_id}: {} files", table.len());
+        crate::log_debug!("audio", "sound pack {index_id}: {} files", table.len());
         Ok(Pack {
             table,
             file: reader.into_inner(),

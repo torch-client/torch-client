@@ -1,6 +1,8 @@
 #![cfg_attr(not(feature = "click_gui"), allow(dead_code))]
 
 pub mod aim_assist;
+pub mod air_place;
+pub mod auto_armor;
 pub mod auto_bow;
 pub mod auto_mace;
 pub mod auto_mine;
@@ -16,6 +18,7 @@ pub mod coord_logger;
 pub mod crystal_aura;
 pub mod crystal_macro;
 mod edge;
+pub mod elytra_fly;
 pub mod entities;
 pub mod esp;
 pub mod extra_hud;
@@ -25,11 +28,14 @@ pub mod freecam;
 pub mod friends;
 pub mod fullbright;
 pub mod gamemode_notifier;
+pub mod hidden;
 pub mod hooks;
 pub mod hud_panels;
+pub mod inventory_tweaks;
 pub mod items;
 pub mod kill_aura;
 pub mod list;
+pub mod lunge_swap;
 pub mod nametags;
 mod nearby;
 pub mod new_chunks;
@@ -70,6 +76,9 @@ pub mod ui_utils;
 mod value;
 pub mod vclip;
 pub mod velocity;
+#[cfg(feature = "world_download")]
+pub mod world_download;
+pub mod xcarry;
 pub mod zoom;
 
 pub use edge::{Edge, MS_PER_TICK, Phase, delay_ticks, roll};

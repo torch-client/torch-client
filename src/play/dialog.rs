@@ -448,7 +448,7 @@ fn parse_nbt(nbt: &simdnbt::owned::Nbt, ctx: &mut Ctx) -> Option<Arc<Dialog>> {
 
 fn parse(tag: &NbtCompound, ctx: &mut Ctx) -> Option<Arc<Dialog>> {
     if ctx.depth > MAX_DEPTH {
-        crate::log_warn!("dialog", "dialog nesting deeper than {MAX_DEPTH}; stopping");
+        crate::log_warn_once!("dialog", "dialog nesting deeper than {MAX_DEPTH}; stopping");
         return None;
     }
     let kind_id = tag.string("type").map(|s| s.to_string())?;
@@ -505,7 +505,7 @@ fn parse(tag: &NbtCompound, ctx: &mut Ctx) -> Option<Arc<Dialog>> {
             button_width: width(tag, "button_width", DEFAULT_BUTTON_WIDTH),
         },
         other => {
-            crate::log_warn!("dialog", "unrecognized dialog type {other}");
+            crate::log_warn_once!("dialog", "unrecognized dialog type {other}");
             return None;
         }
     };
@@ -599,7 +599,7 @@ fn click(id: &str, tag: &NbtCompound, ctx: &mut Ctx) -> Option<Click> {
             payload: tag.get("payload").cloned(),
         },
         other => {
-            crate::log_warn!("dialog", "unrecognized dialog action {other}");
+            crate::log_warn_once!("dialog", "unrecognized dialog action {other}");
             return None;
         }
     })
@@ -689,7 +689,7 @@ fn body(tag: &NbtCompound) -> Option<Body> {
             }
         }
         other => {
-            crate::log_warn!("dialog", "unrecognized dialog body {other}");
+            crate::log_warn_once!("dialog", "unrecognized dialog body {other}");
             return None;
         }
     })
@@ -712,7 +712,7 @@ fn inputs(tag: Option<&NbtTag>) -> Vec<Input> {
 fn input(tag: &NbtCompound) -> Option<Input> {
     let key = tag.string("key")?.to_string();
     if !is_valid_variable_name(&key) {
-        crate::log_warn!("dialog", "input key {key} is not a valid macro variable");
+        crate::log_warn_once!("dialog", "input key {key} is not a valid macro variable");
         return None;
     }
     Some(Input {
@@ -792,7 +792,7 @@ fn control(tag: &NbtCompound) -> Option<Control> {
             },
         },
         other => {
-            crate::log_warn!("dialog", "unrecognized dialog input {other}");
+            crate::log_warn_once!("dialog", "unrecognized dialog input {other}");
             return None;
         }
     })

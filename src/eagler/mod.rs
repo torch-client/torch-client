@@ -269,10 +269,12 @@ async fn login(
     let opening = socket::Socket::connect(url);
     let mut socket = match crate::platform::time::timeout(handshake::STEP_TIMEOUT, opening).await {
         Ok(socket) => socket?,
-        Err(()) => eyre::bail!(
-            "no websocket handshake from {url} within {} seconds",
-            handshake::STEP_TIMEOUT.as_secs()
-        ),
+        Err(()) => {
+            return Err(eyre::eyre!(
+                "no websocket handshake from {url} within {} seconds",
+                handshake::STEP_TIMEOUT.as_secs()
+            ));
+        }
     };
     let (profile, version) = handshake::run(&mut socket, username, skin).await?;
     Ok((socket, profile, version))
@@ -322,12 +324,7 @@ pub(crate) async fn prepare(address: &str, username: &str) -> eyre::Result<Optio
     };
     #[cfg(eagler_skins)]
     crate::gui::skinpick::wear(skin, profile.uuid.as_u128());
-    log_info!(
-        "net",
-        "eagler: the proxy logged us in as {} ({})",
-        profile.name,
-        profile.uuid
-    );
+    log_info!("net", "eagler: the proxy logged us in");
 
     stream::prepare(socket, profile, version);
 

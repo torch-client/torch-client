@@ -191,7 +191,11 @@ impl World {
         let api = api()?;
         let ptr = unsafe { (api.start)(config.as_ptr(), config.len()) };
         let ptr = std::ptr::NonNull::new(ptr).ok_or_else(|| {
-            crate::log_error!("worlds", "tw_start refused the configuration: {config}");
+            crate::log_error!(
+                "worlds",
+                "tw_start refused the configuration ({} bytes)",
+                config.len()
+            );
             crate::lang::tr!("singleplayer.bad_config").to_owned()
         })?;
         Ok(World { api, ptr })

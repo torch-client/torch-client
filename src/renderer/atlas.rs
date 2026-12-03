@@ -330,7 +330,7 @@ impl AtlasTables {
     }
 }
 
-fn is_fully_opaque(rgba: &image::RgbaImage) -> bool {
+pub(crate) fn is_fully_opaque(rgba: &image::RgbaImage) -> bool {
     rgba.pixels().all(|p| p[3] == 255)
 }
 

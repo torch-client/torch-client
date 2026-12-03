@@ -356,7 +356,7 @@ mod web {
     pub(super) static MEMORY: parking_lot::Mutex<std::collections::BTreeMap<&'static str, String>> =
         parking_lot::Mutex::new(std::collections::BTreeMap::new());
 
-    fn storage() -> Option<web_sys::Storage> {
+    pub(super) fn storage() -> Option<web_sys::Storage> {
         web_sys::window()?.local_storage().ok()?
     }
 
@@ -370,7 +370,7 @@ mod web {
         }
     }
 
-    #[cfg(lua_mods)]
+    #[cfg(any(lua_mods, singleplayer))]
     pub(super) fn remove(key: &str) {
         if let Some(storage) = storage() {
             let _ = storage.remove_item(key);
@@ -390,6 +390,40 @@ mod web {
                 let value = storage.get_item(&key).ok().flatten()?;
                 Some((name, value))
             })
+            .collect()
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", singleplayer))]
+pub(crate) mod named {
+    fn key(name: &str) -> String {
+        format!("{}{name}", super::Slot("").web_key())
+    }
+
+    pub(crate) fn get(name: &str) -> Option<String> {
+        super::web::get(&key(name))
+    }
+
+    pub(crate) fn set(name: &str, value: &str) -> Result<(), String> {
+        let storage = super::web::storage().ok_or("this page cannot keep site data")?;
+        storage
+            .set_item(&key(name), value)
+            .map_err(|e| crate::platform::describe_js(&e))
+    }
+
+    pub(crate) fn remove(name: &str) {
+        super::web::remove(&key(name));
+    }
+
+    pub(crate) fn list(prefix: &str) -> Vec<String> {
+        let Some(storage) = super::web::storage() else {
+            return Vec::new();
+        };
+        let full = key(prefix);
+        let len = storage.length().unwrap_or(0);
+        (0..len)
+            .filter_map(|i| storage.key(i).ok().flatten())
+            .filter_map(|k| k.strip_prefix(&full).map(str::to_owned))
             .collect()
     }
 }

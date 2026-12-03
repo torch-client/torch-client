@@ -524,7 +524,7 @@ impl LightThread {
     }
 }
 
-pub fn spawn<F>(map: Arc<RwLock<LightMap>>, mut on_dirty: F) -> LightThread
+pub fn spawn<F>(map: Arc<RwLock<LightMap>>, on_dirty: F) -> LightThread
 where
     F: FnMut(&Arc<RwLock<World>>, &[SectionPos], &[(Arc<RwLock<World>>, ColumnPos)])
         + Send
@@ -548,6 +548,7 @@ where
     std::thread::Builder::new()
         .name("light".into())
         .spawn(move || {
+            let mut on_dirty = on_dirty;
             crate::diag::alloc::label_thread(crate::diag::alloc::Site::Light);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 light_loop(rx, map, &mut on_dirty)

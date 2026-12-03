@@ -4,10 +4,11 @@ use azalea::block::BlockState;
 use azalea_registry::builtin::BlockKind;
 use azalea_registry::tags::blocks::LOGS;
 
-use super::{kind_named, wants};
+use super::{kind_name, kind_named, wants};
 use crate::modules::auto_mine::shared::solid;
 use crate::modules::esp::blocks::{id_of, ids};
 use crate::modules::esp::table::{Merged, NONE_ENTRY, row_of};
+use crate::modules::seed_xray::table::Kind;
 use crate::modules::seed_xray::terrain::kind_of;
 
 #[derive(Clone)]
@@ -24,6 +25,17 @@ impl Want {
                 let e = table.entry(state.id() as u32);
                 (e != NONE_ENTRY).then(|| row_of(e) as u8)
             }
+        }
+    }
+
+    pub(super) fn single_name(&self) -> Option<String> {
+        match self {
+            Want::Ores(mask) if mask.count_ones() == 1 => Kind::ALL
+                .into_iter()
+                .find(|k| wants(*mask, *k))
+                .map(kind_name),
+            Want::Ores(_) => None,
+            Want::Blocks { name, .. } => Some(name.clone()),
         }
     }
 

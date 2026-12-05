@@ -4,14 +4,7 @@ pub(crate) mod cli;
 pub(crate) mod clipboard;
 #[cfg(all(feature = "mobile_ui", target_os = "android"))]
 pub(crate) mod device;
-#[cfg(all(
-    target_arch = "wasm32",
-    any(
-        feature = "asset_download",
-        feature = "screen_record",
-        feature = "world_download"
-    )
-))]
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod download;
 #[cfg(all(target_os = "android", singleplayer))]
 #[path = "download_android.rs"]
@@ -19,6 +12,8 @@ pub(crate) mod download;
 pub(crate) mod env;
 pub(crate) mod executor;
 pub(crate) mod fullscreen;
+#[cfg(target_os = "android")]
+pub(crate) mod gamefiles;
 #[cfg(any(
     target_arch = "wasm32",
     feature = "asset_download",

@@ -144,7 +144,12 @@ pub enum BrigadierParser {
     LootTable,
     LootPredicate,
     LootModifier,
+    ContextFloatProvider,
+    ContextIntProvider,
+    SlotSource,
     Dialog,
+    Feature,
+    SwingAnimation,
     Uuid,
 }
 
@@ -236,7 +241,7 @@ impl AzBuf for BrigadierNodeStub {
         }
     }
     fn azalea_write(&self, buf: &mut impl Write) -> io::Result<()> {
-        let mut flags = FixedBitSet::<4>::new();
+        let mut flags = FixedBitSet::<5>::new();
         if self.is_executable {
             flags.set(2);
         }
@@ -374,5 +379,29 @@ mod tests {
         let mut data_cursor: Cursor<&[u8]> = Cursor::new(&buf);
         let read_data = BrigadierNodeStub::azalea_read(&mut data_cursor).unwrap();
         assert_eq!(data, read_data);
+    }
+
+    #[test]
+    fn test_read_write_26_3_parser_ids() {
+        let contents = [54u8, 55, 56, 57, 58, 59, 60, 61];
+        let expected = [
+            BrigadierParser::LootModifier,
+            BrigadierParser::ContextFloatProvider,
+            BrigadierParser::ContextIntProvider,
+            BrigadierParser::SlotSource,
+            BrigadierParser::Dialog,
+            BrigadierParser::Feature,
+            BrigadierParser::SwingAnimation,
+            BrigadierParser::Uuid,
+        ];
+        let mut buf = Cursor::new(contents.as_slice());
+        let mut out = Vec::new();
+        for parser in expected {
+            let read = BrigadierParser::azalea_read(&mut buf).unwrap();
+            assert_eq!(read, parser);
+            read.azalea_write(&mut out).unwrap();
+        }
+        assert_eq!(buf.position(), contents.len() as u64);
+        assert_eq!(out, contents);
     }
 }

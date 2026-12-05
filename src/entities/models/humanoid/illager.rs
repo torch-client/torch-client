@@ -144,7 +144,8 @@ fn setup(
         IllagerArmPose::Attacking => {
             let mut limbs = humanoid::Limbs::load(model, parts);
             if st.extras.main_hand.is_empty() {
-                humanoid::animate_zombie_arms(&mut limbs, st, true);
+                humanoid::animate_zombie_arms(&mut limbs, st, true, humanoid::ArmPoses::default());
+                humanoid::bob_arms(&mut limbs, st.age_ticks);
             } else {
                 humanoid::swing_weapon_down(
                     &mut limbs,

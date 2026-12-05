@@ -225,6 +225,16 @@ pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32,
 }
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {
+    pass(bot, shared);
+    let target = if enabled() {
+        RUN.lock().unwrap().target
+    } else {
+        None
+    };
+    super::criticals::publish_kill_aura_target(target);
+}
+
+fn pass(bot: &Client, shared: &SharedMutex) {
     let s = store();
     match EDGE.poll(s) {
         Phase::Off => return,
@@ -354,7 +364,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         bot.ecs.write().entity_mut(bot.entity).insert(AttackQueued {
             target: primary.entity,
         });
-        crate::client::tick::swing_local_player(false, shared);
+        crate::play::interaction::swing_attack(bot, shared);
+        crate::play::interaction::note_entity_attack(bot);
         run.clock.hit = 0;
         if multi {
             for t in &targets[1..] {
@@ -402,7 +413,7 @@ fn stop(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run) {
 fn hit_after(bot: &Client, shared: &SharedMutex, id: i32) {
     use azalea_core::entity_id::MinecraftEntityId;
     use azalea_protocol::packets::game::ServerboundAttack;
-    use azalea_protocol::packets::game::s_swing::ServerboundSwing;
+    use azalea_protocol::packets::game::s_punch::ServerboundPunch;
 
     crate::client::outbox::send_after_attack(
         bot,
@@ -410,13 +421,9 @@ fn hit_after(bot: &Client, shared: &SharedMutex, id: i32) {
             entity_id: MinecraftEntityId(id),
         },
     );
-    crate::client::outbox::send_after_attack(
-        bot,
-        ServerboundSwing {
-            hand: crate::session::InteractionHand::Main.packet(),
-        },
-    );
-    crate::client::tick::swing_local_player(false, shared);
+    crate::client::outbox::send_after_attack(bot, ServerboundPunch);
+    crate::play::interaction::swing_attack(bot, shared);
+    crate::play::interaction::note_entity_attack(bot);
 }
 
 struct Me {

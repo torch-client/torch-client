@@ -655,11 +655,7 @@ pub fn build_block_atlas(textures: &Textures, textures_dir: &str, with_frames: b
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = n_mips;
-    #[cfg(all(
-        feature = "shader_support",
-        target_arch = "wasm32",
-        not(feature = "webgpu")
-    ))]
+    #[cfg(all(feature = "shader_support", gl_backend))]
     super::packdraw::rawviews::keep_atlas(atlas_w, atlas_h, n_mips, &mip_data);
     image.data = Some(mip_data);
     image.sampler = block_atlas_sampler();
@@ -910,6 +906,9 @@ fn tinted(
     const UNTINTED_LEAVES: &[&str] = &[
         "pale_oak_leaves",
         "cherry_leaves",
+        "red_poplar_leaves",
+        "orange_poplar_leaves",
+        "yellow_poplar_leaves",
         "azalea_leaves",
         "flowering_azalea_leaves",
     ];

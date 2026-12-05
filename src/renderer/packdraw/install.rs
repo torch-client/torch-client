@@ -90,6 +90,12 @@ pub(crate) struct CompiledPack {
     pub(crate) installed: Arc<Installed>,
 }
 
+impl CompiledPack {
+    pub(super) fn generation_for(&self, name: &str, revision: u64) -> Option<u32> {
+        (self.name == name && self.revision == revision).then_some(self.installed.generation)
+    }
+}
+
 pub(crate) struct Pending {
     name: String,
     revision: u64,

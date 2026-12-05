@@ -4,11 +4,11 @@ use azalea_core::registry_holder::RegistryHolder;
 use azalea_inventory::components::Trim;
 use serde_json::Value;
 
-use crate::util::reload::Reloadable;
-
 pub(crate) const TRIM_PREFIX: &str = "armor_trim/";
 
 const DECAL: char = '+';
+
+const PALETTE: char = '@';
 
 pub(crate) fn resolve(
     stack: &azalea_inventory::ItemStack,
@@ -19,48 +19,26 @@ pub(crate) fn resolve(
 
     let trim = stack.get_component::<Trim>()?;
     let asset = super::armor::equipment_asset(Some(item));
-    let suffix = match &trim.material {
-        Holder::Direct(material) => {
-            let group = &material.assets;
-            group
-                .override_armor_assets
-                .iter()
-                .find(|(key, _)| key.namespace() == "minecraft" && key.path() == asset)
-                .map_or(&group.assert_name.suffix, |(_, info)| &info.suffix)
-                .clone()
-        }
+    let (material_key, palette) = match &trim.material {
+        Holder::Direct(material) => (None, material.palette_id.clone()),
         Holder::Reference(material) => {
             let (name, entry) = entry(registries?, "trim_material", material.protocol_id())?;
-            let from_registry = entry.and_then(|entry| {
-                let base = entry.string("asset_name")?.to_str().into_owned();
-                let over = entry.compound("override_armor_assets").and_then(|map| {
-                    map.iter()
-                        .find(|(key, _)| bare(&key.to_str()) == asset)
-                        .and_then(|(_, value)| Some(value.string()?.to_str().into_owned()))
-                });
-                Some(over.unwrap_or(base))
-            });
-            match from_registry {
-                Some(suffix) => suffix,
+            let palette = match entry {
+                Some(entry) => entry.string("palette_id")?.to_str().into_owned(),
                 None => {
                     let json = (name.namespace() == "minecraft")
                         .then(|| crate::util::datapack::entry("trim_material", name.path()))??;
-                    let over = json
-                        .get("override_armor_assets")
-                        .and_then(Value::as_object)
-                        .and_then(|map| map.iter().find(|(key, _)| bare(key) == asset))
-                        .and_then(|(_, value)| value.as_str());
-                    over.or_else(|| json.get("asset_name")?.as_str())?
-                        .to_owned()
+                    json.get("palette_id")?.as_str()?.to_owned()
                 }
-            }
+            };
+            (Some(name), azalea::Identifier::new(palette))
         }
     };
-    let (pattern, decal) = match &trim.pattern {
-        Holder::Direct(pattern) => (pattern.asset_id.to_string(), pattern.decal),
+    let (pattern_key, texture, decal) = match &trim.pattern {
+        Holder::Direct(pattern) => (None, pattern.asset_id.clone(), pattern.decal),
         Holder::Reference(pattern) => {
             let (name, entry) = entry(registries?, "trim_pattern", pattern.protocol_id())?;
-            entry
+            let (asset_id, decal) = entry
                 .and_then(|entry| {
                     let asset_id = entry.string("asset_id")?.to_str().into_owned();
                     Some((
@@ -74,11 +52,19 @@ pub(crate) fn resolve(
                     let asset_id = json.get("asset_id")?.as_str()?.to_owned();
                     let decal = json.get("decal").and_then(Value::as_bool).unwrap_or(false);
                     Some((asset_id, decal))
-                })?
+                })?;
+            (Some(name), azalea::Identifier::new(asset_id), decal)
         }
     };
-    let pattern = azalea::Identifier::new(pattern);
-    let mut key = format!("{}:{}_{suffix}", pattern.namespace(), pattern.path());
+    let (texture, palette) = match super::armor::trim_override(asset, material_key, pattern_key) {
+        Some((over_texture, over_palette)) => (over_texture.unwrap_or(texture), over_palette),
+        None => (texture, Some(palette)),
+    };
+    let mut key = format!("{}:{}", texture.namespace(), texture.path());
+    if let Some(palette) = palette {
+        key.push(PALETTE);
+        key.push_str(&format!("{}:{}", palette.namespace(), palette.path()));
+    }
     if decal {
         key.push(DECAL);
         key.push_str(asset);
@@ -102,70 +88,8 @@ fn entry<'a>(
     Some((name, (!data.is_empty()).then_some(data)))
 }
 
-fn bare(id: &str) -> &str {
-    id.strip_prefix("minecraft:").unwrap_or(id)
-}
-
 pub(crate) fn texture_name(trim: &str, layer_type: &str) -> String {
     format!("{TRIM_PREFIX}{layer_type}/{trim}")
-}
-
-struct Permutations {
-    textures: Vec<String>,
-    key: String,
-    permutations: Vec<(String, String)>,
-    separator: String,
-}
-
-static SOURCES: Reloadable<Vec<Permutations>> = Reloadable::new(read_sources);
-
-pub(crate) fn reset() {
-    SOURCES.reset();
-}
-
-fn read_sources() -> Vec<Permutations> {
-    let mut out = Vec::new();
-    let path = crate::assets_root().join("atlases/armor_trims.json");
-    for text in crate::platform::assets::read_stack(path) {
-        let Ok(doc) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let sources = doc.get("sources").and_then(Value::as_array);
-        for source in sources.into_iter().flatten() {
-            if source.get("type").and_then(Value::as_str).map(bare) != Some("paletted_permutations")
-            {
-                continue;
-            }
-            let id = |value: &Value| value.as_str().map(|s| bare(s).to_owned());
-            let Some(key) = source.get("palette_key").and_then(id) else {
-                continue;
-            };
-            out.push(Permutations {
-                textures: source
-                    .get("textures")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(id)
-                    .collect(),
-                key,
-                permutations: source
-                    .get("permutations")
-                    .and_then(Value::as_object)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(suffix, palette)| Some((suffix.clone(), id(palette)?)))
-                    .collect(),
-                separator: source
-                    .get("separator")
-                    .and_then(Value::as_str)
-                    .unwrap_or("_")
-                    .to_owned(),
-            });
-        }
-    }
-    crate::log_info!("equipment", "{} armour trim permutation sources", out.len());
-    out
 }
 
 fn open(id: &str) -> Option<image::RgbaImage> {
@@ -212,39 +136,22 @@ fn mask_decal(sprite: image::RgbaImage, base: &image::RgbaImage) -> image::RgbaI
 }
 
 fn sprite(layer_type: &str, trim: &str) -> Option<image::RgbaImage> {
-    let (namespace, name) = trim.split_once(':')?;
+    let (texture, palette) = match trim.split_once(PALETTE) {
+        Some((texture, palette)) => (texture, Some(palette)),
+        None => (trim, None),
+    };
+    let (namespace, name) = texture.split_once(':')?;
     if namespace != "minecraft" {
         return None;
     }
-    let sprite = format!("trims/entity/{layer_type}/{name}");
-    if let Some(image) = open(&sprite) {
+    let base = format!("trims/entity/{layer_type}/{name}");
+    let mut image = open(&base)?;
+    let Some(palette) = palette else {
         return Some(image);
-    }
-    let sources = SOURCES.get();
-    let (texture, key, palette) = sources.iter().find_map(|source| {
-        source.textures.iter().find_map(|texture| {
-            let suffix = sprite
-                .strip_prefix(texture.as_str())?
-                .strip_prefix(source.separator.as_str())?;
-            let (_, palette) = source
-                .permutations
-                .iter()
-                .find(|(name, _)| name == suffix)?;
-            Some((texture, &source.key, palette))
-        })
-    })?;
-    let mut image = open(texture)?;
-    let (keys, values) = (open(key)?, open(palette)?);
-    if keys.len() != values.len() {
-        crate::log_warn!("equipment", "palette {palette} does not match {key}");
-        return None;
-    }
-    let mut mapping: HashMap<[u8; 3], [u8; 4]> = HashMap::new();
-    for (key, value) in keys.pixels().zip(values.pixels()) {
-        if key[3] != 0 {
-            mapping.insert([key[0], key[1], key[2]], value.0);
-        }
-    }
+    };
+    let Some(mapping) = palette_mapping(&base, palette) else {
+        return Some(image);
+    };
     for pixel in image.pixels_mut() {
         let alpha = pixel[3];
         if alpha == 0 {
@@ -261,6 +168,34 @@ fn sprite(layer_type: &str, trim: &str) -> Option<image::RgbaImage> {
     Some(image)
 }
 
+fn palette_mapping(base: &str, palette: &str) -> Option<HashMap<[u8; 3], [u8; 4]>> {
+    let meta = crate::platform::assets::read_to_string(
+        crate::assets_root().join(format!("textures/{base}.png.mcmeta")),
+    )?;
+    let meta = serde_json::from_str::<Value>(&meta).ok()?;
+    let base_palette = azalea::Identifier::new(meta.get("palette")?.get("base_palette")?.as_str()?);
+    let target = azalea::Identifier::new(palette);
+    if base_palette.namespace() != "minecraft" || target.namespace() != "minecraft" {
+        return None;
+    }
+    let keys = open(&format!("palettes/{}", base_palette.path()))?;
+    let values = open(&format!("palettes/{}", target.path()))?;
+    if keys.len() != values.len() {
+        crate::log_warn!(
+            "equipment",
+            "palette {target} does not match {base_palette}"
+        );
+        return None;
+    }
+    let mut mapping = HashMap::new();
+    for (key, value) in keys.pixels().zip(values.pixels()) {
+        if key[3] != 0 {
+            mapping.insert([key[0], key[1], key[2]], value.0);
+        }
+    }
+    Some(mapping)
+}
+
 pub(crate) fn cut_over(base: &mut image::RgbaImage, trim: &image::RgbaImage) {
     let cutoff = crate::renderer::entity_material::ALPHA_CUTOUT;
     for (dst, src) in base.pixels_mut().zip(trim.pixels()) {
@@ -275,15 +210,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_vanilla_trim_sprite_permutes() {
-        if open("trims/color_palettes/trim_palette").is_none() {
+    fn a_vanilla_trim_sprite_recolours() {
+        if open("palettes/trim_base").is_none() {
             return;
         }
-        let image = permuted("humanoid_leggings/minecraft:sentry_iron").expect("permutes");
+        let image =
+            permuted("humanoid_leggings/minecraft:sentry@minecraft:trim/iron").expect("recolours");
         let base = open("trims/entity/humanoid_leggings/sentry").expect("base sheet");
         assert_eq!(image.dimensions(), base.dimensions());
-        assert!(permuted("humanoid/minecraft:sentry_iron_darker").is_some());
-        assert!(permuted("humanoid/minecraft:sentry_no_such_material").is_none());
+        assert_ne!(image, base);
+        assert!(permuted("humanoid/minecraft:sentry@minecraft:trim/iron_darker").is_some());
+        let none = permuted("humanoid_leggings/minecraft:sentry@minecraft:trim/no_such_material")
+            .expect("sheet");
+        assert_eq!(none, base);
+        assert!(permuted("humanoid/minecraft:no_such_pattern@minecraft:trim/iron").is_none());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use bevy::math::{EulerRot, Quat, Vec3};
 
-use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 use crate::util::mth::DEG_TO_RAD;
 
@@ -123,6 +123,18 @@ pub fn evoker_fangs_setup_anim(model: &BakedModel, parts: &mut [PartState], st: 
 
 pub fn leash_knot_layer() -> LayerDef {
     LayerDef::single_box("knot", (0, 0), [-3.0, -8.0, -3.0, 6.0, 8.0, 6.0], (32, 32))
+}
+
+pub fn cushion_layer() -> LayerDef {
+    let mut mesh = MeshDef::new();
+    mesh.root().part_grow(
+        "cushion",
+        (0, 0),
+        [-31.0, -4.0, -1.0, 16.0, 4.0, 16.0],
+        Grow::all(-0.005),
+        PartPose::offset(23.0, 4.0, -7.0),
+    );
+    LayerDef::create(mesh, 64, 64)
 }
 
 pub fn shield_layer() -> LayerDef {

@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use simdnbt::owned::Nbt;
 
 pub const SIDES: usize = 4;
@@ -30,31 +33,77 @@ pub const STEMS: [&str; 23] = [
     "snort",
 ];
 
+const PATTERN_COMPONENT: &str = "minecraft:provides_pottery_pattern";
+const PATTERN_REMOVED: &str = "!minecraft:provides_pottery_pattern";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Decorations {
-    stems: [&'static str; SIDES],
+    assets: [Option<Box<str>>; SIDES],
 }
 
 impl Decorations {
-    pub fn stem(&self, side: usize) -> &'static str {
-        self.stems[side]
+    pub fn asset(&self, side: usize) -> &str {
+        self.assets[side].as_deref().unwrap_or("")
     }
 }
 
-fn stem_of(item: &str) -> &'static str {
+fn default_pattern(item: &str) -> Option<&'static str> {
     let name = item.strip_prefix("minecraft:").unwrap_or(item);
-    name.strip_suffix(SHERD_SUFFIX)
-        .and_then(|stem| STEMS.iter().find(|known| **known == stem))
-        .copied()
-        .unwrap_or("")
+    let stem = name.strip_suffix(SHERD_SUFFIX)?;
+    STEMS.iter().find(|known| **known == stem).copied()
+}
+
+fn pattern_asset(key: &str) -> Box<str> {
+    static ASSETS: OnceLock<HashMap<Box<str>, Box<str>>> = OnceLock::new();
+    let key = key.strip_prefix("minecraft:").unwrap_or(key);
+    ASSETS
+        .get_or_init(|| {
+            crate::util::datapack::entries("decorated_pot_pattern")
+                .into_iter()
+                .filter_map(|(id, json)| {
+                    let asset = crate::util::datapack::bare_id(json.get("asset_id")?)?;
+                    Some((Box::from(id.as_str()), Box::from(asset)))
+                })
+                .collect()
+        })
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| format!("{key}_pottery_pattern").into_boxed_str())
 }
 
 pub fn decode(tag: &Nbt) -> Decorations {
     let mut decorations = Decorations::default();
-    if let Some(items) = tag.list("sherds").and_then(|list| list.strings()) {
-        for (stem, item) in decorations.stems.iter_mut().zip(items) {
-            *stem = stem_of(&item.to_str());
-        }
+    let Some(sherds) = tag.compound("sherds") else {
+        return decorations;
+    };
+    for (asset, side) in decorations
+        .assets
+        .iter_mut()
+        .zip(["back", "left", "right", "front"])
+    {
+        let (item, patch) = match sherds.string(side) {
+            Some(id) => (id.to_str().into_owned(), None),
+            None => {
+                let Some(template) = sherds.compound(side) else {
+                    continue;
+                };
+                let Some(id) = template.string("id") else {
+                    continue;
+                };
+                (id.to_str().into_owned(), template.compound("components"))
+            }
+        };
+        let patched = patch.and_then(|patch| {
+            if patch.contains(PATTERN_REMOVED) {
+                return Some(None);
+            }
+            Some(Some(patch.string(PATTERN_COMPONENT)?.to_str().into_owned()))
+        });
+        let key = match patched {
+            Some(key) => key,
+            None => default_pattern(&item).map(str::to_owned),
+        };
+        *asset = key.as_deref().map(pattern_asset);
     }
     decorations
 }
@@ -106,10 +155,47 @@ mod tests {
 
     #[test]
     fn sherds_map_to_their_pattern_stem() {
-        assert_eq!(stem_of("minecraft:angler_pottery_sherd"), "angler");
-        assert_eq!(stem_of("minecraft:heartbreak_pottery_sherd"), "heartbreak");
-        assert_eq!(stem_of("minecraft:brick"), "");
-        assert_eq!(stem_of("minecraft:bogus_pottery_sherd"), "");
+        assert_eq!(
+            default_pattern("minecraft:angler_pottery_sherd"),
+            Some("angler")
+        );
+        assert_eq!(
+            default_pattern("minecraft:heartbreak_pottery_sherd"),
+            Some("heartbreak")
+        );
+        assert_eq!(default_pattern("minecraft:brick"), None);
+        assert_eq!(default_pattern("minecraft:bogus_pottery_sherd"), None);
+    }
+
+    #[test]
+    fn a_patched_pattern_wins_over_the_item() {
+        use crate::blockentities::sim::test_nbt::{compound, root, string};
+        use simdnbt::owned::NbtTag;
+        let side = |components: Vec<(&str, NbtTag)>| {
+            NbtTag::Compound(compound(vec![
+                ("id", string("minecraft:angler_pottery_sherd")),
+                ("components", NbtTag::Compound(compound(components))),
+            ]))
+        };
+        let decorations = decode(&root(vec![(
+            "sherds",
+            NbtTag::Compound(compound(vec![
+                (
+                    "back",
+                    side(vec![(PATTERN_COMPONENT, string("minecraft:skull"))]),
+                ),
+                (
+                    "left",
+                    side(vec![(PATTERN_REMOVED, NbtTag::Compound(compound(vec![])))]),
+                ),
+                ("right", string("minecraft:brick")),
+                ("front", side(vec![])),
+            ])),
+        )]));
+        assert_eq!(decorations.asset(0), "skull_pottery_pattern");
+        assert_eq!(decorations.asset(1), "");
+        assert_eq!(decorations.asset(2), "");
+        assert_eq!(decorations.asset(3), "angler_pottery_pattern");
     }
 
     #[test]

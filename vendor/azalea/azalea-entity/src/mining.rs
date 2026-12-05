@@ -78,13 +78,7 @@ fn destroy_speed(
     }
 
     if let Some(dig_slowdown) = active_effects.get_level(MobEffect::MiningFatigue) {
-        let multiplier = match dig_slowdown {
-            0 => 0.3,
-            1 => 0.09,
-            2 => 0.0027,
-            _ => 8.1E-4,
-        };
-        speed *= multiplier;
+        speed *= 0.3f64.powi(dig_slowdown as i32 + 1) as f32;
     }
 
     speed *= attributes.block_break_speed.calculate() as f32;

@@ -6,7 +6,22 @@ body:
     id: description
     attributes:
       label: Description
-      description: What you were doing when it crashed.
+      description: What you were doing when it crashed. The crash report or log goes in its own box below, not here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Crash report or log
+      description: |
+        Paste it as it is. It is shown as a code block automatically, so no backticks are needed.
+        Android: the crash screen shown at the next launch. Report opens this form with it filled in; Copy puts the whole report on the clipboard.
+        Desktop: the terminal output.
+        Web: the browser console (F12).
+        Write "none" if there is no log.
+      placeholder: Paste the crash report or log here.
+      render: text
     validations:
       required: true
 
@@ -37,16 +52,6 @@ body:
         1.
         2.
         3.
-
-  - type: textarea
-    id: logs
-    attributes:
-      label: Logs (if applicable)
-      description: |
-        Desktop: the terminal output.
-        Web: the browser console (F12).
-        Android: `adb logcat -s torch-client:V RustStdoutStderr:V`.
-      render: text
 
   - type: checkboxes
     id: checks

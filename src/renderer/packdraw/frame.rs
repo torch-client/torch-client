@@ -388,6 +388,11 @@ pub(crate) fn take_over_view(
     if hand_taken.0 != hand {
         hand_taken.0 = hand;
     }
+    if taken_over {
+        super::loading::note_drawn(
+            super::CURRENT_GENERATION.load(std::sync::atomic::Ordering::Acquire),
+        );
+    }
     if takeover.0 != taken_over {
         if !taken_over {
             let world = views.iter().map(|(view, _)| view);

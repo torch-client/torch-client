@@ -220,25 +220,37 @@ fn confined(root: &Path, path: &str) -> Option<PathBuf> {
 }
 
 #[cfg(any(resource_packs, feature = "shader_support"))]
-pub(crate) struct Failed(std::sync::Mutex<Vec<String>>);
+pub(crate) struct Failed {
+    names: std::sync::Mutex<Vec<String>>,
+    sets: std::sync::atomic::AtomicU64,
+}
 
 #[cfg(any(resource_packs, feature = "shader_support"))]
 impl Failed {
     pub(crate) const fn new() -> Failed {
-        Failed(std::sync::Mutex::new(Vec::new()))
-    }
-
-    pub(crate) fn set(&self, names: Vec<String>) {
-        if let Ok(mut failed) = self.0.lock() {
-            *failed = names;
+        Failed {
+            names: std::sync::Mutex::new(Vec::new()),
+            sets: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
+    pub(crate) fn set(&self, names: Vec<String>) {
+        if let Ok(mut failed) = self.names.lock() {
+            *failed = names;
+        }
+        self.sets.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
     pub(crate) fn get(&self) -> Vec<String> {
-        self.0
+        self.names
             .lock()
             .map(|failed| failed.clone())
             .unwrap_or_default()
+    }
+
+    #[cfg(feature = "shader_support")]
+    pub(crate) fn sets(&self) -> u64 {
+        self.sets.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 

@@ -548,7 +548,11 @@ fn anchored_pose(anchor: Anchor, anchors: &Anchors, st: &EntityState) -> Mat4 {
             let off = hand_offset(!right, baby) / 16.0;
             let hand = anchors.hands[usize::from(!right)]
                 * Mat4::from_rotation_translation(rot, rot * off);
-            if st.extras.main_hand.kinetic.is_none() && st.extras.off_hand.kinetic.is_none() {
+            let stab = st.swing_kind == Some(crate::entities::living::SwingKind::Stab);
+            if !stab
+                && st.extras.main_hand.kinetic.is_none()
+                && st.extras.off_hand.kinetic.is_none()
+            {
                 return hand;
             }
             let armed_only = matches!(
@@ -561,6 +565,7 @@ fn anchored_pose(anchor: Anchor, anchors: &Anchors, st: &EntityState) -> Mat4 {
                 charging: models::humanoid::humanoid::mob_charging(st),
                 attack_time: st.attack_time,
                 attack_left: st.swing_left,
+                stab,
                 main_kinetic: st.extras.main_hand.kinetic,
                 ticks_using_item: if armed_only {
                     0.0

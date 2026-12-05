@@ -75,9 +75,9 @@ pub(in crate::renderer::packdraw) fn copy_depth(
     from: &super::super::targets::Target,
     to: &super::super::targets::Target,
 ) {
-    #[cfg(not(all(target_arch = "wasm32", not(feature = "webgpu"))))]
+    #[cfg(not(gl_backend))]
     copy_whole(render_context.command_encoder(), &from.texture, &to.texture);
-    #[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+    #[cfg(gl_backend)]
     {
         let device = render_context.render_device().clone();
         super::super::rawviews::copy_depth(

@@ -1219,9 +1219,9 @@ fn spawn_level_particle(
     };
     if emit.count == 0 {
         let arg = Vec3::new(
-            emit.dist[0] * emit.max_speed,
-            emit.dist[1] * emit.max_speed,
-            emit.dist[2] * emit.max_speed,
+            emit.dist[0] * emit.max_speed[0],
+            emit.dist[1] * emit.max_speed[1],
+            emit.dist[2] * emit.max_speed[2],
         );
         add_level_particle(
             live,
@@ -1237,22 +1237,40 @@ fn spawn_level_particle(
         );
         return;
     }
+    use azalea_protocol::packets::game::c_level_particles::RandomizationKind;
     for _ in 0..emit.count.min(MAX_EMIT_COUNT) {
         if live.len() >= MAX_LIVE_PARTICLES {
             break;
         }
-        let pos = base
-            + Vec3::new(
-                rng.next_gaussian() as f32 * emit.dist[0],
-                rng.next_gaussian() as f32 * emit.dist[1],
-                rng.next_gaussian() as f32 * emit.dist[2],
-            )
-            .as_dvec3();
-        let arg = Vec3::new(
-            rng.next_gaussian() as f32 * emit.max_speed,
-            rng.next_gaussian() as f32 * emit.max_speed,
-            rng.next_gaussian() as f32 * emit.max_speed,
-        );
+        let (pos, arg) = if emit.randomization == RandomizationKind::Default {
+            let pos = base
+                + Vec3::new(
+                    rng.next_gaussian() as f32 * emit.dist[0],
+                    rng.next_gaussian() as f32 * emit.dist[1],
+                    rng.next_gaussian() as f32 * emit.dist[2],
+                )
+                .as_dvec3();
+            let arg = Vec3::new(
+                rng.next_gaussian() as f32 * emit.max_speed[0],
+                rng.next_gaussian() as f32 * emit.max_speed[1],
+                rng.next_gaussian() as f32 * emit.max_speed[2],
+            );
+            (pos, arg)
+        } else {
+            let pos = base
+                + DVec3::new(
+                    rng.next_f64() * emit.dist[0] as f64,
+                    rng.next_f64() * emit.dist[1] as f64,
+                    rng.next_f64() * emit.dist[2] as f64,
+                );
+            let mut arg = Vec3::from_array(emit.max_speed);
+            if emit.randomization == RandomizationKind::AlternativeWithSpeed {
+                arg.x = (arg.x as f64 * rng.next_f64()) as f32;
+                arg.y = (arg.y as f64 * rng.next_f64()) as f32;
+                arg.z = (arg.z as f64 * rng.next_f64()) as f32;
+            }
+            (pos, arg)
+        };
         add_level_particle(
             live,
             atlas,
@@ -2309,6 +2327,35 @@ fn emit_ambient(
             if exposed && open && ctx.rng.next_int(15) == 1 {
                 ctx.below(&P::DrippingWater);
             }
+            if matches!(
+                leaf,
+                Leaf::RedPoplar | Leaf::OrangePoplar | Leaf::YellowPoplar
+            ) && ctx.one_in(300)
+            {
+                let mut logs = 0;
+                let mut leaves = 0;
+                for [dx, dz] in [[0, -1], [1, 0], [0, 1], [-1, 0]] {
+                    let Some(neighbour) = ctx.block([cell[0] + dx, cell[1], cell[2] + dz]) else {
+                        continue;
+                    };
+                    if tags::OVERWORLD_NATURAL_LOGS.contains(&BlockKind::from(neighbour)) {
+                        logs += 1;
+                    }
+                    if neighbour.as_block_kind() == state.as_block_kind() {
+                        leaves += 1;
+                    }
+                    if logs == 1 && leaves == 3 {
+                        play(
+                            "block.poplar_leaves.ambient",
+                            Bus::Ambient,
+                            rel(cell, [0.0, 0.0, 0.0]).to_array(),
+                            1.0,
+                            1.0,
+                        );
+                        break;
+                    }
+                }
+            }
             if ctx.f32() < chance && open {
                 let particle = match leaf {
                     Leaf::BiomeTinted | Leaf::AzaleaTint => {
@@ -2319,6 +2366,9 @@ fn emit_ambient(
                     }
                     Leaf::Cherry => P::CherryLeaves,
                     Leaf::PaleOak => P::PaleOakLeaves,
+                    Leaf::RedPoplar => P::RedPoplarLeaves,
+                    Leaf::OrangePoplar => P::OrangePoplarLeaves,
+                    Leaf::YellowPoplar => P::YellowPoplarLeaves,
                 };
                 ctx.below(&particle);
             }
@@ -3134,6 +3184,9 @@ fn particle_name(particle: &azalea::entity::particle::Particle) -> &'static str 
         Particle::Infested => "infested",
         Particle::CherryLeaves => "cherry_leaves",
         Particle::PaleOakLeaves => "pale_oak_leaves",
+        Particle::RedPoplarLeaves => "red_poplar_leaves",
+        Particle::OrangePoplarLeaves => "orange_poplar_leaves",
+        Particle::YellowPoplarLeaves => "yellow_poplar_leaves",
         Particle::TintedLeaves(_) => "tinted_leaves",
         Particle::SculkSoul => "sculk_soul",
         Particle::SculkCharge(_) => "sculk_charge",

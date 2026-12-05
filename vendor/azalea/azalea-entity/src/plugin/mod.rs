@@ -170,6 +170,7 @@ pub fn climbable_at(world: &azalea_world::World, block_pos: BlockPos, fall_flyin
             && is_trapdoor_usable_as_ladder(block_state_at_feet, block_pos, world))
 }
 
+#[expect(clippy::needless_bool, reason = "Kept for future improvements")]
 fn is_trapdoor_usable_as_ladder(
     block_state: BlockState,
     block_pos: BlockPos,
@@ -299,9 +300,7 @@ pub fn update_dimensions(
                 Option<&metadata::PiglinBaby>,
             ),
             (
-                Option<&metadata::SlimeSize>,
-                Option<&metadata::MagmaCubeSize>,
-                Option<&metadata::SulfurCubeSize>,
+                Option<&metadata::AbstractCubeMobSize>,
                 Option<&metadata::PhantomSize>,
             ),
             (
@@ -336,9 +335,7 @@ pub fn update_dimensions(
                 Changed<metadata::Radius>,
             )>,
             Or<(
-                Changed<metadata::SlimeSize>,
-                Changed<metadata::MagmaCubeSize>,
-                Changed<metadata::SulfurCubeSize>,
+                Changed<metadata::AbstractCubeMobSize>,
                 Changed<metadata::PhantomSize>,
                 Changed<metadata::Small>,
                 Changed<metadata::ArmorStandMarker>,
@@ -376,7 +373,7 @@ pub fn update_dimensions(
 
         let default = if *pose == Pose::Sleeping {
             calculate_dimensions(kind, *pose)
-        } else if let Some(size) = sizes.0.map(|s| s.0).or(sizes.1.map(|s| s.0)).or(sizes.2.map(|s| s.0)) {
+        } else if let Some(size) = sizes.0.map(|s| s.0) {
             calculate_dimensions(kind, *pose).scale(size.clamp(1, 127) as f32)
         } else if kind == EntityKind::Interaction {
             EntityDimensions::new(
@@ -418,7 +415,7 @@ pub fn update_dimensions(
             } else {
                 dims
             }
-        } else if let Some(size) = sizes.3 {
+        } else if let Some(size) = sizes.1 {
             calculate_dimensions(kind, *pose).scale(1.0 + 0.15 * size.0 as f32)
         } else if kind == EntityKind::Goat && *pose == Pose::LongJumping {
             calculate_dimensions(kind, *pose).scale(0.7)

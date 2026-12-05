@@ -941,8 +941,13 @@ fn flush(bot: &Client, shared: &SharedMutex) -> Option<(f32, f32)> {
     if let Some(text) = copy {
         crate::platform::clipboard::set(&text);
     }
-    if let Some(left) = act.swing {
-        crate::client::tick::swing_local_player(left, shared);
+    if let Some(off_hand) = act.swing {
+        let hand = if off_hand {
+            crate::session::InteractionHand::Off
+        } else {
+            crate::session::InteractionHand::Main
+        };
+        crate::play::interaction::swing_hand(bot, shared, hand);
     }
     if let Some(id) = act.attack_id {
         let mut target = None;
@@ -953,7 +958,8 @@ fn flush(bot: &Client, shared: &SharedMutex) -> Option<(f32, f32)> {
         });
         if let Some(entity) = target {
             bot.attack(entity);
-            crate::client::tick::swing_local_player(false, shared);
+            crate::play::interaction::swing_attack(bot, shared);
+            crate::play::interaction::note_entity_attack(bot);
         }
     }
     if sends.is_empty() && prints.is_empty() && act == api::Actions::NONE {

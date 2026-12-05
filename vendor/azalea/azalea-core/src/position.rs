@@ -1,8 +1,7 @@
 use std::{
-    fmt,
+    fmt::{self, Display},
     hash::{Hash, Hasher},
-    io,
-    io::{Cursor, Write},
+    io::{self, Cursor, Write},
     ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Rem, Sub},
     str::FromStr,
 };
@@ -820,14 +819,19 @@ impl From<Vec3> for ChunkBlockPos {
     }
 }
 
-impl fmt::Display for BlockPos {
+impl Display for BlockPos {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {} {}", self.x, self.y, self.z)
     }
 }
-impl fmt::Display for Vec3 {
+impl Display for Vec3 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {} {}", self.x, self.y, self.z)
+    }
+}
+impl Display for ChunkPos {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.x, self.z)
     }
 }
 

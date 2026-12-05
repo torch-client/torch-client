@@ -2,6 +2,7 @@ use crate::gui::painter::Painter;
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::text::Span;
 
+pub mod backup_confirm;
 pub mod buffet;
 pub mod create;
 pub mod datapacks;
@@ -32,6 +33,7 @@ pub struct State {
     pub flat: flat::State,
     pub buffet: buffet::State,
     pub optimize: optimize::State,
+    pub backup_confirm: backup_confirm::State,
     pub lan: lan::State,
     pub disconnected_after_saving: bool,
 }

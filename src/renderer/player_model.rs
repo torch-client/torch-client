@@ -110,12 +110,15 @@ pub fn pose_humanoid(s: &AnimSample) -> Pose {
             },
         },
         age_ticks: s.age_ticks,
-        attack_time: s.attack_time,
-        swing_left: s.attack_left,
+        swing_left: s.swing_kind.map(|_| s.attack_left),
     };
-    humanoid::pose_core(&mut l, &input, |l| {
-        humanoid::attack_animation(l, s.attack_time, s.attack_left, 1.0, poses)
-    });
+    let swing = s.swing_kind.map(|kind| (s.attack_left, kind));
+    humanoid::pose_core(
+        &mut l,
+        &input,
+        |l| humanoid::attack_animation(l, s.attack_time, swing, 1.0),
+        None,
+    );
 
     Pose {
         head: l.head,
@@ -273,6 +276,7 @@ pub(crate) struct SpearState {
     pub charging: [Option<crate::items::kinetic::Kinetic>; 2],
     pub attack_time: f32,
     pub attack_left: bool,
+    pub stab: bool,
     pub main_kinetic: Option<crate::items::kinetic::Kinetic>,
     pub ticks_using_item: f32,
     pub ticks_since_kinetic_hit: f32,
@@ -285,6 +289,7 @@ impl SpearState {
             charging: s.charging(),
             attack_time: s.attack_time,
             attack_left: s.attack_left,
+            stab: s.swing_kind == Some(crate::entities::living::SwingKind::Stab),
             main_kinetic: s.main_hand.kinetic,
             ticks_using_item: s.ticks_using_item,
             ticks_since_kinetic_hit: s.ticks_since_kinetic_hit,
@@ -299,7 +304,7 @@ pub(crate) fn spear_item_pose(s: &SpearState, right: bool) -> Mat4 {
 
     let pose = s.arm_poses[usize::from(!right)];
     let charging = s.charging[usize::from(!right)];
-    let stabbing = s.attack_time > 0.0 && s.attack_left != right && pose == ArmPose::Spear;
+    let stabbing = s.stab && s.attack_time > 0.0 && s.attack_left != right;
     if !stabbing && charging.is_none() {
         return Mat4::IDENTITY;
     }
@@ -2203,6 +2208,7 @@ mod tests {
     fn attack_swing_twists_the_body_and_moves_the_shoulder() {
         let s = AnimSample {
             attack_time: 0.5,
+            swing_kind: Some(crate::entities::living::SwingKind::Whack),
             ..Default::default()
         };
         let p = pose_humanoid(&s);

@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use bevy::render::render_resource::{
     BindGroupEntry, BindGroupLayout, BindingResource, RenderPipeline, TextureFormat,
@@ -45,9 +45,7 @@ struct Reencode {
     pipeline: RenderPipeline,
 }
 
-thread_local! {
-    static REENCODE: OnceCell<Reencode> = const { OnceCell::new() };
-}
+static REENCODE: OnceLock<Reencode> = OnceLock::new();
 
 fn reencode(device: &RenderDevice) -> Reencode {
     let layout = single_texture_layout(
@@ -79,8 +77,8 @@ pub(super) fn copy_srgb_bytes(
     source: &TextureView,
     target: &TextureView,
 ) {
-    REENCODE.with(|cell| {
-        let made = cell.get_or_init(|| reencode(device));
+    {
+        let made = REENCODE.get_or_init(|| reencode(device));
         let group = device.create_bind_group(
             gpu_label!("entity reencode"),
             &made.layout,
@@ -97,5 +95,5 @@ pub(super) fn copy_srgb_bytes(
             &made.pipeline,
             &group,
         );
-    });
+    }
 }

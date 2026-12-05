@@ -39,6 +39,12 @@ pub(crate) struct NativePack {
     pub(crate) installed: Arc<NativeInstalled>,
 }
 
+impl NativePack {
+    pub(crate) fn generation_for(&self, name: &str, revision: u64) -> Option<u32> {
+        (self.name == name && self.revision == revision).then_some(self.installed.generation)
+    }
+}
+
 pub(crate) struct Pending {
     name: String,
     revision: u64,

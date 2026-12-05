@@ -12,6 +12,9 @@ pub(super) fn recipe(
     Some(match particle {
         P::CherryLeaves => falling_leaf(atlas, name, rng, CHERRY),
         P::PaleOakLeaves => falling_leaf(atlas, name, rng, PALE_OAK),
+        P::RedPoplarLeaves | P::OrangePoplarLeaves | P::YellowPoplarLeaves => {
+            falling_leaf(atlas, name, rng, PALE_OAK)
+        }
         P::TintedLeaves(c) => falling_leaf(atlas, name, rng, PALE_OAK).map(|mut r| {
             let [red, green, blue] = [c.color.red(), c.color.green(), c.color.blue()].map(unit);
             r.tint = [red, green, blue, 1.0];

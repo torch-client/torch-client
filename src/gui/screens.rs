@@ -493,6 +493,11 @@ pub fn draw(
             crate::gui::assetexport::draw(p, state, &ctx);
             None
         }
+        Screen::ExportLog => {
+            backdrop(p, state, &ctx);
+            crate::gui::logexport::draw(p, state, &ctx);
+            None
+        }
         #[cfg(feature = "benchmark_feature")]
         Screen::Benchmark => {
             if state.benchmark.phase != crate::gui::benchmark::Phase::Gpu {
@@ -628,6 +633,11 @@ pub fn draw(
         #[cfg(singleplayer)]
         Screen::WorldOptimize => {
             crate::gui::worlds::optimize::draw(p, state, &ctx);
+            None
+        }
+        #[cfg(singleplayer)]
+        Screen::WorldBackupConfirm => {
+            crate::gui::worlds::backup_confirm::draw(p, state, &ctx);
             None
         }
         #[cfg(singleplayer)]

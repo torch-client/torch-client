@@ -147,6 +147,7 @@ fn bounce_conditions(
         && crate::client::tracking::local_vehicle_id().is_none()
         && !climbing
         && !physics.is_in_water()
+        && (!physics.is_in_lava() || crate::util::wire_before_26_3())
         && !effects.has(MobEffect::Levitation)
 }
 

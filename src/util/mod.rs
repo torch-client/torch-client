@@ -54,6 +54,10 @@ pub(crate) fn session_protocol() -> i32 {
     azalea_protocol::packets::PROTOCOL_VERSION
 }
 
+pub(crate) fn wire_before_26_3() -> bool {
+    session_protocol() < azalea_protocol::packets::PROTOCOL_VERSION
+}
+
 #[cfg(feature = "multiversion")]
 pub(crate) fn session_version_name() -> Option<&'static str> {
     crate::protocol::version::ProtocolVersion::from_protocol(session_protocol()).map(|v| v.name)

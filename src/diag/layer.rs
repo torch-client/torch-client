@@ -1,24 +1,30 @@
 pub fn custom_layers(_app: &mut bevy::app::App) -> Option<bevy::log::BoxedLayer> {
+    #[allow(unused_mut)]
+    let mut layers: Vec<bevy::log::BoxedLayer> = Vec::new();
+    #[cfg(not(target_os = "android"))]
+    layers.push(Box::new(capture::CaptureLayer));
     #[cfg(feature = "profiling")]
-    return crate::diag::profiling::bridge_layer();
-    #[cfg(not(feature = "profiling"))]
-    None
+    layers.extend(crate::diag::profiling::bridge_layer());
+    match layers.len() {
+        0 => None,
+        1 => layers.pop(),
+        _ => Some(Box::new(layers)),
+    }
 }
 
 pub fn fmt_layer(_app: &mut bevy::app::App) -> Option<bevy::log::BoxedFmtLayer> {
     #[cfg(target_os = "android")]
-    return Some(Box::new(android::FileLayer));
+    return Some(Box::new(capture::CaptureLayer));
     #[cfg(not(target_os = "android"))]
     None
 }
 
-#[cfg(target_os = "android")]
-mod android {
+mod capture {
     use bevy::log::tracing::{Event, Level, Subscriber, field::Field};
     use bevy::log::tracing_subscriber::{Layer, field::Visit, layer::Context};
     use std::fmt::Write as _;
 
-    pub(super) struct FileLayer;
+    pub(super) struct CaptureLayer;
 
     const INFO_TARGETS: &[&str] = &[
         "bevy_render::renderer",
@@ -28,7 +34,7 @@ mod android {
 
     const DROPPED_TARGETS: &[&str] = &["bevy_ecs::schedule::schedule"];
 
-    impl<S: Subscriber> Layer<S> for FileLayer {
+    impl<S: Subscriber> Layer<S> for CaptureLayer {
         fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
             let meta = event.metadata();
             if DROPPED_TARGETS.contains(&meta.target())
@@ -44,7 +50,10 @@ mod android {
             };
             let mut text = format!("{level} {} ", meta.target());
             event.record(&mut Fields(&mut text));
+            #[cfg(target_os = "android")]
             crate::platform::logcat::to_file(&text);
+            #[cfg(not(target_os = "android"))]
+            crate::diag::export::push(&text);
         }
     }
 

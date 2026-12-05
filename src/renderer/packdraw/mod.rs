@@ -10,11 +10,12 @@ mod entities;
 mod formats;
 mod frame;
 mod fullscreen;
-#[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+#[cfg(gl_backend)]
 mod glcopy;
 mod images;
 mod inputs;
 mod install;
+mod loading;
 mod mipmaps;
 #[cfg(feature = "native_shaders")]
 mod native;
@@ -22,7 +23,7 @@ mod node;
 mod packatlas;
 mod pipelines;
 mod plan;
-#[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+#[cfg(gl_backend)]
 pub(crate) mod rawviews;
 mod sources;
 mod takeover;
@@ -88,6 +89,14 @@ fn install_error_handler(device: &RenderDevice) {
                 if let Ok(mut slot) = GPU_ERROR.lock() {
                     slot.get_or_insert(message);
                 }
+                return;
+            }
+            #[cfg(feature = "opengl")]
+            if matches!(error, wgpu::Error::Validation { .. }) {
+                crate::log_warn_once!(
+                    "render",
+                    "OpenGL: skipped what the driver refused: {message}"
+                );
                 return;
             }
             crate::log_error!("render", "Handling wgpu errors as fatal by default");
@@ -193,7 +202,7 @@ fn drop_failed_pack(render: Option<ResMut<frame::PackRender>>) {
     GPU_FAILED.store(false, Ordering::Release);
 }
 
-pub(crate) const RAW_VIEWS: bool = !cfg!(all(target_arch = "wasm32", not(feature = "webgpu")));
+pub(crate) const RAW_VIEWS: bool = !cfg!(gl_backend);
 
 pub(crate) fn allow_display_view(image: &mut Image) {
     if RAW_VIEWS && image.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb {
@@ -214,6 +223,7 @@ impl Plugin for ShaderPackPlugin {
             Update,
             (
                 (install::sync_compiled_pack, install::sync_pack_vertices).chain(),
+                loading::loading_toast.after(crate::renderer::frame_view::FrameViewSystems),
                 inputs::gather_inputs
                     .after(crate::renderer::frame_view::FrameViewSystems)
                     .after(crate::renderer::systems::update_lightmap)

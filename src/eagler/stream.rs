@@ -517,8 +517,8 @@ mod tests {
     #[test]
     fn a_two_byte_packet_id_is_not_mistaken_for_a_length() {
         let mut frame = Vec::new();
-        super::write_varint(&mut frame, 0x8c);
-        frame.extend(std::iter::repeat_n(0u8, 0x8c));
+        super::write_varint(&mut frame, 0x8f);
+        frame.extend(std::iter::repeat_n(0u8, 0x8f));
         assert_eq!(super::unprefixed(frame.clone()), vec![frame]);
     }
 

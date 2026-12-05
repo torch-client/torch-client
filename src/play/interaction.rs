@@ -5,7 +5,7 @@ use std::sync::{
 
 use azalea::Client;
 use azalea::block::BlockState;
-use azalea::mining::{HOLD_TO_MINE, MineBlockPos, MineProgress, StopMiningBlockEvent};
+use azalea::mining::{HOLD_TO_MINE, MineBlockPos, MineProgress, Mining, StopMiningBlockEvent};
 use azalea::physics::collision::BlockWithShape;
 use azalea_core::direction::Direction;
 use azalea_core::game_type::GameMode;
@@ -15,6 +15,7 @@ use azalea_inventory::ItemStack;
 use azalea_protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction};
 use azalea_registry::builtin::ItemKind;
 
+use crate::entities::living::SwingAnimation;
 use crate::items::consume::Consumption;
 use crate::session::{
     BreakingBlock, CommandBlockMode, InteractionHand, ParticleSpawn, SharedMutex, TargetedBlock,
@@ -246,6 +247,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::spam::tick(shared);
 
+    crate::modules::mass_tpa::tick(shared);
+
     crate::modules::auto_totem::tick(bot, shared);
 
     crate::modules::auto_armor::tick(bot, shared);
@@ -365,7 +368,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
             }
             Some(HitResult::Entity(e)) => {
                 bot.attack(e.entity);
-                crate::client::tick::swing_local_player(false, shared);
+                swing_attack(bot, shared);
+                note_entity_attack(bot);
                 true
             }
             _ => false,
@@ -373,7 +377,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     if !piercing && attack_clicked && !attacked_entity && hand_hit.is_none() {
         crate::client::tick::request_attack_ticker_reset();
-        crate::client::tick::swing_local_player(false, shared);
+        swing_attack(bot, shared);
+        send_punch(bot);
     }
 
     if !piercing && !attacked_entity {
@@ -488,19 +493,53 @@ fn breaking_overlays(
 }
 
 fn mining_overlay(bot: &Client) -> (Option<BreakingBlock>, Option<ParticleSpawn>) {
-    let Some(pos) = bot.component::<MineBlockPos>().ok().and_then(|p| p.0) else {
-        return (None, None);
+    let legacy = crate::util::wire_before_26_3();
+    let mining = bot.component::<Mining>().ok().map(|m| (m.pos, m.dir));
+    let started = {
+        let mut last = MINING_START.lock().unwrap();
+        let before = std::mem::replace(&mut *last, mining.as_ref().map(|m| m.0));
+        mining.filter(|m| before != Some(m.0))
     };
-    let Some(stage) = bot
+    let (breaking, tick_spawn) = match mining_overlay_block(bot) {
+        Some((breaking, spawn)) => (Some(breaking), Some(spawn)),
+        None => (None, None),
+    };
+    if legacy {
+        return (breaking, tick_spawn);
+    }
+    let start_spawn = started.and_then(|(pos, dir)| {
+        let state = bot
+            .world()
+            .ok()
+            .and_then(|w| w.read().get_block_state(pos))?;
+        if state.is_air() {
+            return None;
+        }
+        #[cfg(feature = "audio")]
+        crate::play::player_sounds::mine_hit(pos, state);
+        let n = dir.normal_vec3();
+        Some(ParticleSpawn {
+            pos: [pos.x, pos.y, pos.z],
+            state,
+            mining: true,
+            face: [n.x as f32, n.y as f32, n.z as f32],
+        })
+    });
+    (breaking, start_spawn)
+}
+
+static MINING_START: Mutex<Option<BlockPos>> = Mutex::new(None);
+
+fn mining_overlay_block(bot: &Client) -> Option<(BreakingBlock, ParticleSpawn)> {
+    let pos = bot.component::<MineBlockPos>().ok().and_then(|p| p.0)?;
+    let stage = bot
         .component::<MineProgress>()
         .ok()
-        .and_then(|p| p.destroy_stage())
-    else {
-        return (None, None);
-    };
-    let Some(state) = bot.world().ok().and_then(|w| w.read().get_block_state(pos)) else {
-        return (None, None);
-    };
+        .and_then(|p| p.destroy_stage())?;
+    let state = bot
+        .world()
+        .ok()
+        .and_then(|w| w.read().get_block_state(pos))?;
     let breaking = BreakingBlock {
         pos: [pos.x, pos.y, pos.z],
         stage: stage.min(9) as u8,
@@ -519,7 +558,7 @@ fn mining_overlay(bot: &Client) -> (Option<BreakingBlock>, Option<ParticleSpawn>
         mining: true,
         face,
     };
-    (Some(breaking), Some(spawn))
+    Some((breaking, spawn))
 }
 
 enum FreecamClick {
@@ -713,8 +752,15 @@ fn apply_break(
         }
     }
 
-    if start || mining_at.is_some() || (clicked && outside) {
-        crate::client::tick::swing_local_player(false, shared);
+    let owed_punch = hit.is_some()
+        && !hold_in_tick
+        && !is_using_item()
+        && ((!start && (clicked || mining_at.is_none())) || (start && creative && clicked));
+    if owed_punch {
+        send_punch(bot);
+    }
+    if start || mining_at.is_some() || owed_punch {
+        swing_attack(bot, shared);
     }
 }
 
@@ -1148,6 +1194,7 @@ fn other_entity_use(
             | E::ItemFrame
             | E::GlowItemFrame
             | E::LeashKnot
+            | E::Cushion
             | E::Interaction
             | E::ChestMinecart
             | E::FurnaceMinecart
@@ -1974,15 +2021,46 @@ fn predict_open_toggle(bot: &Client, hit: &BlockHitResult) {
     }
 }
 
-pub(crate) fn swing_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand) {
-    use azalea_protocol::packets::game::s_swing::ServerboundSwing;
+pub(crate) fn hand_animation(bot: &Client, hand: InteractionHand, attack: bool) -> SwingAnimation {
+    use azalea_inventory::components::EquipmentSlot;
+    let Ok(inventory) = bot.component::<azalea::entity::inventory::Inventory>() else {
+        return SwingAnimation::DEFAULT;
+    };
+    let slot = match hand {
+        InteractionHand::Main => EquipmentSlot::Mainhand,
+        InteractionHand::Off => EquipmentSlot::Offhand,
+    };
+    match inventory.get_equipment(slot).and_then(|s| s.as_present()) {
+        Some(data) if attack => crate::items::kinetic::attack_animation(data),
+        Some(data) => crate::items::kinetic::interact_animation(data),
+        None => SwingAnimation::DEFAULT,
+    }
+}
 
-    crate::client::tick::swing_local_player(hand == InteractionHand::Off, shared);
+pub(crate) fn swing_attack(bot: &Client, shared: &SharedMutex) {
+    let animation = hand_animation(bot, InteractionHand::Main, true);
+    crate::client::tick::swing_local_player(false, animation, shared);
+}
+
+pub(crate) fn swing_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand) {
+    let animation = hand_animation(bot, hand, false);
+    crate::client::tick::swing_local_player(hand == InteractionHand::Off, animation, shared);
+    crate::client::outbox::send_legacy_swing(bot, hand == InteractionHand::Off);
+}
+
+pub(crate) fn note_entity_attack(bot: &Client) {
+    if bot
+        .component::<azalea::entity::PlayerAbilities>()
+        .is_ok_and(|a| a.instant_break)
+    {
+        BREAK_DELAY.store(DESTROY_DELAY, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn send_punch(bot: &Client) {
     crate::client::outbox::send(
         bot,
-        ServerboundSwing {
-            hand: hand.packet(),
-        },
+        azalea_protocol::packets::game::s_punch::ServerboundPunch,
     );
 }
 

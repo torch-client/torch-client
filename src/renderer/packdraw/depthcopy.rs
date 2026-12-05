@@ -28,7 +28,7 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 );
 
 pub(super) fn supported(device: &RenderDevice) -> bool {
-    !cfg!(all(target_arch = "wasm32", not(feature = "webgpu")))
+    !cfg!(gl_backend)
         && device
             .features()
             .contains(wgpu::Features::FLOAT32_FILTERABLE)

@@ -43,9 +43,12 @@ body:
     attributes:
       label: Logs (if applicable)
       description: |
+        Paste the log as it is. It is shown as a code block automatically, so no backticks are needed.
+        Any platform: Options > Manage Storage > Export Log > Copy to Clipboard.
         Desktop: the terminal output.
         Web: the browser console (F12).
-        Android: `adb logcat -s torch-client:V RustStdoutStderr:V`.
+        Android: the Copy button on the crash screen shown at the next launch, or `adb logcat -s torch-client:V RustStdoutStderr:V`.
+      placeholder: Paste the full log here.
       render: text
 
   - type: checkboxes

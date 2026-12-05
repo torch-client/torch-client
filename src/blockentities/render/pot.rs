@@ -52,15 +52,15 @@ fn base_texture(_st: &BeState) -> String {
     BASE_TEXTURE.to_string()
 }
 
-fn stem<const SIDE: usize>(st: &BeState) -> &'static str {
+fn asset<const SIDE: usize>(st: &BeState) -> &str {
     match &*st.data {
-        BlockEntityData::Pot(decorations) => decorations.stem(SIDE),
+        BlockEntityData::Pot(decorations) => decorations.asset(SIDE),
         _ => "",
     }
 }
 
 fn side_key<const SIDE: usize>(st: &BeState) -> Option<u64> {
-    Some(GeomKey::new().str(stem::<SIDE>(st)).finish())
+    Some(GeomKey::new().str(asset::<SIDE>(st)).finish())
 }
 
 fn side_layer<const SIDE: usize>(_st: &BeState) -> LayerDef {
@@ -68,9 +68,9 @@ fn side_layer<const SIDE: usize>(_st: &BeState) -> LayerDef {
 }
 
 fn side_texture<const SIDE: usize>(st: &BeState) -> String {
-    match stem::<SIDE>(st) {
+    match asset::<SIDE>(st) {
         "" => "entity/decorated_pot/decorated_pot_side".to_string(),
-        pattern => format!("entity/decorated_pot/{pattern}_pottery_pattern"),
+        pattern => format!("entity/decorated_pot/{pattern}"),
     }
 }
 
@@ -100,19 +100,25 @@ pub(super) fn test_states(out: &mut Vec<BeState>) {
     use std::sync::Arc;
 
     use crate::blockentities::sim::pot::decode;
-    use crate::blockentities::sim::test_nbt::{root, strings};
+    use crate::blockentities::sim::test_nbt::{compound, root, string};
 
     for facing in ["north", "south", "east", "west"] {
         out.push(super::test_state("decorated_pot", &[("facing", facing)]));
     }
     let decorations = decode(&root(vec![(
         "sherds",
-        strings(&[
-            "minecraft:angler_pottery_sherd",
-            "minecraft:brick",
-            "minecraft:skull_pottery_sherd",
-            "minecraft:heartbreak_pottery_sherd",
-        ]),
+        simdnbt::owned::NbtTag::Compound(compound(vec![
+            ("back", string("minecraft:angler_pottery_sherd")),
+            ("left", string("minecraft:brick")),
+            ("right", string("minecraft:skull_pottery_sherd")),
+            (
+                "front",
+                simdnbt::owned::NbtTag::Compound(compound(vec![(
+                    "id",
+                    string("minecraft:heartbreak_pottery_sherd"),
+                )])),
+            ),
+        ])),
     )]));
     out.push(BeState {
         data: Arc::new(BlockEntityData::Pot(decorations)),
@@ -143,11 +149,21 @@ mod tests {
     fn textures_are_on_disk() {
         let st = super::super::test_state("decorated_pot", &[("facing", "north")]);
         let mut paths = vec![base_texture(&st), side_texture::<0>(&st)];
-        paths.extend(
-            crate::blockentities::sim::pot::STEMS
-                .iter()
-                .map(|stem| format!("entity/decorated_pot/{stem}_pottery_pattern")),
-        );
+        for stem in crate::blockentities::sim::pot::STEMS {
+            let pot = crate::blockentities::sim::test_nbt::root(vec![(
+                "sherds",
+                simdnbt::owned::NbtTag::Compound(crate::blockentities::sim::test_nbt::compound(
+                    vec![(
+                        "back",
+                        crate::blockentities::sim::test_nbt::string(&format!(
+                            "minecraft:{stem}_pottery_sherd"
+                        )),
+                    )],
+                )),
+            )]);
+            let decorations = crate::blockentities::sim::pot::decode(&pot);
+            paths.push(format!("entity/decorated_pot/{}", decorations.asset(0)));
+        }
         for path in paths {
             let file = crate::assets_root().join(format!("textures/{path}.png"));
             assert!(file.exists(), "missing {path}");

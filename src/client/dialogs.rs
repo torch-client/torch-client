@@ -82,6 +82,11 @@ fn relay_config_packets(
                     shared.lock().unwrap().session.dialog_show = Some(parsed);
                 }
             }
+            ClientboundConfigPacket::PostEffects(p) => {
+                crate::client::tracking::set_post_effects(
+                    p.post_effects.iter().map(ToString::to_string).collect(),
+                );
+            }
             ClientboundConfigPacket::ClearDialog(_) => {
                 shared.lock().unwrap().session.dialog_clear = true;
             }

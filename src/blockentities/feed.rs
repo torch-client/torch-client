@@ -245,7 +245,11 @@ pub fn on_chunk(chunk_x: i32, chunk_z: i32, entities: &[PacketBlockEntity]) {
         let x = chunk_x * 16 + ((entity.packed_xz >> 4) & 15) as i32;
         let z = chunk_z * 16 + (entity.packed_xz & 15) as i32;
         let y = entity.y as i16 as i32;
-        store.insert([x, y, z], entity.kind, &entity.data);
+        let tag = match &entity.tag.0 {
+            Some(compound) => Nbt::Some(simdnbt::owned::BaseNbt::new("", compound.clone())),
+            None => Nbt::None,
+        };
+        store.insert([x, y, z], entity.kind, &tag);
     }
 }
 

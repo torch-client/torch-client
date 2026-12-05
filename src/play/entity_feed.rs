@@ -41,6 +41,8 @@ pub(crate) mod entity_event {
     pub const ARMADILLO_PEEK: u8 = 64;
     pub const SHAKE: u8 = 66;
     pub const TNT_PRIME: u8 = 70;
+    pub const BOAT_BUBBLE_DOWN: u8 = 71;
+    pub const BOAT_BUBBLE_UP: u8 = 72;
 }
 
 pub(crate) use azalea::physics::TICKS_REQUIRED_TO_FREEZE;
@@ -54,7 +56,7 @@ fn entity_view_scale(bot: &Client) -> f64 {
     (f64::from(render_distance) / 8.0).clamp(1.0, 2.5)
 }
 
-fn is_living(kind: azalea_registry::builtin::EntityKind) -> bool {
+pub(crate) fn is_living(kind: azalea_registry::builtin::EntityKind) -> bool {
     use azalea_registry::builtin::EntityKind;
     !matches!(
         kind,
@@ -96,6 +98,7 @@ fn is_living(kind: azalea_registry::builtin::EntityKind) -> bool {
             | EntityKind::GlowItemFrame
             | EntityKind::Painting
             | EntityKind::LeashKnot
+            | EntityKind::Cushion
             | EntityKind::EndCrystal
             | EntityKind::FishingBobber
             | EntityKind::AreaEffectCloud
@@ -889,9 +892,7 @@ pub(crate) fn collect_entities(
 
             shared.powered = flag::<metadata::IsPowered>(eref);
 
-            shared.size = meta::<metadata::SlimeSize>(eref)
-                .or_else(|| meta::<metadata::MagmaCubeSize>(eref))
-                .or_else(|| meta::<metadata::SulfurCubeSize>(eref))
+            shared.size = meta::<metadata::AbstractCubeMobSize>(eref)
                 .or_else(|| meta::<metadata::PhantomSize>(eref))
                 .unwrap_or(1);
 
@@ -935,7 +936,7 @@ pub(crate) fn collect_entities(
             shared.attach_face = meta::<metadata::AttachFace>(eref)
                 .map(entities::Direction::from)
                 .unwrap_or(entities::Direction::Down);
-            shared.color = meta::<metadata::Color>(eref).unwrap_or(16);
+            shared.color = meta::<metadata::ShulkerColor>(eref).unwrap_or(16);
         }
         let peek_target = if living {
             meta::<metadata::Peek>(eref).unwrap_or(0) as f32 * 0.01
@@ -996,6 +997,9 @@ pub(crate) fn collect_entities(
             EntityKind::FishingBobber => shared.hook_owner = spawn_data,
             EntityKind::ExperienceOrb => {
                 shared.xp_value = meta::<metadata::Value>(eref).unwrap_or(0);
+            }
+            EntityKind::Cushion => {
+                shared.color = meta::<metadata::CushionColor>(eref).map_or(0, |c| c as u8);
             }
             _ => {}
         }

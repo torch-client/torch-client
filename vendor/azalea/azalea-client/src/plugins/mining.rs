@@ -181,6 +181,7 @@ fn start_held_mining(
 pub struct Mining {
     pub pos: BlockPos,
     pub dir: Direction,
+    pub sent_dir: Direction,
     pub force: bool,
     pub continuing: bool,
 }
@@ -397,6 +398,7 @@ pub fn handle_mining_queued(
                 let mining = Mining {
                     pos: mining_queued.position,
                     dir: mining_queued.direction,
+                    sent_dir: mining_queued.direction,
                     force: mining_queued.force,
                     continuing: mining_queued.continuing,
                 };
@@ -741,6 +743,17 @@ pub fn continue_mining_block(
                 **mine_progress = 0.;
                 **mine_ticks = 0.;
                 **mine_delay = 5;
+            } else if mining.sent_dir != mining.dir {
+                mining.sent_dir = mining.dir;
+                commands.trigger(SendGamePacketEvent::new(
+                    entity,
+                    ServerboundPlayerAction {
+                        action: s_player_action::Action::ChangeDestroyDirection,
+                        pos: mining.pos,
+                        direction: mining.dir,
+                        seq: 0,
+                    },
+                ));
             }
 
             mine_block_progress_events.write(MineBlockProgressEvent {

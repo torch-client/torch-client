@@ -216,7 +216,7 @@ azalea-chat = { path = "vendor/azalea/azalea-chat", features = ["simdnbt"] }
 azalea-language = { path = "vendor/azalea/azalea-language" }
 azalea-registry = { path = "vendor/azalea/azalea-registry" }
 simdnbt = "0.10"
-parking_lot = "0.12"
+parking_lot = "0.13"
 offset-allocator = "0.2"
 bytemuck = { version = "1", features = ["derive"] }
 

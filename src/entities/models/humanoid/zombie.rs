@@ -9,8 +9,7 @@ use super::humanoid::{self, ArmPoses, Limbs, rot_lerp_rad};
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
     let poses = arm_poses(st);
     let mut l = Limbs::load(model, parts);
-    humanoid::pose_humanoid(&mut l, st, poses);
-    humanoid::animate_zombie_arms(&mut l, st, st.extras.aggressive);
+    humanoid::pose_humanoid_with(&mut l, st, poses, humanoid::zombie_setup_attack);
     l.store(parts);
 }
 
@@ -144,31 +143,25 @@ pub fn drowned_arm_poses(st: &EntityState) -> ArmPoses {
 pub fn drowned_setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
     let poses = drowned_arm_poses(st);
     let mut l = Limbs::load(model, parts);
-    humanoid::pose_humanoid(&mut l, st, poses);
-    humanoid::animate_zombie_arms(&mut l, st, st.extras.aggressive);
-
-    if poses.left == ArmPose::ThrowTrident {
-        l.left_arm.x_rot = l.left_arm.x_rot * 0.5 - std::f32::consts::PI;
-        l.left_arm.y_rot = 0.0;
-    }
-    if poses.right == ArmPose::ThrowTrident {
-        l.right_arm.x_rot = l.right_arm.x_rot * 0.5 - std::f32::consts::PI;
-        l.right_arm.y_rot = 0.0;
-    }
-
-    let swim = st.extras.swim_amount;
-    if swim > 0.0 {
-        let flail = (0.1 * st.age_ticks).sin();
-        l.right_arm.x_rot =
-            rot_lerp_rad(swim, l.right_arm.x_rot, -2.513_274_2) + swim * 0.35 * flail;
-        l.left_arm.x_rot = rot_lerp_rad(swim, l.left_arm.x_rot, -2.513_274_2) - swim * 0.35 * flail;
-        l.right_arm.z_rot = rot_lerp_rad(swim, l.right_arm.z_rot, -0.15);
-        l.left_arm.z_rot = rot_lerp_rad(swim, l.left_arm.z_rot, 0.15);
-        l.left_leg.x_rot -= swim * 0.55 * flail;
-        l.right_leg.x_rot += swim * 0.55 * flail;
-        l.head.x_rot = 0.0;
-    }
+    humanoid::pose_humanoid_overrides(
+        &mut l,
+        st,
+        poses,
+        humanoid::zombie_setup_attack,
+        Some(drowned_swim),
+    );
     l.store(parts);
+}
+
+fn drowned_swim(l: &mut Limbs, st: &EntityState, _pos: f32, swim: f32) {
+    let flail = (0.1 * st.age_ticks).sin();
+    l.right_arm.x_rot = rot_lerp_rad(swim, l.right_arm.x_rot, -2.513_274_2) + swim * 0.35 * flail;
+    l.left_arm.x_rot = rot_lerp_rad(swim, l.left_arm.x_rot, -2.513_274_2) - swim * 0.35 * flail;
+    l.right_arm.z_rot = rot_lerp_rad(swim, l.right_arm.z_rot, -0.15);
+    l.left_arm.z_rot = rot_lerp_rad(swim, l.left_arm.z_rot, 0.15);
+    l.left_leg.x_rot -= swim * 0.55 * flail;
+    l.right_leg.x_rot += swim * 0.55 * flail;
+    l.head.x_rot = 0.0;
 }
 
 pub fn zombie_villager_layer() -> LayerDef {

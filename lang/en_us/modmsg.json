@@ -77,5 +77,6 @@
   "modmsg.ui_utils.form.invalid": "Invalid arguments!",
   "modmsg.ui_utils.form.not_connected": "You must be connected to a server!",
   "modmsg.ui_utils.form.sent": "Sent successfully!",
-  "modmsg.ui_utils.not_built": "UI Utils: not in this build (the ui_utils feature)"
+  "modmsg.ui_utils.not_built": "UI Utils: not in this build (the ui_utils feature)",
+  "modmsg.mass_tpa.done": "MassTPA: everyone has been asked"
 }

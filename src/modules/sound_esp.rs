@@ -203,7 +203,7 @@ pub fn packet(packet: &ClientboundGamePacket) {
         ClientboundGamePacket::Sound(p) => {
             mark([p.x, p.y, p.z].map(|v| v.div_euclid(8)), row_of(&p.sound));
         }
-        ClientboundGamePacket::Explode(p) => {
+        ClientboundGamePacket::Explode(p) if p.play_sound => {
             let at = [p.center.x, p.center.y, p.center.z].map(|v| v.floor() as i32);
             mark(at, row_of(&p.explosion_sound));
         }

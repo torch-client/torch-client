@@ -438,7 +438,7 @@ fn honey_slide(world: &World, me: &Me) -> bool {
     false
 }
 
-fn mine_hit(pos: BlockPos, target: BlockState) {
+pub(crate) fn mine_hit(pos: BlockPos, target: BlockState) {
     if !state_is_air(target) {
         let group = sound_types::of(target);
         play_block(
@@ -525,14 +525,17 @@ pub(crate) fn tick(bot: &Client) {
         s.fall = 0.0;
     }
 
+    let legacy = crate::util::wire_before_26_3();
     let ticks = me.mining.map_or(0.0, |(_, ticks)| ticks);
-    if let Some((pos, _)) = me.mining
+    if legacy
+        && let Some((pos, _)) = me.mining
         && ticks != s.mine_ticks
         && (ticks - 1.0) % 4.0 == 0.0
     {
         mine_hit(pos, state_at(&world, pos));
     }
-    if me.mining.is_none()
+    if legacy
+        && me.mining.is_none()
         && me.mine_delay > 0
         && s.mine_ticks > 0.0
         && s.mine_ticks % 4.0 == 0.0
@@ -751,6 +754,19 @@ fn can_burn(state: BlockState) -> bool {
         | B::HangingRoots | B::GlowLichen | B::FireflyBush | B::Bush | B::AcaciaShelf
         | B::BambooShelf | B::BirchShelf | B::CherryShelf | B::DarkOakShelf | B::JungleShelf
         | B::MangroveShelf | B::OakShelf | B::PaleOakShelf | B::SpruceShelf
+        | B::PoplarPlanks | B::PoplarSlab | B::PoplarFenceGate | B::PoplarFence
+        | B::PoplarStairs | B::PoplarLog | B::StrippedPoplarLog | B::StrippedPoplarWood
+        | B::PoplarWood | B::RedPoplarLeaves | B::OrangePoplarLeaves | B::YellowPoplarLeaves
+        | B::RedShrub | B::PoplarShelf | B::StrawBed
+        | B::WhiteWoolSlab | B::WhiteWoolStairs | B::OrangeWoolSlab | B::OrangeWoolStairs |
+        B::MagentaWoolSlab | B::MagentaWoolStairs | B::LightBlueWoolSlab |
+        B::LightBlueWoolStairs | B::YellowWoolSlab | B::YellowWoolStairs | B::LimeWoolSlab |
+        B::LimeWoolStairs | B::PinkWoolSlab | B::PinkWoolStairs | B::GrayWoolSlab |
+        B::GrayWoolStairs | B::LightGrayWoolSlab | B::LightGrayWoolStairs | B::CyanWoolSlab |
+        B::CyanWoolStairs | B::PurpleWoolSlab | B::PurpleWoolStairs | B::BlueWoolSlab |
+        B::BlueWoolStairs | B::BrownWoolSlab | B::BrownWoolStairs | B::GreenWoolSlab |
+        B::GreenWoolStairs | B::RedWoolSlab | B::RedWoolStairs | B::BlackWoolSlab |
+        B::BlackWoolStairs
     )
 }
 

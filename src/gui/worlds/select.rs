@@ -91,6 +91,10 @@ impl State {
         self.rescan();
     }
 
+    pub(super) fn show_message(&mut self, title: String, text: String) {
+        self.message = Some((title, text));
+    }
+
     pub fn reload(&mut self) {
         self.initial_focus();
         self.rescan();
@@ -236,6 +240,7 @@ fn scroll_to(scroll: &mut f32, index: usize, list_h: f32, content_h: f32) {
 
 fn join(
     st: &mut State,
+    backup_confirm: &mut super::backup_confirm::State,
     index: usize,
     view_distance: u32,
     loading: &mut crate::gui::level_loading::State,
@@ -243,6 +248,10 @@ fn join(
 ) {
     let row = &st.rows[index];
     if row.summary.locked {
+        return;
+    }
+    if backup_confirm.open_if_needed(&row.summary) {
+        *nav = Some(Screen::WorldBackupConfirm);
         return;
     }
     if let Err(e) = super::session::open(&row.summary.folder, view_distance, loading, nav) {
@@ -547,6 +556,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     if let Some(i) = join_index {
         join(
             st,
+            &mut worlds.backup_confirm,
             i,
             state.options.render_distance,
             &mut state.level_loading,

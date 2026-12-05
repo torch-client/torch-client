@@ -1,5 +1,6 @@
+#![allow(clippy::redundant_field_names, reason = "Triggered by `Error` derive")]
+
 use std::{
-    backtrace::Backtrace,
     env,
     fmt::Debug,
     io,
@@ -7,7 +8,7 @@ use std::{
     sync::LazyLock,
 };
 
-use azalea_buf::{AzBufVar, BufReadError};
+use azalea_buf::{AzBufVar, BufReadError, BufReadErrorRepr};
 use azalea_crypto::Aes128CfbDec;
 use flate2::read::ZlibDecoder;
 use futures::StreamExt;
@@ -28,7 +29,7 @@ pub enum ReadPacketError {
     Parse {
         packet_id: u32,
         packet_name: String,
-        backtrace: Box<Backtrace>,
+        #[backtrace]
         source: BufReadError,
     },
     #[error("Unknown packet id {id} in state {state_name}")]
@@ -84,8 +85,8 @@ fn parse_frame(buffer: &mut Cursor<Vec<u8>>) -> Result<Box<[u8]>, FrameSplitterE
     let mut buffer_copy = Cursor::new(&buffer.get_ref()[buffer.position() as usize..]);
     let length = match u32::azalea_read_var(&mut buffer_copy) {
         Ok(length) => length as usize,
-        Err(err) => match err {
-            BufReadError::Io { source } => return Err(FrameSplitterError::Io { source }),
+        Err(err) => match err.source {
+            BufReadErrorRepr::Io { source } => return Err(FrameSplitterError::Io { source }),
             _ => return Err(err.into()),
         },
     };
@@ -190,10 +191,10 @@ pub fn compression_decoder(
         }
     }
 
-    let mut decoded_buf = Vec::with_capacity(n as usize);
+    let mut decoded_buf = vec![0; n as usize];
 
     let mut decoder = ZlibDecoder::new(stream);
-    decoder.read_to_end(&mut decoded_buf)?;
+    decoder.read_exact(&mut decoded_buf)?;
 
     Ok(decoded_buf.into_boxed_slice())
 }

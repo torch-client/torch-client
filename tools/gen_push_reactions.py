@@ -7,8 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 _ap = argparse.ArgumentParser(description="Generate push_reactions.rs on stdout.")
-_ap.add_argument("--version", default="26.2",
-                 help="reference/minecraft-<version> tree to read (default 26.2)")
+_ap.add_argument("--version", default="26.3",
+                 help="reference/minecraft-<version> tree to read (default 26.3)")
 MC_DIR = Path("reference") / f"minecraft-{_ap.parse_args().version}" / "net/minecraft"
 BLOCK = ROOT / MC_DIR / "world/level/block"
 
@@ -33,8 +33,20 @@ def helpers(src):
             i += 1
         reaction = re.findall(r"pushReaction\(PushReaction\.(\w+)\)", src[m.end():i])
         if reaction:
-            found[m.group(1)] = reaction[-1]
+            found[m.group(1)] = rust(reaction[-1])
     return found
+
+RUST = {
+    "PUSH_PULL": "Normal", "NORMAL": "Normal",
+    "POPPED": "Destroy", "DESTROY": "Destroy",
+    "IMMOVEABLE": "Block", "BLOCK": "Block",
+    "PUSH": "PushOnly", "PUSH_ONLY": "PushOnly",
+}
+
+def rust(java):
+    if java not in RUST:
+        sys.exit("gen_push_reactions: no client variant for PushReaction.%s" % java)
+    return RUST[java]
 
 COLORS = ("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
           "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black")
@@ -81,15 +93,15 @@ def main():
         stair = re.match(r"\w+ = register(?:Legacy)?(?:Stair|Slab|Wall)\([\w.]+, (\w+)\)", st)
         used = [h for h in helper if re.search(r"\b%s\(" % h, st)]
         if direct:
-            r = direct[-1]
+            r = rust(direct[-1])
         elif used:
             r = helper[used[0]]
         elif copy:
-            r = reaction.get(copy.group(1), "NORMAL")
+            r = reaction.get(copy.group(1), "Normal")
         elif stair:
-            r = reaction.get(stair.group(1), "NORMAL")
+            r = reaction.get(stair.group(1), "Normal")
         else:
-            r = "NORMAL"
+            r = "Normal"
         reaction[const] = r
 
     bet = (BLOCK / "entity/BlockEntityTypes.java").read_text()
@@ -97,7 +109,7 @@ def main():
 
     by = {}
     for const, r in reaction.items():
-        if r != "NORMAL":
+        if r != "Normal":
             by.setdefault(r, []).extend(names_of[const])
 
     w = sys.stdout.write
@@ -108,7 +120,7 @@ def main():
     for r in sorted(by):
         names = sorted(by[r])
         w("        " + "\n        | ".join('"%s"' % n for n in names))
-        w(" => PushReaction::%s,\n" % r.title().replace("_", ""))
+        w(" => PushReaction::%s,\n" % r)
     w("        _ => PushReaction::Normal,\n    }\n}\n\n")
     w("/// `BlockStateBase.hasBlockEntity`, by block id.\n")
     w("pub(super) fn has_block_entity(id: &str) -> bool {\n    matches!(\n        id,\n        ")

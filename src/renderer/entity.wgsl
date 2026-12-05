@@ -221,7 +221,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 #ifdef ENTITY_GLINT
     color = vec4(
         add_glint(color.rgb, in.uv, params.glint.xy, params.glint.z, glint_texture, glint_sampler),
-        color.a,
+        max(color.a, params.glint.z),
     );
 #endif
 #ifdef DISTANCE_FOG

@@ -114,6 +114,7 @@ pub enum SystemId {
     ChunkSaveFailure,
     UnsecureServerWarning,
     HiddenHashedSeed,
+    ShaderPackLoad,
 }
 
 pub enum ToastEvent {

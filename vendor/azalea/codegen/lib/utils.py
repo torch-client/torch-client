@@ -6,6 +6,8 @@ def to_snake_case(name: str):
     return s.lower().strip("_")
 
 def to_camel_case(name: str):
+    if name == "":
+        return name
     s = re.sub(
         r"[_ ](\w)",
         lambda m: m.group(1).upper(),
@@ -17,6 +19,8 @@ def to_camel_case(name: str):
     return s
 
 def upper_first_letter(name: str):
+    if name == "":
+        return name
     return name[0].upper() + name[1:]
 
 def padded_hex(n: int):
@@ -58,6 +62,7 @@ def get_dir_location(name: str):
 
 def identifier_to_namespace(ident: str):
     return ident.split(":")[0]
+
 def identifier_to_path(ident: str):
     if ":" not in ident:
         return ident

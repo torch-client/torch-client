@@ -427,8 +427,14 @@ pub fn draw_brewing_stand(
 
     let ticks = snap.container_data[0].max(0) as f32;
     let fuel = snap.container_data[1].max(0) as f32;
+    let total_ticks = snap.container_data[2] as f32;
+    let total_fuel = snap.container_data[3] as f32;
 
-    let fuel_w = ((18.0 * fuel / 20.0).ceil()).clamp(0.0, 18.0);
+    let fuel_w = if total_fuel > 0.0 {
+        (18.0 * fuel / total_fuel).ceil().clamp(0.0, 18.0)
+    } else {
+        0.0
+    };
     if fuel_w > 0.0 {
         p.sprite_part(
             "container/brewing_stand/fuel_length",
@@ -440,8 +446,8 @@ pub fn draw_brewing_stand(
             top + 44.0,
         );
     }
-    if ticks > 0.0 {
-        let h = (28.0 * (1.0 - ticks / 400.0)) as i32 as f32;
+    if ticks > 0.0 && total_ticks > 0.0 {
+        let h = (28.0 * (1.0 - ticks / total_ticks)) as i32 as f32;
         if h > 0.0 {
             p.sprite_part(
                 "container/brewing_stand/brew_progress",

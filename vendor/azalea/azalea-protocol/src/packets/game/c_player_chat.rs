@@ -9,9 +9,11 @@ use azalea_chat::{
     translatable_component::{PrimitiveOrComponent, TranslatableComponent},
 };
 use azalea_core::{
-    bitset::BitSet,
+    bitset::JavaBitSet,
     data_registry::{DataRegistryWithKey, ResolvableDataRegistry},
-    registry_holder::{RegistryHolder, RegistryType, dimension_type::ChatTypeElement, nbt_entry_as},
+    registry_holder::{
+        RegistryHolder, RegistryType, dimension_type::ChatTypeElement, nbt_entry_as,
+    },
 };
 use azalea_crypto::signing::MessageSignature;
 use azalea_protocol_macros::ClientboundGamePacket;
@@ -60,7 +62,7 @@ pub enum PackedMessageSignature {
 pub enum FilterMask {
     PassThrough,
     FullyFiltered,
-    PartiallyFiltered(BitSet),
+    PartiallyFiltered(JavaBitSet),
 }
 
 #[derive(AzBuf, Clone, Debug, PartialEq)]

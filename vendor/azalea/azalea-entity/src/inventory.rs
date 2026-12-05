@@ -22,11 +22,11 @@ use crate::PlayerAbilities;
 #[cfg_attr(feature = "bevy_ecs", derive(bevy_ecs::component::Component))]
 #[derive(Clone, Debug)]
 pub struct Inventory {
-    pub inventory_menu: azalea_inventory::Menu,
+    pub inventory_menu: Box<azalea_inventory::Menu>,
 
     pub id: i32,
-    pub container_menu: Option<azalea_inventory::Menu>,
-    pub container_menu_title: Option<FormattedText>,
+    pub container_menu: Option<Box<azalea_inventory::Menu>>,
+    pub container_menu_title: Option<Box<FormattedText>>,
     pub carried: ItemStack,
     pub state_id: u32,
     pub container_state_id: u32,
@@ -52,7 +52,7 @@ pub enum BundleSound {
 impl Inventory {
     pub fn set_crafter_slot_disabled(&mut self, slot: usize, disabled: bool) {
         let crafter_open = matches!(
-            self.container_menu,
+            self.container_menu.as_deref(),
             Some(azalea_inventory::Menu::Crafter3x3 { .. })
         );
         if slot >= 9 || !crafter_open {
@@ -110,7 +110,7 @@ impl Inventory {
 
     pub fn set_container_menu(&mut self, menu: azalea_inventory::Menu) {
         self.sync_player_slots(true);
-        self.container_menu = Some(menu);
+        self.container_menu = Some(Box::new(menu));
         self.sync_player_slots(false);
     }
 
@@ -792,7 +792,7 @@ fn get_quick_craft_slot_count(
 impl Default for Inventory {
     fn default() -> Self {
         Inventory {
-            inventory_menu: Menu::Player(azalea_inventory::Player::default()),
+            inventory_menu: Box::new(Menu::Player(azalea_inventory::Player::default())),
             id: 0,
             container_menu: None,
             container_menu_title: None,
@@ -821,13 +821,13 @@ mod tests {
         let spruce_planks = ItemStack::new(ItemKind::SprucePlanks, 4);
 
         let mut inventory = Inventory {
-            inventory_menu: Menu::Player(azalea_inventory::Player::default()),
+            inventory_menu: Box::new(Menu::Player(azalea_inventory::Player::default())),
             id: 1,
-            container_menu: Some(Menu::Crafting {
+            container_menu: Some(Box::new(Menu::Crafting {
                 result: spruce_planks.clone(),
                 grid: SlotList::default(),
                 player: SlotList::default(),
-            }),
+            })),
             container_menu_title: None,
             carried: ItemStack::Empty,
             state_id: 0,

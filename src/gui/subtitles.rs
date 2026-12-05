@@ -10,6 +10,8 @@ const LINE_HEIGHT: f32 = 9.0;
 
 const BACKGROUND: u32 = 0xCC00_0000;
 
+const LOOPING_FULL_BRIGHTNESS: f32 = 0.5;
+
 struct PlayedAt {
     at: Option<DVec3>,
     time: f32,
@@ -19,15 +21,43 @@ struct Row {
     key: &'static str,
     text: String,
     range: f32,
+    looping: bool,
     played_at: Vec<PlayedAt>,
 }
 
 impl Row {
     fn closest(&self, ears: DVec3) -> Option<&PlayedAt> {
-        let distance = |played: &PlayedAt| played.at.map_or(0.0, |at| at.distance_squared(ears));
+        if let [only] = self.played_at.as_slice() {
+            return Some(only);
+        }
+        let range = f64::from(self.range);
+        let distance = |played: &PlayedAt| played.at.map_or(0.0, |at| at.distance(ears));
         self.played_at
             .iter()
-            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .filter(|played| distance(played) < range)
+            .fold(None, |best: Option<&PlayedAt>, played| match best {
+                Some(kept)
+                    if kept
+                        .time
+                        .total_cmp(&played.time)
+                        .then(distance(kept).total_cmp(&distance(played)))
+                        .is_ge() =>
+                {
+                    Some(kept)
+                }
+                _ => Some(played),
+            })
+    }
+
+    fn brightness(&self, played: &PlayedAt, now: f32, display_scale: f32) -> u32 {
+        let full = if self.looping {
+            LOOPING_FULL_BRIGHTNESS
+        } else {
+            0.0
+        };
+        let t = ((now - played.time - full).max(0.0) / ((DISPLAY_TIME - full) * display_scale))
+            .clamp(0.0, 1.0);
+        (255.0 - 180.0 * t).floor() as u32
     }
 
     fn audible_from(&self, ears: DVec3) -> bool {
@@ -44,13 +74,13 @@ impl Row {
 pub struct Subtitles {
     rows: Vec<Row>,
     heard: Vec<Heard>,
-    max_age: f32,
+    display_scale: f32,
 }
 
 impl Subtitles {
     pub fn update(&mut self, now: f32, display_scale: f32) {
-        self.max_age = DISPLAY_TIME * display_scale;
-        let max_age = self.max_age;
+        self.display_scale = display_scale;
+        let max_age = DISPLAY_TIME * display_scale;
         for row in &mut self.rows {
             row.played_at.retain(|played| now - played.time <= max_age);
         }
@@ -66,6 +96,7 @@ impl Subtitles {
                     key: heard.key,
                     text: crate::gui::tooltip::translate(heard.key, &[]),
                     range: heard.range,
+                    looping: heard.looping,
                     played_at: vec![PlayedAt { at, time: now }],
                 }),
             }
@@ -74,7 +105,6 @@ impl Subtitles {
 
     pub fn draw(&self, p: &mut Painter, ctx: &ScreenCtx) {
         let now = ctx.input.time;
-        let max_age = self.max_age;
         let (ears, forward, right) = crate::audio::listener();
         let ears = DVec3::from_array(ears);
         let forward = Vec3::from_array(forward).as_dvec3();
@@ -113,8 +143,7 @@ impl Subtitles {
                 BACKGROUND,
             );
 
-            let brightness =
-                (255.0 - 180.0 * ((now - played.time) / max_age).clamp(0.0, 1.0)).floor() as u32;
+            let brightness = row.brightness(played, now, self.display_scale);
             let color = brightness << 16 | brightness << 8 | brightness;
 
             if let Some(at) = played.at {

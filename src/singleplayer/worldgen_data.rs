@@ -17,6 +17,8 @@ const WORLDGEN: Set = Set {
     base: "worldgen",
     dirs: &[
         "worldgen/density_function",
+        "worldgen/material_condition",
+        "worldgen/material_rule",
         "worldgen/noise",
         "worldgen/noise_settings",
     ],
@@ -98,7 +100,27 @@ pub(crate) fn available() -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn extracted(set: &Set) -> bool {
-    target(set).is_dir()
+    let target = target(set);
+    set.dirs.iter().all(|dir| {
+        let inner = dir
+            .strip_prefix(set.base)
+            .unwrap_or(dir)
+            .trim_start_matches('/');
+        target.join(inner).is_dir()
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_incomplete(set: &Set) -> Result<(), String> {
+    let target = target(set);
+    match std::fs::remove_dir_all(&target) {
+        Ok(()) => {
+            crate::log_info!("worlds", "removed incomplete {}", target.display());
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", target.display())),
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -109,9 +131,10 @@ fn extracted(_: &Set) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn install(entries: &[(String, Vec<u8>)]) -> Result<(), String> {
     for set in SETS {
-        if target(set).is_dir() {
+        if extracted(set) {
             continue;
         }
+        remove_incomplete(set)?;
         let base = format!("{DATA_KEY}{}/", set.base);
         let mut files = Vec::new();
         for &dir in set.dirs {
@@ -163,11 +186,11 @@ fn target(set: &Set) -> PathBuf {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn ensure_set(set: &Set) -> Result<PathBuf, Error> {
-    let target = target(set);
-    if target.is_dir() {
-        return Ok(target);
+    if extracted(set) {
+        return Ok(target(set));
     }
     let files = collect(set)?;
+    remove_incomplete(set).map_err(Error::Io)?;
     write_set(set, &files).map_err(Error::Io)
 }
 

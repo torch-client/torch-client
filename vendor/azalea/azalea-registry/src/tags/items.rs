@@ -164,6 +164,8 @@ pub static BOATS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::PaleOakChestBoat,
         ItemKind::MangroveBoat,
         ItemKind::MangroveChestBoat,
+        ItemKind::PoplarBoat,
+        ItemKind::PoplarChestBoat,
         ItemKind::BambooRaft,
         ItemKind::BambooChestRaft,
     ])
@@ -220,8 +222,14 @@ pub static BREAKS_DECORATED_POTS: LazyLock<RegistryTag<ItemKind>> = LazyLock::ne
         ItemKind::Trident,
     ])
 });
-pub static BREWING_FUEL: LazyLock<RegistryTag<ItemKind>> =
-    LazyLock::new(|| RegistryTag::new(vec![ItemKind::BlazePowder]));
+pub static BREWING_POTION_INPUTS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::GlassBottle,
+        ItemKind::Potion,
+        ItemKind::SplashPotion,
+        ItemKind::LingeringPotion,
+    ])
+});
 pub static BUNDLES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
     RegistryTag::new(vec![
         ItemKind::Bundle,
@@ -256,6 +264,7 @@ pub static BUTTONS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakButton,
         ItemKind::PaleOakButton,
         ItemKind::MangroveButton,
+        ItemKind::PoplarButton,
         ItemKind::BambooButton,
         ItemKind::CrimsonButton,
         ItemKind::WarpedButton,
@@ -361,6 +370,7 @@ pub static CHEST_BOATS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakChestBoat,
         ItemKind::PaleOakChestBoat,
         ItemKind::MangroveChestBoat,
+        ItemKind::PoplarChestBoat,
         ItemKind::BambooChestRaft,
     ])
 });
@@ -372,6 +382,27 @@ pub static CHICKEN_FOOD: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::TorchflowerSeeds,
         ItemKind::PitcherPod,
         ItemKind::BeetrootSeeds,
+    ])
+});
+pub static CLONABLE_MAPS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::FilledMap,
+        ItemKind::OceanMonumentMap,
+        ItemKind::WoodlandMansionMap,
+        ItemKind::BuriedTrialChambersMap,
+        ItemKind::JunglePyramidMap,
+        ItemKind::SwampHutMap,
+        ItemKind::DesertVillageMap,
+        ItemKind::PlainsVillageMap,
+        ItemKind::SavannaVillageMap,
+        ItemKind::SnowyVillageMap,
+        ItemKind::TaigaVillageMap,
+        ItemKind::BuriedTreasureMap,
+        ItemKind::BuriedAncientCityMap,
+        ItemKind::BuriedMineshaftMap,
+        ItemKind::DesertPyramidMap,
+        ItemKind::AbandonedCampMap,
+        ItemKind::WarmOceanRuinsMap,
     ])
 });
 pub static CLUSTER_MAX_HARVESTABLES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
@@ -402,6 +433,7 @@ pub static COMPLETES_FIND_TREE_TUTORIAL: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::PaleOakLog,
         ItemKind::DarkOakLog,
         ItemKind::MangroveLog,
+        ItemKind::PoplarLog,
         ItemKind::CrimsonStem,
         ItemKind::WarpedStem,
         ItemKind::StrippedOakLog,
@@ -413,6 +445,7 @@ pub static COMPLETES_FIND_TREE_TUTORIAL: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::StrippedDarkOakLog,
         ItemKind::StrippedPaleOakLog,
         ItemKind::StrippedMangroveLog,
+        ItemKind::StrippedPoplarLog,
         ItemKind::StrippedCrimsonStem,
         ItemKind::StrippedWarpedStem,
         ItemKind::StrippedOakWood,
@@ -424,6 +457,7 @@ pub static COMPLETES_FIND_TREE_TUTORIAL: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::StrippedDarkOakWood,
         ItemKind::StrippedPaleOakWood,
         ItemKind::StrippedMangroveWood,
+        ItemKind::StrippedPoplarWood,
         ItemKind::StrippedCrimsonHyphae,
         ItemKind::StrippedWarpedHyphae,
         ItemKind::OakWood,
@@ -435,6 +469,7 @@ pub static COMPLETES_FIND_TREE_TUTORIAL: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::PaleOakWood,
         ItemKind::DarkOakWood,
         ItemKind::MangroveWood,
+        ItemKind::PoplarWood,
         ItemKind::CrimsonHyphae,
         ItemKind::WarpedHyphae,
         ItemKind::OakLeaves,
@@ -446,6 +481,9 @@ pub static COMPLETES_FIND_TREE_TUTORIAL: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::DarkOakLeaves,
         ItemKind::PaleOakLeaves,
         ItemKind::MangroveLeaves,
+        ItemKind::RedPoplarLeaves,
+        ItemKind::OrangePoplarLeaves,
+        ItemKind::YellowPoplarLeaves,
         ItemKind::AzaleaLeaves,
         ItemKind::FloweringAzaleaLeaves,
         ItemKind::NetherWartBlock,
@@ -490,6 +528,46 @@ pub static CONCRETE_POWDERS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| 
         ItemKind::GreenConcretePowder,
         ItemKind::RedConcretePowder,
         ItemKind::BlackConcretePowder,
+    ])
+});
+pub static CONCRETE_SLABS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::WhiteConcreteSlab,
+        ItemKind::OrangeConcreteSlab,
+        ItemKind::MagentaConcreteSlab,
+        ItemKind::LightBlueConcreteSlab,
+        ItemKind::YellowConcreteSlab,
+        ItemKind::LimeConcreteSlab,
+        ItemKind::PinkConcreteSlab,
+        ItemKind::GrayConcreteSlab,
+        ItemKind::LightGrayConcreteSlab,
+        ItemKind::CyanConcreteSlab,
+        ItemKind::PurpleConcreteSlab,
+        ItemKind::BlueConcreteSlab,
+        ItemKind::BrownConcreteSlab,
+        ItemKind::GreenConcreteSlab,
+        ItemKind::RedConcreteSlab,
+        ItemKind::BlackConcreteSlab,
+    ])
+});
+pub static CONCRETE_STAIRS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::WhiteConcreteStairs,
+        ItemKind::OrangeConcreteStairs,
+        ItemKind::MagentaConcreteStairs,
+        ItemKind::LightBlueConcreteStairs,
+        ItemKind::YellowConcreteStairs,
+        ItemKind::LimeConcreteStairs,
+        ItemKind::PinkConcreteStairs,
+        ItemKind::GrayConcreteStairs,
+        ItemKind::LightGrayConcreteStairs,
+        ItemKind::CyanConcreteStairs,
+        ItemKind::PurpleConcreteStairs,
+        ItemKind::BlueConcreteStairs,
+        ItemKind::BrownConcreteStairs,
+        ItemKind::GreenConcreteStairs,
+        ItemKind::RedConcreteStairs,
+        ItemKind::BlackConcreteStairs,
     ])
 });
 pub static COPPER: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
@@ -560,6 +638,26 @@ pub static CRIMSON_STEMS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::CrimsonHyphae,
     ])
 });
+pub static CUSHIONS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::WhiteCushion,
+        ItemKind::OrangeCushion,
+        ItemKind::MagentaCushion,
+        ItemKind::LightBlueCushion,
+        ItemKind::YellowCushion,
+        ItemKind::LimeCushion,
+        ItemKind::PinkCushion,
+        ItemKind::GrayCushion,
+        ItemKind::LightGrayCushion,
+        ItemKind::CyanCushion,
+        ItemKind::PurpleCushion,
+        ItemKind::BlueCushion,
+        ItemKind::BrownCushion,
+        ItemKind::GreenCushion,
+        ItemKind::RedCushion,
+        ItemKind::BlackCushion,
+    ])
+});
 pub static DAMPENS_VIBRATIONS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
     RegistryTag::new(vec![
         ItemKind::WhiteWool,
@@ -578,6 +676,38 @@ pub static DAMPENS_VIBRATIONS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|
         ItemKind::GreenWool,
         ItemKind::RedWool,
         ItemKind::BlackWool,
+        ItemKind::WhiteWoolStairs,
+        ItemKind::OrangeWoolStairs,
+        ItemKind::MagentaWoolStairs,
+        ItemKind::LightBlueWoolStairs,
+        ItemKind::YellowWoolStairs,
+        ItemKind::LimeWoolStairs,
+        ItemKind::PinkWoolStairs,
+        ItemKind::GrayWoolStairs,
+        ItemKind::LightGrayWoolStairs,
+        ItemKind::CyanWoolStairs,
+        ItemKind::PurpleWoolStairs,
+        ItemKind::BlueWoolStairs,
+        ItemKind::BrownWoolStairs,
+        ItemKind::GreenWoolStairs,
+        ItemKind::RedWoolStairs,
+        ItemKind::BlackWoolStairs,
+        ItemKind::WhiteWoolSlab,
+        ItemKind::OrangeWoolSlab,
+        ItemKind::MagentaWoolSlab,
+        ItemKind::LightBlueWoolSlab,
+        ItemKind::YellowWoolSlab,
+        ItemKind::LimeWoolSlab,
+        ItemKind::PinkWoolSlab,
+        ItemKind::GrayWoolSlab,
+        ItemKind::LightGrayWoolSlab,
+        ItemKind::CyanWoolSlab,
+        ItemKind::PurpleWoolSlab,
+        ItemKind::BlueWoolSlab,
+        ItemKind::BrownWoolSlab,
+        ItemKind::GreenWoolSlab,
+        ItemKind::RedWoolSlab,
+        ItemKind::BlackWoolSlab,
         ItemKind::WhiteCarpet,
         ItemKind::OrangeCarpet,
         ItemKind::MagentaCarpet,
@@ -682,6 +812,7 @@ pub static DOORS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakDoor,
         ItemKind::PaleOakDoor,
         ItemKind::MangroveDoor,
+        ItemKind::PoplarDoor,
         ItemKind::BambooDoor,
         ItemKind::CrimsonDoor,
         ItemKind::WarpedDoor,
@@ -693,6 +824,17 @@ pub static DOORS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::WaxedExposedCopperDoor,
         ItemKind::WaxedWeatheredCopperDoor,
         ItemKind::WaxedOxidizedCopperDoor,
+    ])
+});
+pub static DOUSES_CAMPFIRES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::WoodenShovel,
+        ItemKind::CopperShovel,
+        ItemKind::StoneShovel,
+        ItemKind::GoldenShovel,
+        ItemKind::IronShovel,
+        ItemKind::DiamondShovel,
+        ItemKind::NetheriteShovel,
     ])
 });
 pub static DROWNED_PREFERRED_WEAPONS: LazyLock<RegistryTag<ItemKind>> =
@@ -1211,6 +1353,8 @@ pub static ENCHANTABLE_WEAPON: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|
         ItemKind::NetheriteSpear,
     ])
 });
+pub static EXTENDABLE_MAPS: LazyLock<RegistryTag<ItemKind>> =
+    LazyLock::new(|| RegistryTag::new(vec![ItemKind::FilledMap]));
 pub static FENCE_GATES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
     RegistryTag::new(vec![
         ItemKind::OakFenceGate,
@@ -1222,6 +1366,7 @@ pub static FENCE_GATES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakFenceGate,
         ItemKind::PaleOakFenceGate,
         ItemKind::MangroveFenceGate,
+        ItemKind::PoplarFenceGate,
         ItemKind::BambooFenceGate,
         ItemKind::CrimsonFenceGate,
         ItemKind::WarpedFenceGate,
@@ -1238,6 +1383,7 @@ pub static FENCES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakFence,
         ItemKind::PaleOakFence,
         ItemKind::MangroveFence,
+        ItemKind::PoplarFence,
         ItemKind::BambooFence,
         ItemKind::CrimsonFence,
         ItemKind::WarpedFence,
@@ -1313,6 +1459,8 @@ pub static FREEZE_IMMUNE_WEARABLES: LazyLock<RegistryTag<ItemKind>> = LazyLock::
 });
 pub static FROG_FOOD: LazyLock<RegistryTag<ItemKind>> =
     LazyLock::new(|| RegistryTag::new(vec![ItemKind::SlimeBall]));
+pub static FURNACE_FUEL_BOTTOM_TAKEABLE: LazyLock<RegistryTag<ItemKind>> =
+    LazyLock::new(|| RegistryTag::new(vec![ItemKind::Bucket, ItemKind::WaterBucket]));
 pub static FURNACE_MINECART_FUEL: LazyLock<RegistryTag<ItemKind>> =
     LazyLock::new(|| RegistryTag::new(vec![ItemKind::Coal, ItemKind::Charcoal]));
 pub static GAZE_DISGUISE_EQUIPMENT: LazyLock<RegistryTag<ItemKind>> =
@@ -1366,6 +1514,7 @@ pub static HANGING_SIGNS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakHangingSign,
         ItemKind::PaleOakHangingSign,
         ItemKind::MangroveHangingSign,
+        ItemKind::PoplarHangingSign,
         ItemKind::BambooHangingSign,
         ItemKind::CrimsonHangingSign,
         ItemKind::WarpedHangingSign,
@@ -1499,6 +1648,9 @@ pub static LEAVES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakLeaves,
         ItemKind::PaleOakLeaves,
         ItemKind::MangroveLeaves,
+        ItemKind::RedPoplarLeaves,
+        ItemKind::OrangePoplarLeaves,
+        ItemKind::YellowPoplarLeaves,
         ItemKind::AzaleaLeaves,
         ItemKind::FloweringAzaleaLeaves,
     ])
@@ -1543,6 +1695,7 @@ pub static LOGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::PaleOakLog,
         ItemKind::DarkOakLog,
         ItemKind::MangroveLog,
+        ItemKind::PoplarLog,
         ItemKind::CrimsonStem,
         ItemKind::WarpedStem,
         ItemKind::StrippedOakLog,
@@ -1554,6 +1707,7 @@ pub static LOGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::StrippedDarkOakLog,
         ItemKind::StrippedPaleOakLog,
         ItemKind::StrippedMangroveLog,
+        ItemKind::StrippedPoplarLog,
         ItemKind::StrippedCrimsonStem,
         ItemKind::StrippedWarpedStem,
         ItemKind::StrippedOakWood,
@@ -1565,6 +1719,7 @@ pub static LOGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::StrippedDarkOakWood,
         ItemKind::StrippedPaleOakWood,
         ItemKind::StrippedMangroveWood,
+        ItemKind::StrippedPoplarWood,
         ItemKind::StrippedCrimsonHyphae,
         ItemKind::StrippedWarpedHyphae,
         ItemKind::OakWood,
@@ -1576,6 +1731,7 @@ pub static LOGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::PaleOakWood,
         ItemKind::DarkOakWood,
         ItemKind::MangroveWood,
+        ItemKind::PoplarWood,
         ItemKind::CrimsonHyphae,
         ItemKind::WarpedHyphae,
     ])
@@ -1591,6 +1747,7 @@ pub static LOGS_THAT_BURN: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::PaleOakLog,
         ItemKind::DarkOakLog,
         ItemKind::MangroveLog,
+        ItemKind::PoplarLog,
         ItemKind::StrippedOakLog,
         ItemKind::StrippedSpruceLog,
         ItemKind::StrippedBirchLog,
@@ -1600,6 +1757,7 @@ pub static LOGS_THAT_BURN: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::StrippedDarkOakLog,
         ItemKind::StrippedPaleOakLog,
         ItemKind::StrippedMangroveLog,
+        ItemKind::StrippedPoplarLog,
         ItemKind::StrippedOakWood,
         ItemKind::StrippedSpruceWood,
         ItemKind::StrippedBirchWood,
@@ -1609,6 +1767,7 @@ pub static LOGS_THAT_BURN: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::StrippedDarkOakWood,
         ItemKind::StrippedPaleOakWood,
         ItemKind::StrippedMangroveWood,
+        ItemKind::StrippedPoplarWood,
         ItemKind::OakWood,
         ItemKind::SpruceWood,
         ItemKind::BirchWood,
@@ -1618,6 +1777,7 @@ pub static LOGS_THAT_BURN: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::PaleOakWood,
         ItemKind::DarkOakWood,
         ItemKind::MangroveWood,
+        ItemKind::PoplarWood,
     ])
 });
 pub static LOOM_DYES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
@@ -1690,6 +1850,13 @@ pub static MOSS_BLOCKS: LazyLock<RegistryTag<ItemKind>> =
     LazyLock::new(|| RegistryTag::new(vec![ItemKind::MossBlock, ItemKind::PaleMossBlock]));
 pub static MUD: LazyLock<RegistryTag<ItemKind>> =
     LazyLock::new(|| RegistryTag::new(vec![ItemKind::Mud, ItemKind::MuddyMangroveRoots]));
+pub static MUSHROOMS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::BrownMushroom,
+        ItemKind::RedMushroom,
+        ItemKind::ShelfMushroom,
+    ])
+});
 pub static NAUTILUS_BUCKET_FOOD: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
     RegistryTag::new(vec![
         ItemKind::PufferfishBucket,
@@ -1773,6 +1940,28 @@ pub static OAK_LOGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
 });
 pub static OCELOT_FOOD: LazyLock<RegistryTag<ItemKind>> =
     LazyLock::new(|| RegistryTag::new(vec![ItemKind::Cod, ItemKind::Salmon]));
+pub static ORES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::CoalOre,
+        ItemKind::DeepslateCoalOre,
+        ItemKind::IronOre,
+        ItemKind::DeepslateIronOre,
+        ItemKind::CopperOre,
+        ItemKind::DeepslateCopperOre,
+        ItemKind::GoldOre,
+        ItemKind::DeepslateGoldOre,
+        ItemKind::RedstoneOre,
+        ItemKind::DeepslateRedstoneOre,
+        ItemKind::EmeraldOre,
+        ItemKind::DeepslateEmeraldOre,
+        ItemKind::LapisOre,
+        ItemKind::DeepslateLapisOre,
+        ItemKind::DiamondOre,
+        ItemKind::DeepslateDiamondOre,
+        ItemKind::NetherGoldOre,
+        ItemKind::NetherQuartzOre,
+    ])
+});
 pub static PALE_OAK_LOGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
     RegistryTag::new(vec![
         ItemKind::PaleOakLog,
@@ -1875,9 +2064,18 @@ pub static PLANKS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakPlanks,
         ItemKind::PaleOakPlanks,
         ItemKind::MangrovePlanks,
+        ItemKind::PoplarPlanks,
         ItemKind::BambooPlanks,
         ItemKind::CrimsonPlanks,
         ItemKind::WarpedPlanks,
+    ])
+});
+pub static POPLAR_LOGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::PoplarLog,
+        ItemKind::StrippedPoplarLog,
+        ItemKind::StrippedPoplarWood,
+        ItemKind::PoplarWood,
     ])
 });
 pub static RABBIT_FOOD: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
@@ -1933,6 +2131,7 @@ pub static SAPLINGS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakSapling,
         ItemKind::PaleOakSapling,
         ItemKind::MangrovePropagule,
+        ItemKind::PoplarSapling,
         ItemKind::Azalea,
         ItemKind::FloweringAzalea,
     ])
@@ -1984,6 +2183,7 @@ pub static SIGNS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakSign,
         ItemKind::PaleOakSign,
         ItemKind::MangroveSign,
+        ItemKind::PoplarSign,
         ItemKind::BambooSign,
         ItemKind::CrimsonSign,
         ItemKind::WarpedSign,
@@ -2021,6 +2221,22 @@ pub static SLABS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::WaxedExposedCutCopperSlab,
         ItemKind::WaxedWeatheredCutCopperSlab,
         ItemKind::WaxedOxidizedCutCopperSlab,
+        ItemKind::WhiteWoolSlab,
+        ItemKind::OrangeWoolSlab,
+        ItemKind::MagentaWoolSlab,
+        ItemKind::LightBlueWoolSlab,
+        ItemKind::YellowWoolSlab,
+        ItemKind::LimeWoolSlab,
+        ItemKind::PinkWoolSlab,
+        ItemKind::GrayWoolSlab,
+        ItemKind::LightGrayWoolSlab,
+        ItemKind::CyanWoolSlab,
+        ItemKind::PurpleWoolSlab,
+        ItemKind::BlueWoolSlab,
+        ItemKind::BrownWoolSlab,
+        ItemKind::GreenWoolSlab,
+        ItemKind::RedWoolSlab,
+        ItemKind::BlackWoolSlab,
         ItemKind::OakSlab,
         ItemKind::SpruceSlab,
         ItemKind::BirchSlab,
@@ -2030,6 +2246,7 @@ pub static SLABS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakSlab,
         ItemKind::PaleOakSlab,
         ItemKind::MangroveSlab,
+        ItemKind::PoplarSlab,
         ItemKind::BambooSlab,
         ItemKind::BambooMosaicSlab,
         ItemKind::CrimsonSlab,
@@ -2052,6 +2269,22 @@ pub static SLABS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::PrismarineBrickSlab,
         ItemKind::DarkPrismarineSlab,
         ItemKind::ResinBrickSlab,
+        ItemKind::WhiteConcreteSlab,
+        ItemKind::OrangeConcreteSlab,
+        ItemKind::MagentaConcreteSlab,
+        ItemKind::LightBlueConcreteSlab,
+        ItemKind::YellowConcreteSlab,
+        ItemKind::LimeConcreteSlab,
+        ItemKind::PinkConcreteSlab,
+        ItemKind::GrayConcreteSlab,
+        ItemKind::LightGrayConcreteSlab,
+        ItemKind::CyanConcreteSlab,
+        ItemKind::PurpleConcreteSlab,
+        ItemKind::BlueConcreteSlab,
+        ItemKind::BrownConcreteSlab,
+        ItemKind::GreenConcreteSlab,
+        ItemKind::RedConcreteSlab,
+        ItemKind::BlackConcreteSlab,
         ItemKind::PolishedGraniteSlab,
         ItemKind::SmoothRedSandstoneSlab,
         ItemKind::MossyStoneBrickSlab,
@@ -2139,6 +2372,22 @@ pub static STAIRS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::WaxedExposedCutCopperStairs,
         ItemKind::WaxedWeatheredCutCopperStairs,
         ItemKind::WaxedOxidizedCutCopperStairs,
+        ItemKind::WhiteWoolStairs,
+        ItemKind::OrangeWoolStairs,
+        ItemKind::MagentaWoolStairs,
+        ItemKind::LightBlueWoolStairs,
+        ItemKind::YellowWoolStairs,
+        ItemKind::LimeWoolStairs,
+        ItemKind::PinkWoolStairs,
+        ItemKind::GrayWoolStairs,
+        ItemKind::LightGrayWoolStairs,
+        ItemKind::CyanWoolStairs,
+        ItemKind::PurpleWoolStairs,
+        ItemKind::BlueWoolStairs,
+        ItemKind::BrownWoolStairs,
+        ItemKind::GreenWoolStairs,
+        ItemKind::RedWoolStairs,
+        ItemKind::BlackWoolStairs,
         ItemKind::PurpurStairs,
         ItemKind::CobblestoneStairs,
         ItemKind::ResinBrickStairs,
@@ -2156,6 +2405,7 @@ pub static STAIRS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakStairs,
         ItemKind::PaleOakStairs,
         ItemKind::MangroveStairs,
+        ItemKind::PoplarStairs,
         ItemKind::BambooStairs,
         ItemKind::BambooMosaicStairs,
         ItemKind::CrimsonStairs,
@@ -2165,6 +2415,22 @@ pub static STAIRS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::PrismarineBrickStairs,
         ItemKind::DarkPrismarineStairs,
         ItemKind::RedSandstoneStairs,
+        ItemKind::WhiteConcreteStairs,
+        ItemKind::OrangeConcreteStairs,
+        ItemKind::MagentaConcreteStairs,
+        ItemKind::LightBlueConcreteStairs,
+        ItemKind::YellowConcreteStairs,
+        ItemKind::LimeConcreteStairs,
+        ItemKind::PinkConcreteStairs,
+        ItemKind::GrayConcreteStairs,
+        ItemKind::LightGrayConcreteStairs,
+        ItemKind::CyanConcreteStairs,
+        ItemKind::PurpleConcreteStairs,
+        ItemKind::BlueConcreteStairs,
+        ItemKind::BrownConcreteStairs,
+        ItemKind::GreenConcreteStairs,
+        ItemKind::RedConcreteStairs,
+        ItemKind::BlackConcreteStairs,
         ItemKind::PolishedGraniteStairs,
         ItemKind::SmoothRedSandstoneStairs,
         ItemKind::MossyStoneBrickStairs,
@@ -2232,6 +2498,7 @@ pub static SULFUR_CUBE_ARCHETYPE_BOUNCY: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::DarkOakPlanks,
         ItemKind::PaleOakPlanks,
         ItemKind::MangrovePlanks,
+        ItemKind::PoplarPlanks,
         ItemKind::BambooPlanks,
         ItemKind::CrimsonPlanks,
         ItemKind::WarpedPlanks,
@@ -2245,6 +2512,7 @@ pub static SULFUR_CUBE_ARCHETYPE_BOUNCY: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::PaleOakLog,
         ItemKind::DarkOakLog,
         ItemKind::MangroveLog,
+        ItemKind::PoplarLog,
         ItemKind::CrimsonStem,
         ItemKind::WarpedStem,
         ItemKind::BambooBlock,
@@ -2257,6 +2525,7 @@ pub static SULFUR_CUBE_ARCHETYPE_BOUNCY: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::StrippedDarkOakLog,
         ItemKind::StrippedPaleOakLog,
         ItemKind::StrippedMangroveLog,
+        ItemKind::StrippedPoplarLog,
         ItemKind::StrippedCrimsonStem,
         ItemKind::StrippedWarpedStem,
         ItemKind::StrippedOakWood,
@@ -2268,6 +2537,7 @@ pub static SULFUR_CUBE_ARCHETYPE_BOUNCY: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::StrippedDarkOakWood,
         ItemKind::StrippedPaleOakWood,
         ItemKind::StrippedMangroveWood,
+        ItemKind::StrippedPoplarWood,
         ItemKind::StrippedCrimsonHyphae,
         ItemKind::StrippedWarpedHyphae,
         ItemKind::StrippedBambooBlock,
@@ -2280,6 +2550,7 @@ pub static SULFUR_CUBE_ARCHETYPE_BOUNCY: LazyLock<RegistryTag<ItemKind>> = LazyL
         ItemKind::PaleOakWood,
         ItemKind::DarkOakWood,
         ItemKind::MangroveWood,
+        ItemKind::PoplarWood,
         ItemKind::CrimsonHyphae,
         ItemKind::WarpedHyphae,
     ])
@@ -2640,6 +2911,7 @@ pub static SULFUR_CUBE_SWALLOWABLE: LazyLock<RegistryTag<ItemKind>> = LazyLock::
         ItemKind::DarkOakPlanks,
         ItemKind::PaleOakPlanks,
         ItemKind::MangrovePlanks,
+        ItemKind::PoplarPlanks,
         ItemKind::BambooPlanks,
         ItemKind::CrimsonPlanks,
         ItemKind::WarpedPlanks,
@@ -2705,6 +2977,7 @@ pub static SULFUR_CUBE_SWALLOWABLE: LazyLock<RegistryTag<ItemKind>> = LazyLock::
         ItemKind::PaleOakLog,
         ItemKind::DarkOakLog,
         ItemKind::MangroveLog,
+        ItemKind::PoplarLog,
         ItemKind::MuddyMangroveRoots,
         ItemKind::CrimsonStem,
         ItemKind::WarpedStem,
@@ -2718,6 +2991,7 @@ pub static SULFUR_CUBE_SWALLOWABLE: LazyLock<RegistryTag<ItemKind>> = LazyLock::
         ItemKind::StrippedDarkOakLog,
         ItemKind::StrippedPaleOakLog,
         ItemKind::StrippedMangroveLog,
+        ItemKind::StrippedPoplarLog,
         ItemKind::StrippedCrimsonStem,
         ItemKind::StrippedWarpedStem,
         ItemKind::StrippedOakWood,
@@ -2729,6 +3003,7 @@ pub static SULFUR_CUBE_SWALLOWABLE: LazyLock<RegistryTag<ItemKind>> = LazyLock::
         ItemKind::StrippedDarkOakWood,
         ItemKind::StrippedPaleOakWood,
         ItemKind::StrippedMangroveWood,
+        ItemKind::StrippedPoplarWood,
         ItemKind::StrippedCrimsonHyphae,
         ItemKind::StrippedWarpedHyphae,
         ItemKind::StrippedBambooBlock,
@@ -2741,6 +3016,7 @@ pub static SULFUR_CUBE_SWALLOWABLE: LazyLock<RegistryTag<ItemKind>> = LazyLock::
         ItemKind::PaleOakWood,
         ItemKind::DarkOakWood,
         ItemKind::MangroveWood,
+        ItemKind::PoplarWood,
         ItemKind::CrimsonHyphae,
         ItemKind::WarpedHyphae,
         ItemKind::Sponge,
@@ -2977,6 +3253,7 @@ pub static TRAPDOORS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakTrapdoor,
         ItemKind::PaleOakTrapdoor,
         ItemKind::MangroveTrapdoor,
+        ItemKind::PoplarTrapdoor,
         ItemKind::BambooTrapdoor,
         ItemKind::CrimsonTrapdoor,
         ItemKind::WarpedTrapdoor,
@@ -3164,6 +3441,7 @@ pub static WOODEN_BUTTONS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakButton,
         ItemKind::PaleOakButton,
         ItemKind::MangroveButton,
+        ItemKind::PoplarButton,
         ItemKind::BambooButton,
         ItemKind::CrimsonButton,
         ItemKind::WarpedButton,
@@ -3180,6 +3458,7 @@ pub static WOODEN_DOORS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakDoor,
         ItemKind::PaleOakDoor,
         ItemKind::MangroveDoor,
+        ItemKind::PoplarDoor,
         ItemKind::BambooDoor,
         ItemKind::CrimsonDoor,
         ItemKind::WarpedDoor,
@@ -3196,6 +3475,7 @@ pub static WOODEN_FENCES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakFence,
         ItemKind::PaleOakFence,
         ItemKind::MangroveFence,
+        ItemKind::PoplarFence,
         ItemKind::BambooFence,
         ItemKind::CrimsonFence,
         ItemKind::WarpedFence,
@@ -3212,6 +3492,7 @@ pub static WOODEN_PRESSURE_PLATES: LazyLock<RegistryTag<ItemKind>> = LazyLock::n
         ItemKind::DarkOakPressurePlate,
         ItemKind::PaleOakPressurePlate,
         ItemKind::MangrovePressurePlate,
+        ItemKind::PoplarPressurePlate,
         ItemKind::BambooPressurePlate,
         ItemKind::CrimsonPressurePlate,
         ItemKind::WarpedPressurePlate,
@@ -3227,6 +3508,7 @@ pub static WOODEN_SHELVES: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakShelf,
         ItemKind::JungleShelf,
         ItemKind::MangroveShelf,
+        ItemKind::PoplarShelf,
         ItemKind::OakShelf,
         ItemKind::PaleOakShelf,
         ItemKind::SpruceShelf,
@@ -3244,6 +3526,7 @@ pub static WOODEN_SLABS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakSlab,
         ItemKind::PaleOakSlab,
         ItemKind::MangroveSlab,
+        ItemKind::PoplarSlab,
         ItemKind::BambooSlab,
         ItemKind::CrimsonSlab,
         ItemKind::WarpedSlab,
@@ -3260,6 +3543,7 @@ pub static WOODEN_STAIRS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::DarkOakStairs,
         ItemKind::PaleOakStairs,
         ItemKind::MangroveStairs,
+        ItemKind::PoplarStairs,
         ItemKind::BambooStairs,
         ItemKind::CrimsonStairs,
         ItemKind::WarpedStairs,
@@ -3276,6 +3560,7 @@ pub static WOODEN_TOOL_MATERIALS: LazyLock<RegistryTag<ItemKind>> = LazyLock::ne
         ItemKind::DarkOakPlanks,
         ItemKind::PaleOakPlanks,
         ItemKind::MangrovePlanks,
+        ItemKind::PoplarPlanks,
         ItemKind::BambooPlanks,
         ItemKind::CrimsonPlanks,
         ItemKind::WarpedPlanks,
@@ -3292,6 +3577,7 @@ pub static WOODEN_TRAPDOORS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| 
         ItemKind::DarkOakTrapdoor,
         ItemKind::PaleOakTrapdoor,
         ItemKind::MangroveTrapdoor,
+        ItemKind::PoplarTrapdoor,
         ItemKind::BambooTrapdoor,
         ItemKind::CrimsonTrapdoor,
         ItemKind::WarpedTrapdoor,
@@ -3335,6 +3621,46 @@ pub static WOOL_CARPETS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
         ItemKind::GreenCarpet,
         ItemKind::RedCarpet,
         ItemKind::BlackCarpet,
+    ])
+});
+pub static WOOL_SLABS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::WhiteWoolSlab,
+        ItemKind::OrangeWoolSlab,
+        ItemKind::MagentaWoolSlab,
+        ItemKind::LightBlueWoolSlab,
+        ItemKind::YellowWoolSlab,
+        ItemKind::LimeWoolSlab,
+        ItemKind::PinkWoolSlab,
+        ItemKind::GrayWoolSlab,
+        ItemKind::LightGrayWoolSlab,
+        ItemKind::CyanWoolSlab,
+        ItemKind::PurpleWoolSlab,
+        ItemKind::BlueWoolSlab,
+        ItemKind::BrownWoolSlab,
+        ItemKind::GreenWoolSlab,
+        ItemKind::RedWoolSlab,
+        ItemKind::BlackWoolSlab,
+    ])
+});
+pub static WOOL_STAIRS: LazyLock<RegistryTag<ItemKind>> = LazyLock::new(|| {
+    RegistryTag::new(vec![
+        ItemKind::WhiteWoolStairs,
+        ItemKind::OrangeWoolStairs,
+        ItemKind::MagentaWoolStairs,
+        ItemKind::LightBlueWoolStairs,
+        ItemKind::YellowWoolStairs,
+        ItemKind::LimeWoolStairs,
+        ItemKind::PinkWoolStairs,
+        ItemKind::GrayWoolStairs,
+        ItemKind::LightGrayWoolStairs,
+        ItemKind::CyanWoolStairs,
+        ItemKind::PurpleWoolStairs,
+        ItemKind::BlueWoolStairs,
+        ItemKind::BrownWoolStairs,
+        ItemKind::GreenWoolStairs,
+        ItemKind::RedWoolStairs,
+        ItemKind::BlackWoolStairs,
     ])
 });
 pub static ZOMBIE_HORSE_FOOD: LazyLock<RegistryTag<ItemKind>> =

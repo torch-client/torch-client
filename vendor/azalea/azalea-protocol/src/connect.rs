@@ -299,7 +299,7 @@ pub enum ConnectionError {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-use socks5_impl::protocol::UserKey;
+use socks5_impl::UserKey;
 
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone, Debug, PartialEq, Eq)]

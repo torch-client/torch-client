@@ -251,8 +251,7 @@ pub fn piglin_setup_anim(model: &BakedModel, parts: &mut [PartState], st: &Entit
 pub fn zombified_piglin_setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
     let poses = humanoid::mob_arm_poses(st);
     let mut l = Limbs::load(model, parts);
-    humanoid::pose_humanoid(&mut l, st, poses);
-    humanoid::animate_zombie_arms(&mut l, st, st.extras.aggressive);
+    humanoid::pose_humanoid_with(&mut l, st, poses, humanoid::zombie_setup_attack);
     l.store(parts);
     setup_ears(model, parts, st, st.extras.is_baby);
 }

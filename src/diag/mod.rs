@@ -14,6 +14,7 @@ macro_rules! counted {
 
 pub(crate) mod alloc;
 pub(crate) mod budget;
+pub(crate) mod export;
 mod layer;
 pub(crate) mod panic_report;
 #[cfg(feature = "profiling")]
@@ -81,6 +82,8 @@ pub fn line(level: Level, tag: &str, msg: &str) {
         out.push(' ');
         out.push_str(part);
     }
+    #[cfg(not(target_os = "android"))]
+    export::push(&out);
     emit(level, &out);
 }
 

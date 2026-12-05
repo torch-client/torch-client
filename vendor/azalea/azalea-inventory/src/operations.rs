@@ -639,9 +639,9 @@ impl Menu {
                     | ItemKind::LingeringPotion
                     | ItemKind::GlassBottle
             ),
-            Some(MenuLocation::BrewingStand(BrewingStandMenuLocation::Fuel)) => {
-                tags::BREWING_FUEL.contains(&item.kind)
-            }
+            Some(MenuLocation::BrewingStand(BrewingStandMenuLocation::Fuel)) => item
+                .get_unless_removed::<crate::components::BrewingFuel>()
+                .is_some(),
             Some(MenuLocation::Grindstone(
                 GrindstoneMenuLocation::Input | GrindstoneMenuLocation::Additional,
             )) => {

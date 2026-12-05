@@ -170,6 +170,8 @@ pub(crate) fn shadow(kind: EntityKind) -> (f32, f32) {
         | K::PaleOakChestBoat
         | K::MangroveBoat
         | K::MangroveChestBoat
+        | K::PoplarBoat
+        | K::PoplarChestBoat
         | K::BambooRaft
         | K::BambooChestRaft => (0.8, 1.0),
 
@@ -223,6 +225,8 @@ fn age_scaled(kind: EntityKind) -> bool {
             | K::PaleOakChestBoat
             | K::MangroveBoat
             | K::MangroveChestBoat
+            | K::PoplarBoat
+            | K::PoplarChestBoat
             | K::BambooRaft
             | K::BambooChestRaft
     )

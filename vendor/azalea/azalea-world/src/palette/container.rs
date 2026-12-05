@@ -191,7 +191,7 @@ impl<S: PalletedContainerKind> PalettedContainer<S> {
             S::storage_bits(sent)
         };
         if bits_per_entry > 32 {
-            return Err(fail(BufReadError::Custom(format!(
+            return Err(fail(BufReadError::custom(format!(
                 "a paletted container claimed {sent} bits per entry"
             ))));
         }
@@ -210,9 +210,7 @@ impl<S: PalletedContainerKind> PalettedContainer<S> {
             Ok(storage) => storage,
             Err(e) => {
                 warn!("Failed to create bit storage: {:?}", e);
-                return Err(fail(BufReadError::Custom(
-                    "Failed to create bit storage".to_owned(),
-                )));
+                return Err(fail(BufReadError::custom("Failed to create bit storage")));
             }
         };
 

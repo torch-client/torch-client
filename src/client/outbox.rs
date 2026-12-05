@@ -9,13 +9,31 @@ use azalea_core::tick::GameTick;
 use azalea_protocol::packets::Packet;
 use azalea_protocol::packets::game::ServerboundGamePacket;
 
-static QUEUE: Mutex<Vec<(Entity, ServerboundGamePacket)>> = Mutex::new(Vec::new());
+enum Outgoing {
+    Packet(ServerboundGamePacket),
+    #[cfg_attr(not(feature = "multiversion"), allow(dead_code))]
+    Frame(Box<[u8]>),
+}
+
+static QUEUE: Mutex<Vec<(Entity, Outgoing)>> = Mutex::new(Vec::new());
 
 pub(crate) fn send(bot: &Client, packet: impl Packet<ServerboundGamePacket>) {
     QUEUE
         .lock()
         .unwrap()
-        .push((bot.entity, packet.into_variant()));
+        .push((bot.entity, Outgoing::Packet(packet.into_variant())));
+}
+
+pub(crate) fn send_legacy_swing(bot: &Client, off_hand: bool) {
+    #[cfg(feature = "multiversion")]
+    if let Some(frame) = crate::protocol::hop::legacy_swing(off_hand) {
+        QUEUE
+            .lock()
+            .unwrap()
+            .push((bot.entity, Outgoing::Frame(frame)));
+    }
+    #[cfg(not(feature = "multiversion"))]
+    let _ = (bot, off_hand);
 }
 
 static AFTER_ATTACK: Mutex<Vec<(Entity, ServerboundGamePacket)>> = Mutex::new(Vec::new());
@@ -28,15 +46,28 @@ pub(crate) fn send_after_attack(bot: &Client, packet: impl Packet<ServerboundGam
 }
 
 fn flush(world: &mut World) {
-    write_out(world, &QUEUE);
+    let queued = std::mem::take(&mut *QUEUE.lock().unwrap());
+    for (sent_by, outgoing) in queued {
+        match outgoing {
+            Outgoing::Packet(packet) => world.trigger(SendGamePacketEvent { sent_by, packet }),
+            Outgoing::Frame(frame) => {
+                if let Some(mut conn) = world.get_mut::<azalea::connection::RawConnection>(sent_by)
+                    && let Some(net) = conn.net_conn()
+                {
+                    azalea_protocol::packet_trace::note_sent(
+                        azalea_protocol::packets::ConnectionProtocol::Game,
+                        "swing",
+                        &frame,
+                    );
+                    let _ = net.write_raw(&frame);
+                }
+            }
+        }
+    }
 }
 
 fn flush_after_attack(world: &mut World) {
-    write_out(world, &AFTER_ATTACK);
-}
-
-fn write_out(world: &mut World, queue: &Mutex<Vec<(Entity, ServerboundGamePacket)>>) {
-    let queued = std::mem::take(&mut *queue.lock().unwrap());
+    let queued = std::mem::take(&mut *AFTER_ATTACK.lock().unwrap());
     for (sent_by, packet) in queued {
         world.trigger(SendGamePacketEvent { sent_by, packet });
     }

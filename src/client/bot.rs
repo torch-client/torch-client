@@ -67,6 +67,7 @@ async fn run_client(
         .add_plugins(crate::play::push::PushPlugin)
         .add_plugins(crate::play::piston_push::PistonPushPlugin)
         .add_plugins(no_fall::NoFallPlugin)
+        .add_plugins(crate::play::criticals::CriticalsPlugin)
         .add_plugins(crate::play::vclip::VClipPlugin)
         .add_plugins(crate::play::riding::RidingPlugin)
         .add_plugins(crate::play::speed::SpeedPlugin)
@@ -227,6 +228,32 @@ fn install_translator(
     }
 }
 
+fn wake_up(
+    ecs: &mut azalea::ecs::prelude::World,
+    entity: azalea::ecs::prelude::Entity,
+    packet: &azalea_protocol::packets::game::ClientboundGamePacket,
+) {
+    use azalea_protocol::packets::game::{ClientboundGamePacket, c_animate::AnimationAction};
+    let ClientboundGamePacket::Animate(p) = packet else {
+        return;
+    };
+    if p.action != AnimationAction::WakeUp {
+        return;
+    }
+    let Some(target) = ecs
+        .get::<azalea::entity::indexing::EntityIdIndex>(entity)
+        .and_then(|index| index.get_by_minecraft_entity(p.id))
+    else {
+        return;
+    };
+    if let Some(mut pose) = ecs.get_mut::<azalea::entity::Pose>(target) {
+        *pose = azalea::entity::Pose::Standing;
+    }
+    if let Some(mut sleeping) = ecs.get_mut::<azalea::entity::metadata::SleepingPos>(target) {
+        sleeping.0 = None;
+    }
+}
+
 fn relay_packet(
     ecs: &mut azalea::ecs::prelude::World,
     entity: azalea::ecs::prelude::Entity,
@@ -239,6 +266,7 @@ fn relay_packet(
         return;
     }
     crate::client::server_packs::game_packet(shared, packet);
+    wake_up(ecs, entity, packet);
     let Some(world) = ecs
         .get::<azalea::local_player::WorldHolder>(entity)
         .map(|w| azalea::local_player::WorldHolder {
@@ -953,6 +981,8 @@ async fn handle_event(
 
 fn reset_session_side_tables(blocking: bool) {
     azalea::registry::unknown::reset();
+    crate::blockentities::transient_blocks::clear();
+    crate::client::tracking::set_post_effects(Vec::new());
     #[cfg(feature = "seed_cracker")]
     crate::modules::seed_cracker::disconnected();
     crate::modules::sound_esp::disconnected();

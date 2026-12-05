@@ -11,6 +11,10 @@ on:
         description: Also build the Android APK
         type: boolean
         default: false
+      linux_arm:
+        description: Also build the Linux aarch64 clickgui zip
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,6 +70,35 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux
+          path: dist/*.zip
+          if-no-files-found: error
+
+  linux-arm:
+    if: inputs.linux_arm
+    needs: version
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: linux-arm
+
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config zip libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
+
+      - run: tools/build_desktop.sh --features desktop_clickgui
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm
           path: dist/*.zip
           if-no-files-found: error
 
@@ -174,7 +207,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'torch-client/torch-client' && !cancelled() && !failure()
-    needs: [version, linux, windows, web, android]
+    needs: [version, linux, linux-arm, windows, web, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -191,11 +224,15 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           DRAFT: ${{ inputs.draft }}
           ANDROID: ${{ inputs.android }}
+          LINUX_ARM: ${{ inputs.linux_arm }}
         run: |
           ls -l dist
           expected=7
           if [ "$ANDROID" = true ]; then
-            expected=8
+            expected=$((expected + 1))
+          fi
+          if [ "$LINUX_ARM" = true ]; then
+            expected=$((expected + 1))
           fi
           count="$(find dist -maxdepth 1 -type f | wc -l)"
           if [ "$count" -ne "$expected" ]; then

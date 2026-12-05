@@ -33,6 +33,7 @@ data/minecraft/banner_pattern/
 data/minecraft/cat_variant/
 data/minecraft/chicken_variant/
 data/minecraft/cow_variant/
+data/minecraft/decorated_pot_pattern/
 data/minecraft/frog_variant/
 data/minecraft/painting_variant/
 data/minecraft/pig_variant/
@@ -50,6 +51,8 @@ data/minecraft/jukebox_song/
 
 [singleplayer]
 data/minecraft/worldgen/density_function/
+data/minecraft/worldgen/material_condition/
+data/minecraft/worldgen/material_rule/
 data/minecraft/worldgen/noise/
 data/minecraft/worldgen/noise_settings/
 data/minecraft/structure/

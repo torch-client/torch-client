@@ -222,9 +222,8 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         #[cfg(target_os = "android")]
         Some(Action::Export) => super::transfer::export(&edit.folder),
         Some(Action::Backup) => {
-            let toast = backup_toast(&edit.folder);
-            let settings = ToastSettings::from_state(state);
-            state.toasts.ingest(vec![toast], &p.atlas.font, settings);
+            let folder = edit.folder.clone();
+            backup_and_toast(p, state, &folder);
             back_to_list(state);
         }
         Some(Action::Optimize) => {
@@ -234,6 +233,12 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         }
         None => {}
     }
+}
+
+pub(super) fn backup_and_toast(p: &Painter, state: &mut GuiState, folder: &str) {
+    let toast = backup_toast(folder);
+    let settings = ToastSettings::from_state(state);
+    state.toasts.ingest(vec![toast], &p.atlas.font, settings);
 }
 
 fn backup_toast(folder: &str) -> ToastEvent {

@@ -2,7 +2,7 @@ use crate::platform::time::{SystemTime, UNIX_EPOCH};
 use crate::{log_debug, log_info};
 use azalea::client_chat::ChatPacket;
 use azalea::{Client, FormattedText};
-use azalea_core::bitset::BitSet;
+use azalea_core::bitset::JavaBitSet;
 use azalea_protocol::packets::game::c_player_chat::{ClientboundPlayerChat, FilterMask};
 use azalea_registry::identifier::Identifier;
 
@@ -211,7 +211,7 @@ fn trust_level(p: &ClientboundPlayerChat, decorated: &str) -> ChatTag {
     ChatTag::Secure
 }
 
-fn filtered_spans(content: &str, bits: &BitSet) -> Vec<crate::text::Span> {
+fn filtered_spans(content: &str, bits: &JavaBitSet) -> Vec<crate::text::Span> {
     use crate::text::{Span, Style};
 
     let span = |text: String, hidden: bool| Span {

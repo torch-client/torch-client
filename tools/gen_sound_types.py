@@ -9,8 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 _ap = argparse.ArgumentParser(description="Generate src/blocks/sound_types.rs.")
-_ap.add_argument("--version", default="26.2",
-                 help="reference/minecraft-<version> tree to read (default 26.2)")
+_ap.add_argument("--version", default="26.3",
+                 help="reference/minecraft-<version> tree to read (default 26.3)")
 MC = ROOT / "reference" / f"minecraft-{_ap.parse_args().version}" / "net/minecraft"
 BLOCK = MC / "world/level/block"
 PROPERTIES = BLOCK / "state/properties"
@@ -169,7 +169,7 @@ def resolve(src, types, tables):
         if special:
             copper[holder + ".COPPER_BLOCK"] = list(special.groups())
     helper = helpers(src)
-    by_const, sound, pairs, rule = {}, {}, {}, Counter()
+    by_const, names_of, sound, pairs, rule = {}, {}, {}, {}, Counter()
     registered = 0
 
     def add(const, name, value, how):
@@ -182,6 +182,22 @@ def resolve(src, types, tables):
         rule[how] += 1
 
     for st in block_statements(src):
+        zipped = re.match(r"(\w+) = ColorCollection\.zipMap\(ColorCollection\.VALUES, "
+                          r"((?:BlockIds|BlockItemIds)\.\w+), \(color, id\) -> \{\s*"
+                          r"return register(?:Legacy)?(?:Stair|Slab|Wall)\(id, "
+                          r"\(Block\)(\w+)\.pick\(color\)\);\s*\}\)$", st)
+        if zipped:
+            const, ref, base = zipped.groups()
+            if ref not in colors:
+                die("no colour collection for " + ref)
+            if base not in names_of:
+                die("%s copies %s, not yet resolved" % (const, base))
+            names = [c + "_" + colors[ref] for c in COLORS]
+            registered += len(names)
+            names_of[const] = names
+            for name, source in zip(names, names_of[base]):
+                add(const, name, sound[source], "copy")
+            continue
         m = re.match(r"(\w+) = ([\w.]+)\((?:(?:BlockIds|BlockItemIds)\.\w+)", st)
         if not m:
             if re.match(r"[A-Z_0-9]+ = ", st):
@@ -203,6 +219,7 @@ def resolve(src, types, tables):
                 die("no block id for " + ref)
             names = [ids[ref]]
         registered += len(names)
+        names_of[const] = names
 
         classes = re.findall(r"new (\w+Block\w*)\(", st) + re.findall(r"(\w+Block\w*)::new", st)
         setters = {setter_of(c) for c in classes} - {None}

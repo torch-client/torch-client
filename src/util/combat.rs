@@ -86,9 +86,37 @@ pub(crate) fn scale_difficulty(damage: f32, difficulty: u8) -> f32 {
 }
 
 pub(crate) fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
+    after_armor_breach(damage, armor, toughness, 0)
+}
+
+pub(crate) fn after_armor_breach(damage: f32, armor: f32, toughness: f32, breach: u32) -> f32 {
     let toughness = 2.0 + toughness / 4.0;
     let real = (armor - damage / toughness).clamp(armor * 0.2, 20.0);
-    damage * (1.0 - real / 25.0)
+    let fraction = (real / 25.0 - 0.15 * breach as f32).clamp(0.0, 1.0);
+    damage * (1.0 - fraction)
+}
+
+pub(crate) fn smash_bonus(fall: f64, density: u32) -> f32 {
+    if fall <= 1.5 {
+        return 0.0;
+    }
+    let damage = if fall <= 3.0 {
+        4.0 * fall
+    } else if fall <= 8.0 {
+        12.0 + 2.0 * (fall - 3.0)
+    } else {
+        22.0 + fall - 8.0
+    };
+    (damage + 0.5 * density as f64 * fall) as f32
+}
+
+pub(crate) fn smash_hit(base: f32, charge: f32, crit: bool, fall: f64, density: u32) -> f32 {
+    let damage = base * (0.2 + charge * charge * 0.8) + smash_bonus(fall, density);
+    if crit && charge > 0.9 {
+        damage * 1.5
+    } else {
+        damage
+    }
 }
 
 pub(crate) fn after_magic(damage: f32, resistance: Option<i32>, protection: f32) -> f32 {
@@ -109,6 +137,7 @@ pub(crate) struct Worn {
     pub armor: f32,
     pub toughness: f32,
     pub protection: f32,
+    pub melee: f32,
     pub durability: f32,
 }
 
@@ -118,10 +147,14 @@ impl Worn {
             return Worn::default();
         };
         let mut protection = 0.0;
+        let mut melee = 0.0;
         if let Some(enchants) = data.get_component::<comp::Enchantments>() {
             for (e, level) in &enchants.levels {
                 match crate::play::inventory_bridge::enchantment_name(registries, e).as_str() {
-                    "protection" => protection += *level as f32,
+                    "protection" => {
+                        protection += *level as f32;
+                        melee += *level as f32;
+                    }
                     "blast_protection" => protection += 2.0 * *level as f32,
                     _ => {}
                 }
@@ -136,6 +169,7 @@ impl Worn {
             armor: modifier_total(stack, slot, Attribute::Armor) as f32,
             toughness: modifier_total(stack, slot, Attribute::ArmorToughness) as f32,
             protection,
+            melee,
             durability: if max > 0 {
                 (1.0 - used as f32 / max as f32).clamp(0.0, 1.0)
             } else {
@@ -150,6 +184,7 @@ pub(crate) struct Defense {
     pub armor: f32,
     pub toughness: f32,
     pub protection: f32,
+    pub melee: f32,
     pub resistance: Option<i32>,
 }
 
@@ -160,6 +195,7 @@ impl Defense {
             armor: sum(|w| w.armor).floor(),
             toughness: sum(|w| w.toughness),
             protection: sum(|w| w.protection),
+            melee: sum(|w| w.melee),
             resistance,
         }
     }
@@ -214,6 +250,21 @@ pub(crate) fn modifier_total(stack: &ItemStack, worn: Group, attribute: Attribut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smash_bonus_matches_vanilla() {
+        assert_eq!(smash_bonus(1.5, 0), 0.0);
+        assert_eq!(smash_bonus(3.0, 0), 12.0);
+        assert_eq!(smash_bonus(8.0, 0), 22.0);
+        assert_eq!(smash_bonus(22.0, 0), 36.0);
+        assert_eq!(smash_bonus(22.0, 3), 69.0);
+    }
+
+    #[test]
+    fn breach_lowers_armor() {
+        assert_eq!(after_armor_breach(10.0, 15.0, 0.0, 4), 10.0);
+        assert!(after_armor_breach(10.0, 20.0, 12.0, 1) > after_armor(10.0, 20.0, 12.0));
+    }
 
     #[test]
     fn blast_matches_vanilla() {

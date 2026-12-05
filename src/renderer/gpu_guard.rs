@@ -39,6 +39,14 @@ fn on_render_error(
     if !matches!(error.ty, ErrorType::Validation) {
         return quit(main_world, &format!("{:?} render error", error.ty));
     }
+    if cfg!(feature = "opengl") {
+        crate::log_warn_once!(
+            "render",
+            "OpenGL: drawing on through a validation error: {}",
+            error.description
+        );
+        return RenderErrorPolicy::Ignore;
+    }
     let frame = main_world
         .get_resource::<bevy::diagnostic::FrameCount>()
         .map_or(0, |f| f.0);

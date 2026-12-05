@@ -45,6 +45,7 @@ pub mod keybinds;
 #[cfg(feature = "asset_download")]
 pub mod language;
 pub mod level_loading;
+pub mod logexport;
 #[cfg(lua_mods)]
 pub mod lua_list;
 pub mod map_view;
@@ -164,6 +165,8 @@ pub enum Screen {
     #[cfg(singleplayer)]
     WorldOptimize,
     #[cfg(singleplayer)]
+    WorldBackupConfirm,
+    #[cfg(singleplayer)]
     #[allow(
         dead_code,
         reason = "nothing opens it until the singleplayer backend exists"
@@ -187,6 +190,7 @@ pub enum Screen {
     ManageStorage,
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     ExportAssets,
+    ExportLog,
     #[cfg(feature = "benchmark_feature")]
     Benchmark,
     #[cfg(feature = "audio")]
@@ -365,6 +369,7 @@ impl Screen {
                 | Screen::MouseSettings
                 | Screen::GameSettings
                 | Screen::ManageStorage
+                | Screen::ExportLog
         )
     }
 
@@ -406,6 +411,7 @@ impl Screen {
                 | Screen::WorldFlat
                 | Screen::WorldBuffet
                 | Screen::WorldOptimize
+                | Screen::WorldBackupConfirm
         )
     }
 
@@ -636,6 +642,7 @@ pub struct GuiOptions {
     pub max_fps: u32,
     pub vsync: bool,
     pub inactivity_fps_limit: InactivityFpsLimit,
+    pub terrain_culling: TerrainCulling,
     pub auto_jump: bool,
     pub toggle_sprint: bool,
     pub double_tap_sprint: bool,
@@ -655,6 +662,7 @@ pub struct GuiOptions {
     pub shaders_enabled: bool,
     pub player_shadows: bool,
     pub entity_shadows: bool,
+    pub improved_transparency: bool,
     pub touch_movement: TouchMovement,
     pub touch_sneak: TouchSneak,
     pub keyboard_suggestions: bool,
@@ -753,6 +761,62 @@ impl InactivityFpsLimit {
             .into_iter()
             .find(|limit| limit.name() == name)
     }
+}
+
+pub(crate) const TERRAIN_CULLING_KEY: &str = "terrainCulling";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TerrainCulling {
+    #[default]
+    Auto,
+    Gpu,
+    Cpu,
+}
+
+impl TerrainCulling {
+    fn name(self) -> &'static str {
+        match self {
+            TerrainCulling::Auto => "auto",
+            TerrainCulling::Gpu => "gpu",
+            TerrainCulling::Cpu => "cpu",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        [
+            TerrainCulling::Auto,
+            TerrainCulling::Gpu,
+            TerrainCulling::Cpu,
+        ]
+        .into_iter()
+        .find(|culling| culling.name() == name)
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            TerrainCulling::Auto => TerrainCulling::Gpu,
+            TerrainCulling::Gpu => TerrainCulling::Cpu,
+            TerrainCulling::Cpu => TerrainCulling::Auto,
+        }
+    }
+}
+
+static STARTUP_TERRAIN_CULLING: std::sync::OnceLock<TerrainCulling> = std::sync::OnceLock::new();
+
+pub(crate) fn saved_terrain_culling() -> TerrainCulling {
+    *STARTUP_TERRAIN_CULLING.get_or_init(|| {
+        load_options()
+            .and_then(|json| {
+                json.get(TERRAIN_CULLING_KEY)?
+                    .as_str()
+                    .and_then(TerrainCulling::from_name)
+            })
+            .unwrap_or_default()
+    })
+}
+
+pub(crate) fn startup_terrain_culling() -> Option<TerrainCulling> {
+    STARTUP_TERRAIN_CULLING.get().copied()
 }
 
 pub const VSYNC_DEFAULT: bool = !cfg!(target_os = "android");
@@ -1034,6 +1098,9 @@ impl GuiOptions {
             inactivity_fps_limit: value("inactivityFpsLimit")
                 .and_then(|v| v.as_str().and_then(InactivityFpsLimit::from_name))
                 .unwrap_or_default(),
+            terrain_culling: value(TERRAIN_CULLING_KEY)
+                .and_then(|v| v.as_str().and_then(TerrainCulling::from_name))
+                .unwrap_or_default(),
             auto_jump: value("autoJump")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(AUTO_JUMP_DEFAULT),
@@ -1097,6 +1164,9 @@ impl GuiOptions {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             entity_shadows: value("entityShadows")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            improved_transparency: value("improvedTransparency")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             touch_movement: value("touchMovement")
@@ -1323,6 +1393,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "maxFps": options.max_fps,
         "vsync": options.vsync,
         "inactivityFpsLimit": options.inactivity_fps_limit.name(),
+        (TERRAIN_CULLING_KEY): options.terrain_culling.name(),
         "autoJump": options.auto_jump,
         "toggleSprint": options.toggle_sprint,
         "doubleTapSprint": options.double_tap_sprint,
@@ -1332,6 +1403,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "shaderQuality": options.shader_quality.serialized_name(),
         "playerShadows": options.player_shadows,
         "entityShadows": options.entity_shadows,
+        "improvedTransparency": options.improved_transparency,
         "touchMovement": options.touch_movement.serialized_name(),
         "touchSneak": options.touch_sneak.serialized_name(),
         "lodDistance": options.lod_distance,
@@ -1479,6 +1551,7 @@ pub struct GuiState {
     pub benchmark: benchmark::Benchmark,
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     pub asset_transfer: assetexport::State,
+    pub log_export: logexport::State,
     #[cfg(feature = "asset_download")]
     pub language: language::State,
     #[cfg(singleplayer)]

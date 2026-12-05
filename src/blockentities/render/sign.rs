@@ -34,8 +34,8 @@ pub fn register(registry: &mut BeRegistry) {
 }
 
 pub const WOODS: &[&str] = &[
-    "oak", "spruce", "birch", "acacia", "cherry", "jungle", "dark_oak", "pale_oak", "crimson",
-    "warped", "mangrove", "bamboo",
+    "oak", "spruce", "birch", "acacia", "cherry", "jungle", "dark_oak", "pale_oak", "poplar",
+    "crimson", "warped", "mangrove", "bamboo",
 ];
 
 pub fn known_wood(block: &str) -> Option<&'static str> {

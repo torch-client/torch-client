@@ -36,6 +36,7 @@ pub struct Config {
     pub health: Health,
     pub gamemode: bool,
     pub distance: bool,
+    pub max_tags: Option<usize>,
     pub armor: bool,
     pub held: bool,
     pub durability: Durability,
@@ -56,6 +57,9 @@ pub fn config() -> Option<Config> {
         health: s.choice(setting::HEALTH),
         gamemode: s.flag(setting::GAMEMODE),
         distance: s.flag(setting::DISTANCE),
+        max_tags: s
+            .flag(setting::CULL)
+            .then(|| s.num(setting::MAX_TAGS) as usize),
         armor: s.flag(setting::ARMOR),
         held: s.flag(setting::HELD),
         durability: s.choice(setting::DURABILITY),
@@ -83,6 +87,7 @@ mod tests {
         assert_eq!(cfg.health, Health::Number);
         assert!(cfg.health.number() && !cfg.health.bar());
         assert!(cfg.gamemode && cfg.distance);
+        assert_eq!(cfg.max_tags, None);
         assert!(cfg.armor && cfg.held && cfg.enchants);
         assert!(!cfg.items && cfg.item_count && !cfg.item_distance);
         assert_eq!(cfg.durability, Durability::Percent);

@@ -57,13 +57,31 @@ impl AzBuf for OptionalEntityId {
     fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, azalea_buf::BufReadError> {
         match i32::azalea_read_var(buf)? {
             0 => Ok(OptionalEntityId(None)),
-            id => Ok(OptionalEntityId(Some(MinecraftEntityId(id - 1)))),
+            id => Ok(OptionalEntityId(Some(MinecraftEntityId(id.wrapping_sub(1))))),
         }
     }
     fn azalea_write(&self, buf: &mut impl io::Write) -> io::Result<()> {
         match self.0 {
-            Some(id) => (id.0 + 1).azalea_write_var(buf),
+            Some(id) => id.0.wrapping_add(1).azalea_write_var(buf),
             None => 0u32.azalea_write_var(buf),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_optional_entity_id_wraps() {
+        let contents = [0x80, 0x80, 0x80, 0x80, 0x08];
+        let mut buf = Cursor::new(contents.as_slice());
+        let id = OptionalEntityId::azalea_read(&mut buf).unwrap();
+        assert_eq!(buf.position(), contents.len() as u64);
+        assert_eq!(id, OptionalEntityId(Some(MinecraftEntityId(i32::MAX))));
+
+        let mut out = Vec::new();
+        id.azalea_write(&mut out).unwrap();
+        assert_eq!(out, contents);
     }
 }

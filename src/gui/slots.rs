@@ -3397,11 +3397,11 @@ mod tests {
 
         let mut inv = Inventory::default();
         inv.id = 1;
-        inv.container_menu = Some(Menu::Crafting {
+        inv.container_menu = Some(Box::new(Menu::Crafting {
             result: ItemStack::Empty,
             grid: SlotList::default(),
             player: SlotList::default(),
-        });
+        }));
 
         let player_first = inv.inventory_menu.player_slots_range();
         *inv.inventory_menu.slot_mut(*player_first.start()).unwrap() = az_stack(ItemKind::Stone, 5);
@@ -3440,11 +3440,11 @@ mod tests {
 
         let mut inv = Inventory::default();
         inv.id = 1;
-        inv.container_menu = Some(Menu::Crafting {
+        inv.container_menu = Some(Box::new(Menu::Crafting {
             result: ItemStack::Empty,
             grid: SlotList::default(),
             player: SlotList::default(),
-        });
+        }));
         inv.carried = az_stack(ItemKind::Stone, 5);
 
         let slot = *inv
@@ -3480,11 +3480,11 @@ mod tests {
 
         let mut inv = Inventory::default();
         inv.id = 1;
-        inv.container_menu = Some(Menu::Crafting {
+        inv.container_menu = Some(Box::new(Menu::Crafting {
             result: ItemStack::Empty,
             grid: SlotList::default(),
             player: SlotList::default(),
-        });
+        }));
 
         inv.container_state_id = 7;
         inv.state_id = 3;

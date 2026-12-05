@@ -275,7 +275,7 @@ pub(crate) fn tiers_for(needs: &Needs) -> Vec<TierName> {
 }
 
 pub(crate) fn running() -> TierName {
-    if cfg!(all(target_arch = "wasm32", not(feature = "webgpu"))) {
+    if cfg!(gl_backend) {
         TierName::WebGl2
     } else if cfg!(target_arch = "wasm32") {
         TierName::WebGpu

@@ -11,3 +11,6 @@ rustdocflags = [
 
 [unstable]
 rustdoc-scrape-examples = true
+
+[registry]
+global-min-publish-age = "3 days"

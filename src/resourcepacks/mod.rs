@@ -16,7 +16,7 @@ use crate::util::pack::{Pack, Source};
 
 const ROOT: &str = "";
 
-const FORMAT: Format = (88, 0);
+const FORMAT: Format = (97, 1);
 
 type Format = (u32, u32);
 
@@ -418,7 +418,7 @@ mod tests {
     fn compatibility_is_against_this_version() {
         assert_eq!(Compat::of(range(r#"{"pack_format": 34}"#)), Compat::TooOld);
         assert_eq!(
-            Compat::of(range(r#"{"min_format": 90, "max_format": 99}"#)),
+            Compat::of(range(r#"{"min_format": 98, "max_format": 105}"#)),
             Compat::TooNew
         );
         assert_eq!(
@@ -433,8 +433,8 @@ mod tests {
         let meta: Value = serde_json::from_str(
             r#"{"overlays": {"entries": [
                 {"directory": "old", "formats": [18, 34]},
-                {"directory": "now", "min_format": 80, "max_format": 90},
-                {"directory": "../escape", "min_format": 80, "max_format": 90}
+                {"directory": "now", "min_format": 90, "max_format": 99},
+                {"directory": "../escape", "min_format": 90, "max_format": 99}
             ]}}"#,
         )
         .unwrap();
@@ -466,8 +466,8 @@ mod tests {
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(at, body).unwrap();
         };
-        let meta = r#"{"pack": {"description": "", "min_format": 88, "max_format": 88},
-            "overlays": {"entries": [{"directory": "ov", "min_format": 88, "max_format": 88}]}}"#;
+        let meta = r#"{"pack": {"description": "", "min_format": 97, "max_format": 97},
+            "overlays": {"entries": [{"directory": "ov", "min_format": 97, "max_format": 97}]}}"#;
         file("pack.mcmeta", &format!("\u{feff}{meta}"));
         file("assets/minecraft/a.txt", "base");
         file("assets/minecraft/b.txt", "base");

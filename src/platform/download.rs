@@ -1,6 +1,5 @@
 use wasm_bindgen::JsCast;
 
-#[cfg(any(feature = "asset_download", feature = "world_download"))]
 pub(crate) fn save(name: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let options = web_sys::BlobPropertyBag::new();

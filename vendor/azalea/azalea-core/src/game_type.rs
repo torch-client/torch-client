@@ -119,10 +119,49 @@ impl From<OptionalGameType> for Option<GameMode> {
 
 impl AzBuf for OptionalGameType {
     fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
-        let id = i8::azalea_read(buf)?;
-        GameMode::from_optional_id(id).ok_or(BufReadError::UnexpectedEnumVariant { id: id as i32 })
+        let id = u32::azalea_read_var(buf)?;
+        if id == 0 {
+            return Ok(OptionalGameType(None));
+        }
+        let mode = u8::try_from(id - 1)
+            .ok()
+            .and_then(GameMode::from_id)
+            .unwrap_or_else(|| {
+                debug!("Unknown previous game mode id {}, defaulting to survival", id - 1);
+                GameMode::Survival
+            });
+        Ok(OptionalGameType(Some(mode)))
     }
     fn azalea_write(&self, buf: &mut impl Write) -> io::Result<()> {
-        GameMode::to_optional_id(*self).azalea_write(buf)
+        let id = match self.0 {
+            Some(mode) => mode.to_id() as u32 + 1,
+            None => 0,
+        };
+        id.azalea_write_var(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_read_write_optional_game_type() {
+        for (byte, mode) in [
+            (0u8, None),
+            (1, Some(GameMode::Survival)),
+            (2, Some(GameMode::Creative)),
+            (4, Some(GameMode::Spectator)),
+        ] {
+            let contents = [byte];
+            let mut buf = Cursor::new(contents.as_slice());
+            let read = OptionalGameType::azalea_read(&mut buf).unwrap();
+            assert_eq!(buf.position(), 1);
+            assert_eq!(read, OptionalGameType(mode));
+
+            let mut out = Vec::new();
+            read.azalea_write(&mut out).unwrap();
+            assert_eq!(out, contents);
+        }
     }
 }

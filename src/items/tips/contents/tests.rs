@@ -188,10 +188,10 @@ fn has_lang() -> bool {
 #[test]
 fn pot_sides_print_front_left_right_back() {
     let items = [
-        ItemKind::AnglerPotterySherd,
-        ItemKind::ArcherPotterySherd,
-        ItemKind::Brick,
-        ItemKind::PrizePotterySherd,
+        Some(ItemKind::AnglerPotterySherd),
+        Some(ItemKind::ArcherPotterySherd),
+        Some(ItemKind::Brick),
+        Some(ItemKind::PrizePotterySherd),
     ];
     let mut out = Vec::new();
     pot_rows(&items, |k| k.to_str().to_owned(), &mut out);
@@ -212,8 +212,7 @@ fn pot_sides_print_front_left_right_back() {
 #[test]
 fn undecorated_pot_prints_nothing() {
     let mut out = Vec::new();
-    pot_rows(&[ItemKind::Brick; 4], |k| k.to_str().to_owned(), &mut out);
-    pot_rows(&[], |k| k.to_str().to_owned(), &mut out);
+    pot_rows(&[None; 4], |k| k.to_str().to_owned(), &mut out);
     assert!(out.is_empty());
 }
 

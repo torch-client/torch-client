@@ -342,7 +342,7 @@ pub(super) fn model_quads(
                 let [u, v] = corner_uv(uv, face.quadrant, i);
                 *c = [u / 16.0, v / 16.0];
             }
-            let shade = if elem.shade { DIR_SHADE[face.dir] } else { 1.0 };
+            let shade = DIR_SHADE[elem.shade_override.unwrap_or(face.dir)];
             let tint = tint_at(tints, face.tint);
             out.push(Quad {
                 pos,
@@ -1071,7 +1071,7 @@ pub fn bake_item_icons(assets: &Path) -> ItemIcons {
 mod tests {
     use super::*;
 
-    const ASSETS: &str = "reference/minecraft-26.2/assets/minecraft";
+    const ASSETS: &str = "reference/minecraft-26.3/assets/minecraft";
 
     #[test]
     fn parse_transformation_matches_vanillas_compose_order() {

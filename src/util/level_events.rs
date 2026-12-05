@@ -62,7 +62,39 @@ const SOUNDS: &[(u32, &str, Bus, f32, Pitch)] = &[
     (1049, "block.crafter.craft", Bus::Blocks, 1.0, Pitch::Fixed(1.0)),
     (1050, "block.crafter.fail", Bus::Blocks, 1.0, Pitch::Fixed(1.0)),
     (1052, "block.sulfur_spike.land", Bus::Blocks, 2.0, Pitch::Slight),
+    (1053, "entity.splash_potion.break", Bus::Neutral, 1.0, Pitch::Slight),
+    (1054, "entity.splash_potion.break", Bus::Neutral, 1.0, Pitch::Slight),
 ];
+
+fn unpack_difference(pos: [i32; 3], packed: u32, rx: i32, ry: i32, rz: i32) -> [i32; 3] {
+    [
+        pos[0] + ((packed >> 16 & 255) as i32 - rx),
+        pos[1] + ((packed >> 8 & 255) as i32 - ry),
+        pos[2] + ((packed & 255) as i32 - rz),
+    ]
+}
+
+fn lerp_to(t: f64, from: i32, to: i32) -> f64 {
+    f64::from(from) + t * (f64::from(to) - f64::from(from))
+}
+
+fn teleport_trail(ctx: &mut Emitter, cell: [i32; 3], from: [i32; 3]) {
+    for _ in 0..128 {
+        let t = ctx.rng.next_f64();
+        let vx = (ctx.f32() - 0.5) * 0.2;
+        let vy = (ctx.f32() - 0.5) * 0.2;
+        let vz = (ctx.f32() - 0.5) * 0.2;
+        let x = lerp_to(t, from[0], cell[0]) + (ctx.rng.next_f64() - 0.5) + 0.5;
+        let y = lerp_to(t, from[1], cell[1]) + ctx.rng.next_f64() - 0.5;
+        let z = lerp_to(t, from[2], cell[2]) + (ctx.rng.next_f64() - 0.5) + 0.5;
+        ctx.emit(
+            &P::Portal,
+            bevy::math::DVec3::new(x, y, z),
+            Vec3::new(vx, vy, vz),
+            false,
+        );
+    }
+}
 
 const SHRIEKER_TOP_Y: f32 = 0.5;
 
@@ -231,6 +263,75 @@ fn effects(event: &LevelEventEmit, ctx: &mut Emitter) {
             }
             destroy_burst(ctx, cell, state);
         }
+        2019 | 2020 => {
+            let Some(state) =
+                crate::util::particles::block_at(ctx.world, cell).filter(|s| !s.is_air())
+            else {
+                return;
+            };
+            #[cfg(feature = "audio")]
+            if event.id == 2020 {
+                let group = crate::blocks::sound_types::of(state);
+                sound(
+                    cell,
+                    group.hit_event,
+                    Bus::Blocks,
+                    (group.volume + 1.0) / 8.0,
+                    group.pitch * 0.5,
+                );
+            }
+            const FACES: [[f32; 3]; 6] = [
+                [0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, -1.0],
+                [0.0, 0.0, 1.0],
+                [-1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ];
+            let spawn = crate::session::ParticleSpawn {
+                pos: cell,
+                state,
+                mining: true,
+                face: FACES[(data as i32).clamp(0, 5) as usize],
+            };
+            spawn_block_break(&spawn, Some(ctx.world), ctx.live, ctx.rng);
+        }
+        2014 => {
+            let state = u16::try_from(data)
+                .ok()
+                .and_then(|id| azalea::block::BlockState::try_from(id).ok());
+            let Some(state) = state else { return };
+            destroy_burst(ctx, cell, state);
+        }
+        2015 | 2016 | 2017 => {
+            let (rx, ry, rz) = match event.id {
+                2015 => (16, 8, 16),
+                2016 => (8, 8, 8),
+                _ => (127, 127, 127),
+            };
+            let from = unpack_difference(cell, data, rx, ry, rz);
+            teleport_trail(ctx, cell, from);
+        }
+        2018 => {
+            let from = unpack_difference(cell, data, 127, 127, 127);
+            for _ in 0..128 {
+                let t = ctx.rng.next_f64();
+                let vx = (ctx.f32() - 0.5) * 0.2;
+                let vy = (ctx.f32() - 0.5) * 0.2;
+                let vz = (ctx.f32() - 0.5) * 0.2;
+                let x =
+                    lerp_to(t, from[0], cell[0]) + (ctx.rng.next_f64() - 0.5) * 0.6f32 as f64 * 2.0;
+                let y = lerp_to(t, from[1], cell[1]) + ctx.rng.next_f64() * 2.9f32 as f64;
+                let z =
+                    lerp_to(t, from[2], cell[2]) + (ctx.rng.next_f64() - 0.5) * 0.6f32 as f64 * 2.0;
+                ctx.emit(
+                    &P::Portal,
+                    bevy::math::DVec3::new(x, y, z),
+                    Vec3::new(vx, vy, vz),
+                    false,
+                );
+            }
+        }
         2002 | 2007 => {
             item_shards(ctx, cell, ItemKind::SplashPotion);
             let rgb = [data >> 16, data >> 8, data].map(|c| (c & 255) as f32);
@@ -383,10 +484,7 @@ fn effects(event: &LevelEventEmit, ctx: &mut Emitter) {
             }
             _ => on_faces(ctx, cell, &P::ElectricSpark, 3, 3),
         },
-        3003 => {
-            on_faces(ctx, cell, &P::WaxOn, 3, 3);
-            sound(cell, "item.honeycomb.wax_on", Bus::Blocks, 1.0, 1.0);
-        }
+        3003 => on_faces(ctx, cell, &P::WaxOn, 3, 3),
         3004 => on_faces(ctx, cell, &P::WaxOff, 3, 3),
         3005 => on_faces(ctx, cell, &P::Scrape, 3, 3),
         3006 => sculk_charge(ctx, cell, data),

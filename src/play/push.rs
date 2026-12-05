@@ -192,30 +192,7 @@ fn away(dx: f64, dz: f64) -> Option<(f64, f64)> {
 }
 
 fn is_boat(kind: EntityKind) -> bool {
-    use EntityKind::*;
-    matches!(
-        kind,
-        OakBoat
-            | OakChestBoat
-            | SpruceBoat
-            | SpruceChestBoat
-            | BirchBoat
-            | BirchChestBoat
-            | JungleBoat
-            | JungleChestBoat
-            | AcaciaBoat
-            | AcaciaChestBoat
-            | CherryBoat
-            | CherryChestBoat
-            | DarkOakBoat
-            | DarkOakChestBoat
-            | PaleOakBoat
-            | PaleOakChestBoat
-            | MangroveBoat
-            | MangroveChestBoat
-            | BambooRaft
-            | BambooChestRaft
-    )
+    crate::play::riding::Hull::of(kind).is_some()
 }
 
 fn never_pushes(kind: EntityKind) -> bool {

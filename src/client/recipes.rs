@@ -316,7 +316,10 @@ mod tests {
             id,
             display: RecipeDisplayData::Shapeless(ShapelessCraftingRecipeDisplay {
                 ingredients: vec![SlotDisplayData::Tag(TagSlotDisplay {
-                    tag: Identifier::new("planks"),
+                    tag: HolderSet::Named {
+                        key: Identifier::new("planks"),
+                        contents: Vec::new(),
+                    },
                 })],
                 result: item(result),
                 crafting_station: item(ItemKind::CraftingTable),

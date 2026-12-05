@@ -18,7 +18,8 @@ fn avatar_arm_poses(st: &EntityState) -> ArmPoses {
         &st.extras.main_hand,
         &st.extras.off_hand,
         using_hand,
-        st.attack_time > 0.0,
+        st.swing_kind
+            .map(|kind| (st.swing_left != st.extras.left_handed, kind)),
     );
     if st.extras.left_handed {
         ArmPoses {

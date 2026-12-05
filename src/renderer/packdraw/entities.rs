@@ -359,7 +359,7 @@ pub(crate) fn prepare_entity_draws(
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8Unorm,
-            usage: if cfg!(all(target_arch = "wasm32", not(feature = "webgpu"))) {
+            usage: if cfg!(gl_backend) {
                 TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT
             } else {
                 TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST
@@ -374,9 +374,9 @@ pub(crate) fn prepare_entity_draws(
                 })
         });
         let view = copy.create_view(&TextureViewDescriptor::default());
-        #[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+        #[cfg(gl_backend)]
         super::glcopy::copy_srgb_bytes(&device, encoder, &image.texture_view, &view);
-        #[cfg(not(all(target_arch = "wasm32", not(feature = "webgpu"))))]
+        #[cfg(not(gl_backend))]
         encoder.copy_texture_to_texture(image.texture.as_image_copy(), copy.as_image_copy(), size);
         frame
             .entity_textures

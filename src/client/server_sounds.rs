@@ -91,7 +91,7 @@ pub(crate) fn play_server_sounds(
                 let name = p.name.as_ref().map(identifier_name);
                 audio::stop(p.source.map(category), name.as_deref());
             }
-            ClientboundGamePacket::Explode(p) => {
+            ClientboundGamePacket::Explode(p) if p.play_sound => {
                 let name = event_name(&p.explosion_sound);
                 let at = [p.center.x, p.center.y, p.center.z];
                 let pitch = (1.0 + (audio::random_f32() - audio::random_f32()) * 0.2) * 0.7;

@@ -122,6 +122,9 @@ pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> Ren
             | "birch_leaves"
             | "pale_oak_leaves"
             | "cherry_leaves"
+            | "red_poplar_leaves"
+            | "orange_poplar_leaves"
+            | "yellow_poplar_leaves"
             | "azalea_leaves"
             | "flowering_azalea_leaves"
             | "lily_pad"
@@ -339,15 +342,30 @@ pub fn eye_fluid_at(x: f64, y: f64, z: f64) -> Option<EyeFluid> {
     let block: Box<dyn BlockTrait> = Box::<dyn BlockTrait>::from(state);
     let (kind, amount) = fluid_at(block.as_ref())?;
 
-    let same_above = world
-        .get_block_state(pos.up(1))
+    let above_state = world.get_block_state(pos.up(1));
+    let same_above = above_state
         .and_then(|s| {
             let above: Box<dyn BlockTrait> = Box::<dyn BlockTrait>::from(s);
             fluid_at(above.as_ref())
         })
         .is_some_and(|(above_kind, _)| above_kind == kind);
+    let source = match block.id() {
+        "water" | "lava" => block.get_property("level").is_none_or(|level| level == "0"),
+        _ => true,
+    };
+    let sealed = source
+        && above_state.is_some_and(|s| {
+            azalea::physics::collision::sturdy::is_face_sturdy(
+                s,
+                azalea_core::direction::Direction::Down,
+            )
+        });
 
-    let height = if same_above { 1.0 } else { amount as f32 / 9.0 };
+    let height = if sealed || same_above {
+        1.0
+    } else {
+        amount as f32 / 9.0
+    };
     let frac_y = (y - pos.y as f64) as f32;
     crate::log_debug!(
         "fog",

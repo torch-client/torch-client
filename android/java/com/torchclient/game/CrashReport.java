@@ -46,6 +46,8 @@ public final class CrashReport extends Activity {
     private static final int CRASH_LINES = 200;
     private static final String RELEASES_URL = "https://github.com/torch-client/torch-client/releases/latest";
     private static final String OPENGL_APK = "torch-client-android-arm64-opengl.apk";
+    private static final String NEW_ISSUE_URL = "https://github.com/torch-client/torch-client/issues/new?template=2-crash.yml";
+    private static final int ISSUE_URL_LOG_CHARS = 6000;
 
     private boolean vulkanCrash;
     private static final int TRACE_CHARS = 100_000;
@@ -363,7 +365,21 @@ public final class CrashReport extends Activity {
         out.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
         out.append("ABI: ").append(Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "?").append('\n');
         out.append("Renderer: ").append(isOpenGlBuild() ? "OpenGL ES build" : "Vulkan").append('\n');
+        out.append("GPU: ").append(gpu()).append('\n');
         return out;
+    }
+
+    private String gpu() {
+        File f = new File(logsDir(), "gpu.txt");
+        if (!f.isFile()) {
+            return "unknown (the renderer did not start)";
+        }
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line = r.readLine();
+            return line != null ? line : "unknown (gpu.txt is empty)";
+        } catch (Throwable t) {
+            return "gpu.txt could not be read: " + t;
+        }
     }
 
     private static void appendSection(StringBuilder out, String name, List<String> log) {
@@ -413,7 +429,7 @@ public final class CrashReport extends Activity {
         root.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("Copy or share this report when you report the bug.");
+        hint.setText("Report opens a GitHub issue with this report filled in. Copy or Share it if you report the bug somewhere else.");
         hint.setTextColor(Color.LTGRAY);
         hint.setPadding(0, pad / 2, 0, pad / 2);
         root.addView(hint);
@@ -460,6 +476,17 @@ public final class CrashReport extends Activity {
             cm.setPrimaryClip(ClipData.newPlainText("Torch Client crash report", report));
             Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
         }));
+        buttons.addView(button("Report", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("Torch Client crash report", report));
+            String url = issueUrl(report);
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                Toast.makeText(this, "The full report is also copied", Toast.LENGTH_LONG).show();
+            } catch (Throwable t) {
+                Toast.makeText(this, "No browser to open; the report is copied", Toast.LENGTH_LONG).show();
+            }
+        }));
         buttons.addView(button("Share", v -> {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
@@ -471,6 +498,31 @@ public final class CrashReport extends Activity {
         root.addView(buttons);
 
         setContentView(root);
+    }
+
+    private String issueUrl(String report) {
+        String cut = "[cut to fit the link; the full report is on the clipboard, paste it over this]";
+        int budget = ISSUE_URL_LOG_CHARS - android.net.Uri.encode("\n" + cut).length();
+        StringBuilder logs = new StringBuilder();
+        int used = 0;
+        boolean whole = true;
+        for (String line : report.split("\n", -1)) {
+            int cost = android.net.Uri.encode(line + "\n").length();
+            if (used + cost > budget) {
+                whole = false;
+                break;
+            }
+            logs.append(line).append('\n');
+            used += cost;
+        }
+        if (!whole) {
+            logs.append(cut);
+        }
+        String os = "Android " + Build.VERSION.RELEASE + ", " + Build.MANUFACTURER + " " + Build.MODEL;
+        return NEW_ISSUE_URL
+            + "&platform=Android"
+            + "&os=" + android.net.Uri.encode(os)
+            + "&logs=" + android.net.Uri.encode(logs.toString());
     }
 
     private Button button(String label, View.OnClickListener click) {

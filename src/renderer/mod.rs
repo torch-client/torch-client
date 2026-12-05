@@ -42,6 +42,8 @@ pub mod frame_view;
 pub mod framerate;
 #[cfg(lua_mods)]
 mod ghosts;
+#[cfg(feature = "opengl")]
+mod gl_shadow_patch;
 pub(crate) mod glint;
 pub mod gpu_guard;
 pub mod hand;

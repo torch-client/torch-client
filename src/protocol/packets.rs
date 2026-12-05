@@ -61,8 +61,17 @@ impl PacketTable {
     pub(crate) fn native() -> &'static PacketTable {
         static TABLE: OnceLock<PacketTable> = OnceLock::new();
         TABLE.get_or_init(|| {
-            Self::parse(include_str!("data/packets-26.2.json"), NATIVE)
+            Self::parse(include_str!("data/packets-26.3.json"), NATIVE)
                 .unwrap_or_else(|e| panic!("embedded {} packet table: {e}", NATIVE.name))
+        })
+    }
+
+    pub(crate) fn v26_2() -> &'static PacketTable {
+        static TABLE: OnceLock<PacketTable> = OnceLock::new();
+        TABLE.get_or_init(|| {
+            let version = ProtocolVersion::from_name("26.2").expect("26.2 is a known version");
+            Self::parse(include_str!("data/packets-26.2.json"), version)
+                .unwrap_or_else(|e| panic!("embedded 26.2 packet table: {e}"))
         })
     }
 
@@ -88,6 +97,7 @@ impl PacketTable {
     pub(crate) fn for_protocol(protocol: i32) -> Option<&'static PacketTable> {
         match protocol {
             p if p == NATIVE.protocol => Some(Self::native()),
+            776 => Some(Self::v26_2()),
             775 => Some(Self::v26_1_1()),
             774 => Some(Self::v1_21_11()),
             _ => None,
@@ -249,7 +259,7 @@ mod tests {
         let t = PacketTable::native();
         use Direction::{Clientbound, Serverbound};
         assert_eq!(t.version(), NATIVE);
-        assert_eq!(t.version().protocol, 776);
+        assert_eq!(t.version().protocol, 777);
         assert_eq!(t.count(Phase::Handshake, Serverbound), 1);
         assert_eq!(t.count(Phase::Handshake, Clientbound), 0);
         assert_eq!(t.count(Phase::Status, Serverbound), 2);
@@ -257,9 +267,9 @@ mod tests {
         assert_eq!(t.count(Phase::Login, Serverbound), 5);
         assert_eq!(t.count(Phase::Login, Clientbound), 6);
         assert_eq!(t.count(Phase::Configuration, Serverbound), 10);
-        assert_eq!(t.count(Phase::Configuration, Clientbound), 20);
+        assert_eq!(t.count(Phase::Configuration, Clientbound), 21);
         assert_eq!(t.count(Phase::Game, Serverbound), 69);
-        assert_eq!(t.count(Phase::Game, Clientbound), 141);
+        assert_eq!(t.count(Phase::Game, Clientbound), 144);
     }
 
     #[test]
@@ -270,14 +280,14 @@ mod tests {
             t.name_of(Phase::Game, Clientbound, 0),
             Some("bundle_delimiter")
         );
-        assert_eq!(t.id(Phase::Game, Clientbound, "level_particles"), Some(47));
+        assert_eq!(t.id(Phase::Game, Clientbound, "level_particles"), Some(48));
         assert_eq!(t.id(Phase::Game, Serverbound, "attack"), Some(1));
         assert_eq!(t.id(Phase::Handshake, Serverbound, "intention"), Some(0));
         assert_eq!(t.id(Phase::Login, Clientbound, "login_finished"), Some(2));
-        assert_eq!(t.id(Phase::Game, Serverbound, "spectator_action"), Some(62));
+        assert_eq!(t.id(Phase::Game, Serverbound, "spectator_action"), Some(63));
         assert_eq!(t.id(Phase::Game, Serverbound, "spectate_entity"), None);
         assert_eq!(t.id(Phase::Game, Serverbound, "no_such_packet"), None);
-        assert_eq!(t.name_of(Phase::Game, Clientbound, 141), None);
+        assert_eq!(t.name_of(Phase::Game, Clientbound, 144), None);
     }
 
     #[test]
@@ -292,6 +302,7 @@ mod tests {
     #[test]
     fn the_embedded_protocols_have_tables() {
         assert!(PacketTable::for_protocol(NATIVE.protocol).is_some());
+        assert!(PacketTable::for_protocol(776).is_some());
         assert!(PacketTable::for_protocol(775).is_some());
         assert!(PacketTable::for_protocol(774).is_some());
         assert!(PacketTable::for_protocol(773).is_none());
@@ -346,7 +357,7 @@ mod tests {
     #[test]
     fn what_moved_between_775_and_776() {
         let old = PacketTable::v26_1_1();
-        let new = PacketTable::native();
+        let new = PacketTable::v26_2();
         let mut renamed = Vec::new();
         for phase in Phase::ALL {
             for dir in Direction::ALL {
@@ -373,5 +384,37 @@ mod tests {
                 "spectator_action"
             )]
         );
+    }
+
+    #[test]
+    fn what_moved_between_776_and_777() {
+        let old = PacketTable::v26_2();
+        let new = PacketTable::native();
+        use Direction::{Clientbound, Serverbound};
+        let moved = |phase, dir| {
+            (0..old.count(phase, dir))
+                .filter(|id| {
+                    old.name_of(phase, dir, *id as u32) != new.name_of(phase, dir, *id as u32)
+                })
+                .count()
+        };
+        for dir in Direction::ALL {
+            assert_eq!(moved(Phase::Login, dir), 0);
+        }
+        assert_eq!(moved(Phase::Configuration, Serverbound), 0);
+        assert_eq!(moved(Phase::Configuration, Clientbound), 10);
+        assert_eq!(moved(Phase::Game, Clientbound), 104);
+        assert_eq!(new.id(Phase::Game, Serverbound, "swing"), None);
+        assert!(old.id(Phase::Game, Serverbound, "swing").is_some());
+        assert_eq!(old.id(Phase::Game, Serverbound, "punch"), None);
+        for phase in Phase::ALL {
+            for id in 0..old.count(phase, Clientbound) as u32 {
+                let name = old.name_of(phase, Clientbound, id).unwrap();
+                assert!(
+                    new.id(phase, Clientbound, name).is_some(),
+                    "{name} is gone in 777"
+                );
+            }
+        }
     }
 }

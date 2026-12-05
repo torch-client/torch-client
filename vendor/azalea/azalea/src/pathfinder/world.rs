@@ -1,4 +1,3 @@
-use core::f32;
 use std::{
     array,
     cell::{RefCell, UnsafeCell},
@@ -791,6 +790,7 @@ pub fn is_block_state_passable(block_state: BlockState) -> bool {
 }
 
 #[inline]
+#[expect(clippy::needless_bool, reason = "Kept for future improvements")]
 pub fn is_block_state_solid(block_state: BlockState) -> bool {
     if block_state.is_air() {
         return false;

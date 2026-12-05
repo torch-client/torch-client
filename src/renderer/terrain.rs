@@ -585,11 +585,7 @@ impl Plugin for TerrainMaterialPlugin {
                     super::atlas_anim::upload_atlas_frames
                         .in_set(bevy::render::RenderSystems::PrepareResources),
                 );
-            #[cfg(all(
-                feature = "shader_support",
-                target_arch = "wasm32",
-                not(feature = "webgpu")
-            ))]
+            #[cfg(all(feature = "shader_support", gl_backend))]
             render_app.add_systems(
                 bevy::render::Render,
                 super::packdraw::rawviews::mirror_lightmap

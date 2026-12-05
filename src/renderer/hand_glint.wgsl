@@ -26,7 +26,7 @@ fn with_glint(in: VertexOutput, color: vec4<f32>) -> vec4<f32> {
             glint_texture,
             glint_sampler,
         );
-        return vec4(rgb, color.a);
+        return vec4(rgb, max(color.a, hand_glint.z));
     }
 #endif
     return color;

@@ -544,6 +544,8 @@ fn build_lines_with(
         out.push(plain(translate("item.unbreakable", &[]), BLUE));
     }
 
+    tips_at(TipAt::AfterUnbreakable, &mut out);
+
     if let Some(amplifier) = stack.extra.ominous_amplifier
         && shows(DataComponentKind::OminousBottleAmplifier)
     {

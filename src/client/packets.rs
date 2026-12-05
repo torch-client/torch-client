@@ -1,5 +1,5 @@
 use azalea::local_player::WorldHolder;
-use azalea_core::bitset::BitSet;
+use azalea_protocol::common::bitset::BitSet;
 use azalea_protocol::packets::game::ClientboundGamePacket;
 use azalea_protocol::packets::game::c_add_entity::unpack_degrees;
 use azalea_protocol::packets::game::c_block_entity_data::ClientboundBlockEntityData;
@@ -211,14 +211,24 @@ fn unsecure_server_warning(shared: &SharedMutex, enforces_secure_chat: bool) {
     );
 }
 
-fn onboard_hint(shared: &SharedMutex) {
+static CUSHIONS: std::sync::Mutex<std::collections::BTreeSet<i32>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn onboard_hint(shared: &SharedMutex, cushion: bool) {
     use crate::gui::keybinds::{Action, KeyBinds};
 
     let key = KeyBinds::default()
         .bound(Action::Sneak)
         .display_name()
         .to_string();
-    let text = crate::gui::tooltip::translate("mount.onboard", &[key]);
+    let text = crate::gui::tooltip::translate(
+        if cushion {
+            "mount.sit"
+        } else {
+            "mount.onboard"
+        },
+        &[key],
+    );
     shared
         .lock()
         .unwrap()
@@ -333,13 +343,18 @@ fn read_section_list(
     empty_mask: &BitSet,
     updates: &[Box<[u8]>],
 ) -> Vec<Option<DataLayer>> {
-    let count = y_mask.len().max(empty_mask.len());
+    fn bit(mask: &BitSet, i: usize) -> bool {
+        mask.data
+            .get(i / 8)
+            .is_some_and(|byte| byte & (1u8 << (i % 8)) != 0)
+    }
+    let count = (y_mask.data.len().max(empty_mask.data.len())) * 8;
     let mut next = updates.iter();
     let mut out = Vec::with_capacity(count);
 
     for i in 0..count {
-        let have_data = y_mask.get(i).unwrap_or(false);
-        let have_empty = empty_mask.get(i).unwrap_or(false);
+        let have_data = bit(y_mask, i);
+        let have_empty = bit(empty_mask, i);
         out.push(match (have_data, have_empty) {
             (true, _) => next.next().and_then(|bytes| layer_from_bytes(bytes)),
             (false, true) => Some(DataLayer::empty()),
@@ -701,21 +716,34 @@ fn animations(packet: &ClientboundGamePacket) {
                     None,
                 );
             }
-            let left = match p.action {
-                AnimationAction::SwingMainHand => Some(false),
-                AnimationAction::SwingOffHand => Some(true),
-                _ => None,
+        }
+        ClientboundGamePacket::SwingAnimation(p) => {
+            use azalea_protocol::packets::game::s_interact::InteractionHand;
+            let off_hand = p.hand == InteractionHand::OffHand;
+            let held = crate::util::wire_before_26_3()
+                .then(|| {
+                    equipment()
+                        .lock()
+                        .unwrap()
+                        .get(&p.entity_id.0)
+                        .map(|e| e.swing[usize::from(off_hand)])
+                })
+                .flatten();
+            let animation =
+                held.unwrap_or_else(|| crate::entities::living::SwingAnimation::from(&p.animation));
+            let id = if p.entity_id.0 == crate::client::tracking::local_entity_id() {
+                LOCAL_ANIM_ID
+            } else {
+                p.entity_id.0
             };
-            if let Some(off_hand) = left {
-                anim_states()
-                    .lock()
-                    .unwrap()
-                    .entry(p.id.0)
-                    .or_default()
-                    .swing_hand(off_hand);
-                if let Some(anim) = entity_anims().lock().unwrap().get_mut(&p.id.0) {
-                    anim.swing_hand(off_hand);
-                }
+            anim_states()
+                .lock()
+                .unwrap()
+                .entry(id)
+                .or_default()
+                .swing_hand(off_hand, animation);
+            if let Some(anim) = entity_anims().lock().unwrap().get_mut(&p.entity_id.0) {
+                anim.swing_hand(off_hand, animation);
             }
         }
         ClientboundGamePacket::ProjectilePower(p) => {
@@ -737,6 +765,15 @@ fn animations(packet: &ClientboundGamePacket) {
                 && p.entity_id.0 == crate::client::tracking::local_entity_id() =>
         {
             crate::play::interaction::note_use_completed();
+        }
+        ClientboundGamePacket::EntityEvent(p)
+            if p.event_id == entity_event::BOAT_BUBBLE_DOWN
+                || p.event_id == entity_event::BOAT_BUBBLE_UP =>
+        {
+            crate::play::riding::note_bubble_column(
+                p.entity_id.0,
+                p.event_id == entity_event::BOAT_BUBBLE_DOWN,
+            );
         }
         ClientboundGamePacket::EntityEvent(p) if p.event_id == entity_event::ARROW_POOF => {
             crate::play::arrow_particles::poof(p.entity_id.0);
@@ -834,6 +871,7 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
             let local = crate::client::tracking::local_entity_id();
             if new.contains(&local) {
                 LOCAL_VEHICLE_ID.store(p.vehicle.0, Ordering::Relaxed);
+                crate::play::riding::forget_removed_vehicle(None);
             } else if LOCAL_VEHICLE_ID.load(Ordering::Relaxed) == p.vehicle.0 {
                 LOCAL_VEHICLE_ID.store(-1, Ordering::Relaxed);
             }
@@ -841,7 +879,8 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
             let old = passengers().lock().unwrap().insert(p.vehicle.0, new);
             if boarded && !old.as_ref().is_some_and(|o| o.contains(&local)) {
                 crate::play::riding::note_boarded(p.vehicle.0);
-                onboard_hint(shared);
+                let cushion = CUSHIONS.lock().unwrap().contains(&p.vehicle.0);
+                onboard_hint(shared, cushion);
             }
             for id in old.into_iter().flatten() {
                 mark_meta_dirty(id);
@@ -865,8 +904,18 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
             );
         }
         ClientboundGamePacket::AddEntity(p) => {
+            crate::play::riding::forget_removed_vehicle(Some(p.id.0));
             mark_meta_dirty(p.id.0);
+            crate::client::tracking::entity_added(p.id.0, p.position);
             use azalea_registry::builtin::EntityKind;
+            {
+                let mut cushions = CUSHIONS.lock().unwrap();
+                if p.entity_type == EntityKind::Cushion {
+                    cushions.insert(p.id.0);
+                } else {
+                    cushions.remove(&p.id.0);
+                }
+            }
             if matches!(
                 p.entity_type,
                 EntityKind::FallingBlock
@@ -933,26 +982,49 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
             on_grounds()
                 .lock()
                 .unwrap()
-                .insert(p.entity_id.0, p.on_ground);
+                .insert(p.entity_id.0, p.properties.on_ground());
+            crate::client::tracking::move_entity(p.entity_id.0, Some(&p.delta), None);
         }
         ClientboundGamePacket::MoveEntityPosRot(p) => {
             on_grounds()
                 .lock()
                 .unwrap()
-                .insert(p.entity_id.0, p.on_ground);
+                .insert(p.entity_id.0, p.properties.on_ground());
+            let rotation = (
+                unpack_degrees(p.look_direction.y_rot),
+                unpack_degrees(p.look_direction.x_rot),
+            );
+            crate::client::tracking::move_entity(p.entity_id.0, Some(&p.delta), Some(rotation));
         }
         ClientboundGamePacket::MoveEntityRot(p) => {
             on_grounds()
                 .lock()
                 .unwrap()
                 .insert(p.entity_id.0, p.on_ground);
+            let rotation = (
+                unpack_degrees(p.look_direction.y_rot),
+                unpack_degrees(p.look_direction.x_rot),
+            );
+            crate::client::tracking::move_entity(p.entity_id.0, None, Some(rotation));
         }
         ClientboundGamePacket::TeleportEntity(p) => {
             on_grounds().lock().unwrap().insert(p.id.0, p.on_ground);
             crate::play::riding::note_vehicle_teleport(p);
+            crate::play::riding::note_removed_vehicle_teleport(p);
+            crate::client::tracking::teleport_entity(p.id.0, &p.change, &p.relative);
+        }
+        ClientboundGamePacket::RemoveEntities(p) => {
+            let ids: Vec<i32> = p.entity_ids.iter().map(|id| id.0).collect();
+            crate::play::riding::note_removed(&ids);
         }
         ClientboundGamePacket::EntityPositionSync(p) => {
             on_grounds().lock().unwrap().insert(p.id.0, p.on_ground);
+            crate::client::tracking::sync_entity(
+                p.id.0,
+                &p.position,
+                p.look_direction.y_rot(),
+                p.look_direction.x_rot(),
+            );
         }
         _ => {}
     }
@@ -960,6 +1032,13 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
 
 fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &ClientboundGamePacket) {
     match packet {
+        ClientboundGamePacket::PostEffects(p) => crate::client::tracking::set_post_effects(
+            p.post_effects.iter().map(ToString::to_string).collect(),
+        ),
+        ClientboundGamePacket::AddTransientBlock(p) => crate::blockentities::transient_blocks::add(
+            [p.pos.x, p.pos.y, p.pos.z],
+            u32::from(p.block_state),
+        ),
         ClientboundGamePacket::TakeItemEntity(p) => crate::play::item_pickup::take(shared, p),
         ClientboundGamePacket::BlockDestruction(p) => {
             let remote = &mut shared.lock().unwrap().session.remote_breaking;
@@ -1263,15 +1342,23 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
                     .as_present()
                     .and_then(crate::items::consume::Consumption::of)
             };
+            let swing = |stack: &azalea_inventory::ItemStack| {
+                stack
+                    .as_present()
+                    .map(crate::items::kinetic::attack_animation)
+                    .unwrap_or_default()
+            };
             for (slot, stack) in &p.slots.slots {
                 match slot {
                     EquipmentSlot::Mainhand => {
                         entry.main_hand = main_hand.take().unwrap_or_default();
                         entry.consume[0] = consume(stack);
+                        entry.swing[0] = swing(stack);
                     }
                     EquipmentSlot::Offhand => {
                         entry.off_hand = off_hand.take().unwrap_or_default();
                         entry.consume[1] = consume(stack);
+                        entry.swing[1] = swing(stack);
                     }
                     EquipmentSlot::Head => {
                         entry.head = head.take().unwrap_or_default();
@@ -1530,8 +1617,9 @@ fn level_particles(
             particle: p.particle.clone(),
             pos: [p.pos.x, p.pos.y, p.pos.z],
             dist: [p.x_dist, p.y_dist, p.z_dist],
-            max_speed: p.max_speed,
+            max_speed: [p.x_max_speed, p.y_max_speed, p.z_max_speed],
             count: p.count,
+            randomization: p.randomization_kind,
             override_limiter: p.override_limiter,
             always_show: p.always_show,
         }),

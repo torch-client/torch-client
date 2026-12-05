@@ -185,7 +185,12 @@ impl Driven {
             steering: Steering::default(),
             jump: None,
             boat: Boat::default(),
-            interp: Interpolation::new(),
+            interp: match mount {
+                Mount::Boat(_) => {
+                    Interpolation::linear(crate::util::interp::DEFAULT_INTERPOLATION_STEPS)
+                }
+                _ => Interpolation::stepped(3),
+            },
             moved: false,
         }
     }
@@ -213,7 +218,9 @@ impl Driven {
     }
 
     fn correct(&mut self, pos: Vec3, y_rot: f32, x_rot: f32) -> ServerboundMoveVehicle {
-        let current = self.interp.position([self.pos.x, self.pos.y, self.pos.z]);
+        let current = self
+            .interp
+            .client_position([self.pos.x, self.pos.y, self.pos.z]);
         if pos.distance_to(Vec3::new(current[0], current[1], current[2])) > 9.999999747378752E-6 {
             self.interp.cancel();
             self.pos = pos;
@@ -244,12 +251,11 @@ impl Driven {
             true
         } else {
             self.with_target(|interp, entity| {
-                interp.interpolate_to(
-                    entity,
-                    [target.x, target.y, target.z],
-                    look.y_rot(),
-                    look.x_rot(),
-                );
+                let path =
+                    azalea_protocol::packets::game::c_entity_position_sync::PositionPath::Linear(
+                        target,
+                    );
+                interp.interpolate_to(entity, Some(&path), Some((look.y_rot(), look.x_rot())));
             });
             false
         };
@@ -271,12 +277,18 @@ enum VehicleUpdate {
         relative: RelativeMovements,
         on_ground: bool,
     },
+    BubbleColumn {
+        id: i32,
+        drag_down: bool,
+    },
 }
 
 impl VehicleUpdate {
     fn id(&self) -> i32 {
         match self {
-            VehicleUpdate::Correction { id, .. } | VehicleUpdate::Teleport { id, .. } => *id,
+            VehicleUpdate::Correction { id, .. }
+            | VehicleUpdate::Teleport { id, .. }
+            | VehicleUpdate::BubbleColumn { id, .. } => *id,
         }
     }
 }
@@ -304,6 +316,8 @@ struct Riding {
     turn: Option<RiderTurn>,
     updates: Vec<VehicleUpdate>,
     boarded: Option<i32>,
+    removed_vehicle: Option<i32>,
+    player_teleports: Vec<(PositionMoveRotation, RelativeMovements)>,
 }
 
 impl Riding {
@@ -319,6 +333,8 @@ impl Riding {
         turn: None,
         updates: Vec::new(),
         boarded: None,
+        removed_vehicle: None,
+        player_teleports: Vec::new(),
     };
 
     fn hands_busy(&self) -> bool {
@@ -398,6 +414,16 @@ pub(crate) struct DrivenPose {
     pub y_rot: f32,
     pub x_rot: f32,
     pub paddles: Option<[bool; 2]>,
+}
+
+pub(crate) fn drives(id: i32) -> bool {
+    crate::client::tracking::local_vehicle_id() == Some(id)
+        && RIDING
+            .lock()
+            .unwrap()
+            .driven
+            .as_ref()
+            .is_some_and(|d| d.id == id)
 }
 
 pub(crate) fn driven_pose() -> Option<DrivenPose> {
@@ -495,8 +521,73 @@ pub(crate) fn note_vehicle_teleport(p: &ClientboundTeleportEntity) {
         });
 }
 
+pub(crate) fn note_bubble_column(id: i32, drag_down: bool) {
+    if crate::client::tracking::local_vehicle_id() != Some(id) {
+        return;
+    }
+    RIDING
+        .lock()
+        .unwrap()
+        .updates
+        .push(VehicleUpdate::BubbleColumn { id, drag_down });
+}
+
 pub(crate) fn note_boarded(vehicle: i32) {
     RIDING.lock().unwrap().boarded = Some(vehicle);
+}
+
+pub(crate) fn forget_removed_vehicle(id: Option<i32>) {
+    let mut riding = RIDING.lock().unwrap();
+    if id.is_none() || riding.removed_vehicle == id {
+        riding.removed_vehicle = None;
+    }
+}
+
+pub(crate) fn note_removed(ids: &[i32]) {
+    let Some(mut vehicle) = crate::client::tracking::local_vehicle_id() else {
+        return;
+    };
+    let carriers = {
+        let map = crate::client::tracking::passengers().lock().unwrap();
+        let mut chain = vec![vehicle];
+        for _ in 0..4 {
+            match map.iter().find(|(_, riders)| riders.contains(&vehicle)) {
+                Some((&below, _)) => {
+                    chain.push(below);
+                    vehicle = below;
+                }
+                None => break,
+            }
+        }
+        chain
+    };
+    if let Some(&id) = ids.iter().rev().find(|id| carriers.contains(id)) {
+        RIDING.lock().unwrap().removed_vehicle = Some(id);
+    }
+}
+
+pub(crate) fn note_removed_vehicle_teleport(p: &ClientboundTeleportEntity) {
+    let mut riding = RIDING.lock().unwrap();
+    if riding.removed_vehicle == Some(p.id.0) {
+        riding
+            .player_teleports
+            .push((p.change.clone(), p.relative.clone()));
+    }
+}
+
+fn apply_removed_vehicle_teleports(
+    mut local: Query<(&mut Position, &mut LookDirection, &mut Physics), With<LocalEntity>>,
+) {
+    let teleports = std::mem::take(&mut RIDING.lock().unwrap().player_teleports);
+    if teleports.is_empty() {
+        return;
+    }
+    let Ok((mut position, mut look, mut physics)) = local.single_mut() else {
+        return;
+    };
+    for (change, relative) in &teleports {
+        relative.apply(change, &mut position, &mut look, &mut physics);
+    }
 }
 
 pub(crate) fn reset(blocking: bool) {
@@ -526,6 +617,7 @@ impl Plugin for RidingPlugin {
         app.add_systems(
             GameTick,
             (
+                apply_removed_vehicle_teleports.before(PhysicsSystems),
                 ride_pre_travel
                     .in_set(PhysicsSystems)
                     .after(azalea::physics::ai_step)
@@ -769,6 +861,17 @@ fn ride_pre_travel(
                 on_ground,
                 ..
             } => driven.teleport(&change, &relative, on_ground, &mut physics),
+            VehicleUpdate::BubbleColumn { drag_down, .. } => {
+                if !matches!(driven.mount, Mount::Boat(_)) {
+                    continue;
+                }
+                if drag_down {
+                    physics.velocity.y += -0.7;
+                } else {
+                    physics.velocity.y = 0.6;
+                }
+                None
+            }
         };
         if let Some(packet) = echo {
             commands.trigger(SendGamePacketEvent::new(rider, packet));
@@ -793,6 +896,32 @@ fn ride_pre_travel(
     };
     attributes.step_height.base = step_height;
 
+    if driven.interp.has_active_interpolation() {
+        let border_source = BorderSource::at(border, driven.pos.x, driven.pos.z);
+        driven.with_target(|interp, target| {
+            interp.interpolate_with(
+                target,
+                crate::client::tracking::relative_tick_speed(),
+                |shifted| {
+                    no_collision_with(
+                        &world,
+                        Some(entity),
+                        &aabb_query,
+                        &collidable_entity_query,
+                        border_source,
+                        &dimensions
+                            .make_bounding_box(Vec3::new(shifted[0], shifted[1], shifted[2])),
+                        false,
+                        Default::default(),
+                        moving,
+                    )
+                },
+            );
+        });
+        **position = driven.pos;
+        *direction = LookDirection::new(driven.y_rot, driven.x_rot);
+        physics.bounding_box = dimensions.make_bounding_box(driven.pos);
+    }
     if let Mount::Boat(_) = mount {
         driven.boat.update_status(&world, &physics.bounding_box);
     }
@@ -803,27 +932,6 @@ fn ride_pre_travel(
     };
     update_fluid_interaction(&mut physics, &world, world_name, push, None);
 
-    if driven.interp.has_active_interpolation() {
-        let border_source = BorderSource::at(border, driven.pos.x, driven.pos.z);
-        driven.with_target(|interp, target| {
-            interp.interpolate_with(target, |shifted| {
-                no_collision_with(
-                    &world,
-                    Some(entity),
-                    &aabb_query,
-                    &collidable_entity_query,
-                    border_source,
-                    &dimensions.make_bounding_box(Vec3::new(shifted[0], shifted[1], shifted[2])),
-                    false,
-                    Default::default(),
-                    moving,
-                )
-            });
-        });
-        **position = driven.pos;
-        *direction = LookDirection::new(driven.y_rot, driven.x_rot);
-        physics.bounding_box = dimensions.make_bounding_box(driven.pos);
-    }
     let start = driven.pos;
 
     let ridden = if let Mount::Boat(_) = mount {

@@ -1,6 +1,7 @@
 pub(crate) mod area_cloud;
 pub(crate) mod arrow_particles;
 pub(crate) mod commands;
+pub(crate) mod criticals;
 pub(crate) mod dialog;
 pub(crate) mod effect_particles;
 pub(crate) mod elytra;

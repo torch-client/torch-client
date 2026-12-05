@@ -197,6 +197,51 @@ pub(crate) struct WorldSummary {
     pub rules_applied: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BackupStatus {
+    None,
+    FileFixingRequired,
+    Downgrade,
+}
+
+impl WorldSummary {
+    pub fn backup_status(&self, current: &str) -> BackupStatus {
+        if self.version.is_empty() {
+            return BackupStatus::FileFixingRequired;
+        }
+        match compare_versions(&self.version, current) {
+            Ordering::Less => BackupStatus::FileFixingRequired,
+            Ordering::Equal => BackupStatus::None,
+            Ordering::Greater => BackupStatus::Downgrade,
+        }
+    }
+}
+
+pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
+    fn parts(v: &str) -> Vec<u64> {
+        v.split('.')
+            .map(|part| {
+                let digits = part
+                    .find(|c: char| !c.is_ascii_digit())
+                    .map_or(part, |end| &part[..end]);
+                digits.parse().unwrap_or(0)
+            })
+            .collect()
+    }
+    let (a, b) = (parts(a), parts(b));
+    for i in 0..a.len().max(b.len()) {
+        let ord = a
+            .get(i)
+            .copied()
+            .unwrap_or(0)
+            .cmp(&b.get(i).copied().unwrap_or(0));
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    Ordering::Equal
+}
+
 fn compare(a: &WorldSummary, b: &WorldSummary) -> Ordering {
     b.last_played
         .cmp(&a.last_played)
@@ -570,6 +615,28 @@ mod tests {
         list.sort_by(compare);
         let order: Vec<&str> = list.iter().map(|s| s.folder.as_str()).collect();
         assert_eq!(order, ["z", "a", "b"]);
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        use Ordering::*;
+        assert_eq!(compare_versions("1.21.11", "26.1"), Less);
+        assert_eq!(compare_versions("26.1", "26.2"), Less);
+        assert_eq!(compare_versions("26.2", "26.3"), Less);
+        assert_eq!(compare_versions("26.3", "26.3.0"), Equal);
+        assert_eq!(compare_versions("26.3.1", "26.3"), Greater);
+        assert_eq!(compare_versions("1.9", "1.10"), Less);
+        assert_eq!(compare_versions("27.1", "26.3"), Greater);
+
+        let mut s = sample();
+        s.version = "26.2".into();
+        assert_eq!(s.backup_status("26.3"), BackupStatus::FileFixingRequired);
+        s.version = String::new();
+        assert_eq!(s.backup_status("26.3"), BackupStatus::FileFixingRequired);
+        s.version = "26.3".into();
+        assert_eq!(s.backup_status("26.3"), BackupStatus::None);
+        s.version = "26.4".into();
+        assert_eq!(s.backup_status("26.3"), BackupStatus::Downgrade);
     }
 
     #[test]

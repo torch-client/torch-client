@@ -50,6 +50,13 @@ fn main() {
         println!("cargo::rustc-cfg=eagler_skins");
     }
 
+    println!("cargo::rustc-check-cfg=cfg(gl_backend)");
+    if (arch == "wasm32" && std::env::var_os("CARGO_FEATURE_WEBGPU").is_none())
+        || std::env::var_os("CARGO_FEATURE_OPENGL").is_some()
+    {
+        println!("cargo::rustc-cfg=gl_backend");
+    }
+
     if os == "windows" {
         winresource::WindowsResource::new()
             .set_icon("windows/icon.ico")

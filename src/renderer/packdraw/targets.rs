@@ -51,14 +51,13 @@ pub(super) fn depth_pair(
     )
 }
 
-const DEPTH_COPY_USAGE: TextureUsages =
-    if cfg!(all(target_arch = "wasm32", not(feature = "webgpu"))) {
-        TextureUsages::TEXTURE_BINDING
-            .union(TextureUsages::COPY_DST)
-            .union(TextureUsages::RENDER_ATTACHMENT)
-    } else {
-        TextureUsages::TEXTURE_BINDING.union(TextureUsages::COPY_DST)
-    };
+const DEPTH_COPY_USAGE: TextureUsages = if cfg!(gl_backend) {
+    TextureUsages::TEXTURE_BINDING
+        .union(TextureUsages::COPY_DST)
+        .union(TextureUsages::RENDER_ATTACHMENT)
+} else {
+    TextureUsages::TEXTURE_BINDING.union(TextureUsages::COPY_DST)
+};
 
 pub(super) struct Target {
     pub(super) texture: Texture,

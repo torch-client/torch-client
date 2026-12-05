@@ -123,6 +123,7 @@ fn post_only_frame(
         }
     };
     note(DRAWING);
+    super::super::loading::note_drawn(install.installed.generation);
 
     let post = view_target.post_process_write();
     let textures = atlas_and_lightmap(world);

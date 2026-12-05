@@ -53,6 +53,14 @@ pub(super) fn push(at: TipAt, data: &ItemStackData, ctx: &Ctx, out: &mut Vec<Lin
                 ));
             }
         }
+        TipAt::AfterUnbreakable => {
+            if let Some(c) = shown::<comp::SignTextFront>(data) {
+                sign_rows("sign.front_text", &c.value, out);
+            }
+            if let Some(c) = shown::<comp::SignTextBack>(data) {
+                sign_rows("sign.back_text", &c.value, out);
+            }
+        }
         TipAt::BeforeAdvanced => before_advanced(data, ctx, out),
         TipAt::ItemHover | TipAt::BeforeEnchantments => {}
     }
@@ -106,7 +114,17 @@ fn before_book(data: &ItemStackData, ctx: &Ctx, out: &mut Vec<Line>) {
         }
     }
     if let Some(pot) = shown::<comp::PotDecorations>(data) {
-        pot_rows(&pot.items, item_name, out);
+        let side = |s: &Option<azalea_inventory::ItemStack>| s.as_ref().map(|s| s.kind());
+        pot_rows(
+            &[
+                side(&pot.back),
+                side(&pot.left),
+                side(&pot.right),
+                side(&pot.front),
+            ],
+            item_name,
+            out,
+        );
     }
 }
 
@@ -356,6 +374,22 @@ fn instrument_description(data: &ItemStackData, ctx: &Ctx) -> Option<FormattedTe
     lookup::instrument_description(&name, entry)
 }
 
+fn sign_rows(title_key: &str, text: &comp::SignText, out: &mut Vec<Line>) {
+    let blank = text.messages.iter().all(|m| m.to_string().is_empty());
+    if blank && text.color == DyeColor::Black && !text.has_glowing_text {
+        return;
+    }
+    out.push(gray(translate(title_key, &[])));
+    for message in &text.messages {
+        let mut line = vec![Span::new("  ")];
+        line.extend(crate::client::chat_text::to_spans_styled(
+            message,
+            Style::default(),
+        ));
+        out.push(line);
+    }
+}
+
 const MAP_MAX_SCALE: u8 = 4;
 
 fn map_rows(
@@ -400,7 +434,7 @@ fn container_rows(items: &[ItemStack], name: impl Fn(&ItemStack) -> Line, out: &
             let count = vec![Span::new(stack.count().to_string())];
             out.push(translate_with(
                 "item.container.item_count",
-                &[name(stack), count],
+                &[count, name(stack)],
                 Style::default(),
             ));
         }
@@ -440,7 +474,7 @@ fn compact_container_rows(
     for (_, line, count) in merged.iter().take(5) {
         out.push(translate_with(
             "item.container.item_count",
-            &[line.clone(), vec![Span::new(count.to_string())]],
+            &[vec![Span::new(count.to_string())], line.clone()],
             Style::default(),
         ));
     }
@@ -458,24 +492,26 @@ fn compact_container_rows(
     }
 }
 
-fn pot_rows(items: &[ItemKind], name: impl Fn(ItemKind) -> String, out: &mut Vec<Line>) {
-    let side = |i: usize| items.get(i).copied().filter(|k| *k != ItemKind::Brick);
-    if (0..4).all(|i| side(i).is_none()) {
+fn pot_rows(sides: &[Option<ItemKind>; 4], name: impl Fn(ItemKind) -> String, out: &mut Vec<Line>) {
+    if sides.iter().all(Option::is_none) {
         return;
     }
     out.push(Vec::new());
     for i in [3, 1, 2, 0] {
-        out.push(gray(name(side(i).unwrap_or(ItemKind::Brick))));
+        if let Some(kind) = sides[i] {
+            out.push(gray(name(kind)));
+        }
     }
 }
 
-const ALL_AT: [TipAt; 7] = [
+const ALL_AT: [TipAt; 8] = [
     TipAt::ItemHover,
     TipAt::BeforeBook,
     TipAt::BeforePotion,
     TipAt::BeforeEnchantments,
     TipAt::BeforeLore,
     TipAt::AfterLore,
+    TipAt::AfterUnbreakable,
     TipAt::BeforeAdvanced,
 ];
 

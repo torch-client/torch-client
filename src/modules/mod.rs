@@ -15,6 +15,7 @@ pub mod builder;
 pub mod chat_math;
 pub mod commands;
 pub mod coord_logger;
+pub mod criticals;
 pub mod crystal_aura;
 pub mod crystal_macro;
 mod edge;
@@ -36,6 +37,8 @@ pub mod items;
 pub mod kill_aura;
 pub mod list;
 pub mod lunge_swap;
+pub mod mace_kill;
+pub mod mass_tpa;
 pub mod nametags;
 mod nearby;
 pub mod new_chunks;
@@ -114,6 +117,10 @@ pub fn builtin_button(ix: registry::ModuleIx, key: &'static str, now: f32) -> Bu
     }
     if ix == registry::ModuleIx::from(registry::Id::OreMiner) {
         return ore_miner::button(key, now);
+    }
+    if ix == registry::ModuleIx::from(registry::Id::MassTpa) {
+        mass_tpa::button(key);
+        return ButtonAction::None;
     }
     #[cfg(feature = "seed_cracker")]
     if ix == registry::ModuleIx::from(registry::Id::SeedCracker) {

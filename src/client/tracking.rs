@@ -75,6 +75,7 @@ pub struct Equipment {
     pub main_hand: renderer::HeldItem,
     pub off_hand: renderer::HeldItem,
     pub consume: [Option<crate::items::consume::Consumption>; 2],
+    pub swing: [crate::entities::living::SwingAnimation; 2],
     pub head: renderer::HeldItem,
     pub chestplate: Option<&'static str>,
     pub leggings: Option<&'static str>,
@@ -257,6 +258,20 @@ pub(crate) static MINECART_IMPROVEMENTS: std::sync::atomic::AtomicBool =
 
 pub(crate) fn minecart_improvements() -> bool {
     MINECART_IMPROVEMENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static POST_EFFECTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn set_post_effects(ids: Vec<String>) {
+    *POST_EFFECTS.lock().unwrap() = ids;
+}
+
+#[allow(
+    dead_code,
+    reason = "read once server post effects are drawn; see docs/TODO.md"
+)]
+pub(crate) fn post_effects() -> Vec<String> {
+    POST_EFFECTS.lock().unwrap().clone()
 }
 
 pub(crate) fn local_vehicle_id() -> Option<i32> {
@@ -531,6 +546,262 @@ pub(crate) fn set_current_world(world: &Arc<parking_lot::RwLock<azalea_world::Wo
     if slot.as_ref().is_none_or(|w| !Arc::ptr_eq(w, world)) {
         *slot = Some(world.clone());
     }
+}
+
+static RELATIVE_TICK_SPEED: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+pub(crate) fn relative_tick_speed() -> f32 {
+    f32::from_bits(RELATIVE_TICK_SPEED.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub(crate) fn set_relative_tick_speed(speed: f32) {
+    RELATIVE_TICK_SPEED.store(speed.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+const MAX_INTERPOLATION_DISTANCE_SQR: f64 = 4096.0;
+
+fn distance_sqr(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]) * (a[i] - b[i])).sum()
+}
+
+pub(crate) struct Mover {
+    pub(crate) codec: azalea::entity::vec_delta_codec::VecDeltaCodec,
+    pub(crate) walk: Option<crate::play::pick_box::Walk>,
+    pub(crate) seen: u32,
+}
+
+global! {
+pub(crate) fn movers() -> SideMutex<HashMap<i32, Mover>>
+}
+
+pub(crate) static MOVER_SWEEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn entity_added(id: i32, pos: azalea_core::position::Vec3) {
+    movers().lock().unwrap().insert(
+        id,
+        Mover {
+            codec: azalea::entity::vec_delta_codec::VecDeltaCodec::new(pos),
+            walk: None,
+            seen: MOVER_SWEEP.load(std::sync::atomic::Ordering::Relaxed),
+        },
+    );
+}
+
+pub(crate) struct Pose<'a> {
+    pub interp: &'a mut crate::util::interp::Interpolation,
+    pub pos: &'a mut [f64; 3],
+    pub y_rot: &'a mut f32,
+    pub x_rot: &'a mut f32,
+    pub old: Option<(&'a mut [f64; 3], &'a mut f32, &'a mut f32)>,
+}
+
+impl<'a> Pose<'a> {
+    pub(crate) fn of_core(core: &'a mut crate::entities::living::LivingCore) -> Option<Pose<'a>> {
+        let crate::entities::living::LivingCore {
+            interp: Some(interp),
+            pos,
+            pos_old,
+            y_rot,
+            y_rot_old,
+            x_rot,
+            x_rot_old,
+            ..
+        } = core
+        else {
+            return None;
+        };
+        Some(Pose {
+            interp,
+            pos,
+            y_rot,
+            x_rot,
+            old: Some((pos_old, y_rot_old, x_rot_old)),
+        })
+    }
+}
+
+enum EntityMove<'a> {
+    Move {
+        path: Option<&'a PositionPath>,
+        rotation: Option<(f32, f32)>,
+    },
+    Sync {
+        path: &'a PositionPath,
+        y_rot: f32,
+        x_rot: f32,
+    },
+    Teleport {
+        change: &'a azalea_protocol::common::movements::PositionMoveRotation,
+        relative: &'a azalea_protocol::common::movements::RelativeMovements,
+    },
+}
+
+use azalea_protocol::packets::game::c_entity_position_sync::PositionPath;
+
+fn calculate_absolute(
+    source: ([f64; 3], f32, f32),
+    change: &azalea_protocol::common::movements::PositionMoveRotation,
+    relative: &azalea_protocol::common::movements::RelativeMovements,
+) -> ([f64; 3], f32, f32) {
+    let offset = |rel: bool, v: f64| if rel { v } else { 0.0 };
+    let pos = [
+        offset(relative.x, source.0[0]) + change.pos.x,
+        offset(relative.y, source.0[1]) + change.pos.y,
+        offset(relative.z, source.0[2]) + change.pos.z,
+    ];
+    let y_rot = if relative.y_rot { source.1 } else { 0.0 } + change.look_direction.y_rot();
+    let x_rot = (if relative.x_rot { source.2 } else { 0.0 } + change.look_direction.x_rot())
+        .clamp(-90.0, 90.0);
+    (pos, y_rot, x_rot)
+}
+
+impl EntityMove<'_> {
+    fn apply(&self, pose: Pose<'_>) {
+        use crate::util::interp::{Target, set_x_rot, set_y_rot};
+        let Pose {
+            interp,
+            pos,
+            y_rot,
+            x_rot,
+            old,
+        } = pose;
+        match *self {
+            EntityMove::Move { path, rotation } => {
+                interp.interpolate_to(Target { pos, y_rot, x_rot }, path, rotation)
+            }
+            EntityMove::Sync {
+                path,
+                y_rot: new_y,
+                x_rot: new_x,
+            } => {
+                let end = path.end_position();
+                let end = [end.x, end.y, end.z];
+                if distance_sqr(*pos, end) > MAX_INTERPOLATION_DISTANCE_SQR {
+                    *pos = end;
+                    set_y_rot(y_rot, new_y);
+                    set_x_rot(x_rot, new_x);
+                    if let Some((pos_old, y_old, x_old)) = old {
+                        *pos_old = end;
+                        *y_old = *y_rot;
+                        *x_old = *x_rot;
+                    }
+                } else {
+                    interp.interpolate_to(
+                        Target { pos, y_rot, x_rot },
+                        Some(path),
+                        Some((new_y, new_x)),
+                    );
+                }
+            }
+            EntityMove::Teleport { change, relative } => {
+                let current = interp.target().unwrap_or((*pos, *y_rot, *x_rot));
+                let (new_pos, new_y, new_x) = calculate_absolute(current, change, relative);
+                if distance_sqr(current.0, new_pos) > MAX_INTERPOLATION_DISTANCE_SQR {
+                    *pos = new_pos;
+                    set_y_rot(y_rot, new_y);
+                    set_x_rot(x_rot, new_x);
+                    if let Some((pos_old, y_old, x_old)) = old {
+                        let (p, y, x) =
+                            calculate_absolute((*pos_old, *y_old, *x_old), change, relative);
+                        *pos_old = p;
+                        *y_old = y;
+                        *x_old = x;
+                    }
+                } else {
+                    let path = PositionPath::Linear(azalea_core::position::Vec3::new(
+                        new_pos[0], new_pos[1], new_pos[2],
+                    ));
+                    interp.interpolate_to(
+                        Target { pos, y_rot, x_rot },
+                        Some(&path),
+                        Some((new_y, new_x)),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn apply_move(id: i32, mover: Option<&mut Mover>, m: &EntityMove<'_>) {
+    if let Some(walk) = mover.and_then(|mover| mover.walk.as_mut()) {
+        m.apply(walk.pose());
+    }
+    on_living_anim(
+        id,
+        |anim| {
+            if let Some(pose) = anim.pose() {
+                m.apply(pose);
+            }
+        },
+        |anim| {
+            if let Some(pose) = anim.pose() {
+                m.apply(pose);
+            }
+        },
+    );
+}
+
+pub(crate) fn move_entity(
+    id: i32,
+    delta: Option<&azalea_protocol::packets::game::c_move_entity_pos_rot::VecDelta>,
+    rotation: Option<(f32, f32)>,
+) {
+    if id == local_entity_id() {
+        return;
+    }
+    let driven = crate::play::riding::drives(id);
+    let mut movers = movers().lock().unwrap();
+    let mut mover = movers.get_mut(&id);
+    let path = match (delta, mover.as_deref_mut()) {
+        (Some(delta), Some(mover)) => {
+            let path = delta.decode(&mover.codec);
+            mover.codec.set_base(path.end_position());
+            Some(path)
+        }
+        (Some(_), None) => return,
+        (None, _) => None,
+    };
+    if driven {
+        return;
+    }
+    let m = EntityMove::Move {
+        path: path.as_ref(),
+        rotation,
+    };
+    apply_move(id, mover, &m);
+}
+
+pub(crate) fn sync_entity(id: i32, path: &PositionPath, y_rot: f32, x_rot: f32) {
+    if id == local_entity_id() {
+        return;
+    }
+    let driven = crate::play::riding::drives(id);
+    let mut movers = movers().lock().unwrap();
+    let mut mover = movers.get_mut(&id);
+    if let Some(mover) = mover.as_deref_mut() {
+        mover.codec.set_base(path.end_position());
+    }
+    if driven || matches!(path, PositionPath::Stepped(steps) if steps.is_empty()) {
+        return;
+    }
+    apply_move(id, mover, &EntityMove::Sync { path, y_rot, x_rot });
+}
+
+pub(crate) fn teleport_entity(
+    id: i32,
+    change: &azalea_protocol::common::movements::PositionMoveRotation,
+    relative: &azalea_protocol::common::movements::RelativeMovements,
+) {
+    if id == local_entity_id() || crate::play::riding::drives(id) {
+        return;
+    }
+    let mut movers = movers().lock().unwrap();
+    apply_move(
+        id,
+        movers.get_mut(&id),
+        &EntityMove::Teleport { change, relative },
+    );
 }
 
 #[cfg(test)]

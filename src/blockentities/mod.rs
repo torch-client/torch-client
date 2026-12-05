@@ -902,7 +902,46 @@ fn sync_block_entities(
         }
     }
 
+    for (pos, state) in transient_blocks::live() {
+        let feet = corner(pos);
+        Submit {
+            pos,
+            light: 0,
+            slot: 129,
+            light_map: &light_map,
+            cache: submits,
+            states: carried,
+        }
+        .block(state, [feet[0] + 0.5, feet[1], feet[2] + 0.5]);
+    }
+
     submits.sweep(carried);
+}
+
+pub mod transient_blocks {
+    use std::sync::Mutex;
+
+    use crate::platform::time::Instant;
+
+    const TIME_TO_LIVE: f32 = 1.0;
+
+    static BLOCKS: Mutex<Vec<([i32; 3], u32, Instant)>> = Mutex::new(Vec::new());
+
+    pub fn add(pos: [i32; 3], state: u32) {
+        let mut blocks = BLOCKS.lock().unwrap();
+        blocks.retain(|(p, _, _)| *p != pos);
+        blocks.push((pos, state, Instant::now()));
+    }
+
+    pub fn live() -> Vec<([i32; 3], u32)> {
+        let mut blocks = BLOCKS.lock().unwrap();
+        blocks.retain(|(_, _, at)| at.elapsed().as_secs_f32() < TIME_TO_LIVE);
+        blocks.iter().map(|&(pos, state, _)| (pos, state)).collect()
+    }
+
+    pub fn clear() {
+        BLOCKS.lock().unwrap().clear();
+    }
 }
 
 const DESPAWN_MARGIN: f32 = 1.1;

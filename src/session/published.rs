@@ -161,8 +161,9 @@ pub struct LevelParticle {
     pub particle: azalea::entity::particle::Particle,
     pub pos: [f64; 3],
     pub dist: [f32; 3],
-    pub max_speed: f32,
+    pub max_speed: [f32; 3],
     pub count: u32,
+    pub randomization: azalea_protocol::packets::game::c_level_particles::RandomizationKind,
     pub override_limiter: bool,
     pub always_show: bool,
 }
@@ -177,8 +178,10 @@ impl LevelParticle {
             particle,
             pos,
             dist: velocity,
-            max_speed: 1.0,
+            max_speed: [1.0; 3],
             count: 0,
+            randomization:
+                azalea_protocol::packets::game::c_level_particles::RandomizationKind::Default,
             override_limiter: false,
             always_show: false,
         }
@@ -255,7 +258,6 @@ pub struct SlotStack {
     pub lodestone: Option<[i32; 3]>,
     pub death_protection: bool,
     pub kinetic: Option<crate::items::kinetic::Kinetic>,
-    pub swing_ticks: u8,
     pub map_id: Option<i32>,
     pub component_count: u16,
     pub nbt_bytes: usize,

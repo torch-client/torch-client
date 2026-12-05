@@ -5,7 +5,6 @@ use std::sync::{Arc, OnceLock};
 
 use azalea_protocol::packets::ConnectionProtocol;
 
-use azalea::block::BlockState;
 use azalea_buf::AzBuf;
 use azalea_protocol::packets::config::c_registry_data::ClientboundRegistryData;
 use azalea_registry::Registry as _;
@@ -73,7 +72,10 @@ fn newer_name(wire: &str) -> Option<&'static str> {
 
 const LOGIN_LAYOUT: &[(&str, Rewrite)] = &[("login_finished", login_finished)];
 
-const CONFIGURATION: &[(&str, Rewrite)] = &[("update_tags", update_tags)];
+const CONFIGURATION: &[(&str, Rewrite)] = &[
+    ("update_tags", update_tags),
+    ("registry_data", registry_data),
+];
 
 const LAYOUT_IN: &[(&str, Rewrite)] = &[("login", login), ("set_player_team", set_player_team)];
 
@@ -169,9 +171,43 @@ const V775: HopSpec = HopSpec {
     layout_out: &[("spectator_action", "spectate_entity", spectator_action)],
 };
 
+const V776: HopSpec = HopSpec {
+    protocol: 776,
+    login: &[],
+    configuration: CONFIGURATION,
+    layout_in: &[],
+    inbound: V775.inbound,
+    outbound: V775.outbound,
+    layout_out: &[],
+};
+
+const LAYOUT_IN_777: &[(&str, Rewrite)] = &[
+    ("move_entity_pos", move_entity_pos),
+    ("move_entity_pos_rot", move_entity_pos_rot),
+    ("move_entity_rot", move_entity_rot),
+    ("entity_position_sync", entity_position_sync),
+    ("light_update", light_update),
+    ("player_chat", player_chat),
+    ("login", login_777),
+    ("respawn", respawn),
+    ("commands", commands),
+];
+
+const LAYOUT_OUT_777: &[(&str, &str, Rewrite)] = &[
+    (
+        "accept_teleportation",
+        "accept_teleportation",
+        accept_teleportation,
+    ),
+    ("punch", "swing", punch),
+    ("player_action", "player_action", player_action),
+    ("sign_update", "sign_update", sign_update),
+];
+
 #[derive(Clone, Copy, Default)]
 struct Stages {
     layout: Option<Rewrite>,
+    layout_777: Option<Rewrite>,
     ids: Option<Rewrite>,
 }
 
@@ -179,6 +215,7 @@ struct Stages {
 struct Outbound {
     wire: Option<u32>,
     ids: Option<Rewrite>,
+    layout_777: Option<Rewrite>,
     layout: Option<Rewrite>,
 }
 
@@ -188,12 +225,19 @@ enum Rewritten {
     Body(Box<[u8]>),
 }
 
+struct PhaseIn {
+    ids: Box<[u32]>,
+    rewrite: Box<[Option<Rewrite>]>,
+}
+
 struct Watched {
     add_entity: u32,
     remove_entities: u32,
     set_entity_data: u32,
     entity_event: u32,
     login: u32,
+    animate: u32,
+    swing_animation: u32,
     player_input: u32,
     registry_data: u32,
 }
@@ -206,8 +250,8 @@ pub(crate) struct Hop {
     outbound_game: Box<[Option<u32>]>,
     inbound_rewrite: Box<[Stages]>,
     outbound_rewrite: Box<[Option<Outbound>]>,
-    login_rewrite: Box<[Option<Rewrite>]>,
-    config_rewrite: Box<[Option<Rewrite>]>,
+    login_in: PhaseIn,
+    config_in: PhaseIn,
     watched: Watched,
     fields: &'static Fields,
     trace: bool,
@@ -222,6 +266,11 @@ impl Hop {
     pub(crate) fn v775() -> &'static Hop {
         static HOP: OnceLock<Hop> = OnceLock::new();
         HOP.get_or_init(|| Hop::build(&V775))
+    }
+
+    pub(crate) fn v776() -> &'static Hop {
+        static HOP: OnceLock<Hop> = OnceLock::new();
+        HOP.get_or_init(|| Hop::build(&V776))
     }
 
     fn build(spec: &HopSpec) -> Hop {
@@ -271,6 +320,10 @@ impl Hop {
                 "{name} has two inbound layout rewrites"
             );
         }
+        for &(name, rewrite) in LAYOUT_IN_777 {
+            let slot = &mut inbound_rewrite[id(Direction::Clientbound, name) as usize];
+            slot.layout_777 = Some(rewrite);
+        }
         for &(name, rewrite) in spec.inbound {
             let slot = &mut inbound_rewrite[id(Direction::Clientbound, name) as usize];
             assert!(
@@ -281,20 +334,25 @@ impl Hop {
 
         let mut outbound_rewrite: Box<[Option<Outbound>]> =
             vec![None; new.count(Phase::Game, Direction::Serverbound)].into_boxed_slice();
-        for (list, layout) in [(spec.outbound, false), (spec.layout_out, true)] {
+        for (list, stage) in [
+            (spec.outbound, 0),
+            (LAYOUT_OUT_777, 1),
+            (spec.layout_out, 2),
+        ] {
             for &(name, wire_name, rewrite) in list {
                 let wire = old.id(Phase::Game, Direction::Serverbound, wire_name);
                 let slot = outbound_rewrite[id(Direction::Serverbound, name) as usize]
                     .get_or_insert(Outbound {
                         wire,
                         ids: None,
+                        layout_777: None,
                         layout: None,
                     });
                 assert_eq!(slot.wire, wire, "{name} goes out under two names");
-                let stage = if layout {
-                    &mut slot.layout
-                } else {
-                    &mut slot.ids
+                let stage = match stage {
+                    0 => &mut slot.ids,
+                    1 => &mut slot.layout_777,
+                    _ => &mut slot.layout,
                 };
                 assert!(
                     stage.replace(rewrite).is_none(),
@@ -303,24 +361,48 @@ impl Hop {
             }
         }
 
-        let fixed = |phase: Phase, list: &[(&str, Rewrite)]| {
-            let mut table: Box<[Option<Rewrite>]> =
+        let phase_in = |phase: Phase, list: &[(&str, Rewrite)]| {
+            let ids = (0..old.count(phase, Direction::Clientbound))
+                .map(|wire| {
+                    let name = old
+                        .name_of(phase, Direction::Clientbound, wire as u32)
+                        .expect("in range");
+                    new.id(phase, Direction::Clientbound, name)
+                        .unwrap_or_else(|| panic!("{} has no {phase:?} packet {name}", NATIVE.name))
+                })
+                .collect();
+            let mut rewrite: Box<[Option<Rewrite>]> =
                 vec![None; new.count(phase, Direction::Clientbound)].into_boxed_slice();
-            for &(name, rewrite) in list {
+            for &(name, r) in list {
                 let native = new
                     .id(phase, Direction::Clientbound, name)
                     .unwrap_or_else(|| panic!("{} has no {phase:?} packet {name}", NATIVE.name));
-                assert_eq!(
-                    old.id(phase, Direction::Clientbound, name),
-                    Some(native),
-                    "{phase:?} packet {name} moved"
-                );
-                table[native as usize] = Some(rewrite);
+                rewrite[native as usize] = Some(r);
             }
-            table
+            PhaseIn { ids, rewrite }
         };
-        let login_rewrite = fixed(Phase::Login, spec.login);
-        let config_rewrite = fixed(Phase::Configuration, spec.configuration);
+        let login_in = phase_in(Phase::Login, spec.login);
+        let config_in = phase_in(Phase::Configuration, spec.configuration);
+        for phase in [Phase::Login, Phase::Configuration] {
+            assert_eq!(
+                old.count(phase, Direction::Serverbound),
+                new.count(phase, Direction::Serverbound),
+                "{phase:?} serverbound moved"
+            );
+        }
+        assert_eq!(
+            old.id(
+                Phase::Configuration,
+                Direction::Clientbound,
+                "registry_data"
+            ),
+            new.id(
+                Phase::Configuration,
+                Direction::Clientbound,
+                "registry_data"
+            ),
+            "registry_data moved"
+        );
 
         let watched = Watched {
             add_entity: id(Direction::Clientbound, "add_entity"),
@@ -328,6 +410,8 @@ impl Hop {
             set_entity_data: id(Direction::Clientbound, "set_entity_data"),
             entity_event: id(Direction::Clientbound, "entity_event"),
             login: id(Direction::Clientbound, "login"),
+            animate: id(Direction::Clientbound, "animate"),
+            swing_animation: id(Direction::Clientbound, "swing_animation"),
             player_input: id(Direction::Serverbound, "player_input"),
             registry_data: new
                 .id(
@@ -352,8 +436,8 @@ impl Hop {
             outbound_game,
             inbound_rewrite,
             outbound_rewrite,
-            login_rewrite,
-            config_rewrite,
+            login_in,
+            config_in,
             watched,
             fields: Fields::for_wire(spec.protocol)
                 .unwrap_or_else(|| panic!("no metadata table from {}", spec.protocol)),
@@ -365,10 +449,10 @@ impl Hop {
         match phase {
             ConnectionProtocol::Game => self.inbound_game(raw).0,
             ConnectionProtocol::Login => {
-                self.inbound_fixed(Phase::Login, &self.login_rewrite, phase, raw)
+                self.inbound_phase(Phase::Login, &self.login_in, phase, raw)
             }
             ConnectionProtocol::Configuration => {
-                self.inbound_fixed(Phase::Configuration, &self.config_rewrite, phase, raw)
+                self.inbound_phase(Phase::Configuration, &self.config_in, phase, raw)
             }
             _ => {
                 if self.trace {
@@ -379,24 +463,30 @@ impl Hop {
         }
     }
 
-    fn inbound_fixed(
+    fn inbound_phase(
         &self,
         phase_key: Phase,
-        table: &[Option<Rewrite>],
+        table: &PhaseIn,
         phase: ConnectionProtocol,
         raw: Box<[u8]>,
     ) -> Box<[u8]> {
         let mut r = Reader::new(&raw);
-        let id = r.varint().and_then(|id| u32::try_from(id).ok());
-        let rewrite = id.and_then(|id| table.get(id as usize).copied().flatten());
-        let (Some(id), Some(rewrite)) = (id, rewrite) else {
+        let Some(wire_id) = r.varint().and_then(|id| u32::try_from(id).ok()) else {
+            return raw;
+        };
+        let Some(&id) = table.ids.get(wire_id as usize) else {
             if self.trace {
                 passed_through("in", phase, &raw);
             }
             return raw;
         };
-        let head = r.pos();
         let body = r.rest();
+        let Some(rewrite) = table.rewrite.get(id as usize).copied().flatten() else {
+            if self.trace {
+                passed_through("in", phase, &raw);
+            }
+            return if id == wire_id { raw } else { frame(id, body) };
+        };
         let name = self
             .native
             .name_of(phase_key, Direction::Clientbound, id)
@@ -408,15 +498,12 @@ impl Hop {
                 "{name}: could not translate the body; passed through as the wire sent it. {}",
                 trail::report(body)
             );
-            return raw;
+            return frame(id, body);
         };
         if self.trace {
             crate::log_debug!("proto", "in {phase:?} {name}({id}) +body");
         }
-        let mut out = Vec::with_capacity(head + rewritten.len());
-        out.extend_from_slice(&raw[..head]);
-        out.extend_from_slice(&rewritten);
-        out.into_boxed_slice()
+        frame(id, &rewritten)
     }
 
     fn inbound_game(&self, raw: Box<[u8]>) -> (Box<[u8]>, bool) {
@@ -429,6 +516,12 @@ impl Hop {
         };
         let body = r.rest();
 
+        if native_id == self.watched.animate {
+            if let Some((id, body)) = animate(self.watched.swing_animation, body) {
+                return (frame(id.unwrap_or(native_id), &body), false);
+            }
+        }
+
         let stages = self
             .inbound_rewrite
             .get(native_id as usize)
@@ -437,7 +530,7 @@ impl Hop {
         let (rewritten, failed) = match self.stages(
             Direction::Clientbound,
             native_id,
-            [stages.layout, stages.ids],
+            [stages.layout, stages.layout_777, stages.ids],
             body,
         ) {
             Rewritten::Body(body) => (Some(body), false),
@@ -466,7 +559,7 @@ impl Hop {
         &self,
         dir: Direction,
         native_id: u32,
-        stages: [Option<Rewrite>; 2],
+        stages: [Option<Rewrite>; 3],
         body: &[u8],
     ) -> Rewritten {
         let mut current: Option<Box<[u8]>> = None;
@@ -519,14 +612,15 @@ impl Hop {
             let body = match self.stages(
                 Direction::Serverbound,
                 native_id,
-                [out.ids, out.layout],
+                [out.ids, out.layout_777, out.layout],
                 body,
             ) {
                 Rewritten::Body(body) => Some(body),
                 Rewritten::Untouched => Some(Box::from(body)),
                 Rewritten::Failed => None,
             };
-            let body = body.filter(|body| out.layout.is_none() || !body.is_empty());
+            let layout = out.layout.is_some() || out.layout_777.is_some();
+            let body = body.filter(|body| !layout || !body.is_empty());
             if self.trace {
                 self.trace_frame(
                     "out",
@@ -711,6 +805,7 @@ impl Translator {
         let hop = match protocol {
             774 => Hop::v774(),
             775 => Hop::v775(),
+            776 => Hop::v776(),
             _ => return None,
         };
         Some(Self {
@@ -1419,21 +1514,43 @@ impl Way {
 fn patch(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
     let with_payload = r.count()?;
     let without = r.count()?;
+    let counts = out.len();
     write_varint(out, with_payload as i32);
     write_varint(out, without as i32);
 
+    let mut kept_with = 0;
     for _ in 0..with_payload {
-        component(ids, way, r, out)?;
+        kept_with += i32::from(component(ids, way, r, out)?);
     }
+    let mut kept_without = 0;
     for _ in 0..without {
-        write_varint(out, way.map(ids, IdSpace::DataComponentType, r.varint()?)?);
+        let raw = r.varint()?;
+        if matches!(way, Way::In) && Some(raw) == map_color(ids) {
+            continue;
+        }
+        if matches!(way, Way::Out) && added_in_777(raw) {
+            continue;
+        }
+        write_varint(out, way.map(ids, IdSpace::DataComponentType, raw)?);
+        kept_without += 1;
+    }
+    if (kept_with, kept_without) != (with_payload as i32, without as i32) {
+        let mut both = Vec::with_capacity(10);
+        write_varint(&mut both, kept_with);
+        write_varint(&mut both, kept_without);
+        let old = varint_len(with_payload as i32) + varint_len(without as i32);
+        out.splice(counts..counts + old, both).for_each(drop);
     }
     Some(())
 }
 
-fn component(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+fn component(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<bool> {
     let at = r.pos();
     let raw = r.varint()?;
+    if matches!(way, Way::In) && Some(raw) == map_color(ids) {
+        r.take(4)?;
+        return Some(false);
+    }
     let moved = way.map(ids, IdSpace::DataComponentType, raw);
     let native = match way {
         Way::In => moved,
@@ -1446,14 +1563,23 @@ fn component(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<(
         kind,
         len: 0,
     });
-    let (moved, kind) = (moved?, kind?);
+    let kind = kind?;
+    let Some(moved) = moved else {
+        if matches!(way, Way::Out) && added_in_777(raw) {
+            let mark = out.len();
+            payload(ids, way, kind, r, out)?;
+            out.truncate(mark);
+            return Some(false);
+        }
+        return None;
+    };
     write_varint(out, moved);
     let walked = payload(ids, way, kind, r, out);
     match walked {
         Some(()) => trail::finished(r.pos() - at),
         None => trail::stopped_at(r.pos()),
     }
-    walked
+    walked.map(|()| true)
 }
 
 fn payload(
@@ -1622,12 +1748,7 @@ fn resound(
             if lazy_reference(ids, way, LazyRegistry::Instrument, r, out)? {
                 return Some(true);
             }
-            rewrite_value::<c::Instrument>(kind, r, out, |v| match &mut v.value {
-                azalea_registry::Holder::Direct(inline) => {
-                    sound_entry(ids, way, &mut inline.sound_event)
-                }
-                azalea_registry::Holder::Reference(_) => Some(()),
-            })?
+            instrument(ids, way, r, out)?
         }
         DataComponentKind::JukeboxPlayable => {
             if lazy_reference(ids, way, LazyRegistry::JukeboxSong, r, out)? {
@@ -1640,15 +1761,14 @@ fn resound(
                 azalea_registry::Holder::Reference(_) => Some(()),
             })?
         }
-        DataComponentKind::Consumable => rewrite_value::<c::Consumable>(kind, r, out, |v| {
-            sound_entry(ids, way, &mut v.sound)?;
-            effect_sounds(ids, way, &mut v.on_consume_effects)
-        })?,
-        DataComponentKind::DeathProtection => {
-            rewrite_value::<c::DeathProtection>(kind, r, out, |v| {
-                effect_sounds(ids, way, &mut v.death_effects)
-            })?
+        DataComponentKind::Consumable => {
+            out.extend_from_slice(r.take(4)?);
+            write_varint(out, r.varint()?);
+            sound_holder_way(ids, way, r, out)?;
+            flag(r, out)?;
+            consume_effects(ids, way, r, out)?
         }
+        DataComponentKind::DeathProtection => consume_effects(ids, way, r, out)?,
         DataComponentKind::BreakSound => {
             rewrite_value::<c::BreakSound>(kind, r, out, |v| sound_entry(ids, way, &mut v.sound))?
         }
@@ -1673,12 +1793,12 @@ fn resound(
         DataComponentKind::Repairable => rewrite_value::<c::Repairable>(kind, r, out, |v| {
             holder_set(ids, way, IdSpace::Item, &mut v.items)
         })?,
-        DataComponentKind::PotDecorations => {
-            rewrite_value::<c::PotDecorations>(kind, r, out, |v| {
-                v.items
-                    .iter_mut()
-                    .try_for_each(|item| registry_entry(ids, way, IdSpace::Item, item))
-            })?
+        DataComponentKind::PotDecorations => pot_decorations(ids, way, r, out)?,
+        DataComponentKind::Trim => {
+            trim_material(way, r, out)?;
+            copy_value::<
+                azalea_registry::Holder<azalea_registry::data::TrimPattern, c::DirectTrimPattern>,
+            >(kind, r, out)?
         }
         DataComponentKind::AttributeModifiers => {
             rewrite_value::<c::AttributeModifiers>(kind, r, out, |v| {
@@ -1700,13 +1820,16 @@ fn resound(
                 .iter_mut()
                 .try_for_each(|bee| registry_entry(ids, way, IdSpace::EntityType, &mut bee.kind))
         })?,
+        DataComponentKind::ProvidesTrimMaterial => {
+            if !lazy_reference(ids, way, LazyRegistry::TrimMaterial, r, out)? {
+                trim_material(way, r, out)?;
+            }
+        }
         DataComponentKind::DamageType
-        | DataComponentKind::ProvidesTrimMaterial
         | DataComponentKind::ChickenVariant
         | DataComponentKind::ZombieNautilusVariant => {
             let registry = match kind {
                 DataComponentKind::DamageType => LazyRegistry::DamageType,
-                DataComponentKind::ProvidesTrimMaterial => LazyRegistry::TrimMaterial,
                 DataComponentKind::ChickenVariant => LazyRegistry::ChickenVariant,
                 _ => LazyRegistry::ZombieNautilusVariant,
             };
@@ -1824,18 +1947,6 @@ fn sound_entry(
     }
 }
 
-fn effect_sounds(
-    ids: &Ids,
-    way: Way,
-    effects: &mut [azalea_inventory::item::consume_effect::ConsumeEffect],
-) -> Option<()> {
-    use azalea_inventory::item::consume_effect::ConsumeEffect;
-    effects.iter_mut().try_for_each(|effect| match effect {
-        ConsumeEffect::PlaySound { sound: entry } => sound_entry(ids, way, entry),
-        _ => Some(()),
-    })
-}
-
 fn flag(r: &mut Reader, out: &mut Vec<u8>) -> Option<bool> {
     let b = r.u8()?;
     out.push(b);
@@ -1872,11 +1983,7 @@ fn block_predicate(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Op
     if flag(r, out)? {
         nbt_tag(r, out)?;
     }
-    let exact = r.count()?;
-    write_varint(out, exact as i32);
-    for _ in 0..exact {
-        component(ids, way, r, out)?;
-    }
+    exact_components(ids, way, r, out)?;
     let partial = r.count()?;
     write_varint(out, partial as i32);
     for _ in 0..partial {
@@ -2084,7 +2191,10 @@ fn slot_display(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
     match native {
         SLOT_DISPLAY_ITEM => item(ids, r, out)?,
         SLOT_DISPLAY_ITEM_STACK => stack_template(ids, r, out)?,
-        SLOT_DISPLAY_TAG => identifier(r, out)?,
+        SLOT_DISPLAY_TAG => {
+            write_varint(out, 0);
+            identifier(r, out)?;
+        }
         SLOT_DISPLAY_WITH_ANY_POTION => slot_display(ids, r, out)?,
         SLOT_DISPLAY_ONLY_WITH_COMPONENT => {
             slot_display(ids, r, out)?;
@@ -2158,6 +2268,7 @@ fn update_advancements(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let added = r.count()?;
     write_varint(&mut out, added as i32);
     for _ in 0..added {
+        let mut position: &[u8] = &[0; 8];
         identifier(&mut r, &mut out)?;
         if flag(&mut r, &mut out)? {
             identifier(&mut r, &mut out)?;
@@ -2172,7 +2283,7 @@ fn update_advancements(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
             if flags[3] & 1 != 0 {
                 identifier(&mut r, &mut out)?;
             }
-            out.extend_from_slice(r.take(8)?);
+            position = r.take(8)?;
         }
         let groups = r.count()?;
         write_varint(&mut out, groups as i32);
@@ -2184,6 +2295,7 @@ fn update_advancements(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
             }
         }
         out.push(r.u8()?);
+        out.extend_from_slice(position);
     }
     out.extend_from_slice(r.rest());
     Some(out.into_boxed_slice())
@@ -2280,10 +2392,22 @@ fn merchant_offers(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
 fn item_cost(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
     item(ids, r, out)?;
     write_varint(out, r.varint()?);
-    let n = r.count()?;
-    write_varint(out, n as i32);
-    for _ in 0..n {
-        component(ids, Way::In, r, out)?;
+    exact_components(ids, Way::In, r, out)
+}
+
+fn exact_components(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    let exact = r.count()?;
+    let counted = out.len();
+    write_varint(out, exact as i32);
+    let mut kept = 0;
+    for _ in 0..exact {
+        kept += i32::from(component(ids, way, r, out)?);
+    }
+    if kept != exact as i32 {
+        let mut count = Vec::with_capacity(5);
+        write_varint(&mut count, kept);
+        out.splice(counted..counted + varint_len(exact as i32), count)
+            .for_each(drop);
     }
     Some(())
 }
@@ -2498,11 +2622,18 @@ fn update_tags(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
 }
 
 fn level_particles(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
-    const HEADER: usize = 1 + 1 + 3 * 8 + 4 * 4 + 4;
     let mut r = Reader::new(body);
-    let mut out = Vec::with_capacity(body.len() + 4);
-    out.extend_from_slice(r.take(HEADER)?);
+    let head = r.take(1 + 1 + 3 * 8 + 3 * 4)?;
+    let speed = r.take(4)?;
+    let count = i32::from_be_bytes(r.take(4)?.try_into().ok()?);
+    let mut out = Vec::with_capacity(body.len() + 16);
     particle(ids, &mut r, &mut out, &mut Vec::new())?;
+    out.extend_from_slice(head);
+    for _ in 0..3 {
+        out.extend_from_slice(speed);
+    }
+    write_varint(&mut out, count);
+    write_varint(&mut out, 0);
     Some(out.into_boxed_slice())
 }
 
@@ -2525,6 +2656,7 @@ fn explode(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
         out.extend_from_slice(r.take(4 + 4)?);
         write_varint(&mut out, r.varint()?);
     }
+    out.push(1);
     Some(out.into_boxed_slice())
 }
 
@@ -2549,6 +2681,9 @@ const STAT_MINED: i32 = 0;
 const STAT_DROPPED: i32 = 5;
 const STAT_KILLED: i32 = 6;
 const STAT_KILLED_BY: i32 = 7;
+const STAT_CUSTOM: i32 = 8;
+
+const CUSTOM_STAT_INSERTED: i32 = 61;
 
 fn award_stats(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
@@ -2565,6 +2700,7 @@ fn award_stats(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
                 ids.to_native.map(IdSpace::Item, value)?
             }
             STAT_KILLED | STAT_KILLED_BY => ids.to_native.map(IdSpace::EntityType, value)?,
+            STAT_CUSTOM if value >= CUSTOM_STAT_INSERTED => value + 1,
             _ => value,
         };
         write_varint(&mut out, value);
@@ -2728,7 +2864,9 @@ fn rewrite_level_chunk(ids: &Ids, body: &[u8]) -> Result<Box<[u8]>, String> {
     chunk_block_entities(ids, &mut r, &mut block_entities).ok_or_else(|| {
         format!("chunk {x},{z} was not translated: its block entities did not walk")
     })?;
-    let light = r.rest();
+    let mut light = Vec::with_capacity(r.remaining());
+    light_data(&mut r, &mut light)
+        .ok_or_else(|| format!("chunk {x},{z}: its light data did not walk"))?;
 
     let mut out =
         Vec::with_capacity(head.len() + 5 + sections.len() + block_entities.len() + light.len());
@@ -2738,7 +2876,7 @@ fn rewrite_level_chunk(ids: &Ids, body: &[u8]) -> Result<Box<[u8]>, String> {
     write_varint(&mut out, length);
     out.extend_from_slice(&sections);
     out.extend_from_slice(&block_entities);
-    out.extend_from_slice(light);
+    out.extend_from_slice(&light);
     Ok(out.into_boxed_slice())
 }
 
@@ -2840,8 +2978,7 @@ fn sections(ids: &Ids, blob: &[u8]) -> Result<Vec<u8>, Failure> {
             &mut out,
             SECTION_STATES,
             STATES_INDIRECT_MAX,
-            <BlockState as PalletedContainerKind>::storage_bits,
-            true,
+            Widths::States(global_bits(ids)),
         ) {
             return Err(Failure {
                 bail,
@@ -2856,8 +2993,7 @@ fn sections(ids: &Ids, blob: &[u8]) -> Result<Vec<u8>, Failure> {
             &mut out,
             SECTION_BIOMES,
             BIOMES_INDIRECT_MAX,
-            <Biome as PalletedContainerKind>::storage_bits,
-            false,
+            Widths::Biomes(<Biome as PalletedContainerKind>::storage_bits),
         ) {
             return Err(Failure {
                 bail,
@@ -2871,21 +3007,43 @@ fn sections(ids: &Ids, blob: &[u8]) -> Result<Vec<u8>, Failure> {
     Ok(out)
 }
 
+#[derive(Clone, Copy)]
+enum Widths {
+    States((u8, u8)),
+    Biomes(fn(u8) -> u8),
+}
+
+fn global_bits(ids: &Ids) -> (u8, u8) {
+    let bits = |count: i32| (32 - (count.max(1) - 1).leading_zeros()) as u8;
+    (
+        bits(ids.to_native.source_len(IdSpace::BlockState)),
+        bits(ids.to_native.target_len(IdSpace::BlockState)),
+    )
+}
+
 fn container(
     ids: &Ids,
     r: &mut Reader,
     out: &mut Vec<u8>,
     size: usize,
     indirect_max: u8,
-    width: fn(u8) -> u8,
-    remap: bool,
+    widths: Widths,
 ) -> Result<(), Bail> {
     let sent = r.u8().ok_or(Bail::Short)?;
-    let bits = width(sent);
-    if bits > 32 {
+    let remap = matches!(widths, Widths::States(_));
+    let (bits, out_bits) = match widths {
+        Widths::Biomes(width) => (width(sent), width(sent)),
+        Widths::States((wire, native)) => match sent {
+            0 => (0, 0),
+            1..=4 => (4, 4),
+            5..=8 => (sent, sent),
+            _ => (sent.max(wire), sent.max(native)),
+        },
+    };
+    if bits > 32 || out_bits > 32 {
         return Err(Bail::BadWidth(sent));
     }
-    out.push(bits);
+    out.push(out_bits);
 
     let id = |r: &mut Reader, out: &mut Vec<u8>| -> Result<(), Bail> {
         let raw = r.varint().ok_or(Bail::Short)?;
@@ -2918,10 +3076,13 @@ fn container(
 
     if bits > indirect_max && remap {
         let mask = (1u64 << bits) - 1;
+        let out_mask = (1u64 << out_bits) - 1;
+        let out_per_long = 64 / usize::from(out_bits);
         let mut index = 0;
+        let mut rewritten = 0u64;
+        let mut filled = 0;
         for word in packed.chunks_exact(8) {
             let word = u64::from_be_bytes(word.try_into().map_err(|_| Bail::Short)?);
-            let mut rewritten = 0u64;
             for slot in 0..per_long {
                 if index >= size {
                     break;
@@ -2930,18 +3091,515 @@ fn container(
                     .map_err(|_| Bail::Short)?;
                 let moved = state(ids, raw).ok_or(Bail::NoTarget(raw))?;
                 let moved = u64::try_from(moved).map_err(|_| Bail::TooWide { id: raw, bits })?;
-                if moved > mask {
-                    return Err(Bail::TooWide { id: raw, bits });
+                if moved > out_mask {
+                    return Err(Bail::TooWide {
+                        id: raw,
+                        bits: out_bits,
+                    });
                 }
-                rewritten |= moved << (slot * usize::from(bits));
+                rewritten |= moved << (filled * usize::from(out_bits));
+                filled += 1;
                 index += 1;
+                if filled == out_per_long {
+                    out.extend_from_slice(&rewritten.to_be_bytes());
+                    rewritten = 0;
+                    filled = 0;
+                }
             }
+        }
+        if filled > 0 {
             out.extend_from_slice(&rewritten.to_be_bytes());
         }
     } else {
         out.extend_from_slice(packed);
     }
     Ok(())
+}
+
+fn move_entity_pos(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    moved_entity(body, false)
+}
+
+fn move_entity_pos_rot(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    moved_entity(body, true)
+}
+
+fn moved_entity(body: &[u8], rotation: bool) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    r.varint()?;
+    let entity = r.slice_from(0);
+    let delta = r.take(6)?;
+    let rot = if rotation { r.take(2)? } else { &[] };
+    let on_ground = r.u8()? != 0;
+    if r.remaining() != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len());
+    out.extend_from_slice(entity);
+    out.push(u8::from(on_ground));
+    out.extend_from_slice(delta);
+    out.extend_from_slice(rot);
+    Some(out.into_boxed_slice())
+}
+
+fn move_entity_rot(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    r.varint()?;
+    let entity = r.slice_from(0);
+    let rot = r.take(2)?;
+    let on_ground = r.u8()?;
+    if r.remaining() != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len());
+    out.extend_from_slice(entity);
+    out.push(on_ground);
+    out.extend_from_slice(rot);
+    Some(out.into_boxed_slice())
+}
+
+fn entity_position_sync(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    r.varint()?;
+    let entity = r.slice_from(0);
+    let position = r.take(24)?;
+    r.take(24)?;
+    let rotation = r.take(8)?;
+    let on_ground = r.u8()?;
+    if r.remaining() != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len());
+    out.extend_from_slice(entity);
+    write_varint(&mut out, 0);
+    out.extend_from_slice(position);
+    out.extend_from_slice(rotation);
+    out.push(on_ground);
+    Some(out.into_boxed_slice())
+}
+
+fn light_update(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    r.varint()?;
+    r.varint()?;
+    let mut out = Vec::with_capacity(body.len());
+    out.extend_from_slice(r.slice_from(0));
+    light_data(&mut r, &mut out)?;
+    Some(out.into_boxed_slice())
+}
+
+fn light_data(r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    for _ in 0..4 {
+        bit_set(r, out)?;
+    }
+    out.extend_from_slice(r.rest());
+    Some(())
+}
+
+fn bit_set(r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    let longs = r.count()?;
+    let words = r.take(longs.checked_mul(8)?)?;
+    let byte = |i: usize| words[i / 8 * 8 + (7 - i % 8)];
+    let mut len = words.len();
+    while len > 0 && byte(len - 1) == 0 {
+        len -= 1;
+    }
+    write_varint(out, i32::try_from(len).ok()?);
+    out.extend((0..len).map(byte));
+    Some(())
+}
+
+const FILTER_PARTIALLY_FILTERED: i32 = 2;
+
+fn player_chat(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    r.varint()?;
+    r.take(16)?;
+    r.varint()?;
+    if r.u8()? != 0 {
+        r.take(256)?;
+    }
+    skip_string(&mut r)?;
+    r.take(8 + 8)?;
+    let seen = r.count()?;
+    for _ in 0..seen {
+        if r.varint()? == 0 {
+            r.take(256)?;
+        }
+    }
+    if r.u8()? != 0 {
+        nbt_tag(&mut r, &mut Vec::new())?;
+    }
+    let mut out = Vec::with_capacity(body.len());
+    out.extend_from_slice(r.slice_from(0));
+    let mask = r.varint()?;
+    write_varint(&mut out, mask);
+    if mask == FILTER_PARTIALLY_FILTERED {
+        bit_set(&mut r, &mut out)?;
+    }
+    out.extend_from_slice(r.rest());
+    Some(out.into_boxed_slice())
+}
+
+fn previous_game_type_at(r: &mut Reader) -> Option<usize> {
+    r.varint()?;
+    skip_string(r)?;
+    r.take(8 + 1)?;
+    let at = r.pos();
+    r.take(1 + 2)?;
+    if r.u8()? != 0 {
+        skip_string(r)?;
+        r.take(8)?;
+    }
+    r.varint()?;
+    r.varint()?;
+    Some(at)
+}
+
+fn with_previous_game_type(body: &[u8], at: usize) -> Option<Box<[u8]>> {
+    let mut out = Box::<[u8]>::from(body);
+    out[at] = match body[at] as i8 {
+        n @ 0..=3 => n as u8 + 1,
+        _ => 0,
+    };
+    Some(out)
+}
+
+fn login_777(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    r.take(4 + 1)?;
+    let levels = r.count()?;
+    for _ in 0..levels {
+        skip_string(&mut r)?;
+    }
+    for _ in 0..3 {
+        r.varint()?;
+    }
+    r.take(3)?;
+    let at = previous_game_type_at(&mut r)?;
+    r.take(2)?;
+    if r.remaining() != 0 {
+        return None;
+    }
+    with_previous_game_type(body, at)
+}
+
+fn respawn(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    let at = previous_game_type_at(&mut r)?;
+    r.u8()?;
+    if r.remaining() != 0 {
+        return None;
+    }
+    with_previous_game_type(body, at)
+}
+
+const ANIMATE_SWING_MAIN: u8 = 0;
+const ANIMATE_WAKE_UP: u8 = 2;
+const ANIMATE_SWING_OFF: u8 = 3;
+const ANIMATE_CRIT: u8 = 4;
+const ANIMATE_MAGIC_CRIT: u8 = 5;
+
+const SWING_WHACK: i32 = 1;
+const SWING_DEFAULT_TICKS: i32 = 6;
+
+fn animate(swing_animation: u32, body: &[u8]) -> Option<(Option<u32>, Box<[u8]>)> {
+    let mut r = Reader::new(body);
+    r.varint()?;
+    let entity = r.slice_from(0);
+    let action = r.u8()?;
+    if r.remaining() != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(entity.len() + 3);
+    out.extend_from_slice(entity);
+    let renumbered = match action {
+        ANIMATE_SWING_MAIN | ANIMATE_SWING_OFF => {
+            write_varint(&mut out, i32::from(action == ANIMATE_SWING_OFF));
+            write_varint(&mut out, SWING_WHACK);
+            write_varint(&mut out, SWING_DEFAULT_TICKS);
+            return Some((Some(swing_animation), out.into_boxed_slice()));
+        }
+        ANIMATE_WAKE_UP => 0,
+        ANIMATE_CRIT => 1,
+        ANIMATE_MAGIC_CRIT => 2,
+        _ => return None,
+    };
+    out.push(renumbered);
+    Some((None, out.into_boxed_slice()))
+}
+
+fn commands(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    let mut out = Vec::with_capacity(body.len());
+    let mut probe = Vec::new();
+    let nodes = r.count()?;
+    write_varint(&mut out, nodes as i32);
+    for _ in 0..nodes {
+        let flags = r.u8()?;
+        out.push(flags);
+        let children = r.count()?;
+        write_varint(&mut out, children as i32);
+        for _ in 0..children {
+            write_varint(&mut out, r.varint()?);
+        }
+        if flags & 0x08 != 0 {
+            write_varint(&mut out, r.varint()?);
+        }
+        match flags & 0x03 {
+            1 => identifier(&mut r, &mut out)?,
+            2 => {
+                identifier(&mut r, &mut out)?;
+                let parser = match r.varint()? {
+                    id @ 0..=54 => id,
+                    55 => 58,
+                    56 => 61,
+                    _ => {
+                        trail::fail(trail::Why::Shape("an argument type 26.2 does not have"));
+                        return None;
+                    }
+                };
+                write_varint(&mut out, parser);
+                copy_payload(&mut r, &mut out, &mut probe, parser, |cursor| {
+                    azalea_protocol::packets::game::c_commands::BrigadierParser::azalea_read(cursor)
+                        .is_ok()
+                })?;
+                if flags & 0x10 != 0 {
+                    identifier(&mut r, &mut out)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    write_varint(&mut out, r.varint()?);
+    (r.remaining() == 0).then(|| out.into_boxed_slice())
+}
+
+fn map_color(ids: &Ids) -> Option<i32> {
+    const MAP_COLOR_776: i32 = 45;
+    if ids.wire == 776 {
+        return Some(MAP_COLOR_776);
+    }
+    Remap::between(776, ids.wire)?.map(IdSpace::DataComponentType, MAP_COLOR_776)
+}
+
+fn added_in_777(native: i32) -> bool {
+    Remap::between(NATIVE.protocol, 776).is_some_and(|back| {
+        (0..back.source_len(IdSpace::DataComponentType)).contains(&native)
+            && back.map(IdSpace::DataComponentType, native).is_none()
+    })
+}
+
+fn copy_value<T: AzBuf>(kind: DataComponentKind, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    let mut cursor = std::io::Cursor::new(r.rest());
+    if let Err(e) = T::azalea_read(&mut cursor) {
+        trail::fail_decode(kind, &e);
+        return None;
+    }
+    out.extend_from_slice(r.take(usize::try_from(cursor.position()).ok()?)?);
+    Some(())
+}
+
+fn instrument(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    let holder = r.varint()?;
+    write_varint(out, holder);
+    if holder != 0 {
+        return Some(());
+    }
+    sound_holder_way(ids, way, r, out)?;
+    out.extend_from_slice(r.take(8)?);
+    match way {
+        Way::In => write_varint(out, 0),
+        Way::Out => {
+            r.varint()?;
+        }
+    }
+    nbt_tag(r, out)
+}
+
+const CONSUME_TELEPORT_RANDOMLY: i32 = 3;
+const CONSUME_PLAY_SOUND: i32 = 4;
+
+fn consume_effects(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    let n = r.count()?;
+    write_varint(out, n as i32);
+    let mut probe = Vec::new();
+    for _ in 0..n {
+        let kind = r.varint()?;
+        write_varint(out, kind);
+        match kind {
+            CONSUME_TELEPORT_RANDOMLY => {
+                out.extend_from_slice(r.take(4)?);
+                match way {
+                    Way::In => out.push(1),
+                    Way::Out => {
+                        r.u8()?;
+                    }
+                }
+            }
+            CONSUME_PLAY_SOUND => sound_holder_way(ids, way, r, out)?,
+            _ => copy_payload(r, out, &mut probe, kind, |cursor| {
+                azalea_inventory::item::consume_effect::ConsumeEffect::azalea_read(cursor).is_ok()
+            })?,
+        }
+    }
+    Some(())
+}
+
+fn pot_decorations(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    let brick = azalea_registry::builtin::ItemKind::Brick.to_u32() as i32;
+    match way {
+        Way::In => {
+            let n = r.count()?;
+            if n > 4 {
+                trail::fail(trail::Why::Shape("more than four pot sides"));
+                return None;
+            }
+            let mut sides = [None; 4];
+            for side in sides.iter_mut().take(n) {
+                let item = way.map(ids, IdSpace::Item, r.varint()?)?;
+                *side = (item != brick).then_some(item);
+            }
+            for side in sides {
+                match side {
+                    Some(item) => {
+                        out.push(1);
+                        write_varint(out, item);
+                        out.extend_from_slice(&[1, 0, 0]);
+                    }
+                    None => out.push(0),
+                }
+            }
+        }
+        Way::Out => {
+            let mut cursor = std::io::Cursor::new(r.rest());
+            let value = match azalea_inventory::components::PotDecorations::azalea_read(&mut cursor)
+            {
+                Ok(value) => value,
+                Err(e) => {
+                    trail::fail_decode(DataComponentKind::PotDecorations, &e);
+                    return None;
+                }
+            };
+            r.take(usize::try_from(cursor.position()).ok()?)?;
+            write_varint(out, 4);
+            for side in [&value.back, &value.left, &value.right, &value.front] {
+                let native = side
+                    .as_ref()
+                    .map_or(brick, |stack| stack.kind().to_u32() as i32);
+                write_varint(out, way.map(ids, IdSpace::Item, native)?);
+            }
+        }
+    }
+    Some(())
+}
+
+fn trim_material(way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    let holder = r.varint()?;
+    write_varint(out, holder);
+    if holder != 0 {
+        return Some(());
+    }
+    let len = r.count()?;
+    let name = std::str::from_utf8(r.take(len)?).ok()?;
+    match way {
+        Way::In => {
+            let overrides = r.count()?;
+            for _ in 0..overrides {
+                skip_string(r)?;
+                skip_string(r)?;
+            }
+            const PREFIX: &str = "minecraft:trim/";
+            write_varint(out, (PREFIX.len() + name.len()) as i32);
+            out.extend_from_slice(PREFIX.as_bytes());
+            out.extend_from_slice(name.as_bytes());
+        }
+        Way::Out => {
+            let path = name.split_once(':').map_or(name, |(_, path)| path);
+            let suffix = path.strip_prefix("trim/").unwrap_or(path);
+            write_varint(out, suffix.len() as i32);
+            out.extend_from_slice(suffix.as_bytes());
+            write_varint(out, 0);
+        }
+    }
+    nbt_tag(r, out)
+}
+
+fn registry_data(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    let len = r.count()?;
+    if r.take(len)? != b"minecraft:trim_material".as_slice() {
+        return Some(Box::from(body));
+    }
+    let mut cursor = std::io::Cursor::new(body);
+    let mut packet = ClientboundRegistryData::azalea_read(&mut cursor).ok()?;
+    for (_, data) in &mut packet.entries {
+        let Some(simdnbt::owned::NbtTag::Compound(material)) = data else {
+            continue;
+        };
+        material.remove("override_armor_assets");
+        let Some(simdnbt::owned::NbtTag::String(suffix)) = material.remove("asset_name") else {
+            continue;
+        };
+        material.insert("palette_id", format!("minecraft:trim/{}", suffix.to_str()));
+    }
+    let mut out = Vec::with_capacity(body.len());
+    packet.azalea_write(&mut out).ok()?;
+    Some(out.into_boxed_slice())
+}
+
+fn accept_teleportation(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    r.varint()?;
+    Some(Box::from(r.slice_from(0)))
+}
+
+fn punch(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    body.is_empty().then(|| Box::from([0u8]))
+}
+
+pub(crate) fn legacy_swing(off_hand: bool) -> Option<Box<[u8]>> {
+    let id = PacketTable::for_protocol(super::session())?.id(
+        Phase::Game,
+        Direction::Serverbound,
+        "swing",
+    )?;
+    Some(frame(id, &[u8::from(off_hand)]))
+}
+
+const ACTION_CHANGE_DESTROY_DIRECTION: i32 = 1;
+
+fn player_action(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    let action = r.varint()?;
+    let action = match action {
+        ACTION_CHANGE_DESTROY_DIRECTION => return Some(Box::default()),
+        a if a > ACTION_CHANGE_DESTROY_DIRECTION => a - 1,
+        a => a,
+    };
+    let mut out = Vec::with_capacity(body.len());
+    write_varint(&mut out, action);
+    out.extend_from_slice(r.rest());
+    Some(out.into_boxed_slice())
+}
+
+fn sign_update(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(body);
+    let pos = r.take(8)?;
+    let lines_at = r.pos();
+    for _ in 0..4 {
+        skip_string(&mut r)?;
+    }
+    let lines = &body[lines_at..r.pos()];
+    let slot = r.varint()?;
+    if r.remaining() != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len());
+    out.extend_from_slice(pos);
+    out.push(u8::from(slot == 1));
+    out.extend_from_slice(lines);
+    Some(out.into_boxed_slice())
 }
 
 #[cfg(test)]
@@ -2980,7 +3638,7 @@ mod tests {
 
     #[test]
     fn every_inbound_id_lands_on_the_same_name() {
-        for (h, protocol) in [(hop(), 774), (hop775(), 775)] {
+        for (h, protocol) in [(hop(), 774), (hop775(), 775), (Hop::v776(), 776)] {
             let old = PacketTable::for_protocol(protocol).unwrap();
             let new = PacketTable::native();
             for wire in 0..old.count(Phase::Game, Direction::Clientbound) {
@@ -3024,13 +3682,11 @@ mod tests {
     fn every_outbound_id_lands_on_the_same_name_or_is_suppressed() {
         assert_eq!(
             suppressed(hop(), 774),
-            ["attack", "set_game_rule", "spectator_action"],
+            ["attack", "punch", "set_game_rule", "spectator_action"],
             "774 has no packet of any of these names"
         );
-        assert!(
-            suppressed(hop775(), 775).is_empty(),
-            "775 has every one of 26.2's serverbound packets, one under its older name"
-        );
+        assert_eq!(suppressed(hop775(), 775), ["punch"]);
+        assert_eq!(suppressed(Hop::v776(), 776), ["punch"]);
     }
 
     #[test]
@@ -3085,7 +3741,7 @@ mod tests {
     }
 
     #[test]
-    fn the_other_phases_pass_through() {
+    fn the_other_phases_pass_through_where_ids_agree() {
         let h = hop();
         for phase in [
             ConnectionProtocol::Handshake,
@@ -3435,13 +4091,23 @@ mod tests {
         let states = container_bytes(BITS as u8, &[], &pack(&ids));
         let out = sections(self::ids(), &section_bytes(&states)).expect("a whole section");
 
+        const OUT_BITS: usize = 16;
         let expected: Vec<i32> = ids.iter().map(|id| moved(*id)).collect();
+        let mut repacked = vec![0u64; SECTION_STATES.div_ceil(64 / OUT_BITS)];
+        for (i, id) in expected.iter().enumerate() {
+            repacked[i / (64 / OUT_BITS)] |= (*id as u64) << ((i % (64 / OUT_BITS)) * OUT_BITS);
+        }
         let mut r = Reader::new(&out);
         r.take(4);
-        assert_eq!(r.u8(), Some(BITS as u8), "the width did not need to change");
-        for word in pack(&expected) {
+        assert_eq!(
+            r.u8(),
+            Some(OUT_BITS as u8),
+            "widened to this client's global width"
+        );
+        for word in repacked {
             assert_eq!(r.u64(), Some(word));
         }
+        assert_eq!(global_bits(self::ids()), (15, 16));
     }
 
     #[test]
@@ -3464,7 +4130,8 @@ mod tests {
     #[test]
     fn the_chunk_packet_keeps_its_head_and_tail() {
         let blob = section_bytes(&container_bytes(0, &[SECOND_RUN], &[]));
-        let tail = [0x00u8, 0xDE, 0xAD, 0xBE, 0xEF];
+        let tail = [0x00u8, 1, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0];
+        let translated_tail = [0x00u8, 1, 5, 0, 0, 0, 0, 0];
 
         let mut body = Vec::new();
         body.extend_from_slice(&1i32.to_be_bytes());
@@ -3490,8 +4157,8 @@ mod tests {
         r.take(blob.len() + 2);
         assert_eq!(
             r.rest(),
-            tail,
-            "no block entities, and the light is untouched"
+            translated_tail,
+            "no block entities, and the masks reshaped"
         );
     }
 
@@ -3663,7 +4330,8 @@ mod tests {
 
     const ITEM_AT_THE_SEAM: i32 = 230;
     const COMPONENT_AT_THE_SEAM: i32 = 41;
-    const ITEM_AT_THE_SEAM_NATIVE: i32 = 258;
+    const COMPONENT_AT_THE_SEAM_NATIVE: i32 = 45;
+    const ITEM_AT_THE_SEAM_NATIVE: i32 = 300;
     const COW_VARIANT_774: i32 = 22;
     const COW_VARIANT_775: i32 = 23;
 
@@ -3715,7 +4383,7 @@ mod tests {
             Some(COMPONENT_AT_THE_SEAM - 1),
             "below the seam"
         );
-        assert_eq!(r.varint(), Some(COMPONENT_AT_THE_SEAM + 1), "at it");
+        assert_eq!(r.varint(), Some(COMPONENT_AT_THE_SEAM_NATIVE), "at it");
         assert_eq!(r.remaining(), 0);
     }
 
@@ -3739,16 +4407,20 @@ mod tests {
         write_varint(&mut body, ITEM_AT_THE_SEAM);
         write_varint(&mut body, 0);
         write_varint(&mut body, 0);
-        let mut tail = Vec::new();
-        write_varint(&mut tail, 2);
-        tail.extend_from_slice(&0i32.to_be_bytes());
-        tail.extend_from_slice(&[0u8; 8]);
-        write_varint(&mut tail, 1);
-        write_varint(&mut tail, 1);
-        identifier(&mut Reader::new(b"\x04crit"), &mut tail).unwrap();
-        tail.push(0);
-        tail.extend_from_slice(&[0, 0, 1]);
-        body.extend_from_slice(&tail);
+        let xy = [0x3F, 0x80, 0, 0, 0x40, 0, 0, 0];
+        let mut display_tail = Vec::new();
+        write_varint(&mut display_tail, 2);
+        display_tail.extend_from_slice(&0i32.to_be_bytes());
+        let mut holder_tail = Vec::new();
+        write_varint(&mut holder_tail, 1);
+        write_varint(&mut holder_tail, 1);
+        identifier(&mut Reader::new(b"\x04crit"), &mut holder_tail).unwrap();
+        holder_tail.push(0);
+        let rest = [0, 0, 1];
+        body.extend_from_slice(&display_tail);
+        body.extend_from_slice(&xy);
+        body.extend_from_slice(&holder_tail);
+        body.extend_from_slice(&rest);
 
         let out = update_advancements(ids(), &body).expect("rewrites");
         let mut want = head;
@@ -3756,7 +4428,10 @@ mod tests {
         write_varint(&mut want, 1);
         write_varint(&mut want, 0);
         write_varint(&mut want, 0);
-        want.extend_from_slice(&tail);
+        want.extend_from_slice(&display_tail);
+        want.extend_from_slice(&holder_tail);
+        want.extend_from_slice(&xy);
+        want.extend_from_slice(&rest);
         assert_eq!(&out[..], &want[..]);
     }
 
@@ -3911,8 +4586,8 @@ mod tests {
         };
         let kind = DataComponentKind::Tool;
         for (ids, wire, native) in [
-            (ids775(), vec![1, 998], vec![1, 1025]),
-            (ids(), vec![157, 158], vec![157, 159]),
+            (ids775(), vec![1, 998], vec![1, 1115]),
+            (ids(), vec![157, 158], vec![200, 202]),
         ] {
             for (w, n) in wire.iter().zip(&native) {
                 assert_eq!(
@@ -3947,14 +4622,14 @@ mod tests {
             }),
             ..Equippable::new()
         };
-        assert_eq!(ids775().to_native.map(IdSpace::EntityType, 130), Some(131));
+        assert_eq!(ids775().to_native.map(IdSpace::EntityType, 130), Some(134));
         let kind = DataComponentKind::Equippable;
         assert_eq!(
             walked(ids775(), Way::In, kind, &encoded(&saddle([5, 130]))),
-            encoded(&saddle([5, 131]))
+            encoded(&saddle([6, 134]))
         );
         assert_eq!(
-            walked(ids775(), Way::Out, kind, &encoded(&saddle([5, 131]))),
+            walked(ids775(), Way::Out, kind, &encoded(&saddle([6, 134]))),
             encoded(&saddle([5, 130]))
         );
     }
@@ -3975,6 +4650,7 @@ mod tests {
                 sound_event: sound(id),
                 use_duration: 7.0,
                 range: 256.0,
+                durability_damage: 0,
                 description: "horn".into(),
             }),
         };
@@ -3989,12 +4665,12 @@ mod tests {
         let horn_kind = DataComponentKind::Instrument;
         let disc_kind = DataComponentKind::JukeboxPlayable;
         assert_eq!(
-            walked(ids775(), Way::In, horn_kind, &encoded(&horn(300))),
+            walked(ids775(), Way::In, horn_kind, &horn_wire(300, &horn(300))),
             encoded(&horn(native))
         );
         assert_eq!(
             walked(ids775(), Way::Out, horn_kind, &encoded(&horn(native))),
-            encoded(&horn(300))
+            horn_wire(300, &horn(300))
         );
         assert_eq!(
             walked(ids775(), Way::In, disc_kind, &encoded(&disc(300))),
@@ -4012,6 +4688,13 @@ mod tests {
         );
     }
 
+    fn horn_wire(sound: i32, horn: &azalea_inventory::components::Instrument) -> Vec<u8> {
+        let mut bytes = encoded(horn);
+        let at = 1 + varint_len(sound + 1) + 8;
+        assert_eq!(bytes.remove(at), 0);
+        bytes
+    }
+
     #[test]
     fn a_774_lazy_reference_loses_and_regains_its_prefix() {
         use azalea_inventory::components::{Instrument, InstrumentData};
@@ -4024,6 +4707,7 @@ mod tests {
                 ),
                 use_duration: 7.0,
                 range: 256.0,
+                durability_damage: 0,
                 description: "horn".into(),
             }),
         };
@@ -4035,6 +4719,11 @@ mod tests {
         let kind = DataComponentKind::Instrument;
         let mut wire = vec![1];
         wire.extend(encoded(&horn));
+        let wire = {
+            let mut prefixed = vec![1];
+            prefixed.extend(horn_wire(3, &horn));
+            prefixed
+        };
         assert_eq!(walked(ids(), Way::In, kind, &wire), encoded(&horn));
         assert_eq!(walked(ids(), Way::Out, kind, &encoded(&horn)), wire);
 
@@ -4468,6 +5157,90 @@ mod tests {
         );
     }
 
+    fn tag_display(kind: i32, holder_set: bool) -> Vec<u8> {
+        let name = b"minecraft:planks";
+        let mut out = Vec::new();
+        write_varint(&mut out, kind);
+        if holder_set {
+            write_varint(&mut out, 0);
+        }
+        write_varint(&mut out, name.len() as i32);
+        out.extend_from_slice(name);
+        out
+    }
+
+    fn hops_with_tag_kind() -> [(&'static Ids, i32); 3] {
+        [
+            (ids(), 4),
+            (ids775(), SLOT_DISPLAY_TAG),
+            (&Hop::v776().ids, SLOT_DISPLAY_TAG),
+        ]
+    }
+
+    #[test]
+    fn a_stonecutter_tag_display_becomes_a_holder_set() {
+        for (ids, kind) in hops_with_tag_kind() {
+            let body = |display: Vec<u8>| {
+                let mut out = Vec::new();
+                write_varint(&mut out, 0);
+                write_varint(&mut out, 1);
+                write_varint(&mut out, 0);
+                write_varint(&mut out, 14);
+                out.extend_from_slice(b"minecraft:logs");
+                out.extend_from_slice(&display);
+                out
+            };
+            let out = update_recipes(ids, &body(tag_display(kind, false)));
+            assert_eq!(
+                out.as_deref(),
+                Some(&body(tag_display(SLOT_DISPLAY_TAG, true))[..])
+            );
+        }
+    }
+
+    #[test]
+    fn a_recipe_book_tag_display_becomes_a_holder_set() {
+        for (ids, kind) in hops_with_tag_kind() {
+            let body = |display: Vec<u8>| {
+                let mut out = Vec::new();
+                for value in [1, 7, 0, 1] {
+                    write_varint(&mut out, value);
+                }
+                out.extend_from_slice(&display);
+                for value in [0, 0, 0, 3] {
+                    write_varint(&mut out, value);
+                }
+                out.extend_from_slice(&[0, 1, 0]);
+                out
+            };
+            let out = recipe_book_add(ids, &body(tag_display(kind, false)));
+            assert_eq!(
+                out.as_deref(),
+                Some(&body(tag_display(SLOT_DISPLAY_TAG, true))[..])
+            );
+        }
+    }
+
+    #[test]
+    fn a_ghost_recipe_tag_display_becomes_a_holder_set() {
+        for (ids, kind) in hops_with_tag_kind() {
+            let body = |display: Vec<u8>| {
+                let mut out = Vec::new();
+                write_varint(&mut out, 3);
+                write_varint(&mut out, 3);
+                out.extend_from_slice(&display);
+                write_varint(&mut out, 0);
+                write_varint(&mut out, 0);
+                out
+            };
+            let out = place_ghost_recipe(ids, &body(tag_display(kind, false)));
+            assert_eq!(
+                out.as_deref(),
+                Some(&body(tag_display(SLOT_DISPLAY_TAG, true))[..])
+            );
+        }
+    }
+
     #[test]
     fn a_ghost_recipe_moves_its_slot_displays() {
         let item_775 = 1000;
@@ -4526,7 +5299,7 @@ mod tests {
         assert_eq!(r.remaining(), 0, "the delay was consumed");
 
         let mut r = Reader::new(&out);
-        assert_eq!(r.varint(), Some(112), "26.2's shriek");
+        assert_eq!(r.varint(), Some(115), "26.3's shriek");
         assert_eq!(r.varint(), Some(40));
     }
 
@@ -4547,21 +5320,27 @@ mod tests {
     fn level_particles_keeps_its_header() {
         let mut body = vec![1, 0];
         body.extend_from_slice(&[0u8; 3 * 8]);
-        body.extend_from_slice(&[0u8; 4 * 4]);
+        body.extend_from_slice(&[0u8; 3 * 4]);
+        body.extend_from_slice(&2.5f32.to_be_bytes());
         body.extend_from_slice(&7i32.to_be_bytes());
-        let header = body.len();
         write_varint(&mut body, 109);
         write_varint(&mut body, FIRST_RUN);
 
         let out = level_particles(ids(), &body).expect("a whole packet");
-        assert_eq!(&out[..header], &body[..header]);
-        let mut r = Reader::new(&out[header..]);
+        let mut r = Reader::new(&out);
         assert_eq!(r.varint(), Some(DUST_PILLAR_NATIVE));
         assert_eq!(r.varint(), Some(moved(FIRST_RUN)));
+        assert_eq!(r.take(2 + 3 * 8 + 3 * 4), Some(&body[..2 + 3 * 8 + 3 * 4]));
+        for _ in 0..3 {
+            assert_eq!(r.take(4), Some(&2.5f32.to_be_bytes()[..]));
+        }
+        assert_eq!(r.varint(), Some(7));
+        assert_eq!(r.varint(), Some(0));
+        assert_eq!(r.remaining(), 0);
     }
 
     const SOUND_774: i32 = 280;
-    const DUST_PILLAR_NATIVE: i32 = 118;
+    const DUST_PILLAR_NATIVE: i32 = 121;
 
     #[test]
     fn a_sound_moves_through_the_holder() {
@@ -4625,6 +5404,7 @@ mod tests {
         assert_eq!(r.varint(), Some(3), "below the seam, so unmoved");
         assert_eq!(r.take(8), Some(&[0u8; 8][..]));
         assert_eq!(r.varint(), Some(4));
+        assert_eq!(r.u8(), Some(1), "26.3's playSound, always on for 26.2");
         assert_eq!(r.remaining(), 0);
     }
 
@@ -4698,7 +5478,7 @@ mod tests {
         let out = block_event(ids(), &body).unwrap();
         let mut r = Reader::new(&out);
         assert_eq!(r.take(10), Some(&body[..10]));
-        assert_eq!(r.varint(), Some(502), "past both inserted blocks");
+        assert_eq!(r.varint(), Some(555), "past every inserted block");
         assert_eq!(r.remaining(), 0);
     }
 
@@ -4729,8 +5509,8 @@ mod tests {
         );
         assert_eq!(
             (r.varint(), r.varint(), r.varint()),
-            (Some(6), Some(40), Some(9)),
-            "an entity type below the seam keeps its id"
+            (Some(6), Some(41), Some(9)),
+            "below `sulfur_cube`, but 26.3 inserted one lower still"
         );
     }
 
@@ -4845,7 +5625,7 @@ mod tests {
 
     #[test]
     fn a_775_only_item_empties_the_desync_check_rather_than_the_frame() {
-        const GOLDEN_DANDELION: i32 = 257;
+        const GOLDEN_DANDELION: i32 = 299;
         assert_eq!(
             ids().from_native.map(IdSpace::Item, GOLDEN_DANDELION),
             None,
@@ -4884,7 +5664,7 @@ mod tests {
         write_varint(&mut body, ITEM_AT_THE_SEAM_NATIVE);
         write_varint(&mut body, 1);
         write_varint(&mut body, 0);
-        write_varint(&mut body, COMPONENT_AT_THE_SEAM + 1);
+        write_varint(&mut body, COMPONENT_AT_THE_SEAM_NATIVE);
         write_varint(&mut body, 3);
         body.extend_from_slice(&[1, 2, 3]);
 
@@ -4901,7 +5681,7 @@ mod tests {
     }
 
     const MODDED_774: i32 = 1505 + 7;
-    const MODDED_NATIVE: i32 = 1537 + 7;
+    const MODDED_NATIVE: i32 = 1658 + 7;
 
     #[test]
     fn a_modded_stack_comes_in_past_the_end_and_the_walk_goes_on() {
@@ -5173,10 +5953,16 @@ mod tests {
         assert_eq!(&out[..head.len()], &head[..]);
         assert_eq!(&out[head.len()..], &[ONLINE_MODE, 1]);
 
+        let at = out
+            .iter()
+            .rposition(|&b| b == 0xFF)
+            .expect("the previous game type");
+        let out = login_777(ids775(), &out).expect("a whole 26.2 login");
+        assert_eq!(out[at], 0);
         let mut cursor = std::io::Cursor::new(&out[..]);
         let packet =
             azalea_protocol::packets::game::c_login::ClientboundLogin::azalea_read(&mut cursor)
-                .expect("decodes as 26.2");
+                .expect("decodes as 26.3");
         assert_eq!(cursor.position() as usize, out.len());
         assert!(!packet.online_mode);
         assert!(
@@ -5439,7 +6225,7 @@ mod tests {
             "both counts as sent"
         );
         assert_eq!(r.u8(), Some(0));
-        assert_eq!(r.varint(), Some(27_160));
+        assert_eq!(r.varint(), Some(30_517));
     }
 
     #[test]
@@ -5479,13 +6265,13 @@ mod tests {
         let out = add_entity(ids775(), &add_entity_bytes(130, 77)).expect("a whole packet");
         assert_eq!(
             &*out,
-            &add_entity_bytes(131, 77)[..],
+            &add_entity_bytes(134, 77)[..],
             "the data is not a state here"
         );
 
         let falling = EntityKind::FallingBlock.to_u32() as i32;
         let out = add_entity(ids775(), &add_entity_bytes(falling, 24_687)).unwrap();
-        assert_eq!(&*out, &add_entity_bytes(falling, 27_160)[..]);
+        assert_eq!(&*out, &add_entity_bytes(falling, 30_517)[..]);
     }
 
     #[test]
@@ -5500,7 +6286,7 @@ mod tests {
         assert_eq!(r.count(), Some(1));
         assert_eq!(
             (r.varint(), r.varint(), r.varint()),
-            (Some(STAT_KILLED_BY), Some(131), Some(2))
+            (Some(STAT_KILLED_BY), Some(134), Some(2))
         );
     }
 
@@ -5531,7 +6317,7 @@ mod tests {
         }
         let out = translated(|r, out| slot_display(ids775(), r, out), &wire);
         let mut want = Vec::new();
-        for v in [SLOT_DISPLAY_ONLY_WITH_COMPONENT, SLOT_DISPLAY_ITEM, 53, 79] {
+        for v in [SLOT_DISPLAY_ONLY_WITH_COMPONENT, SLOT_DISPLAY_ITEM, 53, 81] {
             write_varint(&mut want, v);
         }
         assert_eq!(out, want);
@@ -5880,14 +6666,19 @@ mod tests {
     }
 
     #[test]
-    fn configuration_tags_are_rewritten_in_place() {
-        let id = PacketTable::native()
-            .id(Phase::Configuration, Direction::Clientbound, "update_tags")
-            .expect("26.2 has update_tags");
+    fn configuration_tags_are_rewritten_and_moved() {
+        let table = |t: &PacketTable| {
+            t.id(Phase::Configuration, Direction::Clientbound, "update_tags")
+                .expect("update_tags")
+        };
+        let (wire_id, id) = (table(PacketTable::v26_1_1()), table(PacketTable::native()));
+        assert_eq!((wire_id, id), (13, 14));
         let wire = tags_body(&[("minecraft:item", "minecraft:logs", vec![26])]);
         let want = tags_body(&[("minecraft:item", "minecraft:logs", vec![53])]);
-        let out = hop775().inbound(ConnectionProtocol::Configuration, framed(id, &wire));
+        let out = hop775().inbound(ConnectionProtocol::Configuration, framed(wire_id, &wire));
         assert_eq!(&*out, &framed(id, &want)[..]);
+        let out = Hop::v776().inbound(ConnectionProtocol::Configuration, framed(10, &[7]));
+        assert_eq!(&*out, &framed(11, &[7])[..], "store_cookie");
     }
 
     #[test]
@@ -5899,5 +6690,265 @@ mod tests {
         );
         assert_eq!(IdSpace::of_registry("worldgen/biome"), None);
         assert_eq!(IdSpace::of_registry("block_state"), None, "not a registry");
+    }
+
+    fn ids776() -> &'static Ids {
+        &Hop::v776().ids
+    }
+
+    #[test]
+    fn a_relative_move_packs_on_ground_into_its_properties() {
+        let pos_rot = [0x2A, 0, 1, 0, 2, 0, 3, 0x10, 0x20, 1];
+        let out = move_entity_pos_rot(ids776(), &pos_rot).unwrap();
+        assert_eq!(&*out, &[0x2A, 1, 0, 1, 0, 2, 0, 3, 0x10, 0x20]);
+        let out = move_entity_pos(ids776(), &[0x2A, 0, 1, 0, 2, 0, 3, 0]).unwrap();
+        assert_eq!(&*out, &[0x2A, 0, 0, 1, 0, 2, 0, 3]);
+        let out = move_entity_rot(ids776(), &[0x2A, 0x10, 0x20, 1]).unwrap();
+        assert_eq!(&*out, &[0x2A, 1, 0x10, 0x20]);
+    }
+
+    #[test]
+    fn a_position_sync_drops_its_delta_and_gains_a_path_type() {
+        let mut body = vec![0x2A];
+        body.extend_from_slice(&[1; 24]);
+        body.extend_from_slice(&[2; 24]);
+        body.extend_from_slice(&[3; 8]);
+        body.push(1);
+        let mut want = vec![0x2A, 0];
+        want.extend_from_slice(&[1; 24]);
+        want.extend_from_slice(&[3; 8]);
+        want.push(1);
+        assert_eq!(&*entity_position_sync(ids776(), &body).unwrap(), &want[..]);
+    }
+
+    #[test]
+    fn a_light_mask_becomes_a_trimmed_byte_array() {
+        let mut body = vec![5, 6, 2];
+        body.extend_from_slice(&0x0102u64.to_be_bytes());
+        body.extend_from_slice(&0u64.to_be_bytes());
+        body.extend_from_slice(&[0, 0, 0, 1, 0]);
+        let out = light_update(ids776(), &body).unwrap();
+        assert_eq!(&*out, &[5, 6, 2, 0x02, 0x01, 0, 0, 0, 1, 0]);
+    }
+
+    #[test]
+    fn a_partial_chat_filter_mask_changes_encoding() {
+        let mut body = vec![1];
+        body.extend_from_slice(&[0; 16]);
+        body.push(2);
+        body.push(0);
+        string(&mut body, "hi");
+        body.extend_from_slice(&[0; 16]);
+        body.push(0);
+        body.push(0);
+        let head = body.len();
+        body.push(FILTER_PARTIALLY_FILTERED as u8);
+        body.push(1);
+        body.extend_from_slice(&0b101u64.to_be_bytes());
+        body.extend_from_slice(&[9, 9]);
+        let out = player_chat(ids776(), &body).unwrap();
+        assert_eq!(&out[..head], &body[..head]);
+        assert_eq!(&out[head..], &[2, 1, 0b101, 9, 9]);
+    }
+
+    #[test]
+    fn the_previous_game_type_becomes_optional() {
+        let spawn_info = |previous: u8| {
+            let mut b = vec![0];
+            string(&mut b, "minecraft:overworld");
+            b.extend_from_slice(&[0; 8]);
+            b.extend_from_slice(&[1, previous, 0, 0, 0, 0, 63]);
+            b
+        };
+        let mut body = spawn_info(0xFF);
+        body.push(3);
+        let mut want = spawn_info(0);
+        want.push(3);
+        assert_eq!(&*respawn(ids776(), &body).unwrap(), &want[..]);
+        let mut body = spawn_info(2);
+        body.push(3);
+        let mut want = spawn_info(3);
+        want.push(3);
+        assert_eq!(&*respawn(ids776(), &body).unwrap(), &want[..]);
+    }
+
+    #[test]
+    fn a_swing_becomes_a_swing_animation_and_the_rest_renumber() {
+        let swing = Hop::v776().watched.swing_animation;
+        let (id, body) = animate(swing, &[0x2A, ANIMATE_SWING_OFF]).unwrap();
+        assert_eq!(id, Some(swing));
+        assert_eq!(
+            &*body,
+            &[0x2A, 1, SWING_WHACK as u8, SWING_DEFAULT_TICKS as u8]
+        );
+        let (id, body) = animate(swing, &[0x2A, ANIMATE_MAGIC_CRIT]).unwrap();
+        assert_eq!(id, None);
+        assert_eq!(&*body, &[0x2A, 2]);
+    }
+
+    #[test]
+    fn a_command_argument_type_moves() {
+        let mut body = vec![2, 0, 1, 1];
+        body.push(0x02 | 0x08 | 0x10);
+        body.push(0);
+        body.push(0);
+        string(&mut body, "who");
+        body.push(56);
+        string(&mut body, "minecraft:ask_server");
+        body.push(0);
+        let out = commands(ids776(), &body).unwrap();
+        let mut want = body.clone();
+        let at = want.iter().position(|&b| b == 56).unwrap();
+        want[at] = 61;
+        assert_eq!(&*out, &want[..]);
+    }
+
+    #[test]
+    fn pot_sherds_become_templates_and_a_brick_side_is_empty() {
+        let brick = ids776()
+            .from_native
+            .map(
+                IdSpace::Item,
+                azalea_registry::builtin::ItemKind::Brick.to_u32() as i32,
+            )
+            .unwrap();
+        let mut wire = Vec::new();
+        write_varint(&mut wire, 2);
+        write_varint(&mut wire, 25);
+        write_varint(&mut wire, brick);
+        let out = walked(ids776(), Way::In, DataComponentKind::PotDecorations, &wire);
+        assert_eq!(out, [1, 25, 1, 0, 0, 0, 0, 0]);
+        let back = walked(ids776(), Way::Out, DataComponentKind::PotDecorations, &out);
+        let mut want = vec![4, 25];
+        for _ in 0..3 {
+            write_varint(&mut want, brick);
+        }
+        assert_eq!(back, want);
+    }
+
+    #[test]
+    fn an_inline_trim_material_becomes_a_palette_id() {
+        let description = [8u8, 0, 1, b'x'];
+        let mut wire = vec![0];
+        string(&mut wire, "iron");
+        wire.push(1);
+        string(&mut wire, "minecraft:iron");
+        string(&mut wire, "iron_darker");
+        wire.extend_from_slice(&description);
+        let mut want = vec![0];
+        string(&mut want, "minecraft:trim/iron");
+        want.extend_from_slice(&description);
+        let mut out = Vec::new();
+        trim_material(Way::In, &mut Reader::new(&wire), &mut out).unwrap();
+        assert_eq!(out, want);
+        let mut back = Vec::new();
+        trim_material(Way::Out, &mut Reader::new(&want), &mut back).unwrap();
+        let mut plain = vec![0];
+        string(&mut plain, "iron");
+        plain.push(0);
+        plain.extend_from_slice(&description);
+        assert_eq!(back, plain);
+    }
+
+    #[test]
+    fn a_trim_material_entry_gets_a_palette_id() {
+        use simdnbt::owned::{NbtCompound, NbtTag};
+        let mut overrides = NbtCompound::new();
+        overrides.insert("minecraft:iron", "iron_darker");
+        let mut material = NbtCompound::new();
+        material.insert("asset_name", "iron");
+        material.insert("override_armor_assets", NbtTag::Compound(overrides));
+        let packet = ClientboundRegistryData {
+            registry_id: Identifier::new("minecraft:trim_material"),
+            entries: vec![
+                (
+                    Identifier::new("minecraft:iron"),
+                    Some(NbtTag::Compound(material)),
+                ),
+                (Identifier::new("minecraft:gold"), None),
+            ],
+        };
+        let mut body = Vec::new();
+        packet.azalea_write(&mut body).unwrap();
+        let out = registry_data(ids776(), &body).expect("rewritten");
+        let out = ClientboundRegistryData::azalea_read(&mut std::io::Cursor::new(&*out)).unwrap();
+        let Some(NbtTag::Compound(iron)) = &out.entries[0].1 else {
+            panic!("iron lost its data");
+        };
+        assert_eq!(
+            iron.string("palette_id")
+                .map(|s| s.to_str().into_owned())
+                .as_deref(),
+            Some("minecraft:trim/iron")
+        );
+        assert!(!iron.contains("asset_name"));
+        assert!(!iron.contains("override_armor_assets"));
+        assert!(out.entries[1].1.is_none());
+    }
+
+    #[test]
+    fn a_random_teleport_gains_directional_particles() {
+        let mut wire = vec![1, CONSUME_TELEPORT_RANDOMLY as u8];
+        wire.extend_from_slice(&16f32.to_be_bytes());
+        let out = walked(ids776(), Way::In, DataComponentKind::DeathProtection, &wire);
+        let mut want = wire.clone();
+        want.push(1);
+        assert_eq!(out, want);
+        assert_eq!(
+            walked(
+                ids776(),
+                Way::Out,
+                DataComponentKind::DeathProtection,
+                &want
+            ),
+            wire
+        );
+    }
+
+    #[test]
+    fn a_map_color_is_left_out() {
+        let mut wire = vec![1];
+        write_varint(&mut wire, 25);
+        wire.extend_from_slice(&[1, 0, 45, 0, 0, 0, 7]);
+        let out = translated(|r, out| item_stack(ids776(), r, out), &wire);
+        assert_eq!(out, [1, 25, 0, 0]);
+    }
+
+    #[test]
+    fn serverbound_layouts_go_back_to_26_2() {
+        let mut accept = vec![7];
+        accept.extend_from_slice(&[0; 3 * 8 + 2 * 4]);
+        assert_eq!(&*accept_teleportation(ids776(), &accept).unwrap(), &[7]);
+        assert_eq!(&*punch(ids776(), &[]).unwrap(), &[0]);
+        assert_eq!(&*player_action(ids776(), &[1, 9]).unwrap(), &[] as &[u8]);
+        assert_eq!(&*player_action(ids776(), &[8, 9]).unwrap(), &[7, 9], "stab");
+        assert_eq!(&*player_action(ids776(), &[0, 9]).unwrap(), &[0, 9]);
+        let mut sign = vec![0; 8];
+        for line in ["a", "b", "c", "d"] {
+            string(&mut sign, line);
+        }
+        sign.push(1);
+        let mut want = vec![0; 8];
+        want.push(1);
+        want.extend_from_slice(&sign[8..sign.len() - 1]);
+        assert_eq!(&*sign_update(ids776(), &sign).unwrap(), &want[..]);
+    }
+
+    #[test]
+    fn a_punch_is_a_main_hand_swing_on_the_wire() {
+        let h = Hop::v776();
+        let out = h.outbound(
+            ConnectionProtocol::Game,
+            framed(native_serverbound("punch"), &[]),
+        );
+        let swing = PacketTable::v26_2()
+            .id(Phase::Game, Direction::Serverbound, "swing")
+            .unwrap();
+        assert_eq!(&*out, &framed(swing, &[0])[..]);
+        let change = framed(
+            native_serverbound("player_action"),
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        );
+        assert!(h.outbound(ConnectionProtocol::Game, change).is_empty());
     }
 }

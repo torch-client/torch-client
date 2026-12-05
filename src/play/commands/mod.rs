@@ -186,6 +186,10 @@ pub struct SuggestionClient {
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(0);
 
+pub(crate) fn next_request_id() -> u32 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 const HELD_REPLIES: usize = 32;
 
 impl SuggestionClient {

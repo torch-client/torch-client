@@ -57,6 +57,8 @@ const WARM_TICKS: u32 = 6;
 
 const STEER_TICKS: u32 = 16;
 
+const ACK_TICKS: u32 = 40;
+
 static EDGE: Edge = Edge::new(Id::Scaffold);
 
 static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
@@ -89,6 +91,8 @@ struct Run {
     activated: bool,
     y_threshold: f64,
     now: u64,
+    pending: Option<([BlockPos; 2], u32)>,
+    awaiting: bool,
 }
 
 impl Run {
@@ -114,6 +118,8 @@ impl Run {
         activated: false,
         y_threshold: 3.0,
         now: 0,
+        pending: None,
+        awaiting: false,
     };
 
     fn reset_activation(&mut self) {
@@ -308,6 +314,10 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         (look.pitch, look.yaw),
         secondary_use,
     ) {
+        run.pending = Some((
+            [hit.block_pos, target::step(hit.block_pos, hit.direction)],
+            0,
+        ));
         run.place_timer = 0;
         run.still_ticks = 0;
         run.last_xz = (plan.me.pos[0], plan.me.pos[2]);
@@ -470,13 +480,7 @@ fn decide(bot: &Client, shared: &SharedMutex, run: &mut Run, snap: &Snap) -> Out
         return with_tower(Out::idle());
     }
 
-    run.place_timer += 1;
-    if run.place_timer <= s.num(setting::DELAY) as u32 {
-        return with_tower(Out {
-            look: LookAct::Hold,
-            ..Out::idle()
-        });
-    }
+    run.awaiting = awaiting_ack(bot, run, snap);
 
     let Ok(world) = bot.world() else {
         return with_tower(Out::idle());
@@ -498,6 +502,18 @@ fn decide(bot: &Client, shared: &SharedMutex, run: &mut Run, snap: &Snap) -> Out
         reach: s.num(setting::REACH) as f64,
         expand: s.num(setting::EXPAND) as f64,
     };
+
+    run.place_timer += 1;
+    if run.place_timer <= s.num(setting::DELAY) as u32 {
+        let mut out = Out {
+            look: LookAct::Hold,
+            ..Out::idle()
+        };
+        if s.choice(setting::MODE) == ScaffoldMode::GodBridge && run.activated {
+            hold_edge(&ctx, run, &mut out);
+        }
+        return with_tower(out);
+    }
 
     let towering = tower_mode != Tower::Off
         && me.jump
@@ -739,12 +755,59 @@ fn god_bridge(ctx: &Ctx, run: &mut Run) -> Out {
         Some(t) => ctx.prepare(run, t, airborne, ground_y),
         None => LookAct::Hold,
     };
-    Out {
+    let mut out = Out {
         look,
         walk,
         sneak: if sneak { Sneak::Press } else { Sneak::Leave },
         jump: None,
+    };
+    if run.awaiting && me.on_ground {
+        out.walk = Some(0);
+        out.sneak = Sneak::Press;
     }
+    out
+}
+
+fn hold_edge(ctx: &Ctx, run: &Run, out: &mut Out) {
+    if !ctx.snap.me.on_ground {
+        return;
+    }
+    if run.awaiting || ctx.falls(0.0) {
+        out.sneak = Sneak::Press;
+    }
+    if run.awaiting || ctx.falls(0.2) {
+        out.walk = Some(0);
+    }
+}
+
+fn awaiting_ack(bot: &Client, run: &mut Run, snap: &Snap) -> bool {
+    use azalea::interact::BlockStatePredictionHandler;
+
+    let Some((cells, waited)) = run.pending.as_mut() else {
+        return false;
+    };
+    *waited += 1;
+    let (cells, waited) = (*cells, *waited);
+    let unanswered = waited <= ACK_TICKS
+        && bot
+            .component::<BlockStatePredictionHandler>()
+            .is_ok_and(|h| cells.iter().any(|&c| h.is_predicting(c)));
+    if !unanswered {
+        run.pending = None;
+        return false;
+    }
+    let (lo, hi) = (snap.bb.min, snap.bb.max);
+    let (vx, vz) = (snap.me.vel[0], snap.me.vel[2]);
+    let x = (lo.x.min(lo.x + vx) - 0.1, hi.x.max(hi.x + vx) + 0.1);
+    let z = (lo.z.min(lo.z + vz) - 0.1, hi.z.max(hi.z + vz) + 0.1);
+    let layer = snap.me.pos[1].floor() as i32 - 1;
+    cells.iter().any(|c| {
+        c.y == layer
+            && x.0 < (c.x + 1) as f64
+            && x.1 > c.x as f64
+            && z.0 < (c.z + 1) as f64
+            && z.1 > c.z as f64
+    })
 }
 
 fn telly_gates(me: &Me, use_held: bool) -> bool {

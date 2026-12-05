@@ -29,7 +29,6 @@ impl ArmPose {
                 | ArmPose::ThrowTrident
                 | ArmPose::CrossbowCharge
                 | ArmPose::CrossbowHold
-                | ArmPose::Spear
         )
     }
 }
@@ -140,7 +139,6 @@ pub struct HeldItem {
     pub glint: bool,
     pub death_protection: bool,
     pub kinetic: Option<crate::items::kinetic::Kinetic>,
-    pub swing_ticks: u8,
     pub rocket: bool,
     pub profile_skin: Option<ProfileSkin>,
     pub trim: u8,
@@ -258,7 +256,7 @@ impl HeldItem {
     }
 }
 
-pub fn arm_pose_for(item: &HeldItem, using: bool, swinging: bool) -> ArmPose {
+pub fn arm_pose_for(item: &HeldItem, using: bool, swinging: bool, stab: bool) -> ArmPose {
     if item.is_empty() {
         return ArmPose::Empty;
     }
@@ -279,7 +277,7 @@ pub fn arm_pose_for(item: &HeldItem, using: bool, swinging: bool) -> ArmPose {
             }
         }
     }
-    if SPEARS.contains(&item.id) {
+    if stab || SPEARS.contains(&item.id) {
         return ArmPose::Spear;
     }
     ArmPose::Item
@@ -289,10 +287,12 @@ pub fn arm_poses(
     main: &HeldItem,
     off: &HeldItem,
     using_hand: Option<bool>,
-    swinging: bool,
+    swing: Option<(bool, SwingKind)>,
 ) -> (ArmPose, ArmPose) {
-    let main_pose = arm_pose_for(main, using_hand == Some(false), swinging);
-    let mut off_pose = arm_pose_for(off, using_hand == Some(true), swinging);
+    let swinging = swing.is_some();
+    let stab = |off_hand: bool| swing == Some((off_hand, SwingKind::Stab));
+    let main_pose = arm_pose_for(main, using_hand == Some(false), swinging, stab(false));
+    let mut off_pose = arm_pose_for(off, using_hand == Some(true), swinging, stab(true));
     if main_pose.two_handed() {
         off_pose = if off.is_empty() {
             ArmPose::Empty
@@ -312,6 +312,7 @@ pub struct AnimSample {
     pub pitch: f32,
     pub attack_time: f32,
     pub attack_left: bool,
+    pub swing_kind: Option<SwingKind>,
     pub swim_amount: f32,
     pub age_ticks: f32,
     pub death_time: f32,
@@ -420,6 +421,10 @@ pub struct HumanoidAnim {
 }
 
 impl HumanoidAnim {
+    pub(crate) fn pose(&mut self) -> Option<crate::client::tracking::Pose<'_>> {
+        crate::client::tracking::Pose::of_core(&mut self.core)
+    }
+
     pub fn use_ticks(&self) -> u32 {
         self.use_ticks
     }
@@ -436,9 +441,13 @@ impl HumanoidAnim {
                 input.y_rot,
                 input.pitch,
                 input.head_yaw,
-                input
-                    .interpolated
-                    .then(crate::util::interp::Interpolation::new),
+                input.interpolated.then(|| {
+                    crate::util::interp::Interpolation::stepped(
+                        crate::entities::feed::living_update_interval(
+                            azalea_registry::builtin::EntityKind::Player,
+                        ),
+                    )
+                }),
             );
         }
 
@@ -460,12 +469,6 @@ impl HumanoidAnim {
         self.core.step_interpolation();
 
         let alive = self.flags.health > 0.0;
-        let swing_item = if self.core.swing_left() == self.flags.main_arm_left {
-            &self.flags.main_hand
-        } else {
-            &self.flags.off_hand
-        };
-        self.core.set_swing_duration(swing_item.swing_ticks);
         self.core.tick_counters(!alive);
         self.swim.tick(self.flags.visually_swimming);
 
@@ -545,16 +548,17 @@ impl HumanoidAnim {
         self.core.body_rot_pair()
     }
 
-    pub fn swing(&mut self, left_arm: bool) {
-        self.core.swing(left_arm);
-    }
-
     pub fn set_swing_effect(&mut self, ticks: i32) {
         self.core.set_swing_effect(ticks);
     }
 
-    pub fn swing_hand(&mut self, off_hand: bool) {
-        self.core.swing(off_hand != self.flags.main_arm_left);
+    pub fn swing_hand(&mut self, off_hand: bool, animation: SwingAnimation) -> bool {
+        self.core
+            .swing(off_hand != self.flags.main_arm_left, animation)
+    }
+
+    pub fn swing_left_arm(&mut self, left_arm: bool, animation: SwingAnimation) -> bool {
+        self.core.swing(left_arm, animation)
     }
 
     pub fn kinetic_hit(&mut self) -> Option<azalea_registry::builtin::SoundEvent> {
@@ -708,7 +712,8 @@ impl HumanoidAnim {
             &self.flags.main_hand,
             &self.flags.off_hand,
             using_hand,
-            c.swinging(),
+            c.current_swing()
+                .map(|s| (s.left_arm != self.flags.main_arm_left, s.animation.kind)),
         );
         let (right, left) = if self.flags.main_arm_left {
             (off_pose, main_pose)
@@ -721,8 +726,9 @@ impl HumanoidAnim {
             body_yaw,
             head_yaw: wrap_degrees(head_yaw - body_yaw),
             pitch: crate::util::mth::lerp(t, c.x_rot_old, c.x_rot),
-            attack_time: c.attack_time(t),
-            attack_left: c.swing_left(),
+            attack_time: c.swing_animation(t),
+            attack_left: c.current_swing().is_some_and(|s| s.left_arm),
+            swing_kind: c.current_swing().map(|s| s.animation.kind),
             swim_amount: self.swim.get(t),
             age_ticks: self.ticks as f32 + t,
             death_time: c.death_time(t),
@@ -773,7 +779,7 @@ impl HumanoidAnim {
 
 pub use crate::util::mth::{rot_lerp, wrap_degrees};
 
-use crate::entities::living::{HURT_DURATION, LivingCore, SwimAmount};
+use crate::entities::living::{HURT_DURATION, LivingCore, SwimAmount, SwingAnimation, SwingKind};
 
 pub fn hurt_tilt(hurt: f32, dir: f32, death: f32, strength: f32) -> bevy::math::Quat {
     use bevy::math::Quat;
@@ -982,22 +988,28 @@ mod tests {
     }
 
     #[test]
-    fn swing_runs_six_ticks_and_ignores_an_early_retrigger() {
+    fn swing_holds_at_one_and_ignores_an_early_retrigger() {
         let mut a = HumanoidAnim::default();
-        a.swing(false);
+        assert!(a.swing_hand(false, SwingAnimation::DEFAULT));
         a.tick(input(0.0, 0.0));
         assert_eq!(a.sample(1.0).attack_time, 0.0);
         a.tick(input(0.0, 0.0));
         let t2 = a.sample(1.0).attack_time;
         assert!((t2 - 1.0 / 6.0).abs() < 1e-6, "{t2}");
 
-        a.swing(false);
+        assert!(!a.swing_hand(false, SwingAnimation::DEFAULT));
         a.tick(input(0.0, 0.0));
         assert!(a.sample(1.0).attack_time > t2);
 
-        for _ in 0..5 {
+        for _ in 0..4 {
             a.tick(input(0.0, 0.0));
         }
+        assert_eq!(a.sample(1.0).attack_time, 1.0);
+        assert_eq!(a.sample(1.0).swing_kind, Some(SwingKind::Whack));
+        a.tick(input(0.0, 0.0));
+        assert_eq!(a.sample(0.5).attack_time, 1.0);
+        assert_eq!(a.sample(0.5).swing_kind, None);
+        a.tick(input(0.0, 0.0));
         assert_eq!(a.sample(1.0).attack_time, 0.0);
     }
 
@@ -1026,12 +1038,12 @@ mod tests {
     fn shield_only_blocks_while_it_is_the_hand_in_use() {
         let shield = item("shield");
         let empty = HeldItem::default();
-        assert_eq!(arm_poses(&shield, &empty, None, false).0, ArmPose::Item);
+        assert_eq!(arm_poses(&shield, &empty, None, None).0, ArmPose::Item);
         assert_eq!(
-            arm_poses(&shield, &empty, Some(false), false).0,
+            arm_poses(&shield, &empty, Some(false), None).0,
             ArmPose::Block
         );
-        let (right, left) = arm_poses(&empty, &shield, Some(true), false);
+        let (right, left) = arm_poses(&empty, &shield, Some(true), None);
         assert_eq!((right, left), (ArmPose::Empty, ArmPose::Block));
     }
 
@@ -1039,10 +1051,10 @@ mod tests {
     fn a_two_handed_pose_overrides_the_off_arm() {
         let bow = item("bow");
         let shield = item("shield");
-        let (right, left) = arm_poses(&bow, &shield, Some(false), false);
+        let (right, left) = arm_poses(&bow, &shield, Some(false), None);
         assert_eq!(right, ArmPose::BowAndArrow);
         assert_eq!(left, ArmPose::Item);
-        let (_, left) = arm_poses(&bow, &HeldItem::default(), Some(false), false);
+        let (_, left) = arm_poses(&bow, &HeldItem::default(), Some(false), None);
         assert_eq!(left, ArmPose::Empty);
     }
 
@@ -1057,12 +1069,15 @@ mod tests {
         let unloaded = item("crossbow");
         let empty = HeldItem::default();
         assert_eq!(
-            arm_poses(&loaded, &empty, None, false).0,
+            arm_poses(&loaded, &empty, None, None).0,
             ArmPose::CrossbowHold
         );
-        assert_eq!(arm_poses(&loaded, &empty, None, true).0, ArmPose::Item);
         assert_eq!(
-            arm_poses(&unloaded, &empty, Some(false), false).0,
+            arm_poses(&loaded, &empty, None, Some((false, SwingKind::Whack))).0,
+            ArmPose::Item
+        );
+        assert_eq!(
+            arm_poses(&unloaded, &empty, Some(false), None).0,
             ArmPose::CrossbowCharge
         );
     }

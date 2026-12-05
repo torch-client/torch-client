@@ -307,7 +307,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     bot.ecs.write().entity_mut(bot.entity).insert(AttackQueued {
         target: found.entity,
     });
-    crate::client::tick::swing_local_player(false, shared);
+    crate::play::interaction::swing_attack(bot, shared);
+    crate::play::interaction::note_entity_attack(bot);
     run.swung = Some(Swung {
         mace: ready.mace,
         restore,

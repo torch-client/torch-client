@@ -138,7 +138,9 @@ fn collide(ctx: &MoveCtx, movement: Vec3) -> Vec3 {
     let powder_snow = ctx.powder_snow();
     let border = ctx.border_source();
     let entity_bounding_box = ctx.physics.bounding_box;
-    let swept = entity_bounding_box.expand_towards(movement);
+    let swept = entity_bounding_box
+        .expand_towards(movement)
+        .expand_towards(Vec3::new(0., f64::from(get_max_up_step(ctx.attributes)), 0.));
     let entity_collisions = match &ctx.vehicle_collisions {
         Some(vehicle) => get_entity_collisions_matching(
             ctx.world,
@@ -433,7 +435,7 @@ fn restitute_movement_after_collisions(
     if vertical_collision {
         if vertical_collision_below {
             #[allow(clippy::neg_cmp_op_on_partial_ord)]
-            let bounces = !(-current.y < mover.gravity)
+            let bounces = !(-current.y <= mover.gravity)
                 && !mover.suppressing_bounce
                 && !SUPPRESSES_BOUNCE.contains(&BlockKind::from(effect_state));
             restitution = if bounces {

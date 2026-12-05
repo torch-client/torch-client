@@ -106,6 +106,10 @@ impl PartialChunkStorage {
         failure
     }
 
+    pub fn has(&self, pos: &ChunkPos) -> bool {
+        self.limited_get(pos).is_some()
+    }
+
     pub fn limited_get(&self, pos: &ChunkPos) -> Option<&Arc<RwLock<Chunk>>> {
         self.chunks.get(pos)
     }

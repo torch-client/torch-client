@@ -191,20 +191,50 @@ impl Remap {
     pub(crate) fn between(from: i32, to: i32) -> Option<&'static Remap> {
         static FROM_774: OnceLock<Remap> = OnceLock::new();
         static TO_774: OnceLock<Remap> = OnceLock::new();
+        static FROM_775_TO_777: OnceLock<Remap> = OnceLock::new();
+        static FROM_777_TO_775: OnceLock<Remap> = OnceLock::new();
+        static FROM_774_TO_777: OnceLock<Remap> = OnceLock::new();
+        static FROM_777_TO_774: OnceLock<Remap> = OnceLock::new();
         let adjacent = |from, to| Remap::between(from, to).expect("an embedded pair");
         match (from, to) {
             (774, 775) => Some(&pair_774_775().0),
             (775, 774) => Some(&pair_774_775().1),
             (775, 776) => Some(&pair_775_776().0),
             (776, 775) => Some(&pair_775_776().1),
+            (776, 777) => Some(&pair_776_777().0),
+            (777, 776) => Some(&pair_776_777().1),
             (774, 776) => Some(
                 FROM_774.get_or_init(|| Remap::compose(adjacent(774, 775), adjacent(775, 776))),
             ),
             (776, 774) => {
                 Some(TO_774.get_or_init(|| Remap::compose(adjacent(776, 775), adjacent(775, 774))))
             }
+            (775, 777) => Some(
+                FROM_775_TO_777
+                    .get_or_init(|| Remap::compose(adjacent(775, 776), adjacent(776, 777))),
+            ),
+            (777, 775) => Some(
+                FROM_777_TO_775
+                    .get_or_init(|| Remap::compose(adjacent(777, 776), adjacent(776, 775))),
+            ),
+            (774, 777) => Some(
+                FROM_774_TO_777
+                    .get_or_init(|| Remap::compose(adjacent(774, 776), adjacent(776, 777))),
+            ),
+            (777, 774) => Some(
+                FROM_777_TO_774
+                    .get_or_init(|| Remap::compose(adjacent(777, 776), adjacent(776, 774))),
+            ),
             _ => None,
         }
+    }
+
+    pub(crate) fn source_len(&self, space: IdSpace) -> i32 {
+        self.spaces[space as usize].count
+    }
+
+    pub(crate) fn target_len(&self, space: IdSpace) -> i32 {
+        self.spaces[space as usize].target_count
     }
 
     pub(crate) fn to_native(wire: i32) -> Option<&'static Remap> {
@@ -297,6 +327,14 @@ fn pair_774_775() -> &'static (Remap, Remap) {
     PAIR.get_or_init(|| {
         Remap::parse(include_str!("data/remap-774-775.json"))
             .unwrap_or_else(|e| panic!("embedded 774 -> 775 remap: {e}"))
+    })
+}
+
+fn pair_776_777() -> &'static (Remap, Remap) {
+    static PAIR: OnceLock<(Remap, Remap)> = OnceLock::new();
+    PAIR.get_or_init(|| {
+        Remap::parse(include_str!("data/remap-776-777.json"))
+            .unwrap_or_else(|e| panic!("embedded 776 -> 777 remap: {e}"))
     })
 }
 
@@ -464,6 +502,12 @@ mod tests {
             (776, 775),
             (774, 776),
             (776, 774),
+            (776, 777),
+            (777, 776),
+            (775, 777),
+            (777, 775),
+            (774, 777),
+            (777, 774),
         ] {
             let r = pair(from, to);
             assert_eq!((r.from().protocol, r.to().protocol), (from, to));
@@ -520,6 +564,35 @@ mod tests {
         assert_eq!(r.map(IdSpace::BlockEntityType, 24), Some(24));
         assert_eq!(r.map(IdSpace::BlockEntityType, 25), None);
         assert_eq!(r.map(IdSpace::BlockEntityType, 26), Some(25));
+    }
+
+    #[test]
+    fn known_776_boundaries() {
+        let r = pair(776, 777);
+        assert_eq!(r.map(IdSpace::DataComponentType, 40), Some(40));
+        assert_eq!(r.map(IdSpace::DataComponentType, 41), Some(42));
+        assert_eq!(r.map(IdSpace::DataComponentType, 45), None);
+        assert_eq!(r.map(IdSpace::DataComponentType, 46), Some(48));
+        assert_eq!(
+            pair(777, 776).map(IdSpace::DataComponentType, 41),
+            None,
+            "interact_animation"
+        );
+        assert_eq!(count(r, IdSpace::BlockState), 32366);
+        assert_eq!(count(pair(777, 776), IdSpace::BlockState), 35723);
+        assert_eq!(r.target_len(IdSpace::BlockState), 35723);
+        let back = pair(777, 776);
+        for space in IdSpace::ALL {
+            for id in 0..count(r, space) {
+                match r.map(space, id) {
+                    Some(there) => assert_eq!(back.map(space, there), Some(id), "{space:?} {id}"),
+                    None => assert!(
+                        space == IdSpace::DataComponentType && id == 45,
+                        "{space:?} {id}"
+                    ),
+                }
+            }
+        }
     }
 
     #[test]

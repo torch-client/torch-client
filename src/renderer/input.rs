@@ -1579,6 +1579,7 @@ pub(super) fn toggle_screen(
                     Screen::GamepadSettings => Screen::Controls,
                     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
                     Screen::ExportAssets => Screen::ManageStorage,
+                    Screen::ExportLog => Screen::ManageStorage,
                     #[cfg(feature = "benchmark_feature")]
                     Screen::Benchmark => Screen::GameSettings,
                     s if s.is_options() => Screen::Options,

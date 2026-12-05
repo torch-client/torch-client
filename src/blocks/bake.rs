@@ -46,7 +46,7 @@ pub struct BakedQuad {
     pub normal: [f32; 3],
     pub face: u8,
     pub cull: Option<u8>,
-    pub shaded: bool,
+    pub shade_override: Option<u8>,
     pub tint: i32,
     pub opaque: bool,
     pub light_emission: u8,
@@ -55,11 +55,7 @@ pub struct BakedQuad {
 impl BakedQuad {
     #[inline]
     pub fn shade(&self, cardinal: &[f32; 6]) -> f32 {
-        if self.shaded {
-            cardinal[self.face as usize]
-        } else {
-            cardinal[crate::renderer::dimension::UP]
-        }
+        cardinal[self.shade_override.unwrap_or(self.face) as usize]
     }
 }
 
@@ -239,7 +235,7 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
                 normal: quad_normal(&pos, &matrix, dir),
                 face: rotated_dir as u8,
                 cull,
-                shaded: elem.shade,
+                shade_override: elem.shade_override.map(|d| d as u8),
                 tint: face.tint,
                 opaque: face_opaque,
                 light_emission: elem.light_emission,

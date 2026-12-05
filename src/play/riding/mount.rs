@@ -35,7 +35,8 @@ impl Hull {
             | K::CherryBoat
             | K::DarkOakBoat
             | K::PaleOakBoat
-            | K::MangroveBoat => Hull::Boat,
+            | K::MangroveBoat
+            | K::PoplarBoat => Hull::Boat,
             K::OakChestBoat
             | K::SpruceChestBoat
             | K::BirchChestBoat
@@ -44,7 +45,8 @@ impl Hull {
             | K::CherryChestBoat
             | K::DarkOakChestBoat
             | K::PaleOakChestBoat
-            | K::MangroveChestBoat => Hull::ChestBoat,
+            | K::MangroveChestBoat
+            | K::PoplarChestBoat => Hull::ChestBoat,
             K::BambooRaft => Hull::Raft,
             K::BambooChestRaft => Hull::ChestRaft,
             _ => return None,

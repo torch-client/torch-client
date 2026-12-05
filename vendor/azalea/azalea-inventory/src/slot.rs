@@ -1,6 +1,7 @@
 use std::{
     any::Any,
     borrow::Cow,
+    cell::Cell,
     fmt::{self, Debug},
     io::{self, Cursor, Write},
     num::NonZeroU32,
@@ -241,12 +242,42 @@ pub fn write_item_kind(
     }
 }
 
+const MAX_STACK_NESTING: u32 = 64;
+
+thread_local! {
+    static STACK_NESTING: Cell<u32> = const { Cell::new(0) };
+}
+
+struct NestingGuard;
+
+impl NestingGuard {
+    fn enter() -> Result<Self, BufReadError> {
+        STACK_NESTING.with(|depth| {
+            let current = depth.get();
+            if current >= MAX_STACK_NESTING {
+                return Err(BufReadError::custom(format!(
+                    "item stacks nested more than {MAX_STACK_NESTING} deep"
+                )));
+            }
+            depth.set(current + 1);
+            Ok(NestingGuard)
+        })
+    }
+}
+
+impl Drop for NestingGuard {
+    fn drop(&mut self) {
+        STACK_NESTING.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
 impl ItemStack {
     pub fn read_strict(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
         Self::read_counted(buf, true)
     }
 
     fn read_counted(buf: &mut Cursor<&[u8]>, strict: bool) -> Result<Self, BufReadError> {
+        let _nesting = NestingGuard::enter()?;
         let count = i32::azalea_read_var(buf)?;
         if count <= 0 {
             return Ok(ItemStack::Empty);
@@ -271,6 +302,7 @@ impl ItemStack {
     }
 
     pub fn read_template(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
+        let _nesting = NestingGuard::enter()?;
         let (kind, modded_kind) = read_item_kind(buf)?;
         let count = i32::azalea_read_var(buf)?;
         let mut component_patch = DataComponentPatch::azalea_read(buf)?;
@@ -391,10 +423,9 @@ impl DataComponentPatch {
         ),
     > + 'a {
         self.inner.components.iter().map(|(&kind, component)| {
-            component.as_ref().map_or_else(
-                || (kind, None),
-                |c| (kind, unsafe { Some(c.as_kind(kind)) }),
-            )
+            component
+                .as_ref()
+                .map_or((kind, None), |c| (kind, unsafe { Some(c.as_kind(kind)) }))
         })
     }
     pub fn serializable(&self) -> impl Iterator<Item = (DataComponentKind, Option<SerializeComponent<'_>>)> + '_ {
@@ -556,7 +587,7 @@ impl DataComponentPatch {
                 .checked_add(length)
                 .filter(|end| *end <= data.len())
                 .ok_or_else(|| {
-                    BufReadError::Custom(format!(
+                    BufReadError::custom(format!(
                         "component of {length} bytes runs past the end of the buffer"
                     ))
                 })?;
@@ -719,6 +750,39 @@ mod tests {
         let mut written = Vec::new();
         stack.azalea_write(&mut written).unwrap();
         assert_eq!(written, bytes);
+    }
+
+    fn nested_bundles(depth: usize) -> Vec<u8> {
+        let mut bytes = vec![1, 0x81, 0x09];
+        for _ in 1..depth {
+            bytes.extend([1, 0, 52, 1]);
+            bytes.extend([0x81, 0x09, 1]);
+        }
+        bytes.extend([0, 0]);
+        bytes
+    }
+
+    #[test]
+    fn nested_bundles_round_trip_below_the_limit() {
+        let bytes = nested_bundles(8);
+        let mut buf = Cursor::new(&bytes[..]);
+        let stack = ItemStack::read_strict(&mut buf).unwrap();
+        assert_eq!(buf.position(), bytes.len() as u64);
+        assert_eq!(stack.kind(), ItemKind::Bundle);
+
+        let mut written = Vec::new();
+        stack.azalea_write(&mut written).unwrap();
+        assert_eq!(written, bytes);
+    }
+
+    #[test]
+    fn deeply_nested_bundles_fail_instead_of_overflowing() {
+        let bytes = nested_bundles(10_000);
+        assert!(ItemStack::read_strict(&mut Cursor::new(&bytes[..])).is_err());
+        let stack = ItemStack::azalea_read(&mut Cursor::new(&bytes[..])).unwrap();
+        assert_eq!(stack.kind(), ItemKind::Bundle);
+        assert!(stack.component_patch().inner.components.is_empty());
+        assert_eq!(STACK_NESTING.with(Cell::get), 0);
     }
 
     #[test]

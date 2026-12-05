@@ -1477,7 +1477,9 @@ fn collect_nametags(
     tags: &mut Vec<crate::gui::hud::NameTag>,
 ) {
     let camera = crate::client::tracking::spectated_id();
-    let item_labels = crate::modules::nametags::config().is_some_and(|c| c.items);
+    let cfg = crate::modules::nametags::config();
+    let item_labels = cfg.is_some_and(|c| c.items);
+    let max_tags = cfg.and_then(|c| c.max_tags);
     for anim in entities {
         let extras = anim.shared();
         if extras.name_spans.is_empty() {
@@ -1522,6 +1524,17 @@ fn collect_nametags(
             NAME_TAG_RANGE,
             BELOW_NAME_RANGE,
         ));
+    }
+
+    if let Some(max) = max_tags
+        && tags.len() > max
+    {
+        if max == 0 {
+            tags.clear();
+        } else {
+            tags.select_nth_unstable_by(max - 1, |a, b| a.distance.total_cmp(&b.distance));
+            tags.truncate(max);
+        }
     }
 
     tags.sort_by(|a, b| b.distance.total_cmp(&a.distance));
@@ -2921,9 +2934,10 @@ fn dump_flamegraph(
 
 fn instance_flags() -> bevy::render::settings::InstanceFlags {
     use bevy::render::settings::InstanceFlags;
-    InstanceFlags::default()
-        .difference(InstanceFlags::VALIDATION_INDIRECT_CALL)
-        .with_env()
+    let flags = InstanceFlags::default().difference(InstanceFlags::VALIDATION_INDIRECT_CALL);
+    #[cfg(feature = "opengl")]
+    let flags = flags | InstanceFlags::VALIDATION;
+    flags.with_env()
 }
 
 fn backends() -> Option<bevy::render::settings::Backends> {
@@ -2948,8 +2962,67 @@ fn withheld_features() -> Option<bevy::render::settings::WgpuFeatures> {
     (!withheld.is_empty()).then_some(withheld)
 }
 
+#[cfg(not(feature = "opengl"))]
 fn constrained_limits() -> Option<bevy::render::settings::WgpuLimits> {
     None
+}
+
+#[cfg(feature = "opengl")]
+fn constrained_limits() -> Option<bevy::render::settings::WgpuLimits> {
+    const M: u32 = u32::MAX;
+    Some(bevy::render::settings::WgpuLimits {
+        max_texture_dimension_1d: M,
+        max_texture_dimension_2d: M,
+        max_texture_dimension_3d: M,
+        max_texture_array_layers: M,
+        max_bind_groups: M,
+        max_bindings_per_bind_group: M,
+        max_dynamic_uniform_buffers_per_pipeline_layout: M,
+        max_dynamic_storage_buffers_per_pipeline_layout: 0,
+        max_sampled_textures_per_shader_stage: M,
+        max_samplers_per_shader_stage: M,
+        max_storage_buffers_per_shader_stage: 0,
+        max_storage_textures_per_shader_stage: 0,
+        max_uniform_buffers_per_shader_stage: M,
+        max_binding_array_elements_per_shader_stage: M,
+        max_binding_array_acceleration_structure_elements_per_shader_stage: M,
+        max_binding_array_sampler_elements_per_shader_stage: M,
+        max_uniform_buffer_binding_size: u64::MAX,
+        max_storage_buffer_binding_size: u64::MAX,
+        max_vertex_buffers: M,
+        max_buffer_size: u64::MAX,
+        max_vertex_attributes: M,
+        max_vertex_buffer_array_stride: M,
+        max_inter_stage_shader_variables: M,
+        min_uniform_buffer_offset_alignment: 1,
+        min_storage_buffer_offset_alignment: 1,
+        max_color_attachments: M,
+        max_color_attachment_bytes_per_sample: M,
+        max_compute_workgroup_storage_size: M,
+        max_compute_invocations_per_workgroup: M,
+        max_compute_workgroup_size_x: M,
+        max_compute_workgroup_size_y: M,
+        max_compute_workgroup_size_z: M,
+        max_compute_workgroups_per_dimension: M,
+        max_immediate_size: M,
+        max_non_sampler_bindings: M,
+        max_task_mesh_workgroup_total_count: M,
+        max_task_mesh_workgroups_per_dimension: M,
+        max_task_invocations_per_workgroup: M,
+        max_task_invocations_per_dimension: M,
+        max_mesh_invocations_per_workgroup: M,
+        max_mesh_invocations_per_dimension: M,
+        max_task_payload_size: M,
+        max_mesh_output_vertices: M,
+        max_mesh_output_primitives: M,
+        max_mesh_output_layers: M,
+        max_mesh_multiview_view_count: M,
+        max_blas_primitive_count: M,
+        max_blas_geometry_count: M,
+        max_tlas_instance_count: M,
+        max_acceleration_structures_per_shader_stage: M,
+        max_multiview_view_count: M,
+    })
 }
 
 #[cfg(target_os = "android")]
@@ -3538,8 +3611,17 @@ pub fn run(
     app.add_systems(Update, track_native_window_size.before(log_window_geometry))
         .add_systems(Update, log_frame_rate);
 
+    #[cfg(feature = "opengl")]
+    app.add_plugins(crate::renderer::gl_shadow_patch::GlShadowPatchPlugin);
+
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     app.add_systems(Update, crate::platform::icon::apply_window_icon);
+
+    app.add_systems(
+        Update,
+        crate::diag::panic_report::record_adapter
+            .run_if(resource_exists_and_changed::<bevy::render::renderer::RenderAdapterInfo>),
+    );
 
     #[cfg(feature = "mobile_ui")]
     crate::mobile::register(&mut app);

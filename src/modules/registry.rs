@@ -7,6 +7,7 @@ use super::auto_mine::{FluidRule, InvFull, LowHealth, MineMode, ReachMode};
 use super::auto_totem::TotemMode;
 use super::better_tooltips::{DEFAULT_DISPLAY as BETTER_TOOLTIPS_DISPLAY, DisplayWhen};
 use super::builder::{BreakMode, BuildMode};
+use super::criticals::CritMode;
 use super::crystal_aura::CrystalSwitch;
 use super::elytra_fly::{ElytraMode, YawLock};
 use super::esp::Shape;
@@ -19,6 +20,8 @@ use super::inventory_tweaks::{AutoMove, ItemFilter};
 use super::kill_aura::{AgeFilter, AttackItems, Priority, RotateMode, ShieldMode};
 use super::list::BitList;
 use super::lunge_swap::{Carrier, SpearSlot};
+use super::mace_kill::MaceKillServer;
+use super::mass_tpa::TpaSource;
 use super::nametags::{Health, Sizing};
 use super::ore_miner::OreSource;
 use super::scaffold::{BlockFilter, ScaffoldMode, Tower};
@@ -656,6 +659,35 @@ const AUTO_BUILD_FAST: Show = Show::is(builder::MODE.0, &[BuildMode::Fast as u8]
 
 const AUTO_BUILD_FLUIDS: Show = Show::On(offset_of(builder::FLUIDS.0));
 
+const CRITICALS_ACTS: Show = Show::is(
+    criticals::MODE.0,
+    &[
+        CritMode::Packet as u8,
+        CritMode::Bypass as u8,
+        CritMode::Jump as u8,
+        CritMode::MiniJump as u8,
+    ],
+);
+
+const MASS_TPA_CUSTOM: Show = Show::is(mass_tpa::MODE.0, &[TpaSource::Custom as u8]);
+const MASS_TPA_NAMED: Show = Show::is(
+    mass_tpa::MODE.0,
+    &[
+        TpaSource::Auto as u8,
+        TpaSource::Completion as u8,
+        TpaSource::Tablist as u8,
+    ],
+);
+
+const CRITICALS_SMASH: Show = Show::On(offset_of(criticals::SMASH.0));
+const CRITICALS_HOP: Show =
+    Show::All(&[CRITICALS_SMASH, Show::Off(offset_of(criticals::ONE_HIT.0))]);
+
+const MACE_KILL_OFFSET: Show = Show::On(offset_of(mace_kill::OFFSET.0));
+const MACE_KILL_PAPER: Show = Show::is(mace_kill::SERVER.0, &[MaceKillServer::Paper as u8]);
+const MACE_KILL_TOTEM: Show =
+    Show::All(&[MACE_KILL_PAPER, Show::On(offset_of(mace_kill::TOTEM.0))]);
+
 const KILL_AURA_WEAPONS: Show = Show::is(kill_aura::HOLDING.0, &[AttackItems::Weapons as u8]);
 const KILL_AURA_TURN: Show = Show::is(
     kill_aura::ROTATE.0,
@@ -682,7 +714,7 @@ const TYPED_MAX: &[(u16, f32)] = &[
     (sound_esp::DURATION.0, 86_400.0),
 ];
 
-const LOG_SLIDERS: &[u16] = &[sound_esp::DURATION.0];
+const LOG_SLIDERS: &[u16] = &[sound_esp::DURATION.0, nametags::MAX_TAGS.0];
 
 pub fn slider_log(slot: usize) -> bool {
     LOG_SLIDERS.iter().any(|&s| s as usize == slot)
@@ -701,6 +733,8 @@ const NAMETAGS_ARMOR: Show = Show::Any(&[
 ]);
 const PLAYER_ESP_ENTITIES: Show = Show::On(offset_of(player_esp::ENTITIES.0));
 const NAMETAGS_ITEMS: Show = Show::On(offset_of(nametags::ITEMS.0));
+
+const NAMETAGS_CULL: Show = Show::On(offset_of(nametags::CULL.0));
 
 modules! {
     TriggerBot / trigger_bot: Combat, Normal,
@@ -979,6 +1013,62 @@ modules! {
         RENDER: "Render",
             "Outline the block the next crystal goes on",
             Toggle { on: true };
+    }
+
+    Criticals / criticals: Combat, Blatant,
+        "Makes your attacks critical hits, and your mace hits smash attacks" {
+        MODE: "Mode",
+            "Packet and Bypass report a tiny hop just before the hit. Jump and Mini jump really hop and hold the hit until you come down. None leaves hits alone",
+            Enum<CritMode> { default: CritMode::Packet };
+        ONLY_KILL_AURA: "Only KillAura",
+            "Only crit hits on KillAura's current target",
+            Toggle { on: false } if CRITICALS_ACTS;
+        SMASH: "Smash attack",
+            "With a mace in hand, report a fall before every hit so it lands as a smash attack, in any mode",
+            Toggle { on: true };
+        HEIGHT: "Extra height",
+            "Blocks added to the reported fall. More height, more smash damage; too much and the server puts you back",
+            Slider { min: 0.0, max: 100.0, value: 0.0, decimals: 1 } if CRITICALS_HOP;
+        ONE_HIT: "One hit",
+            "Send MaceKill's long reported fall instead, with MaceKill's settings, without turning that module on",
+            Toggle { on: false } if CRITICALS_SMASH;
+    }
+
+    MaceKill / mace_kill: Combat, Blatant,
+        "Makes a mace hit report a long fall for a far bigger smash, and can hit through totems" {
+        SERVER: "Server",
+            "Vanilla holds Fall height to what the server lets through after the spam packets (22 with 4) and sends one hit. Paper sends Fall height as set and allows Bypass totems",
+            Enum<MaceKillServer> { default: MaceKillServer::Vanilla };
+        SWING: "Swing arm",
+            "Send a swing with each hit",
+            Toggle { on: true };
+        SKIP_BLOCKED: "Skip blocked",
+            "Leave the hit alone when the target is a player blocking with a shield or in creative, so the reported fall is not taken as real",
+            Toggle { on: true };
+        FALL: "Fall height",
+            "Blocks the reported fall is long. Vanilla servers allow 22 with 4 spam packets",
+            Slider { min: 1.0, max: 169.0, value: 22.0, decimals: 0 };
+        SPARE: "Spam packets",
+            "Movement packets sent first so the server allows the long move. Vanilla counts up to 5 a tick: 4 give 22 blocks. Paper is said to allow 10 blocks per packet",
+            Slider { min: 1.0, max: 17.0, value: 4.0, decimals: 0 };
+        OFFSET: "Use offset",
+            "Come back down a little beside and above where you stood, on a free spot, so a lost packet costs no fall damage",
+            Toggle { on: true };
+        OFFSET_SIDE: "Side offset",
+            "Blocks to the side the landing spot moves",
+            Slider { min: 0.0, max: 0.99, value: 0.05, decimals: 2 } if MACE_KILL_OFFSET;
+        OFFSET_UP: "Y offset",
+            "Blocks above your feet the landing spot sits. Some is needed to land without damage",
+            Slider { min: 0.0, max: 0.99, value: 0.01, decimals: 2 } if MACE_KILL_OFFSET;
+        TOTEM: "Bypass totems",
+            "One more hit in the same tick for each totem the target holds, each from higher up, so a totem only saves them from the hit before",
+            Toggle { on: false } if MACE_KILL_PAPER;
+        HITS: "Attacks",
+            "The most hits sent, the first included",
+            Slider { min: 1.0, max: 3.0, value: 3.0, decimals: 0 } if MACE_KILL_TOTEM;
+        STEP: "Height increase",
+            "The least each follow-up's fall grows by. It is raised further when needed to beat the hit before through the target's armour",
+            Slider { min: 1.0, max: 100.0, value: 9.0, decimals: 0 } if MACE_KILL_TOTEM;
     }
 
     KillAura / kill_aura: Combat, Blatant,
@@ -1345,6 +1435,11 @@ modules! {
             "Show each player's gamemode, and mark one the tab list has never heard of",
             Toggle { on: true };
         DISTANCE: "Distance", "", Toggle { on: true };
+        CULL: "Cull",
+            "Draw only the nearest tags, up to Max Tags, players and named entities counted together",
+            Toggle { on: false };
+        MAX_TAGS: "Max Tags", "",
+            Slider { min: 1.0, max: 10000.0, value: 500.0, decimals: 0 } if NAMETAGS_CULL;
         ARMOR: "Armor",
             "Draw each player's armor above the name, as Meteor does",
             Toggle { on: true };
@@ -1990,7 +2085,7 @@ modules! {
     }
 
     CoordLogger / coord_logger: World, Legit,
-        "Says where withers spawn, dragons die and end portals open. 26.2 servers send only the direction past 32 blocks; older ones may send the position" {
+        "Says where withers spawn, dragons die and end portals open. 26.2 and 26.3 servers send only the direction past 32 blocks; older ones may send the position" {
         WITHER: "Wither spawns",
             "Report a wither spawning",
             Toggle { on: true };
@@ -2087,6 +2182,43 @@ modules! {
             Range { min: 1.0, max: 16.0, low: 4.0, high: 8.0, decimals: 0, log: false };
     }
 
+    MassTpa / mass_tpa: Misc, Blatant,
+        "Sends a command such as /tpa with each online player's name, one at a time" {
+        COMMAND: "Command",
+            "Sent as /<command> <name>. Works with tpa, tpahere, tpask, msg and other commands that take a name last",
+            Text { max_len: 128, default: "tpa", expand: false, hint: "tpa" };
+        MODE: "Mode",
+            "Where names come from. Completion asks the server what it completes after the command; Auto uses that, else the tab list; Custom sends the lines you type",
+            Enum<TpaSource> { default: TpaSource::Auto };
+        CUSTOM: "Custom list",
+            "One per line. Each line is sent after the command as it is, spaces included",
+            Text { max_len: 65536, default: "", expand: true, hint: "One name per line" } if MASS_TPA_CUSTOM;
+        DELAY: "Delay",
+            "Seconds between commands. One a second is the most a vanilla server takes without kicking; plugins may add their own cooldown",
+            Slider { min: 1.0, max: 60.0, value: 3.0, decimals: 1 };
+        SKIP_FRIENDS: "Skip friends",
+            "Leave out players on your friends list",
+            Toggle { on: true };
+        LOOP: "Loop",
+            "Start over when everyone has been asked, instead of turning off",
+            Toggle { on: false };
+        ONLY_NEW: "Only new joins",
+            "Only ask players who join after you turn this on, and keep waiting for more",
+            Toggle { on: false } if MASS_TPA_NAMED;
+        RANDOM: "Random order",
+            "Pick the next player at random instead of in list order",
+            Toggle { on: false };
+        REMEMBER: "Remember recents",
+            "Skip anyone asked within Remember time, even after turning the module off and on",
+            Toggle { on: true };
+        REMEMBER_TIME: "Remember time",
+            "Seconds a player stays skipped after being asked",
+            Slider { min: 10.0, max: 3600.0, value: 300.0, decimals: 0 } if Show::On(offset_of(mass_tpa::REMEMBER.0));
+        CLEAR: "Clear recents",
+            "Forget everyone asked, so the next pass starts from the top",
+            Button { text: "Clear", key: "clear_recents" };
+    }
+
     Speed / speed: Movement, Blatant, "Modifies your movement speed" {
         SPEED: "Speed",
             "Blocks per second",
@@ -2137,6 +2269,17 @@ mod tests {
         assert_eq!(name(better_tooltips::FOOD_VALUES.0), "Food values");
         for m in &MODULES {
             assert!(std::ptr::eq(module(m.id), m));
+        }
+    }
+
+    #[test]
+    fn log_sliders_start_above_zero() {
+        for &slot in LOG_SLIDERS {
+            let def = &SETTINGS[slot as usize];
+            match def.kind {
+                Kind::Slider { min, .. } => assert!(min > 0.0, "{} has min {min}", def.name),
+                _ => panic!("{} is in LOG_SLIDERS but is not a slider", def.name),
+            }
         }
     }
 }

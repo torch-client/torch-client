@@ -53,7 +53,7 @@ pub fn store_chunk(holder: &WorldHolder, packet: &ClientboundLevelChunkWithLight
         )
     };
     let (chunk, failure) = Chunk::read_lenient(
-        &packet.chunk_data.data,
+        &packet.chunk_data.buffer,
         height,
         min_y,
         &packet.chunk_data.heightmaps,

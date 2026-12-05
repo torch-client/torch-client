@@ -20,6 +20,7 @@ pub(crate) enum TipAt {
     BeforeEnchantments,
     BeforeLore,
     AfterLore,
+    AfterUnbreakable,
     BeforeAdvanced,
 }
 

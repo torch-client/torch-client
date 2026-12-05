@@ -24,7 +24,9 @@ use crate::text::contains_ci;
 use picker::{Picker, Row};
 
 use crate::gui::ScreenCtx;
-use crate::gui::painter::{self, Painter};
+#[cfg(not(feature = "module_panel"))]
+use crate::gui::painter;
+use crate::gui::painter::Painter;
 use crate::gui::render::GuiInput;
 use crate::gui::widgets::{MultiLineTextBox, TextBox};
 

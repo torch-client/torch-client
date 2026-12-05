@@ -129,7 +129,7 @@ fn kind(stack: &SlotStack, data: &ItemStackData, opts: &Opts) -> Option<Kind> {
     if opts.containers && has_items(data) {
         Some(Kind::Grid)
     } else if opts.maps
-        && stack.item == "filled_map"
+        && stack.item.ends_with("_map")
         && stack.map_id.and_then(crate::gui::map_view::meta).is_some()
     {
         Some(Kind::Map)

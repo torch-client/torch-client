@@ -1,3 +1,5 @@
+#![allow(clippy::redundant_field_names, reason = "Triggered by `Error` derive")]
+
 mod extra;
 mod primitives;
 
@@ -7,6 +9,7 @@ use std::{
 };
 
 use thiserror::Error;
+use tracing::warn;
 
 pub trait AzBuf
 where
@@ -32,7 +35,7 @@ where
 }
 
 #[derive(Debug, Error)]
-pub enum BufReadError {
+pub enum BufReadErrorRepr {
     #[error("Invalid VarInt")]
     InvalidVarInt,
     #[error("Invalid VarLong")]
@@ -48,14 +51,10 @@ pub enum BufReadError {
     #[error("{source}")]
     Io {
         #[from]
-        #[backtrace]
         source: io::Error,
     },
     #[error("Invalid UTF-8: {bytes:?} (lossy: {lossy:?})")]
-    InvalidUtf8 {
-        bytes: Vec<u8>,
-        lossy: String,
-    },
+    InvalidUtf8 { bytes: Vec<u8>, lossy: String },
     #[error("Unexpected enum variant {id}")]
     UnexpectedEnumVariant { id: i32 },
     #[error("Unexpected enum variant {id}")]
@@ -64,7 +63,6 @@ pub enum BufReadError {
     UnexpectedEof {
         attempted_read: usize,
         actual_read: usize,
-        backtrace: Backtrace,
     },
     #[error("{0}")]
     Custom(String),
@@ -72,33 +70,60 @@ pub enum BufReadError {
     #[error("{source}")]
     Deserialization {
         #[from]
-        #[backtrace]
         source: serde_json::Error,
     },
     #[error("{source}")]
     Nbt {
         #[from]
-        #[backtrace]
         source: simdnbt::Error,
     },
     #[error("{source}")]
     DeserializeNbt {
         #[from]
-        #[backtrace]
         source: simdnbt::DeserializeError,
     },
 }
+
+#[derive(Debug, Error)]
+#[error("{source}")]
+pub struct BufReadError {
+    #[from]
+    pub source: BufReadErrorRepr,
+    #[backtrace]
+    backtrace: Box<Backtrace>,
+}
+impl BufReadError {
+    pub fn custom(message: impl Into<String>) -> Self {
+        Self::from(BufReadErrorRepr::Custom(message.into()))
+    }
+}
+macro_rules! buf_read_error_from_impl {
+    ($t: ty) => {
+        impl From<$t> for BufReadError {
+            fn from(e: $t) -> Self {
+                Self::from(BufReadErrorRepr::from(e))
+            }
+        }
+    };
+}
+buf_read_error_from_impl!(io::Error);
+#[cfg(feature = "serde_json")]
+buf_read_error_from_impl!(serde_json::Error);
+buf_read_error_from_impl!(simdnbt::Error);
+buf_read_error_from_impl!(simdnbt::DeserializeError);
 
 pub(crate) fn read_bytes<'a>(
     buf: &'a mut Cursor<&[u8]>,
     length: usize,
 ) -> Result<&'a [u8], BufReadError> {
-    if length > (buf.get_ref().len() - buf.position() as usize) {
-        return Err(BufReadError::UnexpectedEof {
+    let max_length = buf.get_ref().len() - buf.position() as usize;
+    if length > max_length {
+        warn!("requested buf length {length} exceeds max length {max_length}");
+        return Err(BufReadErrorRepr::UnexpectedEof {
             attempted_read: length,
-            actual_read: buf.get_ref().len() - buf.position() as usize,
-            backtrace: Backtrace::capture(),
-        });
+            actual_read: max_length,
+        }
+        .into());
     }
     let initial_position = buf.position() as usize;
     buf.set_position(buf.position() + length as u64);
@@ -112,19 +137,21 @@ pub(crate) fn read_utf_with_len<'a>(
 ) -> Result<&'a str, BufReadError> {
     let length = u32::azalea_read_var(buf)?;
     if length > max_length * 4 {
-        return Err(BufReadError::StringLengthTooLong {
+        warn!("string length {length} exceeds max length {max_length}");
+        return Err(BufReadErrorRepr::StringLengthTooLong {
             length,
             max_length: max_length * 4,
-        });
+        }
+        .into());
     }
 
     let buffer = read_bytes(buf, length as usize)?;
-    let string = std::str::from_utf8(buffer).map_err(|_| BufReadError::InvalidUtf8 {
+    let string = std::str::from_utf8(buffer).map_err(|_| BufReadErrorRepr::InvalidUtf8 {
         bytes: buffer.to_vec(),
         lossy: String::from_utf8_lossy(buffer).to_string(),
     })?;
     if string.len() > length as usize {
-        return Err(BufReadError::StringLengthTooLong { length, max_length });
+        return Err(BufReadErrorRepr::StringLengthTooLong { length, max_length }.into());
     }
 
     Ok(string)

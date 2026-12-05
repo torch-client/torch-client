@@ -11,5 +11,9 @@
   "shaderpacks.profile": "Profile: %s",
   "shaderpacks.custom": "Custom",
   "shaderpacks.on": "ON",
-  "shaderpacks.off": "OFF"
+  "shaderpacks.off": "OFF",
+  "shaderpacks.toast.title": "Shader Pack",
+  "shaderpacks.toast.loading": "Loading %s...",
+  "shaderpacks.toast.loaded": "%s loaded",
+  "shaderpacks.toast.failed": "%s did not load; the log says why"
 }

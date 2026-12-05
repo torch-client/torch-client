@@ -8,6 +8,6 @@ use crate::packets::game::c_move_entity_pos_rot::CompactLookDirection;
 pub struct ClientboundMoveEntityRot {
     #[var]
     pub entity_id: MinecraftEntityId,
-    pub look_direction: CompactLookDirection,
     pub on_ground: bool,
+    pub look_direction: CompactLookDirection,
 }

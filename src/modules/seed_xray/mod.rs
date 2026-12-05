@@ -122,7 +122,7 @@ fn parse_seed(text: &str) -> Option<i64> {
 
 #[cfg(feature = "multiversion")]
 fn hopped() -> bool {
-    crate::util::session_protocol() != crate::protocol::version::NATIVE.protocol
+    !matches!(crate::util::session_version_name(), Some("26.2" | "26.3"))
 }
 
 #[cfg(not(feature = "multiversion"))]

@@ -138,7 +138,8 @@ pub fn tick(
                 .is_some_and(|(last, at)| last == id && now - at < RETRY_TICKS);
             if fresh && now >= run.next_break && bot.component::<AttackQueued>().is_err() {
                 bot.attack(e.entity);
-                crate::client::tick::swing_local_player(false, shared);
+                crate::play::interaction::swing_attack(bot, shared);
+                crate::play::interaction::note_entity_attack(bot);
                 run.last_hit = Some((id, now));
                 run.pending = None;
                 run.next_break = now + delay_ticks(s.range(setting::BREAK_DELAY));
@@ -252,7 +253,8 @@ fn silent_break(
         });
         if lands {
             bot.attack(entity);
-            crate::client::tick::swing_local_player(false, shared);
+            crate::play::interaction::swing_attack(bot, shared);
+            crate::play::interaction::note_entity_attack(bot);
             run.last_hit = Some((id, now));
             run.pending = None;
         }

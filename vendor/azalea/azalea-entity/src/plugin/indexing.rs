@@ -64,8 +64,12 @@ impl EntityIdIndex {
     }
 
     pub fn insert(&mut self, id: MinecraftEntityId, entity: Entity) {
-        self.entity_by_id.insert(id, entity);
-        self.id_by_entity.insert(entity, id);
+        if let Some(previous) = self.entity_by_id.insert(id, entity) {
+            self.id_by_entity.remove(&previous);
+        }
+        if let Some(previous) = self.id_by_entity.insert(entity, id) {
+            self.entity_by_id.remove(&previous);
+        }
         trace!("Inserted {id} -> {entity:?} into a client's EntityIdIndex");
     }
 
@@ -184,6 +188,9 @@ pub fn remove_despawned_entities_from_indexes(
                     "Tried to remove entity {entity:?} from the uuid index but it was not there."
                 );
             }
+            for mut entity_id_index in entity_id_index_query.iter_mut() {
+                entity_id_index.remove_by_ecs_entity(entity);
+            }
             commands.entity(entity).despawn();
 
             continue;
@@ -270,5 +277,30 @@ pub fn add_entity_to_indexes(
 
     if let Some(uuid) = entity_uuid {
         entity_uuid_index.insert(uuid, ecs_entity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_entity_id_index_reused_id() {
+        let mut ecs = bevy_ecs::world::World::new();
+        let old = ecs.spawn_empty().id();
+        let new = ecs.spawn_empty().id();
+        let mut index = EntityIdIndex::default();
+
+        index.insert(MinecraftEntityId(5), old);
+        index.insert(MinecraftEntityId(5), new);
+        assert_eq!(index.get_by_ecs_entity(old), None);
+        assert_eq!(index.get_by_minecraft_entity(MinecraftEntityId(5)), Some(new));
+
+        assert_eq!(index.remove_by_ecs_entity(old), None);
+        assert_eq!(index.get_by_minecraft_entity(MinecraftEntityId(5)), Some(new));
+
+        index.insert(MinecraftEntityId(6), new);
+        assert!(!index.contains_minecraft_entity(MinecraftEntityId(5)));
+        assert_eq!(index.get_by_ecs_entity(new), Some(MinecraftEntityId(6)));
     }
 }

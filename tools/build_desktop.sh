@@ -21,11 +21,11 @@ if (( WINDOWS )); then
   BUILT="target/$TARGET/release/$EXE"
   target_args=(--target "$TARGET")
 else
-  if [[ "$(uname -m)" != x86_64 ]]; then
-    echo "this machine is $(uname -m); the Linux zip is named for x86_64" >&2
-    exit 1
-  fi
-  PLATFORM=linux
+  case "$(uname -m)" in
+    x86_64) PLATFORM=linux ;;
+    aarch64) PLATFORM=linux-aarch64 ;;
+    *) echo "this machine is $(uname -m); Linux zips are named for x86_64 and aarch64" >&2; exit 1 ;;
+  esac
   EXE=torch-client
   STRIP=strip
   BUILT="target/release/$EXE"

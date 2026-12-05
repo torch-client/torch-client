@@ -115,6 +115,7 @@ pub(crate) fn start_fall_flying(
         if **fall_flying
             || abilities.flying
             || physics.is_in_water()
+            || (physics.is_in_lava() && !crate::util::wire_before_26_3())
             || physics.on_ground()
             || crate::client::tracking::local_vehicle_id().is_some()
             || levitating

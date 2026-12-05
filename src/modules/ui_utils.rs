@@ -258,8 +258,8 @@ fn save(bot: &Client, shared: &SharedMutex, horse: bool) {
         Some(Saved {
             epoch: epoch(),
             id: inv.id,
-            menu: inv.container_menu.clone()?,
-            title: inv.container_menu_title.clone(),
+            menu: *inv.container_menu.clone()?,
+            title: inv.container_menu_title.as_deref().cloned(),
             state_id: inv.container_state_id,
             crafter_disabled_slots: inv.crafter_disabled_slots,
         })
@@ -309,7 +309,7 @@ fn restore(bot: &Client, shared: &SharedMutex) {
     };
     inv.set_container_menu(menu);
     inv.id = id;
-    inv.container_menu_title = title;
+    inv.container_menu_title = title.map(Box::new);
     inv.container_state_id = state_id;
     inv.crafter_disabled_slots = crafter;
 }

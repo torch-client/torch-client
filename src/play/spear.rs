@@ -44,8 +44,9 @@ pub(crate) fn stab(bot: &Client, shared: &SharedMutex, sound: Option<SoundEvent>
         },
     );
     crate::client::tick::request_attack_strength_only_reset();
+    crate::play::interaction::swing_attack(bot, shared);
+    crate::client::outbox::send_legacy_swing(bot, false);
     play_at_player(shared, sound);
-    crate::play::interaction::swing_hand(bot, shared, crate::session::InteractionHand::Main);
 }
 
 pub(crate) fn charge_started(

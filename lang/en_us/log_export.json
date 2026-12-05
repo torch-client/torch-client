@@ -1,0 +1,22 @@
+{
+  "log_export.title": "Export Log",
+  "log_export.info_1": "Copy it into a bug report, or send it to whoever is helping you.",
+  "log_export.info_android": "It is also in the Files app: Torch Client > logs.",
+  "log_export.info_session": "Only this session: restarting the game starts a new log.",
+  "log_export.copy": "Copy to Clipboard",
+  "log_export.save": "Save to File",
+  "log_export.share": "Share...",
+  "log_export.report": "Report a Bug on GitHub",
+  "log_export.copied.one": "Copied %s line",
+  "log_export.copied.few": "Copied %s lines",
+  "log_export.copied.many": "Copied %s lines",
+  "log_export.copied_cut.one": "Copied the newest %2$s of %1$s line",
+  "log_export.copied_cut.few": "Copied the newest %2$s of %1$s lines",
+  "log_export.copied_cut.many": "Copied the newest %2$s of %1$s lines",
+  "log_export.downloaded": "Saved to your downloads",
+  "log_export.saved": "Saved %s",
+  "log_export.save_failed": "Could not save: %s",
+  "log_export.shared": "Opened the share menu",
+  "log_export.share_failed": "Nothing to share with, so the log is copied instead",
+  "log_export.report_opened": "The log is copied too: paste it over the Logs box if it was cut"
+}

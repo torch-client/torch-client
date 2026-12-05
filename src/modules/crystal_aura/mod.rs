@@ -302,7 +302,8 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 .write()
                 .entity_mut(bot.entity)
                 .insert(AttackQueued { target: c.entity });
-            crate::client::tick::swing_local_player(false, shared);
+            crate::play::interaction::swing_attack(bot, shared);
+            crate::play::interaction::note_entity_attack(bot);
             match run.hits.iter_mut().find(|h| h.id == c.id) {
                 Some(h) => {
                     h.count = h.count.saturating_add(1);

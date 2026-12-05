@@ -432,7 +432,7 @@ fn read_tick_snapshot(
         1.0
     };
     let item_swap = if attack_delay > 0.0 {
-        ((swap_ticks as f32 + 1.0) / attack_delay).clamp(0.0, 1.0)
+        ((swap_ticks as f32 + 2.0) / attack_delay).clamp(0.0, 1.0)
     } else {
         1.0
     };
@@ -1313,7 +1313,12 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             }
         }
         if held {
-            interaction::swing_hand(bot, shared, crate::session::InteractionHand::Main);
+            swing_local_player(
+                false,
+                crate::entities::living::SwingAnimation::DEFAULT,
+                shared,
+            );
+            crate::client::outbox::send_legacy_swing(bot, false);
         }
     }
 
@@ -1831,7 +1836,6 @@ fn tick_local_anim(
                     glint: st.glint,
                     death_protection: st.death_protection,
                     kinetic: st.kinetic,
-                    swing_ticks: st.swing_ticks,
                     rocket: st.rocket,
                     profile_skin: None,
                     trim: st.trim,
@@ -2012,15 +2016,20 @@ fn local_skin(bot: &Client, parts: u8) -> crate::client::skins::SkinState {
     }
 }
 
-pub(crate) fn swing_local_player(off_hand: bool, shared: &SharedMutex) {
+pub(crate) fn swing_local_player(
+    off_hand: bool,
+    animation: crate::entities::living::SwingAnimation,
+    shared: &SharedMutex,
+) -> bool {
     let left_arm = shared.lock().unwrap().skin_prefs.main_hand_left != off_hand;
-    let snapshot = {
+    let (started, snapshot) = {
         let mut anims = anim_states().lock().unwrap();
         let anim = anims.entry(LOCAL_ANIM_ID).or_default();
-        anim.swing(left_arm);
-        anim.clone()
+        let started = anim.swing_left_arm(left_arm, animation);
+        (started, anim.clone())
     };
     shared.lock().unwrap().session.local_anim = snapshot;
+    started
 }
 
 fn stack_state(stack: &ItemStack) -> (bool, i32, u8) {
@@ -2061,7 +2070,6 @@ pub(crate) fn held_item(stack: &ItemStack) -> renderer::HeldItem {
         glint: crate::items::glint::has_foil(data),
         death_protection: crate::play::inventory_bridge::death_protection(data),
         kinetic: crate::items::kinetic::kinetic(data),
-        swing_ticks: crate::items::kinetic::swing_ticks(data),
         rocket: crate::play::inventory_bridge::charged_rocket(data),
         #[cfg(feature = "skins")]
         profile_skin: data

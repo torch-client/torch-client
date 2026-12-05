@@ -1,21 +1,61 @@
 use crate::util::interp::{Interpolation, Target};
 use crate::util::mth::{lerp, lerp_f64, rot_lerp, wrap_degrees};
 
-pub const SWING_DURATION: i32 = 6;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwingKind {
+    None,
+    #[default]
+    Whack,
+    Stab,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwingAnimation {
+    pub kind: SwingKind,
+    pub duration: i32,
+}
+
+impl SwingAnimation {
+    pub const DEFAULT: SwingAnimation = SwingAnimation {
+        kind: SwingKind::Whack,
+        duration: 6,
+    };
+}
+
+impl Default for SwingAnimation {
+    fn default() -> Self {
+        SwingAnimation::DEFAULT
+    }
+}
+
+impl From<&azalea_inventory::components::SwingAnimation> for SwingAnimation {
+    fn from(a: &azalea_inventory::components::SwingAnimation) -> Self {
+        use azalea_inventory::components::SwingAnimationKind as K;
+        SwingAnimation {
+            kind: match a.kind {
+                K::None => SwingKind::None,
+                K::Whack => SwingKind::Whack,
+                K::Stab => SwingKind::Stab,
+            },
+            duration: a.duration,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwingDescription {
+    pub left_arm: bool,
+    pub animation: SwingAnimation,
+    pub duration_ticks: i32,
+}
+
 pub const HURT_DURATION: u32 = 10;
 
 pub const MAX_HEAD_ROTATION: f32 = 50.0;
 
 const LERP_HEAD_STEPS: i32 = 3;
 
-const MAX_INTERPOLATION_DISTANCE_SQR: f64 = 4096.0;
-
 const BODY_ROT_MOVEMENT_THRESHOLD: f32 = 0.002_500_000_2;
-
-fn distance_sqr(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-    dx * dx + dy * dy + dz * dz
-}
 
 fn unwind(old: &mut f32, new: f32) {
     while new - *old < -180.0 {
@@ -128,12 +168,10 @@ pub struct LivingCore {
     raw_x_rot: f32,
     raw_head_rot: f32,
     pub walk: WalkAnim,
-    swing_time: i32,
-    swinging: bool,
-    swing_left: bool,
-    attack_anim: f32,
-    attack_anim_old: f32,
-    swing_duration: i32,
+    swing: Option<SwingDescription>,
+    swing_ticks: i32,
+    swing_anim: f32,
+    swing_anim_old: f32,
     swing_effect: i32,
     death_time: u32,
     hurt_time: u32,
@@ -170,36 +208,13 @@ impl LivingCore {
         if pos == self.raw_pos && y_rot == self.raw_y_rot && x_rot == self.raw_x_rot {
             return None;
         }
-        let too_big =
-            pos != self.raw_pos && distance_sqr(self.pos, pos) > MAX_INTERPOLATION_DISTANCE_SQR;
         self.raw_pos = pos;
         self.raw_y_rot = y_rot;
         self.raw_x_rot = x_rot;
-        let Some(mut interp) = self.interp.take() else {
-            return Some((pos, y_rot, x_rot));
-        };
-        if too_big {
-            self.pos = pos;
-            self.y_rot = y_rot;
-            self.x_rot = x_rot;
-            self.pos_old = pos;
-            self.y_rot_old = y_rot;
-            self.x_rot_old = x_rot;
-            interp.cancel();
-        } else {
-            interp.interpolate_to(
-                Target {
-                    pos: &mut self.pos,
-                    y_rot: &mut self.y_rot,
-                    x_rot: &mut self.x_rot,
-                },
-                pos,
-                y_rot,
-                x_rot,
-            );
+        if self.interp.is_some() {
+            return None;
         }
-        self.interp = Some(interp);
-        None
+        Some((pos, y_rot, x_rot))
     }
 
     pub fn seat(&mut self, pos: [f64; 3]) {
@@ -257,39 +272,28 @@ impl LivingCore {
         if self.hurt_time > 0 {
             self.hurt_time -= 1;
         }
-        self.attack_anim_old = self.attack_anim;
-        let duration = self.swing_duration();
-        if self.swinging {
-            self.swing_time += 1;
-            if self.swing_time >= duration {
-                self.swing_time = 0;
-                self.swinging = false;
-            }
-        } else {
-            self.swing_time = 0;
-        }
-        self.attack_anim = if duration == 0 {
-            0.0
-        } else {
-            self.swing_time as f32 / duration as f32
-        };
+        self.tick_swing();
     }
 
-    fn swing_duration(&self) -> i32 {
-        let item = if self.swing_duration > 0 {
-            self.swing_duration
-        } else {
-            SWING_DURATION
+    fn tick_swing(&mut self) {
+        self.swing_anim_old = self.swing_anim;
+        let Some(swing) = self.swing else {
+            self.swing_anim = 0.0;
+            return;
         };
-        item + self.swing_effect
+        if swing.duration_ticks > 0 {
+            self.swing_anim = (self.swing_ticks as f32 / swing.duration_ticks as f32).min(1.0);
+        }
+        let ticks = self.swing_ticks;
+        self.swing_ticks += 1;
+        if ticks > swing.duration_ticks {
+            self.swing = None;
+            self.swing_anim = 0.0;
+        }
     }
 
     pub fn set_swing_effect(&mut self, ticks: i32) {
         self.swing_effect = ticks;
-    }
-
-    pub fn set_swing_duration(&mut self, ticks: u8) {
-        self.swing_duration = i32::from(ticks);
     }
 
     pub fn turn_body(&mut self) {
@@ -305,7 +309,7 @@ impl LivingCore {
                 walk
             };
         }
-        if self.attack_anim > 0.0 {
+        if self.swing_anim > 0.0 {
             target = self.y_rot;
         }
 
@@ -321,12 +325,25 @@ impl LivingCore {
         unwind(&mut self.head_rot_old, self.head_rot);
     }
 
-    pub fn swing(&mut self, left_arm: bool) {
-        if !self.swinging || self.swing_time >= self.swing_duration() / 2 || self.swing_time < 0 {
-            self.swing_time = -1;
-            self.swinging = true;
-            self.swing_left = left_arm;
+    pub fn swing(&mut self, left_arm: bool, animation: SwingAnimation) -> bool {
+        if let Some(current) = self.swing
+            && self.swing_ticks <= current.duration_ticks / 2
+            && self.swing_ticks > 0
+        {
+            return false;
         }
+        let next = SwingDescription {
+            left_arm,
+            animation,
+            duration_ticks: animation.duration + self.swing_effect,
+        };
+        if self.swing != Some(next) {
+            self.swing_anim_old = 0.0;
+            self.swing_anim = 0.0;
+        }
+        self.swing = Some(next);
+        self.swing_ticks = 0;
+        true
     }
 
     pub fn hurt(&mut self) {
@@ -348,19 +365,20 @@ impl LivingCore {
     }
 
     pub fn swinging(&self) -> bool {
-        self.swinging
+        self.swing.is_some()
     }
 
-    pub fn swing_left(&self) -> bool {
-        self.swing_left
+    pub fn current_swing(&self) -> Option<SwingDescription> {
+        self.swing
     }
 
-    pub fn attack_time(&self, partial: f32) -> f32 {
-        let mut diff = self.attack_anim - self.attack_anim_old;
-        if diff < 0.0 {
-            diff += 1.0;
-        }
-        self.attack_anim_old + diff * partial
+    pub fn swing_animation(&self, partial: f32) -> f32 {
+        let target = if self.swing_anim >= self.swing_anim_old {
+            self.swing_anim
+        } else {
+            self.swing_anim + 1.0
+        };
+        lerp(partial, self.swing_anim_old, target)
     }
 
     pub fn death_time(&self, partial: f32) -> f32 {

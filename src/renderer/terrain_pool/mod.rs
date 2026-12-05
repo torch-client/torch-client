@@ -219,14 +219,15 @@ impl Plugin for TerrainPoolPlugin {
             return;
         };
         render_app.insert_resource(shaders);
-        let tier = decide_tier(render_app.world());
+        let (tier, why) = decide_tier(render_app.world());
         crate::log_info!(
             "render",
-            "terrain tier: indirect={} count={} base_vertex={}",
+            "terrain tier: indirect={} count={} base_vertex={} ({why})",
             tier.indirect,
             tier.count,
             tier.base_vertex
         );
+        crate::diag::panic_report::record_terrain_tier(tier.indirect, tier.count, why);
         render_app.insert_resource(tier);
         app.insert_resource(tier);
         pools::finish(app);
@@ -235,11 +236,22 @@ impl Plugin for TerrainPoolPlugin {
     }
 }
 
-fn decide_tier(world: &World) -> TerrainTier {
+fn decide_tier(world: &World) -> (TerrainTier, &'static str) {
+    use crate::gui::TerrainCulling;
     use bevy::render::renderer::RenderDevice;
     let device = world.resource::<RenderDevice>();
     let features = device.features();
-    let forced_direct = crate::platform::env::flag("MC_TERRAIN_DIRECT");
+    let adapter = world.resource::<bevy::render::renderer::RenderAdapter>();
+    let culling = crate::gui::saved_terrain_culling();
+    let suspect = indirect_suspect(&adapter.get_info());
+    let why = match culling {
+        TerrainCulling::Auto if suspect => "auto: Adreno",
+        TerrainCulling::Auto => "auto",
+        TerrainCulling::Gpu | TerrainCulling::Cpu => "setting",
+    };
+    let forced_direct = crate::platform::env::flag("MC_TERRAIN_DIRECT")
+        || culling == TerrainCulling::Cpu
+        || (culling == TerrainCulling::Auto && suspect);
     let storage_ok = device.limits().max_storage_buffers_per_shader_stage >= 4;
     let indirect_ok = world
         .resource::<bevy::render::renderer::RenderAdapter>()
@@ -260,11 +272,22 @@ fn decide_tier(world: &World) -> TerrainTier {
         .get_downlevel_capabilities()
         .flags
         .contains(bevy::render::render_resource::DownlevelFlags::BASE_VERTEX);
-    TerrainTier {
-        indirect,
-        count,
-        base_vertex,
-    }
+    (
+        TerrainTier {
+            indirect,
+            count,
+            base_vertex,
+        },
+        why,
+    )
+}
+
+fn indirect_suspect(info: &bevy::render::render_resource::WgpuAdapterInfo) -> bool {
+    use bevy::render::settings::Backends;
+    const QUALCOMM: u32 = 0x5143;
+    cfg!(target_os = "android")
+        && info.vendor == QUALCOMM
+        && Backends::from(info.backend) == Backends::VULKAN
 }
 
 #[cfg(test)]

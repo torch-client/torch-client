@@ -1,4 +1,4 @@
-pub(super) const RENAMED: [(&str, &str); 146] = [
+pub(super) const RENAMED: [(&str, &str); 148] = [
     (
         "item.minecraft.dune_armor_trim_smithing_template.new",
         "item.minecraft.dune_armor_trim_smithing_template",
@@ -508,4 +508,6 @@ pub(super) const RENAMED: [(&str, &str); 146] = [
         "subtitles.entity.sulfur_cube.squish",
         "subtitles.entity.sulfur_cube.squish",
     ),
+    ("key.keyboard.new", "key.keyboard.ac.new"),
+    ("key.keyboard.save", "key.keyboard.ac.save"),
 ];

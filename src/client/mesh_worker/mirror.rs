@@ -388,7 +388,7 @@ impl Mirror {
             .flatten();
         if let Some(p) = decoded {
             let (chunk, failure) = Chunk::read_lenient(
-                &p.chunk_data.data,
+                &p.chunk_data.buffer,
                 level.height,
                 level.min_y,
                 &p.chunk_data.heightmaps,

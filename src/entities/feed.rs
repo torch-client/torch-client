@@ -1,12 +1,12 @@
 use azalea_registry::builtin::EntityKind;
 
-use super::living::{LivingCore, MAX_HEAD_ROTATION, SwimAmount};
+use super::living::{LivingCore, MAX_HEAD_ROTATION, SwimAmount, SwingAnimation};
 use super::physics::{Body, Level, Motion, RestMemo, Shape, Void};
 use super::state::{
     AnimationState, Direction, EntityState, Extras, ExtrasShared, NewCartPose, Pose, RailPose,
     TargetBody, anim_slot,
 };
-use crate::util::interp::Interpolation;
+use crate::util::interp::{DEFAULT_INTERPOLATION_STEPS, Interpolation};
 use crate::util::javarandom::JavaRandom;
 use crate::util::minecart_lerp::{CartRide, LerpView};
 use crate::util::mth::ease::in_out_sine as ease_in_out_sine;
@@ -379,11 +379,20 @@ pub(crate) fn interpolation_for(kind: EntityKind, is_living: bool) -> Option<Int
     if matches!(kind, EntityKind::Shulker) {
         return None;
     }
-    let interpolated = is_living
-        || crate::play::riding::Hull::of(kind).is_some()
+    if is_living {
+        return Some(Interpolation::stepped(living_update_interval(kind)));
+    }
+    let linear = crate::play::riding::Hull::of(kind).is_some()
         || (is_minecart(kind) && !crate::client::tracking::minecart_improvements())
         || matches!(kind, EntityKind::ExperienceOrb | EntityKind::FishingBobber);
-    interpolated.then(Interpolation::new)
+    linear.then(|| Interpolation::linear(DEFAULT_INTERPOLATION_STEPS))
+}
+
+pub(crate) fn living_update_interval(kind: EntityKind) -> i32 {
+    match kind {
+        EntityKind::Allay | EntityKind::Mannequin | EntityKind::Player => 2,
+        _ => 3,
+    }
 }
 
 fn block_pos(pos: [f64; 3]) -> [i32; 3] {
@@ -1032,6 +1041,10 @@ pub struct EntityAnim {
 }
 
 impl EntityAnim {
+    pub(crate) fn pose(&mut self) -> Option<crate::client::tracking::Pose<'_>> {
+        crate::client::tracking::Pose::of_core(&mut self.core)
+    }
+
     pub fn kinetic_hit(&mut self) -> Option<azalea_registry::builtin::SoundEvent> {
         if self.kinetic_hit_at.is_some_and(|at| {
             self.ticks.wrapping_sub(at) <= crate::items::kinetic::HIT_FEEDBACK_TICKS
@@ -1884,12 +1897,6 @@ impl EntityAnim {
         }
 
         self.ticks = self.ticks.wrapping_add(1);
-        let swing_ticks = if self.core.swing_left() != input.shared.left_handed {
-            0
-        } else {
-            input.shared.main_hand.swing_ticks
-        };
-        self.core.set_swing_duration(swing_ticks);
         self.core.tick_counters(input.dead);
 
         if self.is_living {
@@ -1913,8 +1920,9 @@ impl EntityAnim {
         self.body.acceleration_power = power;
     }
 
-    pub fn swing_hand(&mut self, off_hand: bool) {
-        self.core.swing(off_hand != self.sampled.shared.left_handed);
+    pub fn swing_hand(&mut self, off_hand: bool, animation: SwingAnimation) {
+        self.core
+            .swing(off_hand != self.sampled.shared.left_handed, animation);
     }
 
     pub fn hurt(&mut self) {
@@ -2562,8 +2570,9 @@ impl EntityAnim {
             display_fire: self.sampled.display_fire,
             pose: self.sampled.pose,
             bed_orientation: self.sampled.bed_orientation,
-            attack_time: self.core.attack_time(partial),
-            swing_left: self.core.swing_left(),
+            attack_time: self.core.swing_animation(partial),
+            swing_left: self.core.current_swing().is_some_and(|s| s.left_arm),
+            swing_kind: self.core.current_swing().map(|s| s.animation.kind),
             extras,
             carrier: None,
             frozen_light: None,
@@ -2817,10 +2826,10 @@ mod tests {
     }
 
     #[test]
-    fn a_swing_lasts_six_ticks_and_can_be_restarted_halfway() {
+    fn a_swing_holds_at_one_for_an_extra_tick() {
         let mut anim = EntityAnim::new(1, EntityKind::Zombie);
-        anim.swing_hand(false);
-        for expected in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0] {
+        anim.swing_hand(false, SwingAnimation::DEFAULT);
+        for expected in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0] {
             anim.tick(TickInput::new());
             let st = anim.sample(1.0);
             assert!(
@@ -2831,21 +2840,24 @@ mod tests {
             );
         }
         anim.tick(TickInput::new());
+        assert_eq!(anim.sample(1.0).attack_time, 1.0);
+        assert_eq!(anim.sample(1.0).swing_kind, None);
+        anim.tick(TickInput::new());
         assert_eq!(anim.sample(1.0).attack_time, 0.0);
     }
 
     #[test]
-    fn a_restart_before_the_halfway_point_is_ignored() {
+    fn a_restart_in_the_first_half_is_ignored() {
         let mut anim = EntityAnim::new(1, EntityKind::Zombie);
-        anim.swing_hand(false);
+        anim.swing_hand(false, SwingAnimation::DEFAULT);
         anim.tick(TickInput::new());
         anim.tick(TickInput::new());
-        anim.swing_hand(true);
+        anim.swing_hand(true, SwingAnimation::DEFAULT);
         assert!(!anim.sample(1.0).swing_left);
-        for _ in 0..3 {
+        for _ in 0..2 {
             anim.tick(TickInput::new());
         }
-        anim.swing_hand(true);
+        anim.swing_hand(true, SwingAnimation::DEFAULT);
         assert!(anim.sample(1.0).swing_left);
     }
 

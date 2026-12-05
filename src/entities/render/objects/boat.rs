@@ -19,6 +19,7 @@ pub(crate) const BOATS: &[EntityKind] = &[
     EntityKind::DarkOakBoat,
     EntityKind::PaleOakBoat,
     EntityKind::MangroveBoat,
+    EntityKind::PoplarBoat,
 ];
 
 pub(crate) const CHEST_BOATS: &[EntityKind] = &[
@@ -31,6 +32,7 @@ pub(crate) const CHEST_BOATS: &[EntityKind] = &[
     EntityKind::DarkOakChestBoat,
     EntityKind::PaleOakChestBoat,
     EntityKind::MangroveChestBoat,
+    EntityKind::PoplarChestBoat,
 ];
 
 pub fn register(registry: &mut Registry) {
@@ -86,6 +88,7 @@ fn wood(kind: EntityKind) -> &'static str {
         EntityKind::DarkOakBoat | EntityKind::DarkOakChestBoat => "dark_oak",
         EntityKind::PaleOakBoat | EntityKind::PaleOakChestBoat => "pale_oak",
         EntityKind::MangroveBoat | EntityKind::MangroveChestBoat => "mangrove",
+        EntityKind::PoplarBoat | EntityKind::PoplarChestBoat => "poplar",
         EntityKind::BambooRaft | EntityKind::BambooChestRaft => "bamboo",
         _ => "oak",
     }

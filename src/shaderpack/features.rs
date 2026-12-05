@@ -51,17 +51,25 @@ impl Feature {
         match self {
             Feature::TessellationShaders => "this renderer has no tessellation stage",
             Feature::ComputeShaders | Feature::CustomImages | Feature::Ssbo => {
-                "the browser build uses WebGL2, which has no compute shaders"
+                if cfg!(target_arch = "wasm32") {
+                    "the browser build uses WebGL2, which has no compute shaders"
+                } else {
+                    "the OpenGL build has no compute shaders"
+                }
             }
             Feature::PerBufferBlending => {
-                "the browser build uses WebGL2, which blends every target alike"
+                if cfg!(target_arch = "wasm32") {
+                    "the browser build uses WebGL2, which blends every target alike"
+                } else {
+                    "the OpenGL build blends every target alike"
+                }
             }
             _ => "not implemented yet",
         }
     }
 }
 
-const COMPUTE: bool = !cfg!(all(target_arch = "wasm32", not(feature = "webgpu")));
+const COMPUTE: bool = !cfg!(gl_backend);
 
 const INDEPENDENT_BLEND: bool = COMPUTE;
 

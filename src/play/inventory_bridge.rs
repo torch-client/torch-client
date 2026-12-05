@@ -140,7 +140,6 @@ pub(crate) fn slot_stack(
         lodestone,
         death_protection: death_protection(data),
         kinetic: crate::items::kinetic::kinetic(data),
-        swing_ticks: crate::items::kinetic::swing_ticks(data),
         map_id: data.get_component::<comp::MapId>().map(|m| m.id),
         component_count: data.component_patch.iter().count() as u16,
         nbt_bytes,

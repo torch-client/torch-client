@@ -3,6 +3,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use crate::entities::geom::{
     BakedModel, CubeList, Grow, LayerDef, MeshDef, PartDef, PartId, PartPose, PartState,
 };
+use crate::entities::living::SwingKind;
 use crate::entities::state::EntityState;
 use crate::renderer::anim::{ArmPose, HeldItem, UseAnimation, use_animation};
 
@@ -362,8 +363,8 @@ pub struct ArmPoses {
     pub left: ArmPose,
 }
 
-pub fn mob_arm_pose(item: &HeldItem) -> ArmPose {
-    if use_animation(&item.id) == UseAnimation::Spear {
+pub fn mob_arm_pose(item: &HeldItem, stab: bool) -> ArmPose {
+    if stab || use_animation(&item.id) == UseAnimation::Spear {
         ArmPose::Spear
     } else {
         ArmPose::Empty
@@ -371,18 +372,15 @@ pub fn mob_arm_pose(item: &HeldItem) -> ArmPose {
 }
 
 pub fn mob_arm_poses(st: &EntityState) -> ArmPoses {
-    let main = mob_arm_pose(&st.extras.main_hand);
-    let off = mob_arm_pose(&st.extras.off_hand);
-    if st.extras.left_handed {
-        ArmPoses {
-            right: off,
-            left: main,
-        }
+    let (right_item, left_item) = if st.extras.left_handed {
+        (&st.extras.off_hand, &st.extras.main_hand)
     } else {
-        ArmPoses {
-            right: main,
-            left: off,
-        }
+        (&st.extras.main_hand, &st.extras.off_hand)
+    };
+    let stab = st.swing_kind == Some(SwingKind::Stab);
+    ArmPoses {
+        right: mob_arm_pose(right_item, stab && !st.swing_left),
+        left: mob_arm_pose(left_item, stab && st.swing_left),
     }
 }
 
@@ -474,22 +472,36 @@ pub fn swing_weapon_down(l: &mut Limbs, main_arm_right: bool, attack_time: f32, 
     bob_arms(l, age_ticks);
 }
 
-pub fn animate_zombie_arms(l: &mut Limbs, st: &EntityState, aggressive: bool) {
-    if !st.extras.is_baby || st.extras.main_hand.is_empty() {
-        let attack_time = st.attack_time;
-        let arm_drop = -PI / if aggressive { 1.5 } else { 2.25 };
-        let attack_y = (attack_time * PI).sin();
-        let attack_x = ((1.0 - (1.0 - attack_time) * (1.0 - attack_time)) * PI).sin();
-        l.right_arm.z_rot = 0.0;
-        l.right_arm.y_rot = -(0.1 - attack_y * 0.6);
-        l.right_arm.x_rot = arm_drop;
-        l.right_arm.x_rot += attack_y * 1.2 - attack_x * 0.4;
-        l.left_arm.z_rot = 0.0;
-        l.left_arm.y_rot = 0.1 - attack_y * 0.6;
-        l.left_arm.x_rot = arm_drop;
-        l.left_arm.x_rot += attack_y * 1.2 - attack_x * 0.4;
-        bob_arms(l, st.age_ticks);
+pub fn animate_zombie_arms(l: &mut Limbs, st: &EntityState, aggressive: bool, poses: ArmPoses) {
+    if poses.right == ArmPose::Spear || poses.left == ArmPose::Spear {
+        return;
     }
+    let raise_arms = !st.extras.is_baby || st.extras.main_hand.is_empty();
+    let arm_drop = if raise_arms {
+        -PI / if aggressive { 1.5 } else { 2.25 }
+    } else {
+        0.0
+    };
+    let swing = st.attack_time;
+    let attack_y = if raise_arms { 1.0 } else { -1.0 } * (swing * PI).sin();
+    let attack_x = ((1.0 - (1.0 - swing) * (1.0 - swing)) * PI).sin();
+    let x_rot = arm_drop + attack_y * 1.2 - attack_x * 0.4;
+    let y_rot = 0.1 - attack_y * 0.6;
+    if poses.right != ArmPose::ThrowTrident {
+        l.right_arm.x_rot = x_rot;
+        l.right_arm.y_rot = if raise_arms { -y_rot } else { y_rot };
+        l.right_arm.z_rot = 0.0;
+    }
+    if poses.left != ArmPose::ThrowTrident {
+        l.left_arm.x_rot = x_rot;
+        l.left_arm.y_rot = if raise_arms { y_rot } else { -y_rot };
+        l.left_arm.z_rot = 0.0;
+    }
+}
+
+pub fn zombie_setup_attack(l: &mut Limbs, st: &EntityState, poses: ArmPoses) {
+    setup_attack_animation(l, st, poses);
+    animate_zombie_arms(l, st, st.extras.aggressive, poses);
 }
 
 fn pose_blocking_arm(arm: &mut PartState, head: &PartState, right: bool) {
@@ -653,21 +665,23 @@ fn pose_arm(
     }
 }
 
-pub fn setup_attack_animation(l: &mut Limbs, st: &EntityState, poses: ArmPoses) {
-    attack_animation(l, st.attack_time, st.swing_left, st.age_scale, poses);
+pub fn setup_attack_animation(l: &mut Limbs, st: &EntityState, _poses: ArmPoses) {
+    let swing = st.swing_kind.map(|kind| (st.swing_left, kind));
+    attack_animation(l, st.attack_time, swing, st.age_scale);
 }
 
 pub(crate) fn attack_animation(
     l: &mut Limbs,
     attack_time: f32,
-    swing_left: bool,
+    swing: Option<(bool, SwingKind)>,
     age_scale: f32,
-    poses: ArmPoses,
 ) {
+    let Some((swing_left, kind)) = swing else {
+        return;
+    };
     if attack_time <= 0.0 {
         return;
     }
-    let stab = if swing_left { poses.left } else { poses.right } == ArmPose::Spear;
     let head_x_rot = l.head.x_rot;
     attack_swing(
         &mut l.body,
@@ -677,7 +691,7 @@ pub(crate) fn attack_animation(
         attack_time,
         swing_left,
         age_scale,
-        stab,
+        kind,
     );
 }
 
@@ -690,7 +704,7 @@ fn attack_swing(
     attack_time: f32,
     swing_left: bool,
     age_scale: f32,
-    stab: bool,
+    kind: SwingKind,
 ) {
     body.y_rot = (attack_time.sqrt() * TAU).sin() * 0.2;
     if swing_left {
@@ -705,23 +719,27 @@ fn attack_swing(
     left_arm.x_rot += body.y_rot;
 
     let body_yaw = body.y_rot;
-    if stab {
-        right_arm.y_rot -= body_yaw;
-        left_arm.y_rot -= body_yaw;
-        left_arm.x_rot -= body_yaw;
-        let prepare = in_out_sine(progress(attack_time, 0.0, 0.05));
-        let attack = in_quad(progress(attack_time, 0.05, 0.2));
-        let retract = in_out_expo(progress(attack_time, 0.4, 1.0));
-        let arm = if swing_left { left_arm } else { right_arm };
-        arm.x_rot += (90.0 * prepare - 120.0 * attack + 30.0 * retract) * DEG_TO_RAD;
-    } else {
-        let swing = out_quart(attack_time);
-        let arc = (swing * PI).sin();
-        let aim = (attack_time * PI).sin() * -(head_x_rot - 0.7) * 0.75;
-        let arm = if swing_left { left_arm } else { right_arm };
-        arm.x_rot -= arc * 1.2 + aim;
-        arm.y_rot += body_yaw * 2.0;
-        arm.z_rot += (attack_time * PI).sin() * -0.4;
+    match kind {
+        SwingKind::None => {}
+        SwingKind::Stab => {
+            right_arm.y_rot -= body_yaw;
+            left_arm.y_rot -= body_yaw;
+            left_arm.x_rot -= body_yaw;
+            let prepare = in_out_sine(progress(attack_time, 0.0, 0.05));
+            let attack = in_quad(progress(attack_time, 0.05, 0.2));
+            let retract = in_out_expo(progress(attack_time, 0.4, 1.0));
+            let arm = if swing_left { left_arm } else { right_arm };
+            arm.x_rot += (90.0 * prepare - 120.0 * attack + 30.0 * retract) * DEG_TO_RAD;
+        }
+        SwingKind::Whack => {
+            let swing = out_quart(attack_time);
+            let arc = (swing * PI).sin();
+            let aim = (attack_time * PI).sin() * -(head_x_rot - 0.7) * 0.75;
+            let arm = if swing_left { left_arm } else { right_arm };
+            arm.x_rot -= arc * 1.2 + aim;
+            arm.y_rot += body_yaw * 2.0;
+            arm.z_rot += (attack_time * PI).sin() * -0.4;
+        }
     }
 }
 
@@ -730,6 +748,16 @@ pub fn pose_humanoid_with(
     st: &EntityState,
     poses: ArmPoses,
     setup_attack: fn(&mut Limbs, &EntityState, ArmPoses),
+) {
+    pose_humanoid_overrides(l, st, poses, setup_attack, None);
+}
+
+pub fn pose_humanoid_overrides(
+    l: &mut Limbs,
+    st: &EntityState,
+    poses: ArmPoses,
+    setup_attack: fn(&mut Limbs, &EntityState, ArmPoses),
+    setup_swim: Option<fn(&mut Limbs, &EntityState, f32, f32)>,
 ) {
     let input = HumanoidIn {
         x_rot: st.x_rot,
@@ -744,10 +772,17 @@ pub fn pose_humanoid_with(
         poses,
         arm: ArmInputs::of(st),
         age_ticks: st.age_ticks,
-        attack_time: st.attack_time,
-        swing_left: st.swing_left,
+        swing_left: st.swing_kind.map(|_| st.swing_left),
     };
-    pose_core(l, &input, |l| setup_attack(l, st, poses));
+    match setup_swim {
+        Some(swim) => pose_core(
+            l,
+            &input,
+            |l| setup_attack(l, st, poses),
+            Some(&mut |l: &mut Limbs, pos: f32, amount: f32| swim(l, st, pos, amount)),
+        ),
+        None => pose_core(l, &input, |l| setup_attack(l, st, poses), None),
+    }
 }
 
 pub(crate) struct HumanoidIn {
@@ -763,11 +798,15 @@ pub(crate) struct HumanoidIn {
     pub poses: ArmPoses,
     pub arm: ArmInputs,
     pub age_ticks: f32,
-    pub attack_time: f32,
-    pub swing_left: bool,
+    pub swing_left: Option<bool>,
 }
 
-pub(crate) fn pose_core(l: &mut Limbs, i: &HumanoidIn, setup_attack: impl FnOnce(&mut Limbs)) {
+pub(crate) fn pose_core(
+    l: &mut Limbs,
+    i: &HumanoidIn,
+    setup_attack: impl FnOnce(&mut Limbs),
+    setup_swim: Option<&mut dyn FnMut(&mut Limbs, f32, f32)>,
+) {
     let swim_amount = i.arm.swim_amount;
     let fall_flying = i.arm.fall_flying;
     let poses = i.poses;
@@ -776,8 +815,6 @@ pub(crate) fn pose_core(l: &mut Limbs, i: &HumanoidIn, setup_attack: impl FnOnce
     l.head.y_rot = i.y_rot * DEG_TO_RAD;
     if fall_flying {
         l.head.x_rot = -FRAC_PI_4;
-    } else if swim_amount > 0.0 {
-        l.head.x_rot = rot_lerp_rad(swim_amount, l.head.x_rot, -FRAC_PI_4);
     }
 
     let pos = i.walk_pos;
@@ -851,14 +888,20 @@ pub(crate) fn pose_core(l: &mut Limbs, i: &HumanoidIn, setup_attack: impl FnOnce
     }
 
     if swim_amount > 0.0 {
+        if let Some(swim) = setup_swim {
+            swim(l, pos, swim_amount);
+            return;
+        }
+        if !fall_flying {
+            l.head.x_rot = rot_lerp_rad(swim_amount, l.head.x_rot, -FRAC_PI_4);
+        }
         let swim_pos = pos % 26.0;
-        let right_swim = if poses.right != ArmPose::Spear && (i.swing_left || i.attack_time <= 0.0)
-        {
+        let right_swim = if poses.right != ArmPose::Spear && i.swing_left != Some(false) {
             swim_amount
         } else {
             0.0
         };
-        let left_swim = if poses.left != ArmPose::Spear && (!i.swing_left || i.attack_time <= 0.0) {
+        let left_swim = if poses.left != ArmPose::Spear && i.swing_left != Some(true) {
             swim_amount
         } else {
             0.0

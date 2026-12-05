@@ -147,6 +147,29 @@ struct EquipmentLayer {
 
 struct EquipmentAsset {
     layers: HashMap<String, Vec<EquipmentLayer>>,
+    trim_overrides: Vec<TrimOverride>,
+}
+
+struct TrimOverride {
+    material: Option<azalea::Identifier>,
+    pattern: Option<azalea::Identifier>,
+    texture: Option<azalea::Identifier>,
+    palette: Option<azalea::Identifier>,
+}
+
+pub(crate) fn trim_override(
+    asset: &str,
+    material: Option<&azalea::Identifier>,
+    pattern: Option<&azalea::Identifier>,
+) -> Option<(Option<azalea::Identifier>, Option<azalea::Identifier>)> {
+    let assets = equipment_assets();
+    let found = assets.get(asset)?.trim_overrides.iter().find(|o| {
+        o.material
+            .as_ref()
+            .is_none_or(|want| material == Some(want))
+            && o.pattern.as_ref().is_none_or(|want| pattern == Some(want))
+    })?;
+    Some((found.texture.clone(), found.palette.clone()))
 }
 
 impl EquipmentAsset {
@@ -175,7 +198,6 @@ static ASSETS: Reloadable<HashMap<String, EquipmentAsset>> = Reloadable::new(loa
 
 pub(crate) fn reset() {
     ASSETS.reset();
-    super::trim::reset();
 }
 
 fn equipment_assets() -> Arc<HashMap<String, EquipmentAsset>> {
@@ -221,9 +243,30 @@ fn load_equipment_assets() -> HashMap<String, EquipmentAsset> {
                     })
                     .collect()
             };
+            let trim_overrides = json
+                .get("trim_overrides")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    let id =
+                        |v: Option<&Value>| v.and_then(Value::as_str).map(azalea::Identifier::new);
+                    let when = entry.get("when")?;
+                    let found = TrimOverride {
+                        material: id(when.get("material")),
+                        pattern: id(when.get("pattern")),
+                        texture: id(entry.get("texture")),
+                        palette: id(entry.get("palette")),
+                    };
+                    let valid = (found.material.is_some() || found.pattern.is_some())
+                        && (found.texture.is_some() || found.palette.is_some());
+                    valid.then_some(found)
+                })
+                .collect();
             out.insert(
                 id.to_owned(),
                 EquipmentAsset {
+                    trim_overrides,
                     layers: LAYER_TYPES
                         .iter()
                         .filter_map(|name| {

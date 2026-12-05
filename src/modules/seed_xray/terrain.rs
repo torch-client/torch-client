@@ -48,7 +48,7 @@ fn classify(name: &str) -> Class {
         | "spore_blossom" | "azalea" | "flowering_azalea" | "moss_carpet" | "short_grass"
         | "tall_grass" | "fern" | "large_fern" | "dead_bush" | "sculk_vein"
         | "pointed_dripstone" | "small_dripleaf" | "big_dripleaf" | "big_dripleaf_stem"
-        | "snow" => Class::Decor,
+        | "snow" | "red_shrub" | "shelf_mushroom" => Class::Decor,
         _ if name.starts_with("infested_") => Class::Buried,
         _ if name.ends_with("_leaves") || name.ends_with("_log") || name.ends_with("_wood") => {
             Class::Tree

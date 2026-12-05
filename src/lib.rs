@@ -80,7 +80,7 @@ pub(crate) static CHUNK_Q: OnceLock<Arc<JobQueue>> = OnceLock::new();
 )]
 const ASSET_PROBE: &str = "font/default.json";
 
-pub(crate) const ASSET_VERSION: &str = "26.2";
+pub(crate) const ASSET_VERSION: &str = "26.3";
 
 pub(crate) fn assets_root() -> &'static Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -97,7 +97,7 @@ fn pack_root() -> PathBuf {
     }
     #[cfg(not(feature = "asset_download"))]
     {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/minecraft-26.2")
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/minecraft-26.3")
     }
 }
 

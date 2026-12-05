@@ -10,7 +10,7 @@ use azalea_protocol::common::recipe::{RecipeDisplayData, SlotDisplayData};
 use azalea_registry::builtin::{DataComponentKind, ItemKind, Potion};
 use azalea_registry::data::{TrimMaterial, TrimPattern};
 use azalea_registry::identifier::Identifier;
-use azalea_registry::{DataRegistry, Holder};
+use azalea_registry::{DataRegistry, Holder, HolderSet};
 
 use crate::session::SlotStack;
 
@@ -77,16 +77,20 @@ impl<'a> Ctx<'a> {
                 s
             }
             SlotDisplayData::Tag(d) => {
-                if let Some(s) = self.by_tag.get(&d.tag) {
+                let HolderSet::Named { key, .. } = &d.tag else {
+                    let stacks = self.stacks(display);
+                    return self.convert(stacks);
+                };
+                if let Some(s) = self.by_tag.get(key) {
                     return s.clone();
                 }
                 let stacks = self
-                    .tag(&d.tag)
+                    .tag(key)
                     .iter()
                     .map(|&k| ItemStack::new(k, 1))
                     .collect();
                 let s = self.convert(stacks);
-                self.by_tag.insert(d.tag.clone(), s.clone());
+                self.by_tag.insert(key.clone(), s.clone());
                 s
             }
             SlotDisplayData::AnyFuel => {
@@ -169,11 +173,16 @@ impl<'a> Ctx<'a> {
                     Vec::new()
                 }
             }
-            SlotDisplayData::Tag(d) => self
-                .tag(&d.tag)
-                .iter()
-                .map(|&k| ItemStack::new(k, 1))
-                .collect(),
+            SlotDisplayData::Tag(d) => match &d.tag {
+                HolderSet::Named { key, .. } => self
+                    .tag(key)
+                    .iter()
+                    .map(|&k| ItemStack::new(k, 1))
+                    .collect(),
+                HolderSet::Direct { contents } => {
+                    contents.iter().map(|&k| ItemStack::new(k, 1)).collect()
+                }
+            },
             SlotDisplayData::AnyFuel => fuel_items(self)
                 .into_iter()
                 .map(|k| ItemStack::new(k, 1))
@@ -375,6 +384,9 @@ const VANILLA_FUELS: &[Fuel] = {
         T("wooden_doors"),
         T("boats"),
         T("wool"),
+        T("wool_stairs"),
+        T("wool_slabs"),
+        T("cushions"),
         T("wooden_buttons"),
         I(K::Stick),
         T("saplings"),
@@ -483,7 +495,10 @@ mod tests {
 
     fn tag(t: &str) -> SlotDisplayData {
         SlotDisplayData::Tag(TagSlotDisplay {
-            tag: Identifier::new(t),
+            tag: HolderSet::Named {
+                key: Identifier::new(t),
+                contents: Vec::new(),
+            },
         })
     }
 

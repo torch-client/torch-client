@@ -251,6 +251,7 @@ pub fn start_loop(event: &str, category: SoundCategory, volume: f32, pitch: f32)
         pitch,
         Spot::Nowhere,
         None,
+        true,
         &mut roll,
     )
     .map(|(id, _, _)| id)
@@ -394,6 +395,7 @@ fn start_watched(
         pitch,
         spot,
         Some(live.clone()),
+        false,
         pick,
     )?;
     Some(Tracked {
@@ -418,6 +420,7 @@ pub fn start_placed_loop(
         pitch,
         Spot::Linear(at),
         None,
+        true,
         &mut roll,
     )?;
     Some(Placed { id, range })
@@ -437,6 +440,7 @@ pub fn start_flat_loop(
         pitch,
         Spot::Flat(at),
         None,
+        true,
         &mut roll,
     )?;
     Some(Placed { id, range })
@@ -522,6 +526,7 @@ fn start_held(
     pitch: f32,
     spot: Spot,
     live: Option<Arc<AtomicUsize>>,
+    looping: bool,
     pick: &mut impl FnMut(u32) -> u32,
 ) -> Option<(LoopId, f32, Arc<str>)> {
     let defs = defs()?;
@@ -532,7 +537,7 @@ fn start_held(
         Spot::Linear(at) => (Some(at), linear),
         Spot::Flat(at) => (Some(at), f32::INFINITY),
     };
-    note_subtitle(&defs, name, at, range);
+    note_subtitle(&defs, name, at, range, looping);
     let place = at.map(|at| held_place(at, range));
     let order = START_ORDER.lock().ok()?;
     let id = NEXT_LOOP.fetch_add(1, Ordering::Relaxed);
@@ -596,7 +601,7 @@ fn submit(
     };
     let instance_volume = volume * entry.volume;
     let range = entry.attenuation * instance_volume.max(1.0);
-    note_subtitle(&defs, name, at, range);
+    note_subtitle(&defs, name, at, range, false);
 
     let bus = bus_gain(category);
     if bus <= 0.0 {
@@ -636,6 +641,7 @@ pub struct Heard {
     pub key: &'static str,
     pub at: Option<[f64; 3]>,
     pub range: f32,
+    pub looping: bool,
 }
 
 pub fn set_subtitles(on: bool) {
@@ -657,7 +663,7 @@ pub fn listener() -> ([f64; 3], [f32; 3], [f32; 3]) {
     (listener.position, listener.forward, listener.right)
 }
 
-fn note_subtitle(defs: &defs::Defs, event: &str, at: Option<[f64; 3]>, range: f32) {
+fn note_subtitle(defs: &defs::Defs, event: &str, at: Option<[f64; 3]>, range: f32, looping: bool) {
     if !SUBTITLES.load(Ordering::Relaxed) {
         return;
     }
@@ -668,7 +674,12 @@ fn note_subtitle(defs: &defs::Defs, event: &str, at: Option<[f64; 3]>, range: f3
     if let Ok(mut heard) = HEARD.lock()
         && heard.len() < MAX_HEARD
     {
-        heard.push(Heard { key, at, range });
+        heard.push(Heard {
+            key,
+            at,
+            range,
+            looping,
+        });
     }
 }
 

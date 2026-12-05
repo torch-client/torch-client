@@ -241,8 +241,23 @@ pub fn is_eye_in_fluid(kind: FluidKind, eye_y: f64, position: Position, world: &
         return false;
     }
     let fluid_bottom = pos.y as f64;
-    let fluid_top = fluid_bottom + fluid.height() as f64;
+    let fluid_top = fluid_bottom + height_for_camera(&fluid, pos, world) as f64;
     eye_y >= fluid_bottom && eye_y <= fluid_top
+}
+
+fn height_for_camera(fluid: &FluidState, pos: BlockPos, world: &World) -> f32 {
+    let above = pos.up(1);
+    if fluid.is_source()
+        && world
+            .get_block_state(above)
+            .is_some_and(|state| crate::collision::is_face_sturdy(state, Direction::Down))
+    {
+        return 1.0;
+    }
+    match world.get_fluid_state(above) {
+        Some(above) => fluid.height_under(&above),
+        None => fluid.height(),
+    }
 }
 
 #[allow(clippy::type_complexity)]

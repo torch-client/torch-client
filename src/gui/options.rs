@@ -150,6 +150,11 @@ const VSYNC: Key = Key::of("options_screen.vsync");
 
 const FPS_COUNTER: Key = Key::of("options_screen.fps_counter");
 
+const TERRAIN_CULLING: Key = Key::of("options_screen.terrain_culling");
+const TERRAIN_CULLING_AUTO: Key = Key::of("options_screen.terrain_culling.auto");
+const TERRAIN_CULLING_GPU: Key = Key::of("options_screen.terrain_culling.gpu");
+const TERRAIN_CULLING_CPU: Key = Key::of("options_screen.terrain_culling.cpu");
+
 #[cfg(feature = "mobile_ui")]
 const TOUCH_MOVEMENT: Key = Key::of("options_screen.touch_movement");
 
@@ -950,6 +955,7 @@ const VIDEO_KEYS: &[&str] = &[
     "maxFps",
     "vsync",
     "inactivityFpsLimit",
+    "terrainCulling",
     "fpsCounter",
     "shaders",
     "shaderQuality",
@@ -1207,8 +1213,8 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
 
     draw_title(p, ctx, MANAGE_STORAGE_TITLE.get());
 
-    let mut count = 1;
-    if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) {
+    let mut count = 2;
+    if cfg!(not(target_arch = "wasm32")) {
         count += 1;
     }
     if cfg!(feature = "asset_download") {
@@ -1257,12 +1263,47 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
         crate::gui::save_options(&state.options);
     }
 
+    {
+        let (x, y) = cell(next);
+        next += 1;
+        if Button::new(
+            x,
+            y,
+            COLUMN_W,
+            WIDGET_HEIGHT,
+            crate::lang::tr!("options_screen.export_log"),
+        )
+        .draw(p, ctx)
+        {
+            state.log_export.line = None;
+            state.nav = Some(Screen::ExportLog);
+        }
+    }
+
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
         let (x, y) = cell(next);
         next += 1;
         if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, OPEN_CLIENT_FOLDER.get()).draw(p, ctx) {
             crate::platform::url::open_folder(&crate::platform::storage::dir());
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let (x, y) = cell(next);
+        next += 1;
+        if Button::new(
+            x,
+            y,
+            COLUMN_W,
+            WIDGET_HEIGHT,
+            crate::lang::tr!("options_screen.open_game_files"),
+        )
+        .draw(p, ctx)
+            && !crate::platform::gamefiles::open()
+        {
+            crate::log_warn!("files", "no app opened the game files");
         }
     }
 
@@ -1680,6 +1721,29 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         let (x, y) = cell(0.0, Y_RENDER_SCALE_ROW);
         opt_slider!(p, ctx, state; x, y, RENDER_SCALE_SLIDER_ID, render_scale_step, 0,
             crate::gui::RENDER_SCALE_PERCENTS.len() as i32 - 1, render_scale_label);
+    }
+
+    #[cfg(all(feature = "render_scale", not(target_arch = "wasm32")))]
+    {
+        use crate::gui::TerrainCulling;
+        let chosen = state.options.terrain_culling;
+        let caption = match chosen {
+            TerrainCulling::Auto => TERRAIN_CULLING_AUTO.get(),
+            TerrainCulling::Gpu => TERRAIN_CULLING_GPU.get(),
+            TerrainCulling::Cpu => TERRAIN_CULLING_CPU.get(),
+        };
+        let caption =
+            if crate::gui::startup_terrain_culling().is_some_and(|running| running != chosen) {
+                crate::lang::trf!("options_screen.terrain_culling.restart", caption)
+            } else {
+                caption.to_string()
+            };
+        let label = generic_value(TERRAIN_CULLING.get(), &caption);
+        let (x, y) = cell(1.0, Y_RENDER_SCALE_ROW);
+        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &label).draw(p, ctx) {
+            state.options.terrain_culling = chosen.next();
+            crate::gui::save_options(&state.options);
+        }
     }
 
     #[cfg(feature = "shader_support")]

@@ -39,7 +39,7 @@ impl ProcessGpu {
         {
             return existing.view.clone();
         }
-        #[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+        #[cfg(gl_backend)]
         if let Some(raw) = super::rawviews::atlas() {
             let texture = raw.upload(device, queue);
             if let Some(tiles) = crate::renderer::atlas::untinted_tiles() {

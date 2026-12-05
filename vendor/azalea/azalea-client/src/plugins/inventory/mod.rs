@@ -63,7 +63,7 @@ fn handle_menu_opened_trigger(event: On<MenuOpenedEvent>, mut query: Query<&mut 
     inventory.id = event.window_id;
     inventory.set_container_menu(Menu::from_kind(event.menu_type));
     inventory.container_state_id = 0;
-    inventory.container_menu_title = Some(event.title.clone());
+    inventory.container_menu_title = Some(Box::new(event.title.clone()));
     inventory.crafter_disabled_slots = 0;
 }
 

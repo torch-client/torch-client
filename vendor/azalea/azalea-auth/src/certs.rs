@@ -1,6 +1,6 @@
 use base64::Engine;
 use chrono::{DateTime, Utc};
-use rsa::{RsaPrivateKey, pkcs8::DecodePrivateKey};
+use rsa::{PrivateKey, pkcs8::DecodePrivateKey};
 use serde::Deserialize;
 use thiserror::Error;
 use tracing::trace;
@@ -52,7 +52,7 @@ pub async fn fetch_certificates(
         .decode(public_key_pem_base64)
         .unwrap();
 
-    let private_key = RsaPrivateKey::from_pkcs8_der(&private_key_der).unwrap();
+    let private_key = PrivateKey::from_pkcs8_der(&private_key_der).unwrap();
 
     let certificates = Certificates {
         private_key,
@@ -75,7 +75,7 @@ pub async fn fetch_certificates(
 crate::redacted_debug!(Certificates { public_key_der, signature_v1, signature_v2, expires_at, refresh_after ; private_key });
 #[derive(Clone)]
 pub struct Certificates {
-    pub private_key: RsaPrivateKey,
+    pub private_key: PrivateKey,
     pub public_key_der: Vec<u8>,
 
     pub signature_v1: Vec<u8>,

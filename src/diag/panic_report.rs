@@ -14,17 +14,25 @@ pub(crate) fn install_panic_hook() {
         };
 
         let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+        let gpu = ADAPTER
+            .try_lock()
+            .ok()
+            .and_then(|line| line.clone())
+            .unwrap_or_else(|| String::from("not created yet"));
         let report = format!(
             "\n\
              ==================== PANIC ====================\n\
              thread : {name} ({:?})\n\
              at     : {location}\n\
              message: {msg}\n\
+             gpu    : {gpu}\n\
              \n{}\n\
              ===============================================\n",
             thread.id(),
             backtrace.trim_end(),
         );
+        #[cfg(not(target_os = "android"))]
+        crate::diag::export::try_push(&report);
         #[cfg(target_arch = "wasm32")]
         {
             web_sys::console::error_1(&report.as_str().into());
@@ -40,6 +48,50 @@ pub(crate) fn install_panic_hook() {
             write_crash_log(&report);
         }
     }));
+}
+
+static ADAPTER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn adapter() -> Option<String> {
+    ADAPTER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+static TERRAIN_TIER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub(crate) fn record_terrain_tier(indirect: bool, count: bool, why: &str) {
+    let tier = match (indirect, count) {
+        (true, true) => "indirect+count",
+        (true, false) => "indirect",
+        (false, _) => "direct",
+    };
+    let _ = TERRAIN_TIER.set(format!("{tier} ({why})"));
+}
+
+fn adapter_line(info: &bevy::render::render_resource::WgpuAdapterInfo) -> String {
+    format!(
+        "{} ({:?}, {:?}), driver {} {}, vendor 0x{:04x} device 0x{:04x}, terrain {}",
+        info.name,
+        info.backend,
+        info.device_type,
+        info.driver,
+        info.driver_info,
+        info.vendor,
+        info.device,
+        TERRAIN_TIER.get().map_or("not chosen yet", String::as_str),
+    )
+}
+
+pub(crate) fn record_adapter(info: bevy::prelude::Res<bevy::render::renderer::RenderAdapterInfo>) {
+    let line = adapter_line(&info);
+    crate::log_info!("render", "gpu: {line}");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir = crate::platform::storage::dir().join("logs");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = std::fs::write(dir.join("gpu.txt"), format!("{line}\n"));
+        }
+    }
+    *ADAPTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -114,7 +114,7 @@ pub struct Elem {
     pub from: [f32; 3],
     pub to: [f32; 3],
     pub rotation: Option<ElemRot>,
-    pub shade: bool,
+    pub shade_override: Option<usize>,
     pub light_emission: u8,
     pub faces: Vec<FaceDef>,
 }
@@ -403,8 +403,8 @@ impl Assets {
         })?;
         let (base, key, values) = (
             self.texture(base)?,
-            self.texture(key)?,
-            self.texture(palette)?,
+            self.texture(&format!("palettes/{key}"))?,
+            self.texture(&format!("palettes/{palette}"))?,
         );
         if key.px.len() != values.px.len() {
             return None;
@@ -606,7 +606,10 @@ pub(crate) fn parse_elements(node: &Json) -> Vec<Elem> {
                 rescale: r.get("rescale").and_then(Json::as_bool).unwrap_or(false),
             })
         });
-        let shade = e.get("shade").and_then(Json::as_bool).unwrap_or(true);
+        let shade_override = e
+            .get("shade_direction_override")
+            .and_then(Json::as_str)
+            .and_then(dir_by_name);
         let light_emission = match e.get("light_emission") {
             Some(Json::Num(n)) if n.fract() == 0.0 && (0.0..=15.0).contains(n) => *n as u8,
             _ => 0,
@@ -638,7 +641,7 @@ pub(crate) fn parse_elements(node: &Json) -> Vec<Elem> {
             from,
             to,
             rotation,
-            shade,
+            shade_override,
             light_emission,
             faces,
         });

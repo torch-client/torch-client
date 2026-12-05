@@ -8,7 +8,7 @@
     java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar          --reports --output /tmp/gen
     cp /tmp/gen/reports/{registries,blocks}.json        <crate>/reference/minecraft-<version>/generated/reports/
     python3 protogen.py packets [--source PATH] [--version NAME] [--output PATH]
-    --version 26.2
+    --version 26.3
     --source  <crate>/reference/minecraft-<version>
     --output  <crate>/src/protocol/data/packets-<version>.json
     protocol number   <source>/version.json  ("protocol_version")
@@ -218,6 +218,17 @@ def runs(source, target, what):
             previous = (offset,)
     return out
 
+RENAMED = {
+    "data_component_type": [("minecraft:swing_animation", "minecraft:attack_animation")],
+}
+
+def renamed(registry, old_ids, new_ids):
+    for older, newer in RENAMED.get(registry, []):
+        if older in old_ids and newer not in old_ids and newer in new_ids and older not in new_ids:
+            old_ids = dict(old_ids)
+            old_ids[newer] = old_ids.pop(older)
+    return old_ids
+
 def version_meta(source, version):
     info = json.loads(read(source / "version.json"))
     if info.get("id") != version:
@@ -239,6 +250,7 @@ def generate_remap(old_source, old_version, new_source, new_version, out):
     for name, reader in sources:
         if reader is registry_ids:
             old_ids, new_ids = reader(old_source, name), reader(new_source, name)
+            old_ids = renamed(name, old_ids, new_ids)
         else:
             old_ids, new_ids = reader(old_source), reader(new_source)
         forward = runs(old_ids, new_ids, name)
@@ -472,7 +484,7 @@ def main():
     modes = ap.add_subparsers(dest="mode", required=True)
 
     packets = modes.add_parser("packets", help="packet-id tables from decompiled source")
-    packets.add_argument("--version", default="26.2")
+    packets.add_argument("--version", default="26.3")
     packets.add_argument("--source")
     packets.add_argument("--output")
 

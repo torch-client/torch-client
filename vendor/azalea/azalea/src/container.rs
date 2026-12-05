@@ -135,7 +135,7 @@ impl ContainerHandleRef {
         self.id
     }
 
-    pub fn menu(&self) -> AzaleaResult<Option<Menu>> {
+    pub fn menu(&self) -> AzaleaResult<Option<Box<Menu>>> {
         self.map_inventory(|inv| {
             if self.id == 0 {
                 inv.inventory_menu.clone()
@@ -166,6 +166,7 @@ impl ContainerHandleRef {
     pub fn title(&self) -> Option<FormattedText> {
         self.map_inventory(|inv| inv.container_menu_title.clone())
             .ok()??
+            .map(|t| *t)
     }
 
     pub fn left_click(&self, slot: impl Into<usize>) {

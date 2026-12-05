@@ -1,6 +1,7 @@
 use std::{
     error::Error,
     io::Cursor,
+    str::FromStr,
     sync::{Arc, LazyLock},
 };
 
@@ -176,7 +177,7 @@ async fn handle_connection(stream: TcpStream) -> eyre::Result<()> {
 async fn proxy_conn(
     mut client_conn: Connection<ServerboundLoginPacket, ClientboundLoginPacket>,
 ) -> Result<(), Box<dyn Error>> {
-    let parsed_target_addr = ServerAddr::try_from(TARGET_ADDR).unwrap();
+    let parsed_target_addr = ServerAddr::from_str(TARGET_ADDR).unwrap();
     let resolved_target_addr = resolve_address(&parsed_target_addr).await?;
 
     let mut server_conn = Connection::new(&resolved_target_addr).await?;

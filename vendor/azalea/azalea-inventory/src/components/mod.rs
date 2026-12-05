@@ -10,7 +10,7 @@ use std::{
     mem::ManuallyDrop,
 };
 
-use azalea_buf::{AzBuf, AzBufVar, BufReadError};
+use azalea_buf::{AzBuf, AzBufVar, BufReadError, BufReadErrorRepr};
 use azalea_chat::FormattedText;
 use azalea_core::{
     attribute_modifier_operation::AttributeModifierOperation,
@@ -209,7 +209,6 @@ define_data_components!(
     BlocksAttacks,
     StoredEnchantments,
     DyedColor,
-    MapColor,
     MapId,
     MapDecorations,
     MapPostProcessing,
@@ -274,7 +273,6 @@ define_data_components!(
     DamageType,
     PiercingWeapon,
     KineticWeapon,
-    SwingAnimation,
     ZombieNautilusVariant,
     AttackRange,
     AdditionalTradeCost,
@@ -284,6 +282,19 @@ define_data_components!(
     ChickenSoundVariant,
     CatSoundVariant,
     SulfurCubeContent,
+    BlockTransformer,
+    ProvidesPotteryPattern,
+    AttackAnimation,
+    InteractAnimation,
+    VillagerFood,
+    Compostable,
+    CookingFuel,
+    BrewingFuel,
+    MobVisibility,
+    SignTextFront,
+    SignTextBack,
+    Waxed,
+    CushionColor,
 );
 
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
@@ -616,12 +627,6 @@ pub struct DyedColor {
 
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
 #[serde(transparent)]
-pub struct MapColor {
-    pub color: i32,
-}
-
-#[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
-#[serde(transparent)]
 pub struct MapId {
     #[var]
     pub id: i32,
@@ -825,6 +830,9 @@ pub struct InstrumentData {
     pub sound_event: Holder<SoundEvent, azalea_core::sound::CustomSound>,
     pub use_duration: f32,
     pub range: f32,
+    #[var]
+    #[serde(skip_serializing_if = "is_default")]
+    pub durability_damage: i32,
     pub description: FormattedText,
 }
 
@@ -920,9 +928,10 @@ pub struct BannerPatterns {
     pub patterns: Vec<BannerPatternLayer>,
 }
 
-#[derive(AzBuf, Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(AzBuf, Clone, Copy, Debug, PartialEq, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DyeColor {
+    #[default]
     White,
     Orange,
     Magenta,
@@ -947,10 +956,39 @@ pub struct BaseColor {
     pub color: DyeColor,
 }
 
-#[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PotDecorations {
-    pub items: Vec<ItemKind>,
+    pub back: Option<ItemStack>,
+    pub left: Option<ItemStack>,
+    pub right: Option<ItemStack>,
+    pub front: Option<ItemStack>,
+}
+
+impl AzBuf for PotDecorations {
+    fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
+        fn side(buf: &mut Cursor<&[u8]>) -> Result<Option<ItemStack>, BufReadError> {
+            Ok(if bool::azalea_read(buf)? {
+                Some(ItemStack::read_template(buf)?)
+            } else {
+                None
+            })
+        }
+        Ok(Self {
+            back: side(buf)?,
+            left: side(buf)?,
+            right: side(buf)?,
+            front: side(buf)?,
+        })
+    }
+    fn azalea_write(&self, buf: &mut impl io::Write) -> io::Result<()> {
+        for side in [&self.back, &self.left, &self.right, &self.front] {
+            side.is_some().azalea_write(buf)?;
+            if let Some(stack) = side {
+                stack.write_template(buf)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1163,8 +1201,9 @@ fn is_default_shearing_sound(sound: &azalea_registry::Holder<SoundEvent, CustomS
 impl AzBuf for Equippable {
     fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
         let slot_id = u32::azalea_read_var(buf)?;
-        let slot = EquipmentSlot::from_id(slot_id)
-            .ok_or(BufReadError::UnexpectedEnumVariant { id: slot_id as i32 })?;
+        let slot = EquipmentSlot::from_id(slot_id).ok_or_else(|| {
+            BufReadError::from(BufReadErrorRepr::UnexpectedEnumVariant { id: slot_id as i32 })
+        })?;
         Ok(Self {
             slot,
             equip_sound: AzBuf::azalea_read(buf)?,
@@ -1794,21 +1833,8 @@ pub struct ProvidesTrimMaterial {
 
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
 pub struct DirectTrimMaterial {
-    #[serde(flatten)]
-    pub assets: MaterialAssetGroup,
+    pub palette_id: Identifier,
     pub description: FormattedText,
-}
-#[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
-pub struct MaterialAssetGroup {
-    pub assert_name: AssetInfo,
-    #[serde(skip_serializing_if = "is_default")]
-    pub override_armor_assets: Vec<(Identifier, AssetInfo)>,
-}
-
-#[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct AssetInfo {
-    pub suffix: String,
 }
 
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
@@ -1961,35 +1987,6 @@ impl Default for KineticWeaponCondition {
 }
 
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
-pub struct SwingAnimation {
-    #[serde(rename = "type")]
-    pub kind: SwingAnimationKind,
-    #[var]
-    pub duration: i32,
-}
-impl SwingAnimation {
-    pub const fn new() -> Self {
-        Self {
-            kind: SwingAnimationKind::Whack,
-            duration: 6,
-        }
-    }
-}
-impl Default for SwingAnimation {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(AzBuf, Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SwingAnimationKind {
-    None,
-    Whack,
-    Stab,
-}
-
-#[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
 pub struct AttackRange {
     pub min_reach: f32,
     pub max_reach: f32,
@@ -2066,5 +2063,213 @@ impl AzBuf for SulfurCubeContent {
     }
     fn azalea_write(&self, buf: &mut impl io::Write) -> io::Result<()> {
         self.absorbed_block_item_stack.write_template(buf)
+    }
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct BlockTransformer {
+    pub value: azalea_registry::data::BlockTransformer,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct ProvidesPotteryPattern {
+    pub value: azalea_registry::data::DecoratedPotPattern,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct AttackAnimation {
+    pub value: SwingAnimation,
+}
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct SwingAnimation {
+    #[serde(rename = "type")]
+    pub kind: SwingAnimationKind,
+    #[var]
+    pub duration: i32,
+}
+impl SwingAnimation {
+    pub const fn new() -> Self {
+        Self {
+            kind: SwingAnimationKind::Whack,
+            duration: 6,
+        }
+    }
+}
+impl Default for SwingAnimation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+#[derive(AzBuf, Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwingAnimationKind {
+    None,
+    Whack,
+    Stab,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct InteractAnimation {
+    pub value: SwingAnimation,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct VillagerFood {
+    #[var]
+    pub nutrition: i32,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct Compostable {
+    pub layers: ResolvableInt,
+}
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub enum ResolvableInt {
+    Reference { context_int_provider: Identifier },
+    Constant { value: i32 },
+}
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub enum ResolvableFloat {
+    Reference { context_float_provider: Identifier },
+    Constant { value: f32 },
+}
+impl Default for ResolvableInt {
+    fn default() -> Self {
+        Self::Constant { value: 0 }
+    }
+}
+impl Default for ResolvableFloat {
+    fn default() -> Self {
+        Self::Constant { value: 0. }
+    }
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize, Default)]
+pub struct CookingFuel {
+    pub burn_time: ResolvableInt,
+    pub speed_multiplier: ResolvableFloat,
+}
+impl CookingFuel {
+    pub const fn new() -> Self {
+        Self {
+            burn_time: ResolvableInt::Constant { value: 0 },
+            speed_multiplier: ResolvableFloat::Constant { value: 0. },
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct BrewingFuel {
+    pub uses: ResolvableInt,
+    pub speed_multiplier: ResolvableFloat,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct MobVisibility {
+    pub targeting_entity_types: HolderSet<EntityKind, Identifier>,
+    pub visibility: f32,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+#[serde(transparent)]
+pub struct SignTextFront {
+    pub value: SignText,
+}
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+#[serde(transparent)]
+pub struct SignTextBack {
+    pub value: SignText,
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize, Default)]
+pub struct SignText {
+    pub messages: [FormattedText; 4],
+    pub filtered_messages_for_serialization: Option<[FormattedText; 4]>,
+    pub color: DyeColor,
+    pub has_glowing_text: bool,
+}
+impl SignText {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct Waxed;
+
+#[derive(Clone, PartialEq, AzBuf, Debug, Serialize)]
+pub struct CushionColor {
+    pub value: DyeColor,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_read_write_inline_instrument() {
+        let contents = [
+            0, 1,
+            0x40, 0xE0, 0, 0,
+            0x43, 0x80, 0, 0,
+            2,
+            0x0A, 0x08, 0, 4, b't', b'e', b'x', b't', 0, 1, b'a', 0,
+        ];
+        let mut buf = Cursor::new(contents.as_slice());
+        let instrument = Instrument::azalea_read(&mut buf).unwrap();
+        assert_eq!(buf.position(), contents.len() as u64);
+        let Holder::Direct(data) = &instrument.value else {
+            panic!("expected an inline instrument");
+        };
+        assert_eq!(data.use_duration, 7.0);
+        assert_eq!(data.range, 256.0);
+        assert_eq!(data.durability_damage, 2);
+
+        let mut out = Vec::new();
+        instrument.azalea_write(&mut out).unwrap();
+        assert_eq!(out, contents);
+    }
+
+    #[test]
+    fn test_read_write_inline_trim() {
+        let contents = [
+            0, 3, b'a', b':', b'b',
+            0x0A, 0x08, 0, 4, b't', b'e', b'x', b't', 0, 1, b'a', 0,
+            0, 3, b'a', b':', b'c',
+            0x0A, 0x08, 0, 4, b't', b'e', b'x', b't', 0, 1, b'a', 0,
+            1,
+        ];
+        let mut buf = Cursor::new(contents.as_slice());
+        let trim = Trim::azalea_read(&mut buf).unwrap();
+        assert_eq!(buf.position(), contents.len() as u64);
+        let Holder::Direct(material) = &trim.material else {
+            panic!("expected an inline trim material");
+        };
+        assert_eq!(material.palette_id, Identifier::new("a:b"));
+        let Holder::Direct(pattern) = &trim.pattern else {
+            panic!("expected an inline trim pattern");
+        };
+        assert_eq!(pattern.asset_id, Identifier::new("a:c"));
+        assert!(pattern.decal);
+
+        let mut out = Vec::new();
+        trim.azalea_write(&mut out).unwrap();
+        assert_eq!(out, contents);
+    }
+
+    #[test]
+    fn test_read_write_pot_decorations_templates() {
+        let contents = [1, 1, 1, 0, 0, 0, 0, 1, 2, 3, 0, 0];
+        let mut buf = Cursor::new(contents.as_slice());
+        let pot = PotDecorations::azalea_read(&mut buf).unwrap();
+        assert_eq!(buf.position(), contents.len() as u64);
+        assert_eq!(pot.back, Some(ItemStack::from(ItemKind::Stone)));
+        assert_eq!(pot.left, None);
+        assert_eq!(pot.right, None);
+        assert_eq!(pot.front, Some(ItemStack::from((ItemKind::Granite, 3))));
+
+        let mut out = Vec::new();
+        pot.azalea_write(&mut out).unwrap();
+        assert_eq!(out, contents);
     }
 }

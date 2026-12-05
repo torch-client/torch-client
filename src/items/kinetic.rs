@@ -3,13 +3,15 @@ use std::borrow::Cow;
 use azalea_core::sound::CustomSound;
 use azalea_inventory::ItemStackData;
 use azalea_inventory::components::{
-    KineticWeapon, KineticWeaponCondition, MinimumAttackCharge, PiercingWeapon, SwingAnimation,
+    AttackAnimation, InteractAnimation, KineticWeapon, KineticWeaponCondition, MinimumAttackCharge,
+    PiercingWeapon,
 };
 use azalea_registry::Holder;
 use azalea_registry::builtin::SoundEvent;
 use azalea_registry::identifier::Identifier;
 
 use super::component;
+use crate::entities::living::SwingAnimation;
 use crate::util::mth::ease::{
     in_circ, in_out_elastic, in_out_sine, out_circ, out_cubic, out_quart,
 };
@@ -149,8 +151,12 @@ pub fn minimum_attack_charge(data: &ItemStackData) -> f32 {
     component::<MinimumAttackCharge>(data).map_or(0.0, |m| m.value)
 }
 
-pub fn swing_ticks(data: &ItemStackData) -> u8 {
-    component::<SwingAnimation>(data).map_or(0, |s| s.duration.clamp(0, u8::MAX as i32) as u8)
+pub fn attack_animation(data: &ItemStackData) -> SwingAnimation {
+    component::<AttackAnimation>(data).map_or(SwingAnimation::DEFAULT, |a| (&a.value).into())
+}
+
+pub fn interact_animation(data: &ItemStackData) -> SwingAnimation {
+    component::<InteractAnimation>(data).map_or(SwingAnimation::DEFAULT, |a| (&a.value).into())
 }
 
 fn builtin(holder: &Holder<SoundEvent, CustomSound>) -> Option<SoundEvent> {
@@ -203,7 +209,14 @@ mod tests {
             Some("item.spear.attack")
         );
         assert_eq!(minimum_attack_charge(data), 1.0);
-        assert_eq!(swing_ticks(data), 19);
+        assert_eq!(
+            attack_animation(data),
+            SwingAnimation {
+                kind: crate::entities::living::SwingKind::Stab,
+                duration: 19
+            }
+        );
+        assert_eq!(interact_animation(data), SwingAnimation::DEFAULT);
     }
 
     #[test]
@@ -213,7 +226,7 @@ mod tests {
         assert!(kinetic(data).is_none());
         assert!(piercing(data).is_none());
         assert_eq!(minimum_attack_charge(data), 0.0);
-        assert_eq!(swing_ticks(data), 6);
+        assert_eq!(attack_animation(data), SwingAnimation::DEFAULT);
     }
 
     #[test]

@@ -23,7 +23,7 @@ const fn decoration(sprite: &'static str, on_frame: bool) -> DecorationType {
     DecorationType { sprite, on_frame }
 }
 
-pub const DECORATION_TYPES: [DecorationType; 35] = [
+pub const DECORATION_TYPES: [DecorationType; 40] = [
     decoration("player", false),
     decoration("frame", true),
     decoration("red_marker", false),
@@ -59,6 +59,11 @@ pub const DECORATION_TYPES: [DecorationType; 35] = [
     decoration("jungle_temple", true),
     decoration("swamp_hut", true),
     decoration("trial_chambers", true),
+    decoration("abandoned_camp", true),
+    decoration("ancient_city", true),
+    decoration("desert_pyramid", true),
+    decoration("mineshaft", true),
+    decoration("warm_ocean_ruins", true),
 ];
 
 pub fn shows_on_item_frame(kind: u8) -> bool {
@@ -386,7 +391,7 @@ mod tests {
             decoration_mesh(&[marker(0), marker(34)]).count_vertices(),
             8
         );
-        assert_eq!(decoration_mesh(&[marker(35)]).count_vertices(), 0);
+        assert_eq!(decoration_mesh(&[marker(40)]).count_vertices(), 0);
     }
 
     #[test]
@@ -415,7 +420,8 @@ mod tests {
             (6, false),
             (10, true),
             (34, true),
-            (35, false),
+            (39, true),
+            (40, false),
         ] {
             assert_eq!(shows_on_item_frame(kind), on_frame, "kind {kind}");
         }

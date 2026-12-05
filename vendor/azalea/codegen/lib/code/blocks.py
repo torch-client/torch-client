@@ -130,10 +130,12 @@ def generate_blocks(
 
         bounce_restitution = block_data_pumpkin.get("bounce_restitution")
         if bounce_restitution is None:
-            if block_id.endswith("_bed"):
+            if block_id.endswith("_bed") and block_id != "straw_bed":
                 bounce_restitution = 0.75
             elif block_id == "slime_block":
                 bounce_restitution = 1.0
+            elif block_id == "shelf_mushroom":
+                bounce_restitution = 0.75
         if bounce_restitution:
             behavior_constructor += f".bounce_restitution({bounce_restitution})"
 

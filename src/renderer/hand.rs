@@ -1,5 +1,7 @@
 use std::f32::consts::PI;
 
+use crate::entities::living::SwingKind;
+
 use bevy::asset::embedded_asset;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera::{Camera, ClearColorConfig, PerspectiveProjection, Projection};
@@ -467,6 +469,7 @@ pub struct HandFrame {
     pub main_arm_left: bool,
     pub item: HeldItem,
     pub attack: f32,
+    pub swing: Option<SwingKind>,
     pub inverse_arm_height: f32,
     pub using: bool,
     pub ticks_using: f32,
@@ -621,10 +624,10 @@ fn arm_with_item(f: &HandFrame) -> Chain {
     }
 
     apply_item_arm_transform(&mut c, invert, f.inverse_arm_height);
-    if animation == UseAnimation::Spear {
-        spear_attack_transform(&mut c, invert, f.attack);
-    } else {
-        swing_arm(&mut c, f.attack, invert);
+    match f.swing {
+        None | Some(SwingKind::None) => {}
+        Some(SwingKind::Whack) => swing_arm(&mut c, f.attack, invert),
+        Some(SwingKind::Stab) => spear_attack_transform(&mut c, invert, f.attack),
     }
     c
 }
@@ -1525,6 +1528,7 @@ fn sync_hands(
     let arm_shown = !frame_view.local_body.invisible;
     let map_in_both_hands = rig.hands[Hand::Main.index()].shown.map_id.is_some()
         && rig.hands[Hand::Off.index()].shown.is_empty();
+    let swing_off_hand = sample.swing_kind.is_some() && sample.attack_left != sample.main_arm_left;
     for hand in [Hand::Off, Hand::Main] {
         let index = hand.index();
         if !match hand {
@@ -1539,11 +1543,14 @@ fn sync_hands(
             hand,
             main_arm_left: sample.main_arm_left,
             item: rig.hands[index].shown.clone(),
-            attack: if ((hand == Hand::Off) != sample.main_arm_left) == sample.attack_left {
+            attack: if (hand == Hand::Off) == swing_off_hand {
                 sample.attack_time
             } else {
                 0.0
             },
+            swing: sample
+                .swing_kind
+                .filter(|_| (hand == Hand::Off) == swing_off_hand),
             inverse_arm_height: item_assets.swap_animation_scale(rig.hands[index].shown.id)
                 * rig.hands[index].ramp.inverse_arm_height(partial),
             using: sample.using_item && sample.using_offhand == (hand == Hand::Off),
@@ -1908,6 +1915,11 @@ mod tests {
                 ..HeldItem::default()
             },
             attack,
+            swing: Some(if id.ends_with("_spear") {
+                SwingKind::Stab
+            } else {
+                SwingKind::Whack
+            }),
             inverse_arm_height: 0.0,
             using: false,
             ticks_using: 0.0,
@@ -2319,7 +2331,7 @@ mod tests {
         let mut anim = HumanoidAnim::default();
         let rest = item_origin(&arm_with_item(&frame(Hand::Main, "stone", 0.0)));
 
-        anim.swing(false);
+        anim.swing_hand(false, crate::entities::living::SwingAnimation::DEFAULT);
         let mut moved = false;
         for _ in 0..3 {
             anim.tick(AnimInput {
@@ -2328,12 +2340,13 @@ mod tests {
             });
             let sample = anim.sample(1.0);
             assert!(!sample.attack_left, "the main hand is the right arm");
-            let attack =
-                if ((Hand::Main == Hand::Off) != sample.main_arm_left) == sample.attack_left {
-                    sample.attack_time
-                } else {
-                    0.0
-                };
+            let swing_off_hand =
+                sample.swing_kind.is_some() && sample.attack_left != sample.main_arm_left;
+            let attack = if !swing_off_hand {
+                sample.attack_time
+            } else {
+                0.0
+            };
             let swung = item_origin(&arm_with_item(&frame(Hand::Main, "stone", attack)));
             moved |= (swung - rest).length() > 0.05;
         }

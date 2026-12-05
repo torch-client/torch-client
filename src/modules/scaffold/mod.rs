@@ -1,4 +1,5 @@
 pub(in crate::modules) mod aim;
+mod blatant;
 mod legit;
 mod target;
 mod tower;
@@ -32,6 +33,7 @@ options! {
         Legit = "Legit",
         GodBridge = "GodBridge",
         TellyBridge = "TellyBridge",
+        Blatant = "Blatant",
     }
 }
 
@@ -93,6 +95,8 @@ struct Run {
     now: u64,
     pending: Option<([BlockPos; 2], u32)>,
     awaiting: bool,
+    blatant: Option<blatant::Want>,
+    blatant_look: Option<Look>,
 }
 
 impl Run {
@@ -120,6 +124,8 @@ impl Run {
         now: 0,
         pending: None,
         awaiting: false,
+        blatant: None,
+        blatant_look: None,
     };
 
     fn reset_activation(&mut self) {
@@ -240,6 +246,7 @@ pub fn steer(
     let mut run = RUN.lock().unwrap();
     run.now += 1;
     run.plan = None;
+    run.blatant = None;
     let Some(snap) = snapshot(bot, camera, flags) else {
         let out = release(bot, &mut run, camera, flags);
         HOMING.store(run.steering, Relaxed);
@@ -280,6 +287,12 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     );
 
     let mut run = RUN.lock().unwrap();
+    if let Some(want) = run.blatant.take() {
+        if let Some(look) = blatant::place(bot, shared, &mut run, &want) {
+            run.blatant_look = Some(look);
+        }
+        return;
+    }
     let Some(plan) = run.plan.take() else {
         return;
     };
@@ -472,6 +485,28 @@ fn decide(bot: &Client, shared: &SharedMutex, run: &mut Run, snap: &Snap) -> Out
         run.reset_activation();
         return with_tower(Out::idle());
     };
+
+    if s.choice(setting::MODE) == ScaffoldMode::Blatant {
+        run.reset_activation();
+        run.sneaking = false;
+        run.place_timer += 1;
+        run.blatant = Some(blatant::Want {
+            me: *me,
+            bb: snap.bb,
+            sneak: snap.hand_sneak,
+        });
+        let look = match run.blatant_look.take() {
+            Some(l) => {
+                run.aim.warm = 0;
+                LookAct::Turn(l)
+            }
+            None => LookAct::Hold,
+        };
+        return with_tower(Out {
+            look,
+            ..Out::idle()
+        });
+    }
 
     if s.flag(setting::PITCH_CHECK) && snap.camera_pitch < s.num(setting::PITCH_ANGLE) {
         run.aim.idle();
@@ -960,8 +995,9 @@ fn release(bot: &Client, run: &mut Run, camera: Look, flags: u8) -> (Option<Look
         run.steering = false;
         return (None, flags);
     };
-    if wrap_degrees(camera.yaw - from.yaw).abs() < turn::DEADZONE
-        && (camera.pitch - from.pitch).abs() < turn::DEADZONE
+    if store().choice(setting::MODE) == ScaffoldMode::Blatant
+        || wrap_degrees(camera.yaw - from.yaw).abs() < turn::DEADZONE
+            && (camera.pitch - from.pitch).abs() < turn::DEADZONE
     {
         run.steering = false;
         return (None, flags);

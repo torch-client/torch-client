@@ -123,7 +123,7 @@ SO="target/$TARGET/$PROFILE/$LIB"
 [ -f "$SO" ] || { echo "cargo produced no $SO" >&2; exit 1; }
 
 TORCH_WORLD_URL="https://github.com/torch-client/torch-world"
-TORCH_WORLD_REV="eda6eb0a02cfbaa49497abc43526c668c68ae56d"
+TORCH_WORLD_REV="ad57321dce75632d8535ceb23b93225cd1736ae3"
 if [ "$SINGLEPLAYER" = 1 ]; then
   TW_DIR="${TORCH_WORLD_DIR:-../torch-world}"
   if [ ! -f "$TW_DIR/Cargo.toml" ] && [ -z "${TORCH_WORLD_DIR:-}" ]; then

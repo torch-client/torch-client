@@ -580,6 +580,7 @@ const SCAFFOLD_BRIDGE: Show = Show::is(
     ],
 );
 const SCAFFOLD_TELLY: Show = Show::is(scaffold::MODE.0, &[ScaffoldMode::TellyBridge as u8]);
+const SCAFFOLD_BLATANT: Show = Show::is(scaffold::MODE.0, &[ScaffoldMode::Blatant as u8]);
 const SCAFFOLD_FILTERED: Show = Show::is(
     scaffold::BLOCKS.0,
     &[BlockFilter::Blacklist as u8, BlockFilter::Whitelist as u8],
@@ -1733,7 +1734,7 @@ modules! {
     Scaffold / scaffold: World, Blatant,
         "Places blocks under you as you walk off edges" {
         MODE: "Mode",
-            "Legit only sneaks at edges. GodBridge places under you with a look the camera does not show. TellyBridge jumps and fills your starting layer from the air",
+            "Legit only sneaks at edges. GodBridge places under you with a look the camera does not show. TellyBridge jumps and fills your starting layer from the air. Blatant places under you every tick with no sneak or turn, which every anticheat flags",
             Enum<ScaffoldMode> { default: ScaffoldMode::GodBridge };
         DELAY: "Delay",
             "Ticks to wait after a placement before the next",
@@ -1777,6 +1778,15 @@ modules! {
         Y_INCREASE: "Y increase",
             "Blocks a jump may climb above the starting layer before placing stops, one more or less now and then",
             Slider { min: 0.0, max: 10.0, value: 3.0, decimals: 0 } if SCAFFOLD_TELLY;
+        BLOCKS_PER_TICK: "Blocks per tick",
+            "Most blocks placed in one tick, so a gap behind you fills at once",
+            Slider { min: 1.0, max: 6.0, value: 2.0, decimals: 0 } if SCAFFOLD_BLATANT;
+        AHEAD: "Ahead distance",
+            "Blocks ahead along your walk keys to place, while standing on a block",
+            Slider { min: 0.0, max: 1.0, value: 0.0, decimals: 2 } if SCAFFOLD_BLATANT;
+        SEARCH_RANGE: "Search range",
+            "Blocks around you to look for a cell to build from when the one under you has nothing beside it",
+            Slider { min: 0.0, max: 6.0, value: 4.0, decimals: 0 } if SCAFFOLD_BLATANT;
         TURN: "Turn speed",
             "Degrees per tick the sent look may turn, rolled fresh inside this range every tick",
             Range { min: 1.0, max: 90.0, low: 30.0, high: 55.0, decimals: 0, log: false };

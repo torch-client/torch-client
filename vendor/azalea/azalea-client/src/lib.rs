@@ -25,6 +25,7 @@ pub use bevy_tasks;
 pub use client::{
     InConfigState, InGameState, JoinedClientBundle, LocalPlayerBundle, start_ecs_runner,
 };
+pub use client::AmbiguityLoggerPlugin;
 pub use movement::{StartSprintEvent, StartWalkEvent};
 pub use plugins::*;
 

@@ -47,6 +47,7 @@ web = [
     "lua_mods",
     "seed_cracker",
     "ui_utils",
+    "native_shaders",
 ]
 web_legit = [
     "explore_modrinth",

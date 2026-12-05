@@ -46,6 +46,11 @@ async fn run_client(
                 .disable::<bevy::log::LogPlugin>();
             #[cfg(feature = "online_mode")]
             let group = group.disable::<azalea::chat_signing::ChatSigningPlugin>();
+            let group = if std::env::var_os("MC_SCHEDULE_AMBIGUITY").is_some() {
+                group
+            } else {
+                group.disable::<azalea::AmbiguityLoggerPlugin>()
+            };
             group
         })
         .add_plugins({

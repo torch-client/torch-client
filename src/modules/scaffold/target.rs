@@ -11,7 +11,7 @@ pub(super) const HORIZONTAL: [Direction; 4] = [
     Direction::West,
 ];
 
-const ALL: [Direction; 6] = [
+pub(super) const ALL: [Direction; 6] = [
     Direction::Down,
     Direction::Up,
     Direction::North,

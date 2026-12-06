@@ -56,7 +56,8 @@ pub struct SlotMeta {
     pub flags: u32,
     pub pool: u32,
     pub cutout_first: u32,
-    pub faces: [u32; 8],
+    pub faces: [u32; 7],
+    pub fade_start: u32,
 }
 
 impl SlotMeta {
@@ -68,8 +69,8 @@ impl SlotMeta {
         }
     }
 
-    pub fn pack_faces(faces: &[[u16; FACE_GROUPS]; 2]) -> [u32; 8] {
-        let mut out = [0u32; 8];
+    pub fn pack_faces(faces: &[[u16; FACE_GROUPS]; 2]) -> [u32; 7] {
+        let mut out = [0u32; 7];
         for (k, &count) in faces.as_flattened().iter().enumerate() {
             out[k / 2] |= u32::from(count) << ((k % 2) * 16);
         }
@@ -100,6 +101,7 @@ pub enum TerrainOp {
         origin: [i32; 3],
         water: bool,
         mesh: MeshBuf,
+        fade_start: u32,
     },
     Free {
         slot: u32,
@@ -125,6 +127,7 @@ pub struct TerrainParams {
     pub cutoff: f32,
     pub mip_bias: f32,
     pub shadow_mip: f32,
+    pub fade_ms: u32,
 }
 
 impl Default for TerrainParams {
@@ -133,7 +136,25 @@ impl Default for TerrainParams {
             cutoff: 0.1,
             mip_bias: 0.0,
             shadow_mip: super::terrain::SHADOW_ALPHA_MIP,
+            fade_ms: chunk_fade_ms(crate::gui::CHUNK_FADE_DEFAULT),
         }
+    }
+}
+
+pub fn chunk_fade_ms(steps: u32) -> u32 {
+    (f64::from(steps) / 20.0 * 1000.0).floor() as u32
+}
+
+pub fn fade_clock() -> u32 {
+    crate::platform::time::epoch().elapsed().as_millis() as u32
+}
+
+pub fn section_visibility(start: u32, now: u32, duration_ms: u32) -> f32 {
+    let elapsed = now.wrapping_sub(start);
+    if elapsed >= duration_ms {
+        1.0
+    } else {
+        elapsed as f32 / duration_ms as f32
     }
 }
 
@@ -391,7 +412,25 @@ mod tests {
             assert_eq!(m.face_count(STREAM_SOLID, g), u32::from(solid[g]));
             assert_eq!(m.face_count(STREAM_CUTOUT, g), u32::from(cutout[g]));
         }
-        assert_eq!(m.faces[7], 0);
+    }
+
+    #[test]
+    fn the_fade_start_is_the_last_faces_lane() {
+        assert_eq!(
+            std::mem::offset_of!(SlotMeta, fade_start),
+            std::mem::offset_of!(SlotMeta, faces) + 28
+        );
+        assert_eq!(FACE_GROUPS * 2, 14);
+    }
+
+    #[test]
+    fn section_visibility_matches_get_visibility() {
+        assert_eq!(section_visibility(1000, 1000, 750), 0.0);
+        assert_eq!(section_visibility(1000, 1375, 750), 0.5);
+        assert_eq!(section_visibility(1000, 1750, 750), 1.0);
+        assert_eq!(section_visibility(1000, 9000, 750), 1.0);
+        assert_eq!(section_visibility(1000, 1000, 0), 1.0);
+        assert_eq!(section_visibility(u32::MAX - 99, 275, 750), 0.5);
     }
 
     fn even(n: u16) -> SlotMeta {

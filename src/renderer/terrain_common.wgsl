@@ -32,6 +32,30 @@ fn section_origin(instance_index: u32, slot_lane: i32) -> vec3<f32> {
 #endif
 }
 
+fn section_fade_start(instance_index: u32, slot_lane: i32) -> u32 {
+#ifdef META_TEXTURE
+    let slot = slot_lane & 0xFFFF;
+    return bitcast<u32>(textureLoad(origins, vec2<i32>(slot % ORIGIN_ROW, slot / ORIGIN_ROW), 0).w);
+#else
+    return metas[instance_index].faces[1].w;
+#endif
+}
+
+fn chunk_visibility(instance_index: u32, slot_lane: i32, distance: f32) -> f32 {
+    let duration = params.misc.w;
+    let elapsed = bitcast<u32>(params.origin.w) - section_fade_start(instance_index, slot_lane);
+    let section = select(f32(elapsed) / duration, 1.0, f32(elapsed) >= duration);
+    return mix(1.0, section, clamp((distance - 16.0) / 16.0, 0.0, 1.0));
+}
+
+fn chunk_fade_alpha(alpha: f32, visibility: f32) -> f32 {
+    return mix(params.fog_color.a * alpha, alpha, visibility);
+}
+
+fn chunk_fade(color: vec4<f32>, visibility: f32) -> vec4<f32> {
+    return vec4(toward_fog_color(max(color.rgb, vec3(0.0)), 1.0 - visibility), color.a);
+}
+
 fn decode_tint(rgb: vec3<f32>) -> vec3<f32> {
     let k = rgb * (255.0 / 128.0);
     return k * k;
@@ -52,10 +76,12 @@ fn vanilla_fog(color: vec4<f32>, distance: vec2<f32>) -> vec4<f32> {
         vanilla_fog_ramp(distance.y, params.fog_ramps.zw),
     );
     let t = value * params.fog_color.a;
-    let linear = max(color.rgb, vec3(0.0));
+    return vec4(toward_fog_color(max(color.rgb, vec3(0.0)), t), color.a);
+}
+
+fn toward_fog_color(linear: vec3<f32>, t: f32) -> vec3<f32> {
     let encoded = fog_encode(linear);
-    let mixed = fog_decode(mix(encoded, params.fog_color.rgb, t)) + (1.0 - t) * (linear - fog_decode(encoded));
-    return vec4(mixed, color.a);
+    return fog_decode(mix(encoded, params.fog_color.rgb, t)) + (1.0 - t) * (linear - fog_decode(encoded));
 }
 
 fn fog_encode(c: vec3<f32>) -> vec3<f32> {

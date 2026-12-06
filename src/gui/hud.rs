@@ -55,6 +55,8 @@ fn count_color(n: u64, warn_at: u64, bad_at: u64) -> u32 {
 }
 const NAMETAG_BG: u32 = 0x3F00_0000;
 
+const NAMETAG_BG_OPACITY: f32 = 0.25;
+
 const NAMETAG_BG_MODULE: u32 = 0x4B00_0000;
 
 const BELOW_NAME_GAP: f32 = LINE_HEIGHT * 1.15;
@@ -74,6 +76,7 @@ pub struct NameTag {
     pub hands: Option<std::sync::Arc<[crate::session::SlotStack; 2]>>,
     pub dropped_item: bool,
     pub item_count: i32,
+    pub discrete: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -193,7 +196,7 @@ fn facing_from_bevy_yaw(yaw: f32) -> Direction {
     }
 }
 
-fn gamemode_name(g: Gamemode) -> &'static str {
+pub(crate) fn gamemode_name(g: Gamemode) -> &'static str {
     match g {
         Gamemode::Survival => label!("selectWorld.gameMode.survival"),
         Gamemode::Creative => label!("selectWorld.gameMode.creative"),
@@ -1134,11 +1137,17 @@ pub fn draw_nametags(p: &mut Painter, _ctx: &ScreenCtx, tags: &[NameTag]) {
     };
     let bg = if on { NAMETAG_BG_MODULE } else { NAMETAG_BG };
     let shadow = on;
+    let discrete_alpha = crate::util::mth::name_tag_text_alpha(NAMETAG_BG_OPACITY);
 
     for tag in tags {
         if tag.scale <= 0.0 {
             continue;
         }
+        let alpha = if tag.discrete && !on {
+            discrete_alpha
+        } else {
+            1.0
+        };
         p.scaled(tag.scale, tag.x, tag.y, |p| {
             let plate = |p: &mut Painter, x: f32, y: f32, w: f32| {
                 p.fill(x - 1.0, y - 1.0, w + 2.0, 10.0, bg);
@@ -1147,7 +1156,7 @@ pub fn draw_nametags(p: &mut Painter, _ctx: &ScreenCtx, tags: &[NameTag]) {
             if !tag.below.is_empty() {
                 let w = p.atlas.font.width(&tag.below);
                 plate(p, -w / 2.0, 0.0, w);
-                p.text(&tag.below, -w / 2.0, 0.0, shadow);
+                p.text_faded(&tag.below, -w / 2.0, 0.0, shadow, alpha);
             }
             let y = if tag.below.is_empty() {
                 0.0
@@ -1203,7 +1212,7 @@ pub fn draw_nametags(p: &mut Painter, _ctx: &ScreenCtx, tags: &[NameTag]) {
             x = if on {
                 white_run(p, &tag.name, x, y, shadow)
             } else {
-                p.text(&tag.name, x, y, false)
+                p.text_faded(&tag.name, x, y, false, alpha)
             };
             if !health_text.is_empty() {
                 let ratio = health.map_or(0.0, |hp| health_ratio(hp, tag.max_health));

@@ -666,6 +666,7 @@ mod tests {
                         SectionSlot {
                             slots: [opaque, water],
                             vis: world(pos),
+                            ..SectionSlot::default()
                         },
                     );
                 }

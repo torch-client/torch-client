@@ -41,6 +41,8 @@ struct Local {
     failure: Option<String>,
     timing: Timing,
     last_save: Instant,
+    game_mode: store::GameMode,
+    allow_commands: bool,
 }
 
 struct Timing {
@@ -85,6 +87,8 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
     let world = World::start(&config, data.packed)?;
     crate::log_info!("worlds", "opening {folder}");
+    let game_mode = summary.settings.game_mode;
+    let allow_commands = summary.settings.effective_allow_commands();
     *slot = Some(Local {
         name: summary.settings.name,
         world: Arc::new(world),
@@ -94,6 +98,8 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
         failure: None,
         timing: Timing::new(),
         last_save: Instant::now(),
+        game_mode,
+        allow_commands,
     });
     Ok(())
 }
@@ -182,6 +188,14 @@ fn config(
 
 pub(crate) fn is_local() -> bool {
     LOCAL.lock().unwrap().is_some()
+}
+
+pub(crate) fn host_settings() -> Option<(store::GameMode, bool)> {
+    LOCAL
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|l| (l.game_mode, l.allow_commands))
 }
 
 enum Then {

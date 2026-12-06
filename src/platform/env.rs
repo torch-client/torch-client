@@ -41,6 +41,8 @@ const ALL: &[Var] = &[
             "torch-client\\config under %LOCALAPPDATA%"
         } else if cfg!(target_os = "linux") {
             "torch-client under $XDG_CONFIG_HOME (or ~/.config) if that exists, else /tmp/torch-client"
+        } else if cfg!(target_os = "macos") {
+            "~/Library/Application Support/torch-client"
         } else {
             "/tmp/torch-client"
         },
@@ -53,6 +55,8 @@ const ALL: &[Var] = &[
             "torch-client\\assets under %LOCALAPPDATA%"
         } else if cfg!(target_os = "linux") {
             "torch-client/assets under $XDG_CACHE_HOME (~/.cache)"
+        } else if cfg!(target_os = "macos") {
+            "~/Library/Caches/torch-client/assets"
         } else {
             "torch-client/assets under the system temporary directory"
         },

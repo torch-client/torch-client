@@ -398,6 +398,17 @@ pub(crate) fn hands_busy() -> bool {
     RIDING.lock().unwrap().hands_busy()
 }
 
+pub(crate) fn server_controlled_inventory(bot: &azalea::Client) -> bool {
+    let Some(id) = crate::client::tracking::local_vehicle_id() else {
+        return false;
+    };
+    let ecs = bot.ecs.read();
+    ecs.get::<EntityIdIndex>(bot.entity)
+        .and_then(|index| index.get_by_minecraft_entity(MinecraftEntityId(id)))
+        .and_then(|vehicle| ecs.get::<EntityKindComponent>(vehicle))
+        .is_some_and(|kind| mount::has_custom_inventory_screen(kind.0))
+}
+
 pub(crate) fn vehicle_can_sprint() -> bool {
     RIDING
         .lock()

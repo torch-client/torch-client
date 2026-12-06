@@ -20,6 +20,19 @@ if (( WINDOWS )); then
   STRIP=x86_64-w64-mingw32-strip
   BUILT="target/$TARGET/release/$EXE"
   target_args=(--target "$TARGET")
+  TW_FILE=torch_world.dll
+elif [ "$(uname -s)" = Darwin ]; then
+  case "$(uname -m)" in
+    x86_64) PLATFORM=macos-x86_64 ;;
+    arm64) PLATFORM=macos-aarch64 ;;
+    *) echo "this Mac is $(uname -m); macOS zips are named for x86_64 and arm64" >&2; exit 1 ;;
+  esac
+  EXE=torch-client
+  STRIP=strip
+  BUILT="target/release/$EXE"
+  target_args=()
+  TARGET=
+  TW_FILE=libtorch_world.dylib
 else
   case "$(uname -m)" in
     x86_64) PLATFORM=linux ;;
@@ -30,7 +43,15 @@ else
   STRIP=strip
   BUILT="target/release/$EXE"
   target_args=()
+  TARGET=
+  TW_FILE=libtorch_world.so
 fi
+
+SINGLEPLAYER=0
+for arg in "$@"; do
+  case "$arg" in *singleplayer*) SINGLEPLAYER=1 ;; esac
+  case ",${arg// /,}," in *,desktop,*|*,desktop_clickgui,*) SINGLEPLAYER=1 ;; esac
+done
 
 for tool in zip "$STRIP"; do
   command -v "$tool" >/dev/null || { echo "no $tool on PATH" >&2; exit 1; }
@@ -48,13 +69,24 @@ mkdir -p "$STAGE" dist
 cp "$BUILT" "$STAGE/$EXE"
 echo "==> $STRIP"
 "$STRIP" "$STAGE/$EXE"
+files=("$EXE")
+if [ "$SINGLEPLAYER" = 1 ]; then
+  . tools/torch_world.sh
+  build_torch_world "$TARGET" "$TW_FILE"
+  cp "$TW_LIB" "$STAGE/$TW_FILE"
+  files+=("$TW_FILE")
+fi
 
 OUTPUT="$PWD/dist/$NAME"
 rm -f "$OUTPUT"
 echo "==> zip"
-( cd "$STAGE" && zip -q -9 -X "$OUTPUT" "$EXE" )
+( cd "$STAGE" && zip -q -9 -X "$OUTPUT" "${files[@]}" )
 rm -rf "$STAGE"
 
 echo
 ls -lh "dist/$NAME"
-sha256sum "dist/$NAME"
+if command -v sha256sum >/dev/null; then
+  sha256sum "dist/$NAME"
+else
+  shasum -a 256 "dist/$NAME"
+fi

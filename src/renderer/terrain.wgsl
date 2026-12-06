@@ -3,7 +3,7 @@
 #import client::terrain_common::{
     atlas_texture, atlas_sampler, lightmap_texture, lightmap_sampler, params, section_origin, MATERIAL_LEAF,
     MATERIAL_PLANT, WIND_SPEED, wind_offset, wind_frequency, wind_phase, wind_weight, vanilla_fog,
-    encode_srgb, decode_srgb, sample_lightmap, decode_tint
+    encode_srgb, decode_srgb, sample_lightmap, decode_tint, chunk_visibility, chunk_fade_alpha, chunk_fade
 }
 
 #ifdef FANCY_SHADERS
@@ -30,7 +30,7 @@ struct Vertex {
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) fog_distance: vec2<f32>,
+    @location(0) distance_fade: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
 #ifdef FANCY_SHADERS
@@ -134,7 +134,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
     out.clip_position = position_world_to_clip(world_position.xyz);
     let rel = world_position.xyz - view.world_position;
-    out.fog_distance = vec2(length(rel), max(length(rel.xz), abs(rel.y)));
+    let spherical = length(rel);
+    out.distance_fade = vec3(
+        spherical,
+        max(length(rel.xz), abs(rel.y)),
+        chunk_visibility(vertex.instance_index, vertex.position.w, spherical),
+    );
     out.uv = vertex.uv;
 
 #ifdef FANCY_SHADERS
@@ -209,6 +214,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #else
     var color = texel * in.color;
 #endif
+    let visibility = in.distance_fade.z;
+    color.a = chunk_fade_alpha(color.a, visibility);
 #ifdef ALPHA_CUTOUT
     if color.a < params.misc.x {
         discard;
@@ -310,8 +317,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     color = vec4(mix(color.rgb, fog_color(-v, sun_color, to_light, has_sun), ground_fog), color.a);
 #endif
 
+    if visibility < 1.0 {
+        color = chunk_fade(color, visibility);
+    }
+
     if fog.mode != 0u {
-        color = vanilla_fog(color, in.fog_distance);
+        color = vanilla_fog(color, in.distance_fade.xy);
     }
 #ifdef TONEMAP_IN_SHADER
 #ifndef TONEMAP_METHOD_NONE

@@ -104,6 +104,7 @@ pub mod updatecheck;
 pub mod waypoint_style;
 pub mod widgets;
 pub mod winscreen;
+pub mod world_options;
 #[cfg(singleplayer)]
 pub mod worlds;
 
@@ -144,7 +145,7 @@ pub enum Screen {
     DirectConnect,
     #[cfg(singleplayer)]
     SelectWorld,
-    #[cfg(singleplayer)]
+    #[cfg(all(singleplayer, target_arch = "wasm32"))]
     WorldLibraryInstall,
     #[cfg(singleplayer)]
     WorldDataPrompt,
@@ -173,11 +174,15 @@ pub enum Screen {
     )]
     MultiplayerOptions,
     #[cfg(singleplayer)]
+    InWorldGameRules,
+    #[cfg(singleplayer)]
     SavingLevel,
     #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
     CustomProxy,
     Disconnected,
     Pause,
+    #[allow(dead_code, reason = "no button opens it yet")]
+    WorldOptions,
     Options,
     VideoSettings,
     Controls,
@@ -392,16 +397,24 @@ impl Screen {
         self.is_options()
             || matches!(
                 self,
-                Screen::Pause | Screen::Advancements | Screen::Statistics | Screen::Credits
+                Screen::Pause
+                    | Screen::Advancements
+                    | Screen::Statistics
+                    | Screen::Credits
+                    | Screen::WorldOptions
+                    | Screen::InWorldGameRules
             )
     }
 
     #[cfg(singleplayer)]
     fn is_world_menu(self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if self == Screen::WorldLibraryInstall {
+            return true;
+        }
         matches!(
             self,
             Screen::SelectWorld
-                | Screen::WorldLibraryInstall
                 | Screen::WorldDataPrompt
                 | Screen::CreateWorld
                 | Screen::EditWorld
@@ -424,7 +437,9 @@ impl Screen {
             return true;
         }
         #[cfg(singleplayer)]
-        if self.is_world_menu() || self == Screen::MultiplayerOptions {
+        if self.is_world_menu()
+            || matches!(self, Screen::MultiplayerOptions | Screen::InWorldGameRules)
+        {
             return true;
         }
         #[cfg(feature = "asset_download")]
@@ -451,6 +466,7 @@ impl Screen {
             Screen::Container(ContainerKind::Lectern)
                 | Screen::Title
                 | Screen::Pause
+                | Screen::WorldOptions
                 | Screen::Multiplayer
                 | Screen::ManageServer
                 | Screen::DirectConnect
@@ -639,6 +655,7 @@ pub struct GuiOptions {
     pub smooth_lighting: bool,
     pub lighting_enabled: bool,
     pub cutout_leaves: bool,
+    pub chunk_fade: u32,
     pub max_fps: u32,
     pub vsync: bool,
     pub inactivity_fps_limit: InactivityFpsLimit,
@@ -929,6 +946,12 @@ pub const LIGHTING_ENABLED_DEFAULT: bool = !cfg!(feature = "mobile_ui");
 
 pub const CUTOUT_LEAVES_DEFAULT: bool = true;
 
+pub const CHUNK_FADE_DEFAULT: u32 = 15;
+
+pub const CHUNK_FADE_MAX: u32 = 40;
+
+pub(crate) const CHUNK_FADE_KEY: &str = "chunkSectionFadeInTime";
+
 pub(crate) const GAMMA_DEFAULT: u32 = 50;
 
 pub const RENDER_SCALE_PERCENTS: [u32; 4] = [50, 66, 75, 100];
@@ -1087,6 +1110,13 @@ impl GuiOptions {
             cutout_leaves: value("cutoutLeaves")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(CUTOUT_LEAVES_DEFAULT),
+            chunk_fade: value(CHUNK_FADE_KEY)
+                .and_then(|v| v.as_f64())
+                .filter(|seconds| (0.0..=2.0).contains(seconds))
+                .map_or(CHUNK_FADE_DEFAULT, |seconds| {
+                    (seconds * 20.0).round() as u32
+                })
+                .min(CHUNK_FADE_MAX),
             max_fps: value("maxFps")
                 .and_then(|v| v.as_u64())
                 .map(|v| v as u32)
@@ -1390,6 +1420,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "ao": options.smooth_lighting,
         "lightingEnabled": options.lighting_enabled,
         "cutoutLeaves": options.cutout_leaves,
+        (CHUNK_FADE_KEY): f64::from(options.chunk_fade) / 20.0,
         "maxFps": options.max_fps,
         "vsync": options.vsync,
         "inactivityFpsLimit": options.inactivity_fps_limit.name(),
@@ -1531,6 +1562,7 @@ pub struct GuiState {
     pub level_loading: level_loading::State,
     pub advancements: advancements::AdvancementsUi,
     pub stats: stats::StatsUi,
+    pub world_options: world_options::State,
     pub credits_parent: Screen,
     pub gamemode_switcher: gamemode_switcher::SwitcherState,
     pub quit: bool,

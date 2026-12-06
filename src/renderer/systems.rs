@@ -246,6 +246,7 @@ struct Column {
 pub struct SectionSlot {
     pub slots: [Option<u32>; 2],
     pub vis: VisibilitySet,
+    pub fade_start: u32,
 }
 
 pub const LAYER_OPAQUE: usize = 0;
@@ -256,6 +257,7 @@ impl Default for SectionSlot {
         Self {
             slots: [None, None],
             vis: VisibilitySet::all(),
+            fade_start: 0,
         }
     }
 }
@@ -292,8 +294,12 @@ impl ChunkIndex {
             .or_default()
             .sections
             .entry(sec_y)
-            .or_default();
+            .or_insert_with(|| SectionSlot {
+                fade_start: super::terrain_pool::fade_clock(),
+                ..SectionSlot::default()
+            });
         entry.vis = vis;
+        let fade_start = entry.fade_start;
 
         for (layer, mesh) in meshes.into_iter().enumerate() {
             let held = entry.slots[layer];
@@ -326,6 +332,7 @@ impl ChunkIndex {
                 origin,
                 water: layer == LAYER_WATER,
                 mesh,
+                fade_start,
             });
             entry.slots[layer] = Some(slot);
         }
@@ -341,10 +348,14 @@ impl ChunkIndex {
         self.assigned.get(start as usize..)
     }
 
-    pub fn has_section(&self, cx: i32, cz: i32, sec_y: i32) -> bool {
+    pub fn section_compiled_and_visible(&self, cx: i32, cz: i32, sec_y: i32, fade_ms: u32) -> bool {
         self.columns
             .get(&(cx, cz))
-            .is_some_and(|column| column.sections.contains_key(&sec_y))
+            .and_then(|column| column.sections.get(&sec_y))
+            .is_some_and(|section| {
+                let now = super::terrain_pool::fade_clock();
+                super::terrain_pool::section_visibility(section.fade_start, now, fade_ms) >= 0.3
+            })
     }
 
     pub fn generation(&self) -> u64 {
@@ -1371,6 +1382,7 @@ impl TagProjector {
             hands: None,
             dropped_item: false,
             item_count: 0,
+            discrete: false,
         })
     }
 }
@@ -1443,6 +1455,7 @@ fn collect_player_tags(
         ) else {
             continue;
         };
+        tag.discrete = info.discrete;
         if let Some(cfg) = &cfg {
             dress_player_tag(
                 &mut tag,
@@ -2739,6 +2752,18 @@ fn sync_cutout_leaves(
     }
 }
 
+fn sync_chunk_fade(
+    state: Res<crate::gui::GuiState>,
+    params: Option<ResMut<super::terrain_pool::TerrainParams>>,
+) {
+    let fade_ms = super::terrain_pool::chunk_fade_ms(state.options.chunk_fade);
+    if let Some(mut params) = params
+        && params.fade_ms != fade_ms
+    {
+        params.fade_ms = fade_ms;
+    }
+}
+
 fn sync_fake_air(shared: Res<Shared>, mut last: Local<Option<u8>>) {
     let wanted = crate::modules::no_render::fake_air_pocket();
     if *last == Some(wanted) {
@@ -3300,6 +3325,7 @@ pub fn run(
         .add_systems(Update, sync_mouse_options.before(mouse_look))
         .add_systems(Update, sync_lighting_enabled)
         .add_systems(Update, sync_cutout_leaves)
+        .add_systems(Update, sync_chunk_fade)
         .add_systems(Update, sync_fake_air)
         .add_systems(Update, toggle_screen.after(apply_gui_nav))
         .add_systems(

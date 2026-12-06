@@ -29,7 +29,7 @@ pub(crate) mod packets;
 #[cfg(any(feature = "eagler", target_arch = "wasm32", singleplayer))]
 pub(crate) mod parked;
 pub(crate) mod recipes;
-#[cfg(any(self_update, singleplayer))]
+#[cfg(any(self_update, all(singleplayer, target_arch = "wasm32")))]
 pub(crate) mod release;
 #[cfg(self_update)]
 pub(crate) mod self_update;

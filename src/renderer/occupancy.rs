@@ -288,13 +288,33 @@ impl Occupancy {
     }
 }
 
+pub enum Beyond {
+    Solid,
+    Air,
+    Open,
+}
+
+const STEPS: [[i32; 3]; 6] = [
+    [0, 0, -1],
+    [0, 0, 1],
+    [-1, 0, 0],
+    [1, 0, 0],
+    [0, -1, 0],
+    [0, 1, 0],
+];
+
 impl Occupancy {
-    pub fn seal_air_pockets(&mut self, max: usize, hidden: impl Fn([i32; 3]) -> bool) {
+    pub fn seal_air_pockets(
+        &mut self,
+        max: usize,
+        hidden: impl Fn([i32; 3]) -> bool,
+        mut beyond: impl FnMut([i32; 3]) -> Beyond,
+    ) {
         let cells = (LAYER * self.y_count) as usize;
         self.seen.clear();
         self.seen.resize(cells.div_ceil(64), 0);
         let max = max.clamp(1, 8);
-        let mut pocket = [0usize; 8];
+        let mut pocket = [[0i32; 3]; 8];
         for w in 0..self.filled.len() {
             let mut open = !(self.filled[w] | self.solid[w]);
             let tail = cells - w * 64;
@@ -308,49 +328,55 @@ impl Occupancy {
                     continue;
                 }
                 bit_set(&mut self.seen, start);
-                pocket[0] = start;
+                pocket[0] = self.world(start);
                 let mut len = 1;
                 let mut head = 0;
                 let mut sealed = true;
                 'grow: while head < len {
-                    let cell = pocket[head];
+                    let [x, y, z] = pocket[head];
                     head += 1;
-                    for next in self.neighbours(cell).into_iter().flatten() {
-                        if bit_get(&self.solid, next) || pocket[..len].contains(&next) {
+                    for [dx, dy, dz] in STEPS {
+                        let next = [x + dx, y + dy, z + dz];
+                        if pocket[..len].contains(&next) {
                             continue;
                         }
-                        if bit_get(&self.filled, next) || bit_get(&self.seen, next) || len == max {
+                        match self.index(next[0], next[1], next[2]) {
+                            Some(i) => {
+                                if bit_get(&self.solid, i) {
+                                    continue;
+                                }
+                                if bit_get(&self.filled, i) || bit_get(&self.seen, i) {
+                                    sealed = false;
+                                    break 'grow;
+                                }
+                                bit_set(&mut self.seen, i);
+                            }
+                            None => match beyond(next) {
+                                Beyond::Solid => continue,
+                                Beyond::Air => {}
+                                Beyond::Open => {
+                                    sealed = false;
+                                    break 'grow;
+                                }
+                            },
+                        }
+                        if len == max {
                             sealed = false;
                             break 'grow;
                         }
-                        bit_set(&mut self.seen, next);
                         pocket[len] = next;
                         len += 1;
                     }
                 }
-                if sealed && !pocket[..len].iter().any(|&i| hidden(self.world(i))) {
-                    for &i in &pocket[..len] {
-                        bit_set(&mut self.solid, i);
+                if sealed && !pocket[..len].iter().any(|&c| hidden(c)) {
+                    for &[x, y, z] in &pocket[..len] {
+                        if let Some(i) = self.index(x, y, z) {
+                            bit_set(&mut self.solid, i);
+                        }
                     }
                 }
             }
         }
-    }
-
-    #[inline]
-    fn neighbours(&self, i: usize) -> [Option<usize>; 6] {
-        let i = i as i32;
-        let (py, rest) = (i / LAYER, i % LAYER);
-        let (px, pz) = (rest / W, rest % W);
-        let at = |ok: bool, j: i32| ok.then_some(j as usize);
-        [
-            at(pz > 0, i - 1),
-            at(pz < W - 1, i + 1),
-            at(px > 0, i - W),
-            at(px < W - 1, i + W),
-            at(py > 0, i - LAYER),
-            at(py < self.y_count - 1, i + LAYER),
-        ]
     }
 
     #[inline]

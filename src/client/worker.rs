@@ -852,9 +852,58 @@ fn process_job(
     }
     let pocket = crate::renderer::fake_air_pocket();
     if pocket != 0 {
-        occ.seal_air_pockets(pocket as usize, |cell| {
-            !hidden_cells.is_empty() && hidden_cells.contains(&cell)
+        let reach = pocket as i32;
+        let far_hidden = hidden.as_ref().map_or_else(FastSet::default, |h| {
+            h.within(
+                [x_base - 1 - reach, win_y0 - reach, z_base - 1 - reach],
+                [
+                    x_base + 16 + reach,
+                    win_y0 + win_count - 1 + reach,
+                    z_base + 16 + reach,
+                ],
+            )
         });
+        let beyond = |[x, y, z]: [i32; 3]| {
+            if far_hidden.contains(&[x, y, z]) {
+                return renderer::Beyond::Open;
+            }
+            let (dx, dz) = ((x >> 4) - job.chunk_x, (z >> 4) - job.chunk_z);
+            let arc = if (dx, dz) == (0, 0) {
+                Some(&chunk_arc)
+            } else {
+                neighbors
+                    .iter()
+                    .find(|n| (n.0, n.1) == (dx, dz))
+                    .and_then(|n| n.2.as_ref())
+            };
+            let Some(arc) = arc else {
+                return renderer::Beyond::Open;
+            };
+            let chunk = arc.read();
+            let Some(section) = usize::try_from((y - min_y) >> 4)
+                .ok()
+                .and_then(|i| chunk.sections.get(i))
+            else {
+                return renderer::Beyond::Open;
+            };
+            let state = section.get_block_state(ChunkSectionBlockPos {
+                x: (x & 15) as u8,
+                y: ((y - min_y) & 15) as u8,
+                z: (z & 15) as u8,
+            });
+            if state.is_air() {
+                renderer::Beyond::Air
+            } else if cache.get(state).is_solid {
+                renderer::Beyond::Solid
+            } else {
+                renderer::Beyond::Open
+            }
+        };
+        occ.seal_air_pockets(
+            pocket as usize,
+            |cell| !hidden_cells.is_empty() && hidden_cells.contains(&cell),
+            beyond,
+        );
     }
 
     let tiles = cache.sprites().mesh_tiles();

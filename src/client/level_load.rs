@@ -67,6 +67,7 @@ pub(crate) fn publish(
 pub(crate) fn note_player_section(
     view: bevy::prelude::Res<crate::renderer::frame_view::FrameView>,
     index: bevy::prelude::Res<crate::renderer::systems::ChunkIndex>,
+    params: Option<bevy::prelude::Res<crate::renderer::terrain_pool::TerrainParams>>,
 ) {
     let Some(flag) = view.player_section_ready.as_ref() else {
         return;
@@ -80,7 +81,8 @@ pub(crate) fn note_player_section(
         camera.y.floor() as i32,
         camera.z.floor() as i32,
     );
-    if index.has_section(x >> 4, z >> 4, y.div_euclid(16) * 16) {
+    let fade_ms = params.map_or(0, |params| params.fade_ms);
+    if index.section_compiled_and_visible(x >> 4, z >> 4, y.div_euclid(16) * 16, fade_ms) {
         flag.store(true, Ordering::Release);
         crate::log_info!("level", "camera section at {x},{y},{z} is built");
     }

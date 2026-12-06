@@ -1,6 +1,7 @@
 pub(crate) mod backed;
 pub(crate) mod backend;
 pub(crate) mod gamerules;
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod install;
 #[cfg(target_arch = "wasm32")]
 mod js;

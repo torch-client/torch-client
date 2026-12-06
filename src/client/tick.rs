@@ -1256,8 +1256,10 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
 
     let riding = crate::play::riding::tick(flags & crate::session::MOVE_JUMP != 0);
     let jump_power = riding.jump_power;
-    {
+    let server_inventory = crate::play::riding::server_controlled_inventory(bot);
+    let open_inventory = {
         let mut s = shared.lock().unwrap();
+        s.session.server_controlled_inventory = server_inventory;
         s.session.jump_charge = riding.jump_charge;
         s.session.jump_cooldown = riding.jump_cooldown;
         s.session.hands_busy = riding.hands_busy;
@@ -1266,7 +1268,8 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             turn: -t.delta,
             boat_yaw: -t.boat_yaw - 180.0,
         });
-    }
+        std::mem::take(&mut s.session.open_inventory_requested) && server_inventory
+    };
 
     if let Some(slot) = hotbar_target {
         bot.set_selected_hotbar_slot(slot);
@@ -1531,6 +1534,19 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             });
         }
     }
+    if open_inventory {
+        let id = bot
+            .component::<azalea_core::entity_id::MinecraftEntityId>()
+            .ok()
+            .map(|id| *id);
+        if let Some(id) = id {
+            bot.write_packet(ServerboundPlayerCommand {
+                id,
+                action: PlayerCommand::OpenInventory,
+                data: 0,
+            });
+        }
+    }
     interaction::handle_interaction(bot, shared);
 
     viewwindow::apply_client_information_requests(bot, shared);
@@ -1602,6 +1618,49 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         bot.write_packet(ServerboundChangeGameMode {
             mode: mode.to_azalea(),
         });
+    }
+
+    send_world_options_requests(bot, shared);
+}
+
+fn send_world_options_requests(bot: &Client, shared: &SharedMutex) {
+    use azalea_protocol::packets::game::{
+        s_change_difficulty::ServerboundChangeDifficulty,
+        s_lock_difficulty::ServerboundLockDifficulty,
+        s_set_game_rule::{GameRuleEntry, ServerboundSetGameRule},
+    };
+
+    let (difficulty, lock, request_rules, set_rules) = {
+        let mut s = shared.lock().unwrap();
+        (
+            s.session.difficulty_request.take(),
+            std::mem::take(&mut s.session.lock_difficulty_request),
+            std::mem::take(&mut s.session.request_gamerule_values),
+            std::mem::take(&mut s.session.set_game_rules),
+        )
+    };
+    if let Some(id) = difficulty {
+        bot.write_packet(ServerboundChangeDifficulty {
+            difficulty: azalea_core::difficulty::Difficulty::by_id(id),
+        });
+    }
+    if lock {
+        bot.write_packet(ServerboundLockDifficulty { locked: true });
+    }
+    if request_rules {
+        bot.write_packet(ServerboundClientCommand {
+            action: ClientCommand::RequestGameruleValues,
+        });
+    }
+    if !set_rules.is_empty() {
+        let entries = set_rules
+            .into_iter()
+            .map(|(id, value)| GameRuleEntry {
+                key: azalea_registry::identifier::Identifier::new(format!("minecraft:{id}")),
+                value,
+            })
+            .collect();
+        bot.write_packet(ServerboundSetGameRule { entries });
     }
 }
 

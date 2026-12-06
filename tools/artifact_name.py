@@ -56,6 +56,10 @@ def name(platform, on):
         return "torch-client%s-linux-x86_64.zip" % gui
     if platform == "linux-aarch64":
         return "torch-client%s-linux-aarch64.zip" % gui
+    if platform == "macos-x86_64":
+        return "torch-client%s-macos-x86_64.zip" % gui
+    if platform == "macos-aarch64":
+        return "torch-client%s-macos-aarch64.zip" % gui
     if platform == "windows":
         return "torch-client%s-windows-x86_64.exe.zip" % gui
     if platform == "android":
@@ -65,7 +69,7 @@ def name(platform, on):
         mobile = "-mobile" if "mobile_ui" in on else ""
         legit = "" if "click_gui" in on else "-legit"
         return "torch-client-html%s%s-beta.html" % (mobile, legit)
-    sys.exit("unknown platform %r (linux, linux-aarch64, windows, android, web)" % platform)
+    sys.exit("unknown platform %r (linux, linux-aarch64, macos-x86_64, macos-aarch64, windows, android, web)" % platform)
 
 def main():
     if len(sys.argv) < 3 or sys.argv[1] not in ("name", "has"):

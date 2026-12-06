@@ -5,7 +5,9 @@ use std::sync::{
 
 use azalea::Client;
 use azalea::block::BlockState;
-use azalea::mining::{HOLD_TO_MINE, MineBlockPos, MineProgress, Mining, StopMiningBlockEvent};
+use azalea::mining::{
+    HOLD_TO_MINE, MineBlockPos, MineDelay, MineProgress, Mining, StopMiningBlockEvent,
+};
 use azalea::physics::collision::BlockWithShape;
 use azalea_core::direction::Direction;
 use azalea_core::game_type::GameMode;
@@ -645,19 +647,19 @@ fn block_hit(bot: &Client) -> Option<BlockHitResult> {
     }
 }
 
+fn break_finished(was_mining: bool, mining_now: bool, mine_delay: u32) -> bool {
+    was_mining && !mining_now && mine_delay > 0
+}
+
 fn break_step(
     creative: bool,
     clicked: bool,
     delay: u32,
-    was_mining: bool,
+    finished: bool,
     mining_at: Option<BlockPos>,
     target: Option<BlockPos>,
 ) -> (bool, u32) {
-    let delay = if was_mining && mining_at.is_none() {
-        DESTROY_DELAY
-    } else {
-        delay
-    };
+    let delay = if finished { DESTROY_DELAY } else { delay };
 
     if !clicked && delay > 0 {
         return (false, delay - 1);
@@ -732,7 +734,11 @@ fn apply_break(
         creative,
         clicked,
         BREAK_DELAY.load(Ordering::Relaxed),
-        was_mining,
+        break_finished(
+            was_mining,
+            mining_at.is_some(),
+            bot.component::<MineDelay>().map_or(0, |d| d.0),
+        ),
         mining_at,
         target.filter(|_| !outside),
     );
@@ -2976,7 +2982,7 @@ mod tests {
 
         for _ in 0..10 {
             assert_eq!(
-                break_step(false, false, 0, true, Some(P), Some(P)),
+                break_step(false, false, 0, false, Some(P), Some(P)),
                 (false, 0)
             );
         }
@@ -2985,7 +2991,7 @@ mod tests {
     #[test]
     fn survival_restarts_on_target_change() {
         assert_eq!(
-            break_step(false, false, 0, true, Some(P), Some(Q)),
+            break_step(false, false, 0, false, Some(P), Some(Q)),
             (true, 0)
         );
     }
@@ -2999,6 +3005,23 @@ mod tests {
             DESTROY_DELAY - 1,
             "the finishing tick also decrements"
         );
+    }
+
+    #[test]
+    fn only_a_finished_break_arms_the_delay() {
+        assert!(break_finished(true, false, DESTROY_DELAY));
+        assert!(
+            !break_finished(true, false, 0),
+            "a block gone to air is not a finish"
+        );
+        assert!(!break_finished(true, true, DESTROY_DELAY), "still mining");
+        assert!(
+            !break_finished(false, false, DESTROY_DELAY),
+            "creative sets MineDelay with no Mining"
+        );
+        let (start, delay) = break_step(false, false, 0, false, None, Some(Q));
+        assert!(start, "the block behind starts on the same tick");
+        assert_eq!(delay, 0);
     }
 
     #[test]

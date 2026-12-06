@@ -585,7 +585,7 @@ pub fn draw(
             crate::gui::worlds::select::draw(p, state, &ctx);
             None
         }
-        #[cfg(singleplayer)]
+        #[cfg(all(singleplayer, target_arch = "wasm32"))]
         Screen::WorldLibraryInstall => {
             crate::gui::worlds::install::draw(p, state, &ctx);
             None
@@ -643,6 +643,23 @@ pub fn draw(
         #[cfg(singleplayer)]
         Screen::MultiplayerOptions => {
             crate::gui::worlds::lan::draw(p, state, &ctx);
+            None
+        }
+        #[cfg(singleplayer)]
+        Screen::InWorldGameRules => {
+            crate::gui::worlds::gamerules::draw_in_world(p, state, &ctx, shared, snap.op_level);
+            None
+        }
+        Screen::WorldOptions => {
+            crate::gui::world_options::draw(
+                p,
+                state,
+                &ctx,
+                shared,
+                snap.op_level,
+                snap.hardcore,
+                snap.gamemode,
+            );
             None
         }
         #[cfg(singleplayer)]

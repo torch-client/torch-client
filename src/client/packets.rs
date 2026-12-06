@@ -1416,6 +1416,20 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
                 .store(p.difficulty as u8, std::sync::atomic::Ordering::Relaxed);
             shared.lock().unwrap().session.server_info.difficulty_locked = Some(p.locked);
         }
+        ClientboundGamePacket::GameRuleValues(p) => {
+            let values = p
+                .values
+                .iter()
+                .map(|(rule, value)| {
+                    let id = rule.to_str();
+                    (
+                        id.strip_prefix("minecraft:").unwrap_or(id).to_owned(),
+                        value.clone(),
+                    )
+                })
+                .collect();
+            shared.lock().unwrap().session.gamerule_values = Some(values);
+        }
         ClientboundGamePacket::SetChunkCacheRadius(p) => {
             shared.lock().unwrap().session.server_info.view_distance = Some(p.radius);
         }

@@ -283,7 +283,7 @@ pub struct ModuleDef {
     own: &'static [SettingDef],
 }
 
-const ALIASES: &[(&str, &[&str])] = &[];
+const ALIASES: &[(&str, &[&str])] = &[("Esp", &["PlayerEsp"])];
 
 impl ModuleDef {
     pub fn aliases(&self) -> &'static [&'static str] {
@@ -732,7 +732,7 @@ const NAMETAGS_ARMOR: Show = Show::Any(&[
     Show::On(offset_of(nametags::ARMOR.0)),
     Show::On(offset_of(nametags::HELD.0)),
 ]);
-const PLAYER_ESP_ENTITIES: Show = Show::On(offset_of(player_esp::ENTITIES.0));
+const ESP_ENTITIES: Show = Show::On(offset_of(esp::ENTITIES.0));
 const NAMETAGS_ITEMS: Show = Show::On(offset_of(nametags::ITEMS.0));
 
 const NAMETAGS_CULL: Show = Show::On(offset_of(nametags::CULL.0));
@@ -1400,7 +1400,7 @@ modules! {
             Slider { min: 0.0, max: 255.0, value: 50.0, decimals: 0 };
     }
 
-    PlayerEsp / player_esp: Render, Legit,
+    Esp / esp: Render, Legit,
         "Draws every player's hitbox through terrain, friends in the accent colour, and other entities if picked" {
         SHAPE: "Shape",
             "Lines draws the outline of a shape, Sides fills its faces, Both does each",
@@ -1419,7 +1419,7 @@ modules! {
             Toggle { on: false };
         ENTITY_LIST: "Entity list",
             "Which entities are drawn, and in what colour",
-            List { list: &super::entities::ESP } if PLAYER_ESP_ENTITIES;
+            List { list: &super::entities::ESP } if ESP_ENTITIES;
     }
 
     Nametags / nametags: Render, Legit,

@@ -122,36 +122,10 @@ cargo -Z trim-paths rustc \
 SO="target/$TARGET/$PROFILE/$LIB"
 [ -f "$SO" ] || { echo "cargo produced no $SO" >&2; exit 1; }
 
-TORCH_WORLD_URL="https://github.com/torch-client/torch-world"
-TORCH_WORLD_REV="ad57321dce75632d8535ceb23b93225cd1736ae3"
 if [ "$SINGLEPLAYER" = 1 ]; then
-  TW_DIR="${TORCH_WORLD_DIR:-../torch-world}"
-  if [ ! -f "$TW_DIR/Cargo.toml" ] && [ -z "${TORCH_WORLD_DIR:-}" ]; then
-    TW_DIR="target/torch-world"
-    if [ "$(git -C "$TW_DIR" rev-parse HEAD 2>/dev/null)" != "$TORCH_WORLD_REV" ]; then
-      echo "==> fetching the world server library at $TORCH_WORLD_REV"
-      rm -rf "$TW_DIR"
-      mkdir -p "$TW_DIR"
-      git -C "$TW_DIR" init -q
-      git -C "$TW_DIR" fetch -q --depth 1 "$TORCH_WORLD_URL" "$TORCH_WORLD_REV"
-      git -C "$TW_DIR" checkout -q FETCH_HEAD
-    fi
-  elif [ "$(git -C "$TW_DIR" rev-parse HEAD 2>/dev/null)" != "$TORCH_WORLD_REV" ] \
-    || [ -n "$(git -C "$TW_DIR" status --porcelain 2>/dev/null)" ]; then
-    echo "note: $TW_DIR is not the pinned revision $TORCH_WORLD_REV, or has local changes" >&2
-  fi
-  [ -f "$TW_DIR/Cargo.toml" ] || { echo "singleplayer: no world server library at $TW_DIR" >&2; exit 1; }
-  TW_TOOLCHAIN=$(sed -n -E 's/^channel = "(.*)"/\1/p' "$TW_DIR/rust-toolchain.toml")
-  rustup target list --installed --toolchain "$TW_TOOLCHAIN" 2>/dev/null | grep -qx "$TARGET" || {
-    echo "singleplayer: the $TARGET target is missing; run: rustup target add $TARGET --toolchain $TW_TOOLCHAIN" >&2
-    exit 1
-  }
-  echo "==> cargo +$TW_TOOLCHAIN -Z trim-paths build --release --target $TARGET --manifest-path $TW_DIR/Cargo.toml"
-  CARGO_PROFILE_RELEASE_TRIM_PATHS=all CARGO_PROFILE_RELEASE_STRIP=symbols \
-    cargo "+$TW_TOOLCHAIN" -Z trim-paths build --release --target "$TARGET" --manifest-path "$TW_DIR/Cargo.toml" \
-    ${cargo_extra[@]+"${cargo_extra[@]}"}
-  TW_SO="$TW_DIR/target/$TARGET/release/libtorch_world.so"
-  [ -f "$TW_SO" ] || { echo "cargo produced no $TW_SO" >&2; exit 1; }
+  . tools/torch_world.sh
+  build_torch_world "$TARGET" libtorch_world.so ${cargo_extra[@]+"${cargo_extra[@]}"}
+  TW_SO="$TW_LIB"
 fi
 
 STAGE=target/apk

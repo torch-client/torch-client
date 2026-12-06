@@ -916,10 +916,15 @@ pub fn prepare_params(
     let (color, ramps) = fog.iter().next().map(fog_values).unwrap_or_default();
     let (wave_phase, wind_plant_phase, wind_leaf_phase) = noise_phases(origin);
     let values = ParamsUniform {
-        misc: [params.cutoff, params.mip_bias, params.shadow_mip, 0.0],
+        misc: [
+            params.cutoff,
+            params.mip_bias,
+            params.shadow_mip,
+            params.fade_ms as f32,
+        ],
         fog_color: color,
         fog_ramps: ramps,
-        origin: origin.extend(0).to_array(),
+        origin: origin.extend(super::fade_clock() as i32).to_array(),
         wave_phase,
         wind_plant_phase,
         wind_leaf_phase,

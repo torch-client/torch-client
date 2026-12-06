@@ -486,7 +486,8 @@ fn decide(bot: &Client, shared: &SharedMutex, run: &mut Run, snap: &Snap) -> Out
         return with_tower(Out::idle());
     };
 
-    if s.choice(setting::MODE) == ScaffoldMode::Blatant {
+    let mode = s.choice(setting::MODE);
+    if mode == ScaffoldMode::Blatant {
         run.reset_activation();
         run.sneaking = false;
         run.place_timer += 1;
@@ -571,7 +572,7 @@ fn decide(bot: &Client, shared: &SharedMutex, run: &mut Run, snap: &Snap) -> Out
         });
     }
 
-    let out = match s.choice(setting::MODE) {
+    let out = match mode {
         ScaffoldMode::Legit => {
             run.reset_activation();
             legit_eagle(&ctx, run)
@@ -587,6 +588,7 @@ fn decide(bot: &Client, shared: &SharedMutex, run: &mut Run, snap: &Snap) -> Out
             }
             telly_bridge(&ctx, run, use_held)
         }
+        ScaffoldMode::Blatant => unreachable!("Blatant returns before the world read"),
     };
     with_tower(out)
 }

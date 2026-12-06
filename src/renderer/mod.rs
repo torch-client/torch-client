@@ -104,7 +104,7 @@ pub use mesh::{
     set_cutout_leaves, set_fake_air_pocket, set_lighting_enabled, set_smooth_lighting,
     smooth_lighting_enabled,
 };
-pub use occupancy::Occupancy;
+pub use occupancy::{Beyond, Occupancy};
 pub use origin::RenderOrigin;
 pub use systems::{Shared, run};
 

@@ -8,10 +8,6 @@ use super::{PROGRESS, Stage, set_stage};
 use crate::platform::describe_js;
 use crate::platform::http::{self, Fetched};
 
-pub(crate) fn supported() -> bool {
-    true
-}
-
 pub(crate) fn start() {
     if !super::begin() {
         return;

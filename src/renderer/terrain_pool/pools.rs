@@ -471,6 +471,7 @@ impl TerrainPools {
         let mut texels = vec![0i32; (rows * ORIGIN_ROW) as usize * 4];
         for (slot, meta) in self.meta_cpu.iter().enumerate() {
             texels[slot * 4..slot * 4 + 3].copy_from_slice(&meta.origin);
+            texels[slot * 4 + 3] = meta.fade_start as i32;
         }
 
         queue.write_texture(
@@ -502,8 +503,9 @@ impl TerrainPools {
             return;
         };
 
-        let origin = self.meta_cpu[slot as usize].origin;
-        let texel = [origin[0], origin[1], origin[2], 0];
+        let meta = &self.meta_cpu[slot as usize];
+        let origin = meta.origin;
+        let texel = [origin[0], origin[1], origin[2], meta.fade_start as i32];
 
         queue.write_texture(
             TexelCopyTextureInfo {
@@ -702,6 +704,7 @@ pub fn apply_ops(
                 origin,
                 water,
                 mut mesh,
+                fade_start,
             } => {
                 if slot >= pools.slot_cap {
                     pools.grow_tables(&device, &render_queue, slot);
@@ -804,10 +807,11 @@ pub fn apply_ops(
                     pool: pool_index,
                     cutout_first: if water { 0 } else { cutout_first },
                     faces: if water {
-                        [0; 8]
+                        [0; 7]
                     } else {
                         SlotMeta::pack_faces(&mesh.faces)
                     },
+                    fade_start,
                 };
                 let state = SlotState {
                     pool: pool_index,

@@ -8,6 +8,7 @@ use crate::gui::widgets::{
     Button, FOOTER_GAP, FOOTER_W, HeaderFooter, TextBox, WIDGET_HEIGHT, centered_row_x,
 };
 use crate::gui::{GuiState, Screen, ScreenCtx};
+use crate::session::SharedMutex;
 use crate::singleplayer::gamerules::{self, Kind, RULES};
 use crate::text::{GRAY, LINE_HEIGHT, Span, Style, YELLOW};
 
@@ -19,6 +20,8 @@ const HEADER_GAP: f32 = 4.0;
 const TITLE_Y: f32 = (HEADER_H - (LINE_HEIGHT + HEADER_GAP + SEARCH_H)) / 2.0;
 const SEARCH_Y: f32 = TITLE_Y + LINE_HEIGHT + HEADER_GAP;
 const MAX_LEN: usize = 32;
+
+const CONFIRM_BUTTON_W: f32 = 150.0;
 
 const ROW_H: f32 = 24.0;
 const ROW_W: f32 = 220.0;
@@ -46,6 +49,13 @@ pub struct State {
     scroll: f32,
     scroll_drag: Option<f32>,
     pub result: Option<BTreeMap<String, String>>,
+    in_world: bool,
+    pending: bool,
+    listed: Vec<bool>,
+    initial: Vec<String>,
+    gamemaster: bool,
+    discard_prompt: bool,
+    changed: Option<Vec<(String, String)>>,
 }
 
 impl State {
@@ -81,7 +91,48 @@ impl State {
             scroll: 0.0,
             scroll_drag: None,
             result: None,
+            in_world: false,
+            pending: false,
+            listed: vec![true; RULES.len()],
+            initial: Vec::new(),
+            gamemaster: false,
+            discard_prompt: false,
+            changed: None,
         };
+    }
+
+    pub fn open_in_world(&mut self, gamemaster: bool) {
+        self.open(&BTreeMap::new());
+        self.in_world = true;
+        self.pending = true;
+        self.listed = vec![false; RULES.len()];
+        self.initial = RULES.iter().map(|rule| rule.default.to_owned()).collect();
+        self.gamemaster = gamemaster;
+    }
+
+    fn receive(&mut self, values: &[(String, String)]) {
+        if !self.pending {
+            return;
+        }
+        self.pending = false;
+        for (id, text) in values {
+            let Some(i) = RULES.iter().position(|rule| rule.id == id.as_str()) else {
+                continue;
+            };
+            let Some(value) = gamerules::parse(&RULES[i], text) else {
+                continue;
+            };
+            if matches!(RULES[i].kind, Kind::Int { .. }) {
+                self.boxes[i].set_text(&value);
+            }
+            self.initial[i].clone_from(&value);
+            self.values[i] = value;
+            self.listed[i] = true;
+        }
+    }
+
+    fn has_pending_changes(&self) -> bool {
+        (0..RULES.len()).any(|i| self.listed[i] && self.values[i] != self.initial[i])
     }
 }
 
@@ -96,10 +147,36 @@ enum Action {
 }
 
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
-    menu::background(p, ctx.vw, ctx.vh);
     let st = &mut state.worlds.gamerules;
     if st.values.len() != RULES.len() {
         st.open(&BTreeMap::new());
+    }
+    if st.in_world {
+        crate::gui::screens::dim_background(p, ctx.vw, ctx.vh);
+    } else {
+        menu::background(p, ctx.vw, ctx.vh);
+    }
+    if st.discard_prompt {
+        let buttons = [translate("gui.yes", &[]), translate("gui.no", &[])];
+        let chosen = crate::gui::confirmlink::draw_box(
+            p,
+            ctx,
+            &translate("editGamerule.inGame.discardChanges.title", &[]),
+            &translate("editGamerule.inGame.discardChanges.message", &[]),
+            None,
+            &buttons,
+            CONFIRM_BUTTON_W,
+        );
+        match chosen {
+            Some(0) => {
+                st.discard_prompt = false;
+                state.nav = Some(Screen::WorldOptions);
+            }
+            Some(_) => st.discard_prompt = false,
+            None if ctx.input.escape => st.discard_prompt = false,
+            None => {}
+        }
+        return;
     }
     if st.texts.len() != RULES.len() {
         st.texts = RULES.iter().map(|rule| texts(p, rule)).collect();
@@ -125,7 +202,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         st.scroll = 0.0;
     }
 
-    let rows = filtered_rows(&st.texts, &st.search.text.to_lowercase());
+    let rows = filtered_rows(&st.texts, &st.listed, &st.search.text.to_lowercase());
     let (lx, ly, lw, lh) = LAYOUT.content_rect(ctx.vw, ctx.vh);
     let left = (ctx.vw / 2.0).floor() - ROW_W / 2.0;
     let content_h = rows.len() as f32 * ROW_H + 2.0 * PAD;
@@ -204,6 +281,16 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     }
     p.pop_clip(clip);
     draw_scrollbar(p, st.scroll, left, ROW_W, ly, lh, content_h);
+    if st.pending {
+        let text = translate("editGamerule.inGame.downloadingGamerules", &[]);
+        p.text_centered(
+            &text,
+            ctx.vw / 2.0,
+            ly + ((lh - LINE_HEIGHT) / 2.0).floor(),
+            0xFF_FFFF,
+            true,
+        );
+    }
 
     let mut invalid = false;
     for (i, rule) in RULES.iter().enumerate() {
@@ -249,6 +336,23 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         crate::gui::tooltip::draw_lines(p, &lines, m.x, m.y, ctx.vw, ctx.vh);
     }
 
+    if st.in_world {
+        match action {
+            Some(Action::Done) => {
+                st.changed = Some(
+                    (0..RULES.len())
+                        .filter(|&i| st.listed[i] && st.values[i] != st.initial[i])
+                        .map(|i| (RULES[i].id.to_owned(), st.values[i].clone()))
+                        .collect(),
+                );
+                state.nav = Some(Screen::WorldOptions);
+            }
+            Some(Action::Cancel) if st.has_pending_changes() => st.discard_prompt = true,
+            Some(Action::Cancel) => state.nav = Some(Screen::WorldOptions),
+            None => {}
+        }
+        return;
+    }
     match action {
         Some(Action::Done) => {
             st.result = Some(
@@ -287,9 +391,9 @@ fn texts(p: &Painter, rule: &gamerules::Rule) -> Texts {
     }
 }
 
-fn filtered_rows(texts: &[Texts], needle: &str) -> Vec<Row> {
+fn filtered_rows(texts: &[Texts], listed: &[bool], needle: &str) -> Vec<Row> {
     let mut shown: Vec<usize> = (0..RULES.len())
-        .filter(|&i| texts[i].search.iter().any(|s| s.contains(needle)))
+        .filter(|&i| listed[i] && texts[i].search.iter().any(|s| s.contains(needle)))
         .collect();
     shown.sort_by_key(|&i| (RULES[i].category, RULES[i].description_id));
     let mut rows = Vec::with_capacity(shown.len() + 7);
@@ -330,4 +434,34 @@ fn tooltip(p: &Painter, i: usize, texts: &Texts) -> Vec<Vec<Span>> {
     let default = translate("editGamerule.default", &[rule.default.to_owned()]);
     lines.push(vec![Span::colored(default, GRAY)]);
     lines
+}
+
+pub fn draw_in_world(
+    p: &mut Painter,
+    state: &mut GuiState,
+    ctx: &ScreenCtx,
+    shared: &SharedMutex,
+    op_level: u8,
+) {
+    let st = &mut state.worlds.gamerules;
+    if st.pending {
+        let values = shared.lock().unwrap().session.gamerule_values.take();
+        if let Some(values) = values {
+            st.receive(&values);
+        }
+    }
+    let gamemaster = op_level >= crate::session::GAME_MASTER_LEVEL;
+    let lost = st.gamemaster && !gamemaster;
+    st.gamemaster = gamemaster;
+    if lost {
+        st.discard_prompt = false;
+        state.nav = Some(Screen::WorldOptions);
+        return;
+    }
+    draw(p, state, ctx);
+    if let Some(changed) = state.worlds.gamerules.changed.take()
+        && !changed.is_empty()
+    {
+        shared.lock().unwrap().session.set_game_rules = changed;
+    }
 }

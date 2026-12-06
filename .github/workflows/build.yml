@@ -15,6 +15,14 @@ on:
         description: Also build the Linux aarch64 clickgui zip
         type: boolean
         default: false
+      macos86:
+        description: Also build the macOS x86_64 zips
+        type: boolean
+        default: false
+      macos_arm:
+        description: Also build the macOS arm64 zips
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -99,6 +107,48 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arm
+          path: dist/*.zip
+          if-no-files-found: error
+
+  macos86:
+    if: inputs.macos86
+    needs: version
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: macos-x86_64
+          free-disk: "false"
+
+      - run: tools/build_desktop.sh --features desktop
+      - run: tools/build_desktop.sh --features desktop_clickgui
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  macos-arm:
+    if: inputs.macos_arm
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: macos-aarch64
+          free-disk: "false"
+
+      - run: tools/build_desktop.sh --features desktop
+      - run: tools/build_desktop.sh --features desktop_clickgui
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-aarch64
           path: dist/*.zip
           if-no-files-found: error
 
@@ -207,7 +257,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'torch-client/torch-client' && !cancelled() && !failure()
-    needs: [version, linux, linux-arm, windows, web, android]
+    needs: [version, linux, linux-arm, macos86, macos-arm, windows, web, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -225,6 +275,8 @@ jobs:
           DRAFT: ${{ inputs.draft }}
           ANDROID: ${{ inputs.android }}
           LINUX_ARM: ${{ inputs.linux_arm }}
+          MACOS86: ${{ inputs.macos86 }}
+          MACOS_ARM: ${{ inputs.macos_arm }}
         run: |
           ls -l dist
           expected=7
@@ -233,6 +285,12 @@ jobs:
           fi
           if [ "$LINUX_ARM" = true ]; then
             expected=$((expected + 1))
+          fi
+          if [ "$MACOS86" = true ]; then
+            expected=$((expected + 2))
+          fi
+          if [ "$MACOS_ARM" = true ]; then
+            expected=$((expected + 2))
           fi
           count="$(find dist -maxdepth 1 -type f | wc -l)"
           if [ "$count" -ne "$expected" ]; then

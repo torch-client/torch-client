@@ -10,11 +10,6 @@ use crate::platform::http::{self, Fetched};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::util::hash;
 
-#[cfg(all(singleplayer, not(target_arch = "wasm32")))]
-pub(crate) fn tag_api(tag: &str) -> String {
-    format!("https://api.github.com/repos/torch-client/torch-client/releases/tags/{tag}")
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ReleaseAsset {

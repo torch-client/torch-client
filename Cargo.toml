@@ -1,6 +1,6 @@
 [package]
 name = "torch-client"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2024"
 
 [lib]
@@ -22,6 +22,7 @@ default = [
 ]
 
 desktop = [
+    "singleplayer",
     "explore_modrinth",
     "benchmark_feature",
     "update_checker",

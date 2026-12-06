@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 
 const ABI_VERSION: u32 = 3;
 const NAME: &str = "torch_world";
@@ -48,10 +48,9 @@ struct Api {
     _library: libloading::Library,
 }
 
-static API: OnceLock<Api> = OnceLock::new();
-static OPENING: Mutex<()> = Mutex::new(());
+static API: OnceLock<Option<Api>> = OnceLock::new();
 
-pub(super) fn file_name() -> String {
+fn file_name() -> String {
     format!(
         "{}{NAME}{}",
         std::env::consts::DLL_PREFIX,
@@ -72,43 +71,25 @@ fn beside_executable() -> PathBuf {
     }
 }
 
-enum Refused {
-    Unusable(String),
-    WrongAbi(String),
-}
-
-impl Refused {
-    fn into_detail(self) -> String {
-        match self {
-            Refused::Unusable(e) | Refused::WrongAbi(e) => e,
-        }
-    }
-}
-
-fn open(path: &Path) -> Result<Api, Refused> {
+fn open(path: &Path) -> Result<Api, String> {
     let library = unsafe { libloading::Library::new(path) }
-        .map_err(|e| Refused::Unusable(format!("could not load {}: {e}", path.display())))?;
+        .map_err(|e| format!("could not load {}: {e}", path.display()))?;
     unsafe {
-        let version: AbiVersionFn =
-            *library
-                .get::<AbiVersionFn>(b"tw_abi_version\0")
-                .map_err(|e| {
-                    Refused::Unusable(format!("{} has no tw_abi_version: {e}", path.display()))
-                })?;
+        let version: AbiVersionFn = *library
+            .get::<AbiVersionFn>(b"tw_abi_version\0")
+            .map_err(|e| format!("{} has no tw_abi_version: {e}", path.display()))?;
         let found = version();
         if found != ABI_VERSION {
-            return Err(Refused::WrongAbi(format!(
+            return Err(format!(
                 "{} speaks interface version {found}; this client needs {ABI_VERSION}",
                 path.display()
-            )));
+            ));
         }
         macro_rules! symbol {
             ($name:literal, $ty:ty) => {
                 *library
                     .get::<$ty>(concat!($name, "\0").as_bytes())
-                    .map_err(|e| {
-                        Refused::Unusable(format!("{} has no {}: {e}", path.display(), $name))
-                    })?
+                    .map_err(|e| format!("{} has no {}: {e}", path.display(), $name))?
             };
         }
         Ok(Api {
@@ -126,56 +107,28 @@ fn open(path: &Path) -> Result<Api, Refused> {
     }
 }
 
-fn load() -> Result<(Api, PathBuf), String> {
-    let beside = beside_executable();
-    let first = match open(&beside) {
-        Ok(api) => return Ok((api, beside)),
-        Err(refused) => refused.into_detail(),
-    };
-    let Some(installed) = super::install::path() else {
-        return Err(first);
-    };
-    match open(&installed) {
-        Ok(api) => Ok((api, installed)),
-        Err(Refused::WrongAbi(e)) => {
-            match std::fs::remove_file(&installed) {
-                Ok(()) => crate::log_info!(
-                    "worlds",
-                    "deleted {}, which is from another release",
-                    installed.display()
-                ),
-                Err(e) => {
-                    crate::log_warn!("worlds", "could not delete {}: {e}", installed.display())
-                }
-            }
-            Err(format!("{first}; {e}"))
+fn load() -> Option<Api> {
+    let path = beside_executable();
+    match open(&path) {
+        Ok(api) => {
+            crate::log_info!("worlds", "loaded the world library from {}", path.display());
+            Some(api)
         }
-        Err(Refused::Unusable(e)) => Err(format!("{first}; {e}")),
+        Err(e) => {
+            crate::log_warn!("worlds", "{e}");
+            None
+        }
     }
 }
 
 fn api() -> Result<&'static Api, String> {
-    if let Some(api) = API.get() {
-        return Ok(api);
-    }
-    let _opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(api) = API.get() {
-        return Ok(api);
-    }
-    match load() {
-        Ok((api, path)) => {
-            crate::log_info!("worlds", "loaded the world library from {}", path.display());
-            Ok(API.get_or_init(|| api))
-        }
-        Err(e) => {
-            crate::log_warn!("worlds", "{e}");
-            Err(crate::lang::tr!("singleplayer.library_missing").to_owned())
-        }
-    }
+    API.get_or_init(load)
+        .as_ref()
+        .ok_or_else(|| crate::lang::tr!("singleplayer.library_missing").to_owned())
 }
 
 pub(crate) fn ready() -> bool {
-    api().is_ok()
+    API.get_or_init(load).is_some()
 }
 
 pub(crate) struct World {

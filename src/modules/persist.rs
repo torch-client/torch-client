@@ -29,7 +29,10 @@ pub fn load(s: &Store) {
         .is_none_or(|v| v < VERSION);
     if let Some(mods) = root.get("modules").and_then(Json::as_object) {
         for m in &MODULES {
-            if let Some(saved) = mods.get(m.name).and_then(Json::as_object) {
+            let saved = mods
+                .get(m.name)
+                .or_else(|| old_name(m.name).and_then(|o| mods.get(o)));
+            if let Some(saved) = saved.and_then(Json::as_object) {
                 let skip = if legacy { moved(m.name) } else { &[] };
                 load_module(s, m.id, saved, by_name(m), skip);
             }
@@ -41,13 +44,24 @@ pub fn load(s: &Store) {
     }
 
     if let Some(f) = root.get("favorites").and_then(Json::as_array) {
-        s.set_favorite_names(
-            f.iter()
-                .filter_map(Json::as_str)
-                .map(str::to_string)
-                .collect(),
-        );
+        let name = |n: &str| {
+            RENAMED
+                .iter()
+                .find(|(_, old)| *old == n)
+                .map_or(n, |(new, _)| *new)
+                .to_string()
+        };
+        s.set_favorite_names(f.iter().filter_map(Json::as_str).map(name).collect());
     }
+}
+
+const RENAMED: &[(&str, &str)] = &[("Esp", "PlayerEsp")];
+
+fn old_name(name: &str) -> Option<&'static str> {
+    RENAMED
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, old)| *old)
 }
 
 const VERSION: u64 = 2;

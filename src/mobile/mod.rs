@@ -282,7 +282,7 @@ fn mobile_input(
                 control = Control::Look;
             }
             match control {
-                Control::Pad(Cell::Inventory) => nav = Some(inventory_screen(&shared)),
+                Control::Pad(Cell::Inventory) => nav = inventory_screen(&shared).or(nav),
                 Control::Pad(Cell::Pause) => nav = Some(Screen::Pause),
                 Control::Pad(Cell::Jump) => {
                     fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs);
@@ -309,7 +309,7 @@ fn mobile_input(
                     Key::Sprint => {}
                     Key::Attack => attack_click = true,
                     Key::Use => use_click = true,
-                    Key::Inventory => nav = Some(inventory_screen(&shared)),
+                    Key::Inventory => nav = inventory_screen(&shared).or(nav),
                     Key::Pause => nav = Some(Screen::Pause),
                     Key::Chat => {
                         gui.chat.open("");
@@ -646,6 +646,9 @@ fn close_target(gui: &mut GuiState) -> Screen {
         Screen::Advancements => gui.advancements.parent,
         Screen::Statistics => Screen::Pause,
         Screen::Credits => gui.credits_parent,
+        Screen::WorldOptions => gui.world_options.close(),
+        #[cfg(singleplayer)]
+        Screen::InWorldGameRules => Screen::WorldOptions,
         Screen::WinGame => {
             gui.win.skip();
             Screen::WinGame
@@ -662,11 +665,17 @@ fn close_target(gui: &mut GuiState) -> Screen {
     }
 }
 
-fn inventory_screen(shared: &Shared) -> Screen {
-    if shared.0.lock().unwrap().session.gamemode == Gamemode::Creative {
-        Screen::Creative
+fn inventory_screen(shared: &Shared) -> Option<Screen> {
+    let mut s = shared.0.lock().unwrap();
+    if s.session.server_controlled_inventory
+        && crate::client::tracking::local_vehicle_id().is_some()
+    {
+        s.session.open_inventory_requested = true;
+        None
+    } else if s.session.gamemode == Gamemode::Creative {
+        Some(Screen::Creative)
     } else {
-        Screen::Inventory
+        Some(Screen::Inventory)
     }
 }
 

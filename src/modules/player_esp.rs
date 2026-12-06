@@ -1,4 +1,4 @@
-use super::registry::{Id, player_esp as setting};
+use super::registry::{Id, esp as setting};
 use super::store;
 
 #[derive(Clone, Copy, Debug)]
@@ -12,7 +12,7 @@ pub struct Config {
 
 pub fn config() -> Option<Config> {
     let s = store();
-    if !s.enabled(Id::PlayerEsp) {
+    if !s.enabled(Id::Esp) {
         return None;
     }
     let (alpha, lines, _) = super::esp::table::look(s.choice(setting::SHAPE), s.num(setting::FILL));

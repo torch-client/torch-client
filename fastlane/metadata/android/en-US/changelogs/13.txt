@@ -1,0 +1,2 @@
+- Crash report and log export improvements
+- Updated to 26.3

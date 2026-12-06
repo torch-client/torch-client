@@ -15,8 +15,12 @@ const LANGUAGE_X_OFFSET: f32 = 124.0;
 const LANGUAGE_ICON: (f32, f32) = (15.0, 15.0);
 #[cfg(not(singleplayer))]
 const SINGLEPLAYER_SOON: Key = Key::of("title.singleplayer_soon");
+#[cfg(not(singleplayer))]
+const SINGLEPLAYER_FEATURE_TIP: Key = Key::of("title.singleplayer_feature_tip");
 #[cfg(singleplayer)]
 const SINGLEPLAYER_TIP: Key = Key::of("title.singleplayer_tip");
+#[cfg(all(singleplayer, not(target_arch = "wasm32")))]
+const SINGLEPLAYER_MISSING_TIP: Key = Key::of("singleplayer.library_missing");
 const EDIT_PROFILE: Key = Key::of("title.edit_profile");
 const PROFILE_LABEL_PAD: f32 = 8.0;
 
@@ -80,7 +84,22 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let x = centered_x(ctx.vw);
     let last = last_row_y(ctx.vh);
 
-    #[cfg(singleplayer)]
+    #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
+    if (Button {
+        active: crate::singleplayer::library_ready(),
+        ..Button::new(
+            x,
+            first_row_y(ctx.vh),
+            WIDGET_WIDTH_BIG,
+            WIDGET_HEIGHT,
+            label!("menu.singleplayer"),
+        )
+    })
+    .draw(p, ctx)
+    {
+        crate::gui::worlds::install::open_world_list(state);
+    }
+    #[cfg(all(singleplayer, target_arch = "wasm32"))]
     if Button::new(
         x,
         first_row_y(ctx.vh),
@@ -90,7 +109,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     )
     .draw(p, ctx)
     {
-        if crate::singleplayer::library_ready() || !crate::singleplayer::install::supported() {
+        if crate::singleplayer::library_ready() {
             crate::gui::worlds::install::open_world_list(state);
         } else {
             state.nav = Some(Screen::WorldLibraryInstall);
@@ -253,7 +272,25 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     #[cfg(singleplayer)]
     if ctx.hovering(x, first_row_y(ctx.vh), WIDGET_WIDTH_BIG, WIDGET_HEIGHT) {
-        crate::gui::worlds::hover_tooltip(p, ctx, SINGLEPLAYER_TIP.get());
+        #[cfg(not(target_arch = "wasm32"))]
+        let tip = if crate::singleplayer::library_ready() {
+            SINGLEPLAYER_TIP.get()
+        } else {
+            SINGLEPLAYER_MISSING_TIP.get()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let tip = SINGLEPLAYER_TIP.get();
+        crate::gui::worlds::hover_tooltip(p, ctx, tip);
+    }
+    #[cfg(not(singleplayer))]
+    if ctx.hovering(x, first_row_y(ctx.vh), WIDGET_WIDTH_BIG, WIDGET_HEIGHT)
+        && let Some(m) = ctx.mouse()
+    {
+        let lines = p.atlas.font.wrap(
+            &[Span::colored(SINGLEPLAYER_FEATURE_TIP.get(), 0xFFFFFF)],
+            170.0,
+        );
+        crate::gui::tooltip::draw_lines(p, &lines, m.x, m.y, ctx.vw, ctx.vh);
     }
 }
 

@@ -190,7 +190,19 @@ fn default_dir() -> std::path::PathBuf {
     if let Some(base) = xdg_config_home().filter(|p| p.is_dir()) {
         return base.join("torch-client");
     }
+    #[cfg(target_os = "macos")]
+    if let Some(base) = macos_library("Application Support") {
+        return base.join("torch-client");
+    }
     std::path::PathBuf::from("/tmp/torch-client")
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_library(sub: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|h| h.is_absolute())
+        .map(|h| h.join("Library").join(sub))
 }
 
 #[cfg(target_os = "linux")]

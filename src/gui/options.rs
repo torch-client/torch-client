@@ -285,6 +285,8 @@ const SCREEN_EFFECTS_SLIDER_ID: u32 = 30;
 
 const MAX_FRAMERATE_SLIDER_ID: u32 = 31;
 
+const CHUNK_FADE_SLIDER_ID: u32 = 38;
+
 const FRAMERATE_STEP: u32 = 10;
 
 const ROW_SPACING: f32 = 4.0;
@@ -347,7 +349,9 @@ const Y_ABOVE_LEAVES_ROW: f32 = Y_QUALITY_ROW_3;
 
 const Y_LEAVES_ROW: f32 = Y_ABOVE_LEAVES_ROW + ROW_H;
 
-const Y_QUALITY_GRID_LAST: f32 = Y_LEAVES_ROW;
+const Y_CHUNK_FADE_ROW: f32 = Y_LEAVES_ROW + ROW_H;
+
+const Y_QUALITY_GRID_LAST: f32 = Y_CHUNK_FADE_ROW;
 
 #[cfg(feature = "render_scale")]
 const Y_RENDER_SCALE_ROW: f32 = Y_QUALITY_GRID_LAST + ROW_H;
@@ -858,6 +862,15 @@ fn brightness_label(value: i32) -> String {
     }
 }
 
+fn chunk_fade_label(value: i32) -> String {
+    if value <= 0 {
+        crate::gui::tooltip::translate("options.chunkFade.none", &[])
+    } else {
+        let seconds = format!("{:.2}", f64::from(value) / 20.0);
+        crate::gui::tooltip::translate("options.chunkFade.seconds", &[seconds])
+    }
+}
+
 fn toast_time_label(value: i32) -> String {
     crate::lang::trf!(
         "options_screen.toast_time",
@@ -952,6 +965,7 @@ const VIDEO_KEYS: &[&str] = &[
     "ao",
     "lightingEnabled",
     "cutoutLeaves",
+    crate::gui::CHUNK_FADE_KEY,
     "maxFps",
     "vsync",
     "inactivityFpsLimit",
@@ -1682,6 +1696,10 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let (x, y) = cell(1.0, Y_LEAVES_ROW);
     opt_toggle!(p, ctx, state; x, y, MENU_BLUR.get(), menu_blur);
+
+    let (x, y) = cell(0.0, Y_CHUNK_FADE_ROW);
+    opt_slider!(p, ctx, state; x, y, CHUNK_FADE_SLIDER_ID, chunk_fade, 0,
+        crate::gui::CHUNK_FADE_MAX as i32, chunk_fade_label);
 
     #[cfg(feature = "builtin_shaders")]
     {

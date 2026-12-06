@@ -68,6 +68,24 @@ impl Hull {
     }
 }
 
+pub(crate) fn has_custom_inventory_screen(kind: EntityKind) -> bool {
+    use EntityKind as K;
+    matches!(
+        kind,
+        K::Horse
+            | K::Donkey
+            | K::Mule
+            | K::SkeletonHorse
+            | K::ZombieHorse
+            | K::Camel
+            | K::CamelHusk
+            | K::Llama
+            | K::TraderLlama
+            | K::Nautilus
+            | K::ZombieNautilus
+    ) || matches!(Hull::of(kind), Some(Hull::ChestBoat | Hull::ChestRaft))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Jump {
     None,

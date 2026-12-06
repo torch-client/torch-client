@@ -1664,6 +1664,10 @@ pub(super) fn toggle_screen(
         close_key.then_some(Screen::Pause)
     } else if state.screen == Screen::Credits {
         None
+    } else if state.screen == Screen::WorldOptions {
+        None
+    } else if is_in_world_game_rules(state.screen) {
+        None
     } else if state.screen == Screen::Advancements {
         if close_key {
             Some(state.advancements.parent)
@@ -1709,15 +1713,21 @@ pub(super) fn toggle_screen(
             None
         }
     } else if toggle_key {
-        let creative = shared.0.lock().unwrap().session.gamemode == Gamemode::Creative;
-        if creative {
+        let (creative, server_inventory) = {
+            let mut s = shared.0.lock().unwrap();
+            let server_inventory = s.session.server_controlled_inventory
+                && crate::client::tracking::local_vehicle_id().is_some();
+            s.session.open_inventory_requested |= server_inventory;
+            (s.session.gamemode == Gamemode::Creative, server_inventory)
+        };
+        if server_inventory {
+            None
+        } else if creative {
             state.creative.open();
-        }
-        Some(if creative {
-            Screen::Creative
+            Some(Screen::Creative)
         } else {
-            Screen::Inventory
-        })
+            Some(Screen::Inventory)
+        }
     } else if state.keybinds.just(Action::Advancements, &keys, &buttons) {
         state.advancements.parent = Screen::None;
         Some(Screen::Advancements)
@@ -1756,6 +1766,16 @@ pub(super) fn toggle_screen(
             .push(InvAction::Close);
     }
     enter_screen(next, &mut state, &shared, &mut windows, &buttons);
+}
+
+fn is_in_world_game_rules(screen: crate::gui::Screen) -> bool {
+    #[cfg(singleplayer)]
+    return screen == crate::gui::Screen::InWorldGameRules;
+    #[cfg(not(singleplayer))]
+    {
+        let _ = screen;
+        false
+    }
 }
 
 fn debug_combo(

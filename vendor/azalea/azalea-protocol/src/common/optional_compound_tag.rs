@@ -23,7 +23,6 @@ impl AzBuf for OptionalNbtCompound {
 
     fn azalea_write(&self, buf: &mut impl Write) -> io::Result<()> {
         if let Some(compound) = &self.0 {
-            10u8.azalea_write(buf)?;
             compound.azalea_write(buf)?;
         } else {
             0u8.azalea_write(buf)?;

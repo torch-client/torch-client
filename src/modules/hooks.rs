@@ -4,6 +4,7 @@ use super::turn::{self, Shape};
 use super::{
     aim_assist, auto_bow, auto_mace, auto_mine, auto_walk, builder, crystal_aura, crystal_macro,
     elytra_fly, farmer, kill_aura, ore_miner, pathfinder, safe_anchor, scaffold, sneak,
+    sprint_reset,
 };
 use crate::session::{SharedMutex, SharedState};
 
@@ -97,6 +98,7 @@ pub fn shapes_movement() -> bool {
         || auto_walk::enabled()
         || builder::fly_keys() != 0
         || elytra_fly::fly_keys() != 0
+        || super::flight::no_sneak()
 }
 
 pub fn move_flags(s: &SharedState, keys: u8) -> u8 {
@@ -112,6 +114,9 @@ pub fn move_flags(s: &SharedState, keys: u8) -> u8 {
     }
     flags |= builder::fly_keys();
     flags |= elytra_fly::fly_keys();
+    if flags & crate::session::MOVE_SNEAK != 0 && super::flight::no_sneak() {
+        flags = flags & !crate::session::MOVE_SNEAK | crate::session::MOVE_DESCEND;
+    }
     flags
 }
 
@@ -127,6 +132,21 @@ pub fn script_flags(base: u8) -> u8 {
 }
 
 pub fn sent_look(
+    bot: &Client,
+    shared: &SharedMutex,
+    yaw: f32,
+    pitch: f32,
+    flags: u8,
+) -> (f32, f32, u8) {
+    let (yaw, pitch, flags) = sent_look_aims(bot, shared, yaw, pitch, flags);
+    if sprint_reset::enabled() {
+        (yaw, pitch, sprint_reset::keys(bot, shared, yaw, flags))
+    } else {
+        (yaw, pitch, flags)
+    }
+}
+
+fn sent_look_aims(
     bot: &Client,
     shared: &SharedMutex,
     yaw: f32,

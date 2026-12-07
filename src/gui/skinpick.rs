@@ -72,24 +72,6 @@ const GAP: f32 = 4.0;
 const ARROW_W: f32 = 20.0;
 pub const HEIGHT: f32 = 12.0 + WIDGET_HEIGHT + 2.0 * (WIDGET_HEIGHT + GAP);
 
-#[cfg(not(target_arch = "wasm32"))]
-static DROPPED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn collect_drops(
-    mut drops: bevy::prelude::MessageReader<bevy::window::FileDragAndDrop>,
-    state: bevy::prelude::Res<crate::gui::GuiState>,
-) {
-    let on_form = state.screen == crate::gui::Screen::EditProfile;
-    for drop in drops.read() {
-        if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = drop
-            && on_form
-        {
-            DROPPED.lock().unwrap().push(path_buf.clone());
-        }
-    }
-}
-
 struct Skin {
     name: String,
     slim: bool,
@@ -232,7 +214,7 @@ impl SkinPick {
             self.add(&file, &bytes);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        for path in std::mem::take(&mut *DROPPED.lock().unwrap()) {
+        for path in crate::gui::drops::take(crate::gui::drops::Owner::SkinForm) {
             match std::fs::read(&path) {
                 Ok(bytes) => self.add(&path.to_string_lossy(), &bytes),
                 Err(e) => {

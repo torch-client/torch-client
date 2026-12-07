@@ -1,4 +1,5 @@
-use super::mods::{CARD_GAP, CARD_PAD, ERROR, MODS_W, OK, STRIP_W, Style};
+use super::kit::Tone;
+use super::mods::{CARD_GAP, CARD_PAD, ERROR, MODS_W, OK, card};
 use super::{BIND_H, ClickGuiState, Focus, INDENT, TIP_LINE, Ui, Window};
 use crate::gui::painter::Painter;
 use crate::lang::{Key, tr, trf, trn};
@@ -55,7 +56,7 @@ impl ClickGuiState {
             half,
             bh,
             tr!("clickgui.back"),
-            Style::Plain,
+            Tone::Plain,
             active,
         ) {
             act = Some(Act::Back);
@@ -69,7 +70,7 @@ impl ClickGuiState {
             iw - half - 4.0,
             bh,
             website,
-            Style::Plain,
+            Tone::Plain,
             active,
         ) {
             act = Some(Act::Website);
@@ -88,7 +89,7 @@ impl ClickGuiState {
                 iw,
                 bh,
                 tr!("clickgui.explore.allow"),
-                Style::Primary,
+                Tone::Primary,
                 active,
             ) {
                 act = Some(Act::Allow);
@@ -111,7 +112,7 @@ impl ClickGuiState {
             let stop = tr!("clickgui.explore.stop");
             let sw = (p.atlas.font.width_str(stop) + 12.0).floor();
             self.label(p, &status, ix, cy + 2.0, iw - sw - 4.0, look.text_dim());
-            if self.button(p, ui, ix + iw - sw, cy, sw, bh, stop, Style::Plain, active) {
+            if self.button(p, ui, ix + iw - sw, cy, sw, bh, stop, Tone::Plain, active) {
                 act = Some(Act::Forbid);
             }
             cy += bh + 4.0;
@@ -128,7 +129,7 @@ impl ClickGuiState {
                 cy += 2.0;
                 let retry = tr!("clickgui.explore.retry");
                 let rw = (p.atlas.font.width_str(retry) + 16.0).floor();
-                if self.button(p, ui, ix, cy, rw, bh, retry, Style::Primary, active) {
+                if self.button(p, ui, ix, cy, rw, bh, retry, Tone::Primary, active) {
                     act = Some(Act::Retry);
                 }
                 cy += bh + CARD_GAP;
@@ -197,15 +198,8 @@ impl ClickGuiState {
             (_, false) => tr!("clickgui.explore.update"),
         };
 
-        let h = self.explore_h[i];
-        if h > 0.0 {
-            p.rounded_rect(ix, top, iw, h, look.radius, look.nest());
-            let strip = if current { OK } else { look.accent() };
-            p.rounded_rect(ix, top, STRIP_W, h, 1.0, 0xFF00_0000 | strip);
-        }
-        let cx = ix + STRIP_W + CARD_PAD;
-        let cw = iw - STRIP_W - 2.0 * CARD_PAD;
-        let mut cy = top + CARD_PAD;
+        let strip = if current { OK } else { look.accent() };
+        let (cx, cw, mut cy) = card(p, look, ix, top, iw, self.explore_h[i], strip);
 
         let vw = p.atlas.font.width_str(&m.version);
         self.label(p, &m.version, cx + cw - vw, cy, vw, look.text_dim());
@@ -244,13 +238,13 @@ impl ClickGuiState {
         cy += 2.0;
 
         let style = if current || busy {
-            Style::Idle
+            Tone::Idle
         } else {
-            Style::Primary
+            Tone::Primary
         };
         let bw = (p.atlas.font.width_str(label) + 16.0).floor();
         let pressed =
-            self.button(p, ui, cx, cy, bw, bh, label, style, active) && style == Style::Primary;
+            self.button(p, ui, cx, cy, bw, bh, label, style, active) && style == Tone::Primary;
         cy += bh + CARD_PAD;
         self.explore_h[i] = cy - top;
         (cy, pressed)

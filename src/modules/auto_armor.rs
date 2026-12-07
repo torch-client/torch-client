@@ -13,9 +13,10 @@ use azalea_inventory::{ItemStack, Menu};
 use azalea_registry::Registry;
 use azalea_registry::builtin::Attribute;
 
+use super::hotbar::{Borrow, Pace};
 use super::registry::{Id, auto_armor as setting, options};
-use super::{MS_PER_TICK, roll, store};
-use crate::play::interaction::{is_using_item, select_hotbar_slot, send_use_item, swing_hand};
+use super::store;
+use crate::play::interaction::{is_using_item, send_use_item, swing_hand};
 use crate::session::{Gamemode, InteractionHand, SharedMutex};
 use crate::util::combat::modifier_total;
 
@@ -43,13 +44,13 @@ const ORDER: [usize; 4] = [1, 2, 0, 3];
 
 const NONE: i32 = -1;
 
-static NEXT: AtomicI64 = AtomicI64::new(0);
+static NEXT: Pace = Pace::new();
 
 static AWAIT: AtomicI64 = AtomicI64::new(0);
 
 static AWAIT_SLOT: AtomicI32 = AtomicI32::new(NONE);
 
-static BORROW: AtomicI32 = AtomicI32::new(NONE);
+static BORROW: Borrow = Borrow::new();
 
 pub fn enabled() -> bool {
     store().enabled(Id::AutoArmor)
@@ -63,13 +64,13 @@ enum Screen {
 }
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {
-    put_back(bot);
+    BORROW.put_back(bot);
     if !enabled() {
         return;
     }
     let s = store();
     let now = crate::client::tracking::client_ticks();
-    if now < NEXT.load(Relaxed) {
+    if NEXT.waiting(now) {
         return;
     }
 
@@ -123,23 +124,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         }
     };
     if moved {
-        pace(now);
-    }
-}
-
-fn pace(now: i64) {
-    let (lo, hi) = store().range(setting::DELAY);
-    NEXT.store(now + (roll(lo, hi) / MS_PER_TICK).round() as i64, Relaxed);
-}
-
-fn put_back(bot: &Client) {
-    let b = BORROW.swap(NONE, Relaxed);
-    if b == NONE {
-        return;
-    }
-    let (old, borrowed) = ((b >> 8) as u8, (b & 0xff) as u8);
-    if bot.selected_hotbar_slot().is_ok_and(|s| s == borrowed) {
-        select_hotbar_slot(bot, old);
+        NEXT.pace(now, s.range(setting::DELAY));
     }
 }
 
@@ -396,8 +381,7 @@ fn act_hand(bot: &Client, shared: &SharedMutex, inv: &Snapshot, plan: &Plan, now
     }
     let k = (from - hotbar_start) as u8;
     if k != inv.selected {
-        BORROW.store(((inv.selected as i32) << 8) | k as i32, Relaxed);
-        select_hotbar_slot(bot, k);
+        BORROW.lend(bot, inv.selected, k);
     }
     send_use_item(bot, InteractionHand::Main);
     swing_hand(bot, shared, InteractionHand::Main);

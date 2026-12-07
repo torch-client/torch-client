@@ -2201,7 +2201,10 @@ mod tests {
             | InvAction::SelectTrade(_)
             | InvAction::SetBeacon { .. }
             | InvAction::RenameItem(_)
-            | InvAction::RunCommand(_) => "other".into(),
+            | InvAction::RunCommand(_)
+            | InvAction::SaveHotbar(_)
+            | InvAction::LoadHotbar(_)
+            | InvAction::ShowSavedHotbars => "other".into(),
             #[cfg(feature = "click_gui")]
             InvAction::ItemEdit(_) => "other".into(),
         }

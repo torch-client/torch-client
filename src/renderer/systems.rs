@@ -3666,6 +3666,7 @@ pub fn run(
         for (_, schedule) in schedules.iter_mut() {
             schedule.set_executor(SingleThreadedExecutor::new());
         }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
             let mut schedules = render_app
                 .world_mut()
@@ -3680,6 +3681,9 @@ pub fn run(
 
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Last, super::input::run_exit_tasks_on_exit);
+
+    #[cfg(target_os = "macos")]
+    app.insert_resource(super::input::ExitTasksOnDrop);
 
     app.run();
 

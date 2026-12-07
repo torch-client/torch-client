@@ -21,7 +21,7 @@ use super::outline::{Outline, block_box};
 use super::pathfinder::{self, QuietGoal, QuietOpts, Travel, near_success};
 use super::registry::{Id, options, ore_miner as setting};
 use super::seed_xray::table::Kind;
-use super::{ButtonAction, Edge, MS_PER_TICK, Phase, Store, roll, store};
+use super::{ButtonAction, Edge, Phase, Store, delay_ticks, roll, store};
 use crate::session::{CameraAim, SharedMutex};
 
 mod find;
@@ -745,12 +745,11 @@ fn mine_stage(
     creative: bool,
 ) -> Stage {
     let (lo, hi) = s.range(setting::TURN);
-    let (dlo, dhi) = s.range(setting::DELAY);
     Stage::Mine {
         pos: t,
         group,
         aim,
-        arm_at: now + (roll(dlo, dhi) / MS_PER_TICK).round() as i64,
+        arm_at: now + delay_ticks(s.range(setting::DELAY)),
         stall_at: now + STALL_TICKS,
         turn: roll(lo, hi),
         tool: if creative {

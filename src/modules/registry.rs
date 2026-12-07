@@ -1,8 +1,9 @@
 use std::ops::Range;
 
+use super::attribute_swap::SwapMode;
 use super::auto_armor::ArmorProtection;
 use super::auto_bow::ShootMode;
-use super::auto_mace::{AimPoint, MaceSlot};
+use super::auto_mace::AimPoint;
 use super::auto_mine::{FluidRule, InvFull, LowHealth, MineMode, ReachMode};
 use super::auto_totem::TotemMode;
 use super::better_tooltips::{DEFAULT_DISPLAY as BETTER_TOOLTIPS_DISPLAY, DisplayWhen};
@@ -13,13 +14,14 @@ use super::elytra_fly::{ElytraMode, YawLock};
 use super::esp::Shape;
 use super::extra_hud::{Durability, Shown};
 use super::farmer::Crop;
-use super::flight::AntiKick;
+use super::flight::{AntiKick, FlyMode};
 use super::freecam::InputMode;
 use super::fullbright::FullbrightMode;
+use super::hotbar::HotbarSlot;
 use super::inventory_tweaks::{AutoMove, ItemFilter};
 use super::kill_aura::{AgeFilter, AttackItems, Priority, RotateMode, ShieldMode};
 use super::list::BitList;
-use super::lunge_swap::{Carrier, SpearSlot};
+use super::lunge_swap::Carrier;
 use super::mace_kill::MaceKillServer;
 use super::mass_tpa::TpaSource;
 use super::nametags::{Health, Sizing};
@@ -598,7 +600,36 @@ const BETTER_TOOLTIPS_KEYBIND: Show = Show::is(
 );
 const BETTER_TOOLTIPS_MAPS: Show = Show::On(offset_of(better_tooltips::MAPS.0));
 
+const FLIGHT_VELOCITY: Show = Show::is(flight::MODE.0, &[FlyMode::Velocity as u8]);
+const FLIGHT_SCROLL: Show = Show::On(offset_of(flight::SCROLL_BOOST.0));
+const DASH_AUTO: Show = Show::On(offset_of(dash::AUTO_BOOST.0));
 const LUNGE_SWAP_SETTLE: Show = Show::is(lunge_swap::CARRIER.0, &[Carrier::Empty as u8]);
+
+const SWAP_SIMPLE: Show = Show::is(attribute_swap::MODE.0, &[SwapMode::Simple as u8]);
+const HITBOX_WEAPONS: Show = Show::On(offset_of(hitboxes::ONLY_ON_WEAPON.0));
+const SWAP_SMART: Show = Show::is(attribute_swap::MODE.0, &[SwapMode::Smart as u8]);
+const SWAP_BACK_ON: Show = Show::On(offset_of(attribute_swap::SWAP_BACK.0));
+const SWAP_SWORD: Show = Show::All(&[
+    SWAP_SMART,
+    Show::On(offset_of(attribute_swap::SWORD_SWAPPING.0)),
+]);
+const SWAP_MACE: Show = Show::All(&[
+    SWAP_SMART,
+    Show::On(offset_of(attribute_swap::MACE_SWAPPING.0)),
+]);
+const SWAP_SPEAR: Show = Show::All(&[
+    SWAP_SMART,
+    Show::On(offset_of(attribute_swap::SPEAR_SWAPPING.0)),
+]);
+const SWAP_SPEAR_HITBOX: Show = Show::All(&[
+    SWAP_SPEAR,
+    Show::On(offset_of(attribute_swap::SPEAR_HITBOX.0)),
+]);
+const SWAP_OTHER: Show = Show::All(&[
+    SWAP_SMART,
+    Show::On(offset_of(attribute_swap::OTHER_SWAPPING.0)),
+]);
+const SWAP_WEAPONS: Show = Show::On(offset_of(attribute_swap::ONLY_ON_WEAPON.0));
 
 const UI_UTILS_BYPASS: Show = Show::On(offset_of(ui_utils::BYPASS_PACK.0));
 
@@ -853,7 +884,7 @@ modules! {
             Toggle { on: true };
         SLOT: "Mace slot",
             "Hotbar slot the mace is taken from. Auto keeps a held one, else takes the first",
-            Enum<MaceSlot> { default: MaceSlot::Auto };
+            Enum<HotbarSlot> { default: HotbarSlot::Auto };
         SWAP_BACK: "Swap back",
             "Go back to the item you were holding once the hit is sent",
             Toggle { on: true };
@@ -866,7 +897,7 @@ modules! {
         "Stabs with a Lunge spear from another hotbar slot, at the attack speed of the item you hold" {
         SPEAR: "Spear slot",
             "Hotbar slot the Lunge spear is taken from. Auto keeps a held one, else takes the first",
-            Enum<SpearSlot> { default: SpearSlot::Auto };
+            Enum<HotbarSlot> { default: HotbarSlot::Auto };
         CARRIER: "Carrier",
             "Empty slot needs a free hotbar slot and has the server hold an empty hand for the Settle ticks, which charges at once. Held item waits on the held item's own charge",
             Enum<Carrier> { default: Carrier::Empty };
@@ -876,6 +907,154 @@ modules! {
         KEY: "Key",
             "Stabs once per press, with no screen open",
             Key { default: Bound::Key(KeyCode::KeyG) };
+    }
+
+    AttributeSwap / attribute_swap: Combat, Normal,
+        "Swaps to another hotbar slot when you attack, so the hit carries that item's enchantments" {
+        MODE: "Mode",
+            "Simple swaps to Target slot. Smart picks the hotbar item whose enchantments suit the target best",
+            Enum<SwapMode> { default: SwapMode::Simple };
+        TARGET_SLOT: "Target slot",
+            "Hotbar slot to swap to",
+            Slider { min: 1.0, max: 9.0, value: 1.0, decimals: 0 } if SWAP_SIMPLE;
+        SWAP_ON_MISS: "Swap on miss",
+            "Swap on every swing, a swing at nothing included. Useful for lunging with a spear",
+            Toggle { on: false } if SWAP_SIMPLE;
+        SWAP_BACK: "Swap back",
+            "Go back to the slot you were on after Swap back delay",
+            Toggle { on: true };
+        SWAP_BACK_DELAY: "Swap back delay",
+            "Ticks to wait before swapping back. At 0 the swap back follows the tick the hit went out in",
+            Slider { min: 0.0, max: 20.0, value: 2.0, decimals: 0 } if SWAP_BACK_ON;
+        SHIELD_BREAKER: "Shield breaker",
+            "Swap to an axe when the target is blocking with a shield",
+            Toggle { on: true } if SWAP_SMART;
+        DURABILITY_SAVER: "Durability saver",
+            "Prefer an item that takes no damage, an empty hand included, so your weapon keeps its durability",
+            Toggle { on: true } if SWAP_SMART;
+        SWORD_SWAPPING: "Sword swapping",
+            "Weigh sword enchantments",
+            Toggle { on: true } if SWAP_SMART;
+        MACE_SWAPPING: "Mace swapping",
+            "Weigh mace enchantments",
+            Toggle { on: true } if SWAP_SMART;
+        SPEAR_SWAPPING: "Spear swapping",
+            "Swap to a spear for its reach, or to a Lunge spear to travel",
+            Toggle { on: true } if SWAP_SMART;
+        OTHER_SWAPPING: "Other swapping",
+            "Weigh Impaling",
+            Toggle { on: true } if SWAP_SMART;
+        FIRE_ASPECT: "Fire Aspect",
+            "Prefer Fire Aspect while the target is not burning and has no fire resistance",
+            Toggle { on: true } if SWAP_SWORD;
+        LOOTING: "Looting",
+            "Prefer Looting on mobs, more so on one that is low or burning. Fire Aspect still comes first",
+            Toggle { on: true } if SWAP_SWORD;
+        SHARPNESS: "Sharpness",
+            "Prefer Sharpness against anything",
+            Toggle { on: true } if SWAP_SWORD;
+        SMITE: "Smite",
+            "Prefer Smite against undead mobs",
+            Toggle { on: true } if SWAP_SWORD;
+        BANE_OF_ARTHROPODS: "Bane of Arthropods",
+            "Prefer Bane of Arthropods against arthropods",
+            Toggle { on: true } if SWAP_SWORD;
+        SWEEPING_EDGE: "Sweeping Edge",
+            "Prefer Sweeping Edge for the sweep's damage",
+            Toggle { on: true } if SWAP_SWORD;
+        REGULAR_MACE: "Regular mace",
+            "Swap to any mace while falling when nothing scores higher",
+            Toggle { on: true } if SWAP_MACE;
+        DENSITY: "Density",
+            "Prefer a Density mace while falling, more the further you fall",
+            Toggle { on: true } if SWAP_MACE;
+        BREACH: "Breach",
+            "Prefer a Breach mace against armour, more the more armour",
+            Toggle { on: true } if SWAP_MACE;
+        WIND_BURST: "Wind Burst",
+            "Prefer a Wind Burst mace while falling, to be thrown back up by the hit",
+            Toggle { on: true } if SWAP_MACE;
+        IMPALING: "Impaling",
+            "Prefer Impaling against aquatic mobs",
+            Toggle { on: true } if SWAP_OTHER;
+        LUNGE: "Lunge",
+            "On a swing at nothing, swap to a Lunge spear to travel",
+            Toggle { on: true } if SWAP_SPEAR;
+        SPEAR_HITBOX: "Spear hitbox",
+            "On a swing at a target past melee reach, swap to a spear for its longer reach",
+            Toggle { on: true } if SWAP_SPEAR;
+        EXCLUDE_LUNGE: "Exclude Lunge",
+            "Leave Lunge spears out of Spear hitbox",
+            Toggle { on: true } if SWAP_SPEAR_HITBOX;
+        ONLY_ON_WEAPON: "Only on weapon",
+            "Only swap while holding an item type picked in Weapons",
+            Toggle { on: false };
+        WEAPONS: "Weapons",
+            "Which item types count for Only on weapon; any material of a picked type counts",
+            List { list: &super::kill_aura::SWAP_WEAPONS } if SWAP_WEAPONS;
+    }
+
+    Hitboxes / hitboxes: Combat, Normal,
+        "Grows the hitboxes your crosshair picks, by an amount rolled fresh for every attack" {
+        ENTITIES: "Entities",
+            "Which entity kinds get the wider hitbox",
+            List { list: &super::entities::HITBOXES };
+        EXPAND: "Expand",
+            "Blocks added to each side of the hitbox, rolled inside this range on every attack",
+            Range { min: 0.0, max: 1.0, low: 0.05, high: 0.15, decimals: 2, log: false };
+        CHANCE: "Chance",
+            "Percent of attacks that get the wider hitbox; the rest pick the plain one",
+            Slider { min: 0.0, max: 100.0, value: 100.0, decimals: 0 };
+        IGNORE_FRIENDS: "Ignore friends",
+            "Leave friends' hitboxes alone",
+            Toggle { on: true };
+        ONLY_ON_WEAPON: "Only on weapon",
+            "Only widen hitboxes while holding an item type picked in Weapons",
+            Toggle { on: false };
+        WEAPONS: "Weapons",
+            "Which item types count for Only on weapon; any material of a picked type counts",
+            List { list: &super::kill_aura::HITBOX_WEAPONS } if HITBOX_WEAPONS;
+        SHOW: "Show",
+            "Outline the widened hitbox your crosshair picks against",
+            Toggle { on: false };
+    }
+
+    SprintReset / sprint_reset: Combat, Normal,
+        "After each hit, lets go of forward so your next hit knocks back further, and walks you back into range" {
+        SPRINT_RESET: "Sprint reset",
+            "W-tap: let go of forward after a sprinting hit so the sprint restarts and the next hit gets sprint knockback",
+            Toggle { on: true };
+        RELEASE_TICKS: "Release ticks",
+            "Ticks forward stays let go after the hit",
+            Slider { min: 1.0, max: 5.0, value: 1.0, decimals: 0 } if Show::On(offset_of(sprint_reset::SPRINT_RESET.0));
+        CLOSE_IN: "Close in",
+            "Hold forward toward the last target you hit while it is out of range",
+            Toggle { on: true };
+        CLOSE_RANGE: "Close in past",
+            "Blocks from your eye to the target's hitbox past which you walk in",
+            Slider { min: 1.0, max: 4.5, value: 2.8, decimals: 1 } if Show::On(offset_of(sprint_reset::CLOSE_IN.0));
+        MAX_ANGLE: "Max angle",
+            "Only walk in while the target is within this many degrees of your look",
+            Slider { min: 5.0, max: 90.0, value: 40.0, decimals: 0 } if Show::On(offset_of(sprint_reset::CLOSE_IN.0));
+        FOLLOW_TIME: "Follow time",
+            "Seconds after your last hit that Close in keeps going",
+            Slider { min: 0.5, max: 10.0, value: 3.0, decimals: 1 } if Show::On(offset_of(sprint_reset::CLOSE_IN.0));
+    }
+
+    Reach / reach: Combat, Blatant,
+        "Adds to your block and entity reach, by an amount rolled fresh for every attack" {
+        ENTITY: "Entity reach",
+            "Blocks added to your entity reach, rolled inside this range on every attack",
+            Range { min: 0.0, max: 3.0, low: 0.1, high: 0.3, decimals: 2, log: false };
+        BLOCK: "Block reach",
+            "Blocks added to your block reach, rolled inside this range on every attack or mining click",
+            Range { min: 0.0, max: 3.0, low: 0.0, high: 0.5, decimals: 2, log: false };
+        CHANCE: "Chance",
+            "Percent of attacks that get the extra reach; the rest use the plain reach",
+            Slider { min: 0.0, max: 100.0, value: 100.0, decimals: 0 };
+        VANILLA_CAP: "Vanilla cap",
+            "Keep the extra reach inside what a vanilla server accepts: 3 blocks for entities, less Hitboxes' share, and 1 for blocks",
+            Toggle { on: true };
     }
 
     AutoTotem / auto_totem: Combat, Normal,
@@ -1422,6 +1601,28 @@ modules! {
             List { list: &super::entities::ESP } if ESP_ENTITIES;
     }
 
+    LogoutSpots / logout_spots: Render, Legit,
+        "Marks where other players logged out, with their name and health" {
+        FULL_HEIGHT: "Full height",
+            "Draw the player's whole box rather than a flat square at their feet",
+            Toggle { on: true };
+        THROUGH_WALLS: "Through walls",
+            "Draw the boxes over terrain",
+            Toggle { on: true };
+        SCALE: "Scale",
+            "Size of the name above each spot",
+            Slider { min: 0.5, max: 3.0, value: 1.0, decimals: 1 };
+        NOTIFY: "Notify",
+            "Say in chat who logged out and where",
+            Toggle { on: false };
+        PERSIST: "Persist in RAM",
+            "Keep spots for every server joined this session, kept through disconnects, dimension changes and turning the module off. Nothing is written to disk",
+            Toggle { on: false };
+        CLEAR: "Clear",
+            "Forget every spot, on every server",
+            Button { text: "Clear all", key: "clear" };
+    }
+
     Nametags / nametags: Render, Legit,
         "Enlarges player names and shows health, gamemode, distance, armor and held items" {
         SCALE: "Scale", "",
@@ -1810,9 +2011,24 @@ modules! {
 
     Flight / flight: Movement, Blatant,
         "Flies without the server having granted it, at creative speed" {
+        MODE: "Mode",
+            "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight",
+            Enum<FlyMode> { default: FlyMode::Abilities };
         SPEED: "Speed",
-            "Flying speed, where 0.05 is what creative mode gives you and sprinting doubles it",
+            "Flying speed, where 0.05 is what creative mode gives you and sprinting doubles it. Velocity moves ten times this a tick, fifteen sprinting",
             Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 };
+        VERTICAL_SPEED_MATCH: "Vertical speed match",
+            "Rise and sink at ten times Speed, as fast as you move across, instead of five",
+            Toggle { on: false } if FLIGHT_VELOCITY;
+        NO_SNEAK: "No sneak",
+            "Never crouch: the sneak key only sinks, and the ground does not slow you",
+            Toggle { on: false } if FLIGHT_VELOCITY;
+        SCROLL_BOOST: "Scroll boost",
+            "Dash once per wheel notch while Left Alt is held, as Dash's Scroll boost does",
+            Toggle { on: false };
+        BOOST_STRENGTH: "Boost strength",
+            "Blocks a tick each notch adds along your look",
+            Slider { min: 0.1, max: 8.0, value: 4.0, decimals: 1 } if FLIGHT_SCROLL;
         ANTI_KICK: "Anti kick",
             "How the server's floating counter is reset: Drop falls for a tick, Packet reports a fall that did not happen",
             Enum<AntiKick> { default: AntiKick::Packet };
@@ -1957,6 +2173,22 @@ modules! {
         DISTANCE: "Distance",
             "Whole blocks to move, negative for down. Past 20 a vanilla server puts you back",
             Slider { min: -50.0, max: 50.0, value: 5.0, decimals: 0 };
+    }
+
+    Dash / dash: Movement, Blatant,
+        "Throws you the way you are looking" {
+        STRENGTH: "Strength",
+            "Blocks a tick added along your look. Past 10 in one tick a vanilla server puts you back",
+            Slider { min: 0.1, max: 8.0, value: 4.0, decimals: 1 };
+        SCROLL_BOOST: "Scroll boost",
+            "Stay on and dash once per wheel notch while Left Alt is held. Off with Auto boost off, it dashes once and switches itself off",
+            Toggle { on: false };
+        AUTO_BOOST: "Auto boost",
+            "Stay on and dash on a timer",
+            Toggle { on: false };
+        INTERVAL: "Interval",
+            "Ticks between dashes. 0 dashes every tick",
+            Slider { min: 0.0, max: 120.0, value: 20.0, decimals: 0 } if DASH_AUTO;
     }
 
     Velocity / velocity: Movement, Blatant,

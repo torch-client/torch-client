@@ -275,10 +275,6 @@ impl Watch {
     }
 }
 
-pub(super) fn distance(pos: [f64; 3], p: [f64; 3]) -> f64 {
-    (0..3).map(|i| (p[i] - pos[i]).powi(2)).sum::<f64>().sqrt()
-}
-
 pub(super) fn point(p: BlockPos) -> [f64; 3] {
     [
         f64::from(p.x) + 0.5,

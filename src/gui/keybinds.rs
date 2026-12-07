@@ -311,6 +311,7 @@ impl BindDef {
             MULTIPLAYER => "key.categories.multiplayer",
             GAMEPLAY => "key.categories.gameplay",
             INVENTORY => "key.categories.inventory",
+            CREATIVE => "key.categories.creative",
             SPECTATOR => "key.categories.spectator",
             DEBUG => "key.category.minecraft.debug",
             CLIENT => return crate::lang::tr!("keybinds.category.client"),
@@ -325,6 +326,7 @@ const MISC: &str = "Miscellaneous";
 const MULTIPLAYER: &str = "Multiplayer";
 const GAMEPLAY: &str = "Gameplay";
 const INVENTORY: &str = "Inventory";
+const CREATIVE: &str = "Creative Mode";
 const SPECTATOR: &str = "Spectator";
 const DEBUG: &str = "Debug";
 const CLIENT: &str = "Client";
@@ -373,6 +375,9 @@ pub static BINDS: LazyLock<Vec<BindDef>> = LazyLock::new(|| {
     BindDef { action: Action::Hotbar7, id: "key.hotbar.7", name: "Hotbar Slot 7", category: INVENTORY, default: Bound::Key(KeyCode::Digit7) },
     BindDef { action: Action::Hotbar8, id: "key.hotbar.8", name: "Hotbar Slot 8", category: INVENTORY, default: Bound::Key(KeyCode::Digit8) },
     BindDef { action: Action::Hotbar9, id: "key.hotbar.9", name: "Hotbar Slot 9", category: INVENTORY, default: Bound::Key(KeyCode::Digit9) },
+
+    BindDef { action: Action::SaveHotbarActivator, id: "key.saveToolbarActivator", name: "Save Hotbar Activator", category: CREATIVE, default: Bound::Key(KeyCode::KeyC) },
+    BindDef { action: Action::LoadHotbarActivator, id: "key.loadToolbarActivator", name: "Load Hotbar Activator", category: CREATIVE, default: Bound::Key(KeyCode::KeyX) },
 
     BindDef { action: Action::DebugModifier, id: "key.debug.modifier", name: "Debug Modifier Key", category: DEBUG, default: Bound::Key(KeyCode::F3) },
     BindDef { action: Action::ReloadChunks, id: "key.debug.reloadChunk", name: "Reload Chunks", category: DEBUG, default: Bound::Key(KeyCode::KeyA) },
@@ -426,6 +431,8 @@ pub enum Action {
     Hotbar7,
     Hotbar8,
     Hotbar9,
+    SaveHotbarActivator,
+    LoadHotbarActivator,
     DebugModifier,
     ReloadChunks,
     ChunkBorders,

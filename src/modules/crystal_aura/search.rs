@@ -1,6 +1,5 @@
 use azalea::ecs::entity::Entity as AzEntity;
 use azalea::entity::metadata::PlayerAbsorption;
-use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
 use azalea_core::direction::Direction;
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::{BlockPos, Vec3};
@@ -8,7 +7,7 @@ use azalea_registry::builtin::{BlockKind, EntityKind};
 use azalea_world::World;
 
 use super::Me;
-use crate::modules::sent::{Look, box_distance, ray_entry, view_vector};
+use crate::modules::sent::{Look, box_distance, distance, outline_trace, ray_entry, view_vector};
 use crate::util::combat::{self, CRYSTAL_POWER, Defense, seen_percent};
 
 const FACE_MIN: f32 = 1.5;
@@ -302,7 +301,7 @@ pub(super) fn click_on(
         eye[1] + d[1] * reach,
         eye[2] + d[2] * reach,
     ];
-    let hit = trace(w, eye, to);
+    let hit = outline_trace(w, eye, to);
     (!hit.miss
         && hit.block_pos == base
         && distance(eye, [hit.location.x, hit.location.y, hit.location.z]) <= reach)
@@ -353,7 +352,7 @@ fn face_point(w: &World, eye: [f64; 3], base: BlockPos, reach: f64) -> Option<[f
             eye[1] + d[1] * 1.2,
             eye[2] + d[2] * 1.2,
         ];
-        let hit = trace(w, eye, to);
+        let hit = outline_trace(w, eye, to);
         !hit.miss
             && hit.block_pos == base
             && distance(eye, [hit.location.x, hit.location.y, hit.location.z]) <= reach
@@ -407,26 +406,7 @@ fn aim_into(eye: [f64; 3], min: [f64; 3], max: [f64; 3], depth: f64) -> [f64; 3]
 }
 
 fn blocked(w: &World, eye: [f64; 3], to: [f64; 3]) -> bool {
-    !trace(w, eye, to).miss
-}
-
-fn trace(w: &World, from: [f64; 3], to: [f64; 3]) -> BlockHitResult {
-    clip(
-        &w.chunks,
-        ClipContext {
-            from: Vec3::new(from[0], from[1], from[2]),
-            to: Vec3::new(to[0], to[1], to[2]),
-            block_shape_type: BlockShapeType::Outline,
-            fluid_pick_type: FluidPickType::None,
-            held_item: azalea_registry::builtin::ItemKind::Air,
-            entity: None,
-        },
-    )
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    !outline_trace(w, eye, to).miss
 }
 
 #[cfg(test)]

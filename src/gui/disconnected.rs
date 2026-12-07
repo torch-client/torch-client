@@ -39,13 +39,29 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) -> Option<Sc
     }
 
     let x = widgets::centered_x(ctx.vw);
-    Button::new(
+    #[cfg(singleplayer)]
+    let local = state.worlds.disconnected_local;
+    #[cfg(not(singleplayer))]
+    let local = false;
+    let (text, back) = if local {
+        (label!("gui.toTitle"), Screen::Title)
+    } else {
+        (label!("gui.toMenu"), Screen::Multiplayer)
+    };
+    let pressed = Button::new(
         x,
         LAYOUT.footer_y(ctx.vh),
         widgets::WIDGET_WIDTH_BIG,
         widgets::WIDGET_HEIGHT,
-        label!("gui.toTitle"),
+        text,
     )
-    .draw(p, ctx)
-    .then_some(Screen::Title)
+    .draw(p, ctx);
+    if !pressed {
+        return None;
+    }
+    #[cfg(singleplayer)]
+    {
+        state.worlds.disconnected_local = false;
+    }
+    Some(back)
 }

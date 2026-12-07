@@ -56,6 +56,7 @@ pub fn frame(state: &mut GuiState) -> bool {
         Some(Phase::Failed(reason)) => {
             state.disconnect_reason = Some(crate::text::parse_formatted(&reason));
             state.nav = Some(Screen::Disconnected);
+            state.worlds.disconnected_local = true;
             true
         }
         Some(Phase::Saving) if state.nav.is_none() && state.screen != Screen::SavingLevel => {
@@ -64,6 +65,7 @@ pub fn frame(state: &mut GuiState) -> bool {
         }
         None if state.screen == Screen::SavingLevel && state.nav.is_none() => {
             let disconnected = std::mem::take(&mut state.worlds.disconnected_after_saving);
+            state.worlds.disconnected_local = disconnected;
             state.nav = Some(if disconnected {
                 Screen::Disconnected
             } else {

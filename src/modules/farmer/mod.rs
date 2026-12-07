@@ -20,7 +20,9 @@ use azalea_core::hit_result::{BlockHitResult, HitResult};
 use azalea_core::position::{BlockPos, ChunkPos};
 use azalea_world::World;
 
-use super::auto_mine::shared::{EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, gate, is_fluid};
+use super::auto_mine::shared::{
+    EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, eye_d2, gate, is_fluid,
+};
 use super::esp::table::Merged;
 use super::pathfinder::{self, QuietGoal, QuietOpts, Travel};
 use super::registry::{Id, farmer as setting};
@@ -1093,15 +1095,6 @@ fn opts() -> QuietOpts {
         mining: false,
         placing: None,
     }
-}
-
-fn eye_d2(p: BlockPos, eye: [f64; 3]) -> f64 {
-    let c = [
-        f64::from(p.x) + 0.5,
-        f64::from(p.y) + 0.5,
-        f64::from(p.z) + 0.5,
-    ];
-    (0..3).map(|i| (c[i] - eye[i]).powi(2)).sum()
 }
 
 fn turn_to(here: &Here, aim: [f64; 3]) -> f32 {

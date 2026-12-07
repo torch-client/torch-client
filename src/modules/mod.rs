@@ -2,6 +2,7 @@
 
 pub mod aim_assist;
 pub mod air_place;
+pub mod attribute_swap;
 pub mod auto_armor;
 pub mod auto_bow;
 pub mod auto_mace;
@@ -18,6 +19,7 @@ pub mod coord_logger;
 pub mod criticals;
 pub mod crystal_aura;
 pub mod crystal_macro;
+pub mod dash;
 mod edge;
 pub mod elytra_fly;
 pub mod entities;
@@ -30,12 +32,17 @@ pub mod friends;
 pub mod fullbright;
 pub mod gamemode_notifier;
 pub mod hidden;
+pub mod hitboxes;
 pub mod hooks;
+pub mod hotbar;
 pub mod hud_panels;
 pub mod inventory_tweaks;
 pub mod items;
 pub mod kill_aura;
 pub mod list;
+#[cfg(feature = "click_gui")]
+pub mod locate;
+pub mod logout_spots;
 pub mod lunge_swap;
 pub mod mace_kill;
 pub mod mass_tpa;
@@ -51,6 +58,7 @@ pub mod pathfinder;
 pub mod persist;
 pub mod place;
 pub mod player_esp;
+pub mod reach;
 pub mod registry;
 pub mod safe_anchor;
 pub mod scaffold;
@@ -64,6 +72,7 @@ pub mod sound_esp;
 pub mod spam;
 pub mod special;
 pub mod speed;
+pub mod sprint_reset;
 #[cfg(feature = "click_gui")]
 mod store;
 #[cfg(not(feature = "click_gui"))]
@@ -117,6 +126,10 @@ pub fn builtin_button(ix: registry::ModuleIx, key: &'static str, now: f32) -> Bu
     }
     if ix == registry::ModuleIx::from(registry::Id::OreMiner) {
         return ore_miner::button(key, now);
+    }
+    if ix == registry::ModuleIx::from(registry::Id::LogoutSpots) {
+        logout_spots::button(key);
+        return ButtonAction::None;
     }
     if ix == registry::ModuleIx::from(registry::Id::MassTpa) {
         mass_tpa::button(key);

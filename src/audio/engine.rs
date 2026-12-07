@@ -98,14 +98,12 @@ pub(super) fn reload() {
 }
 
 fn build_defs(index_id: &str, pack: &Pack) -> Result<super::defs::Defs, String> {
-    let text = super::store::load_defs(index_id).ok_or("the sound definitions will not read")?;
+    let text = super::store::load_defs(index_id, pack.set())
+        .ok_or("the sound definitions will not read")?;
     #[cfg(resource_packs)]
     let has = |key: &str| pack.has(key);
     #[cfg(not(resource_packs))]
-    let has = {
-        let _ = pack;
-        |_: &str| true
-    };
+    let has = |_: &str| true;
     super::stack_defs(&text, &has)
 }
 

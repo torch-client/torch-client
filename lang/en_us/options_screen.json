@@ -10,6 +10,7 @@
   "options_screen.open_client_folder": "Open torch-client Folder",
   "options_screen.open_game_files": "Open Game Files",
   "options_screen.export_log": "Export Log...",
+  "options_screen.networking": "Networking...",
   "options_screen.restart_tutorial": "Restart Tutorial",
   "options_screen.check_assets": "Install missing assets",
   "options_screen.nothing_missing": "Nothing is missing",

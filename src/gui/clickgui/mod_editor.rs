@@ -1,5 +1,9 @@
-use super::mods::{ERROR, OK, PENDING, Style};
-use super::{BIND_H, ClickGuiState, FIELD_H, Focus, INDENT, TIP_LINE, Ui, Window, text_y};
+use super::kit::Tone;
+use super::mods::{ERROR, OK, PENDING};
+use super::{
+    BIND_H, ClickGuiState, FIELD_H, Focus, INDENT, TIP_LINE, TextScroll, Ui, Window, field_box,
+    field_frame, scroll_thumb, text_y,
+};
 use crate::gui::painter::Painter;
 use crate::gui::widgets::{MultiLineTextBox, TextBox, code_text};
 use crate::lang::{tr, trf};
@@ -11,7 +15,6 @@ const NAME_MAX: usize = 72;
 const CHECK_AFTER: f32 = 0.3;
 const MIN_ROWS: usize = 4;
 const BOX_PAD: f32 = 4.0;
-const WHEEL_ROWS: f32 = 3.0;
 
 pub(super) struct ModEditor {
     original: Option<String>,
@@ -20,7 +23,7 @@ pub(super) struct ModEditor {
     name: TextBox,
     code: MultiLineTextBox,
     on_code: bool,
-    top_row: usize,
+    scroll: TextScroll,
     pending: bool,
     edited_at: f32,
     syntax: Result<(), SyntaxError>,
@@ -54,7 +57,7 @@ impl ClickGuiState {
             opened_code: code_box.text().to_string(),
             name: name_box,
             code: code_box,
-            top_row: 0,
+            scroll: TextScroll::START,
             pending: true,
             edited_at: f32::NEG_INFINITY,
             syntax: Ok(()),
@@ -141,22 +144,14 @@ impl ClickGuiState {
                 e.edited_at = ui.input.time;
             }
             changed = code_changed;
-            if !ui.input.edits.is_empty() || ui.input.paste || ui.input.tab {
-                let caret = e.code.caret_row(font, tw);
-                e.top_row = e.top_row.clamp((caret + 1).saturating_sub(rows), caret);
-            }
         }
         if changed {
             e.discard_armed = false;
             e.error = None;
         }
-        let total = e.code.line_count(font, tw);
+        let wheel = if in_box { ui.input.scroll } else { 0.0 };
+        let total = e.scroll.update(&mut e.code, font, tw, rows, wheel);
         let max_top = total.saturating_sub(rows);
-        if in_box && ui.input.scroll != 0.0 {
-            e.top_row = (e.top_row as isize - (ui.input.scroll * WHEEL_ROWS).round() as isize)
-                .max(0) as usize;
-        }
-        e.top_row = e.top_row.min(max_top);
 
         if e.pending && ui.input.time - e.edited_at >= CHECK_AFTER {
             e.syntax = script::syntax(e.code.text());
@@ -179,19 +174,9 @@ impl ClickGuiState {
             iw,
             look.text_dim(),
         );
-        p.rounded_rect(ix, name_y, iw, FIELD_H, 3.0, look.nest());
-        if !e.on_code {
-            p.fill(
-                ix + 2.0,
-                name_y + FIELD_H - 1.0,
-                iw - 4.0,
-                1.0,
-                look.accent(),
-            );
-        }
+        let name_clip = field_frame(p, look, ix, name_y, iw, FIELD_H, !e.on_code);
         self.sync_pointer(ui, active);
         e.name.color = look.text_title();
-        let name_clip = p.push_clip(ix + 3.0, name_y, iw - 6.0, FIELD_H);
         e.name.handle_mouse(
             &self.mouse_input,
             &p.atlas.font,
@@ -216,31 +201,17 @@ impl ClickGuiState {
         };
         self.label(p, &line, ix, name_y + FIELD_H + 2.0, iw, ink);
 
-        p.rounded_rect(ix, box_y, iw, box_h, 3.0, look.nest());
-        if e.on_code {
-            p.fill(ix + 2.0, box_y + box_h - 1.0, iw - 4.0, 1.0, look.accent());
-        }
+        field_box(p, look, ix, box_y, iw, box_h, e.on_code);
         self.sync_pointer(ui, in_box);
-        let shifted = ty - e.top_row as f32 * LINE_HEIGHT;
+        let top_row = e.scroll.top;
+        let shifted = ty - top_row as f32 * LINE_HEIGHT;
         e.code
             .handle_mouse(&self.mouse_input, &p.atlas.font, tx, shifted, tw);
         let code_clip = p.push_clip(ix + 1.0, box_y + 1.0, iw - 2.0, box_h - 2.0);
         e.code
-            .draw_rows(p, tx, ty, tw, look.text_title(), e.top_row, rows);
+            .draw_rows(p, tx, ty, tw, look.text_title(), top_row, rows);
         p.pop_clip(code_clip);
-        if total > rows {
-            let track = box_h - 4.0;
-            let thumb = (track * rows as f32 / total as f32).max(6.0);
-            let at = (track - thumb) * e.top_row as f32 / max_top.max(1) as f32;
-            p.rounded_rect(
-                ix + iw - 4.0,
-                box_y + 2.0 + at,
-                2.0,
-                thumb,
-                1.0,
-                0xFF00_0000 | look.text_dim(),
-            );
-        }
+        scroll_thumb(p, look, ix, box_y, iw, box_h, rows, total, top_row);
         let mut cy = box_y + box_h + 3.0;
 
         let (line, ink, jump): (std::borrow::Cow<str>, u32, _) = match &e.syntax {
@@ -274,7 +245,7 @@ impl ClickGuiState {
             e.code.inner.anchor = e.code.inner.cursor;
             e.on_code = true;
             let caret = e.code.caret_row(&p.atlas.font, tw);
-            e.top_row = caret.saturating_sub(rows / 2).min(max_top);
+            e.scroll.top = caret.saturating_sub(rows / 2).min(max_top);
         }
         cy += TIP_LINE;
 
@@ -299,11 +270,7 @@ impl ClickGuiState {
         } else {
             tr!("clickgui.mod_editor.save")
         };
-        let style = if can_save {
-            Style::Primary
-        } else {
-            Style::Idle
-        };
+        let style = if can_save { Tone::Primary } else { Tone::Idle };
         let save = self.button(p, ui, ix, cy, half, bh, label, style, active) && can_save;
         let cancel_label = tr!("clickgui.cancel");
         let cancel = self.button(
@@ -314,7 +281,7 @@ impl ClickGuiState {
             iw - half - 4.0,
             bh,
             cancel_label,
-            Style::Plain,
+            Tone::Plain,
             active,
         );
         p.pop_clip(guard);

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::platform::storage;
-use crate::platform::time::{SystemTime, UNIX_EPOCH};
+use crate::platform::time::unix_time;
 
 pub(super) const LATEST_API: &str =
     "https://api.github.com/repos/torch-client/torch-client/releases/latest";
@@ -85,10 +85,7 @@ pub(crate) fn spawn() {
 }
 
 fn check() {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = unix_time().as_secs();
     let latest = match cached(now) {
         Some(tag) => tag,
         None => match fetch() {

@@ -12,9 +12,11 @@ use azalea_inventory::operations::SwapClick;
 use azalea_inventory::{ItemStack, Menu};
 use azalea_registry::builtin::{EntityKind, ItemKind};
 
+use super::hotbar::{Borrow, Pace};
 use super::registry::{Id, auto_totem as setting, options};
-use super::{MS_PER_TICK, roll, store};
-use crate::play::interaction::{select_hotbar_slot, swap_hands};
+use super::sent::distance;
+use super::store;
+use crate::play::interaction::swap_hands;
 use crate::session::{Gamemode, SharedMutex};
 
 options! {
@@ -36,11 +38,11 @@ const FALL_SEARCH: f64 = 384.0;
 
 const NONE: i32 = -1;
 
-static NEXT: AtomicI64 = AtomicI64::new(0);
+static NEXT: Pace = Pace::new();
 
 static AWAIT: AtomicI64 = AtomicI64::new(0);
 
-static BORROW: AtomicI32 = AtomicI32::new(NONE);
+static BORROW: Borrow = Borrow::new();
 
 static BACKUP: AtomicI32 = AtomicI32::new(NONE);
 
@@ -56,13 +58,13 @@ enum Screen {
 }
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {
-    put_back(bot);
+    BORROW.put_back(bot);
     if !enabled() {
         return;
     }
     let s = store();
     let now = crate::client::tracking::client_ticks();
-    if now < NEXT.load(Relaxed) {
+    if NEXT.waiting(now) {
         return;
     }
 
@@ -113,7 +115,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             {
                 click(bot, h.window, slot, h.selected);
                 BACKUP.store(h.selected as i32, Relaxed);
-                pace(now);
+                NEXT.pace(now, s.range(setting::DELAY));
             }
         }
         return;
@@ -139,8 +141,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
                 let borrow = if h.held { None } else { h.hotbar };
                 if h.held || borrow.is_some() {
                     if let Some(k) = borrow {
-                        BORROW.store(((h.selected as i32) << 8) | k as i32, Relaxed);
-                        select_hotbar_slot(bot, k);
+                        BORROW.lend(bot, h.selected, k);
                     }
                     swap_hands(bot);
                     AWAIT.store(now + SETTLE_TICKS, Relaxed);
@@ -160,23 +161,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         }
     };
     if moved {
-        pace(now);
-    }
-}
-
-fn pace(now: i64) {
-    let (lo, hi) = store().range(setting::DELAY);
-    NEXT.store(now + (roll(lo, hi) / MS_PER_TICK).round() as i64, Relaxed);
-}
-
-fn put_back(bot: &Client) {
-    let b = BORROW.swap(NONE, Relaxed);
-    if b == NONE {
-        return;
-    }
-    let (old, borrowed) = ((b >> 8) as u8, (b & 0xff) as u8);
-    if bot.selected_hotbar_slot().is_ok_and(|s| s == borrowed) {
-        select_hotbar_slot(bot, old);
+        NEXT.pace(now, s.range(setting::DELAY));
     }
 }
 
@@ -351,11 +336,6 @@ fn explosion_damage(bot: &Client) -> f32 {
         total += crate::util::combat::blast(power, distance(feet, at), 1.0);
     });
     total * HARD
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 #[cfg(test)]

@@ -78,5 +78,10 @@
   "modmsg.ui_utils.form.not_connected": "You must be connected to a server!",
   "modmsg.ui_utils.form.sent": "Sent successfully!",
   "modmsg.ui_utils.not_built": "UI Utils: not in this build (the ui_utils feature)",
-  "modmsg.mass_tpa.done": "MassTPA: everyone has been asked"
+  "modmsg.mass_tpa.done": "MassTPA: everyone has been asked",
+  "modmsg.logout_spots.logged_out": "%1$s logged out at %2$s %3$s %4$s",
+  "modmsg.logout_spots.health": "%1$s HP, %2$s",
+  "modmsg.logout_spots.ago_seconds": "%s s ago",
+  "modmsg.logout_spots.ago_minutes": "%s min ago",
+  "modmsg.logout_spots.ago_hours": "%s h ago"
 }

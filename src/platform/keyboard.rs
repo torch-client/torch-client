@@ -1218,7 +1218,7 @@ pub(crate) mod android {
         static CACHED: AtomicI32 = AtomicI32::new(0);
         static NEXT_READ_MS: AtomicU64 = AtomicU64::new(0);
 
-        let now = crate::platform::time::epoch().elapsed().as_millis() as u64;
+        let now = crate::platform::time::epoch_ms();
         if now >= NEXT_READ_MS.load(Ordering::Relaxed) {
             NEXT_READ_MS.store(now + POLL_MS, Ordering::Relaxed);
             CACHED.store(read_ime_inset().unwrap_or(0), Ordering::Relaxed);

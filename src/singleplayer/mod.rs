@@ -7,6 +7,8 @@ pub(crate) mod install;
 mod js;
 #[cfg_attr(target_arch = "wasm32", path = "library_web.rs")]
 mod library;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod locate;
 mod pipe;
 pub(crate) mod store;
 pub(crate) mod worldgen_data;

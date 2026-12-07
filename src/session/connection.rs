@@ -35,6 +35,7 @@ pub struct SessionState {
     pub head: crate::renderer::HeldItem,
     pub carried: SlotStack,
     pub creative_cursor: Option<CreativeAnswer>,
+    pub saved_hotbars: Option<std::sync::Arc<crate::play::saved_hotbars::Published>>,
     pub container_id: i32,
     pub container_kind: ContainerKind,
     pub container_title: std::sync::Arc<[crate::text::Span]>,

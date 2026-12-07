@@ -70,10 +70,12 @@ async fn run_client(
         .add_plugins(crate::play::riptide::RiptidePlugin)
         .add_plugins(crate::play::geyser::GeyserPlugin)
         .add_plugins(crate::play::push::PushPlugin)
+        .add_plugins(crate::play::reach::ReachPlugin)
         .add_plugins(crate::play::piston_push::PistonPushPlugin)
         .add_plugins(no_fall::NoFallPlugin)
         .add_plugins(crate::play::criticals::CriticalsPlugin)
         .add_plugins(crate::play::vclip::VClipPlugin)
+        .add_plugins(crate::play::dash::DashPlugin)
         .add_plugins(crate::play::riding::RidingPlugin)
         .add_plugins(crate::play::speed::SpeedPlugin)
         .add_plugins(crate::play::velocity::VelocityPlugin)
@@ -992,6 +994,8 @@ fn reset_session_side_tables(blocking: bool) {
     crate::modules::seed_cracker::disconnected();
     crate::modules::sound_esp::disconnected();
     crate::modules::basefinder::disconnected();
+    #[cfg(feature = "click_gui")]
+    crate::modules::locate::disconnected();
     #[cfg(feature = "world_download")]
     crate::modules::world_download::disconnected();
     if blocking {

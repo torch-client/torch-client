@@ -1227,7 +1227,7 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
 
     draw_title(p, ctx, MANAGE_STORAGE_TITLE.get());
 
-    let mut count = 2;
+    let mut count = 3;
     if cfg!(not(target_arch = "wasm32")) {
         count += 1;
     }
@@ -1291,6 +1291,23 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
         {
             state.log_export.line = None;
             state.nav = Some(Screen::ExportLog);
+        }
+    }
+
+    {
+        let (x, y) = cell(next);
+        next += 1;
+        if Button::new(
+            x,
+            y,
+            COLUMN_W,
+            WIDGET_HEIGHT,
+            crate::lang::tr!("options_screen.networking"),
+        )
+        .draw(p, ctx)
+        {
+            state.networking = Default::default();
+            state.nav = Some(Screen::Networking);
         }
     }
 

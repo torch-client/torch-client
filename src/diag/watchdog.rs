@@ -1,4 +1,5 @@
 use crate::platform::time::Instant;
+use crate::platform::time::epoch_ms as now_ms;
 use crate::{log_error, log_info, log_warn};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -189,10 +190,6 @@ fn view_pair() -> ((i32, i32), (i32, i32)) {
 
 const NOT_SPAWNED_AFTER: Duration = Duration::from_secs(10);
 const NO_MESH_AFTER: Duration = Duration::from_secs(5);
-
-fn now_ms() -> u64 {
-    crate::platform::time::epoch().elapsed().as_millis() as u64
-}
 
 static BOT_LAST_UPDATE_MS: AtomicU64 = AtomicU64::new(0);
 static TICK_ENTERED_MS: AtomicU64 = AtomicU64::new(0);

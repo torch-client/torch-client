@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::platform::time::epoch;
+use crate::platform::time::epoch_ms as now_ms;
 
 const SAMPLES: usize = 20;
 const FULL: f32 = 20.0;
@@ -19,10 +19,6 @@ static RING: Mutex<Ring> = Mutex::new(Ring {
 });
 static JOINED: AtomicU64 = AtomicU64::new(NEVER);
 static LAST: AtomicU64 = AtomicU64::new(0);
-
-fn now_ms() -> u64 {
-    epoch().elapsed().as_millis() as u64
-}
 
 pub(crate) fn on_join() {
     let now = now_ms();

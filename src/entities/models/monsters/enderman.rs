@@ -114,10 +114,7 @@ pub fn layer() -> LayerDef {
     LayerDef::create(mesh, 64, 32)
 }
 
-fn bob_model_part(part: &mut PartState, age_ticks: f32, scale: f32) {
-    part.z_rot += scale * ((age_ticks * 0.09).cos() * 0.05 + 0.05);
-    part.x_rot += scale * (age_ticks * 0.067).sin() * 0.05;
-}
+use crate::entities::models::humanoid::humanoid::bob_model_part;
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
     let head = model.id("head");

@@ -34,6 +34,7 @@ pub enum Shape {
     Choice(&'static [&'static str]),
     Friend,
     Nbt,
+    Locate,
     #[cfg(feature = "seed_cracker")]
     Cracker,
 }
@@ -126,7 +127,7 @@ impl Call<'_> {
 const DEV_BUILTINS: usize = 0;
 
 pub static BUILTINS: [Builtin;
-    17 + cfg!(feature = "seed_cracker") as usize
+    18 + cfg!(feature = "seed_cracker") as usize
         + cfg!(feature = "world_download") as usize
         + DEV_BUILTINS] = [
     Builtin {
@@ -282,6 +283,15 @@ pub static BUILTINS: [Builtin;
         tip_names: no_names,
         shape: Shape::Nbt,
         run: nbt,
+    },
+    Builtin {
+        name: "locate",
+        aliases: &["loc"],
+        usage: Key::of("commands.locate.usage"),
+        tip: Key::of("commands.locate.tip"),
+        tip_names: no_names,
+        shape: Shape::Locate,
+        run: locate,
     },
     Builtin {
         name: "server",
@@ -772,6 +782,97 @@ fn cracker(c: &mut Call) {
             "commands.module_off",
             registry::module(registry::Id::SeedCracker).label()
         ));
+    }
+}
+
+fn locate(c: &mut Call) {
+    use crate::modules::locate::{self, Request, Target};
+    let usage = |c: &mut Call| {
+        let text = trf!("commands.locate.usage_line", c.prefix);
+        c.err(text)
+    };
+    let Some(word) = c.arg(0).map(str::to_ascii_lowercase) else {
+        return usage(c);
+    };
+    match word.as_str() {
+        "seed" => {
+            let rest = c
+                .raw
+                .trim_start()
+                .get("seed".len()..)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if rest.is_empty() {
+                return locate_seed_line(c);
+            }
+            if rest.eq_ignore_ascii_case("clear") {
+                locate::set_session_seed(None);
+                return locate_seed_line(c);
+            }
+            let Some(seed) = crate::modules::seed_xray::parse_seed(&rest) else {
+                return usage(c);
+            };
+            locate::set_session_seed(Some(seed));
+            locate_seed_line(c);
+        }
+        "cancel" | "lodestone" if c.toks.len() == 1 => {
+            locate::request(if word == "cancel" {
+                Request::Cancel
+            } else {
+                Request::Lodestone
+            });
+        }
+        _ if c.toks.len() == 1 => {
+            let target = Target::named(&word);
+            let structure = match target {
+                Some(t) => Some(t.structure().to_string()),
+                None => locate::structure_id(&word),
+            };
+            let Some(structure) = structure else {
+                return c.err(trf!("commands.locate.not_structure", word));
+            };
+            match (locate::seed(), locate::engine_available()) {
+                (Some((seed, _)), true) => {
+                    if locate::seed_mismatch(seed) {
+                        c.line(Line::default().put(tr!("commands.locate.mismatch"), YELLOW));
+                    }
+                    locate::request(Request::Seeded { structure, seed });
+                }
+                _ => match target {
+                    Some(t) => locate::request(Request::Find(t)),
+                    None if locate::seed().is_none() => {
+                        let text = trf!("commands.locate.need_seed", structure, c.prefix);
+                        c.err(text)
+                    }
+                    None => c.err(tr!("commands.locate.no_engine")),
+                },
+            }
+        }
+        _ => usage(c),
+    }
+}
+
+fn locate_seed_line(c: &mut Call) {
+    use crate::modules::locate::{self, SeedSource};
+    let Some((seed, from)) = locate::seed() else {
+        let text = trf!("commands.locate.no_seed", c.prefix);
+        return c.line(Line::default().t(text));
+    };
+    let from = match from {
+        SeedSource::Typed => tr!("commands.locate.from.typed"),
+        SeedSource::Cracker => tr!("commands.locate.from.cracker"),
+        SeedSource::SeedXray => tr!("commands.locate.from.seed_xray"),
+    };
+    let seed = seed.to_string();
+    c.line(Line::default().fill(
+        tr!("commands.locate.seed_is"),
+        &[(seed.as_str(), YELLOW), (from, GRAY)],
+    ));
+    if let Ok(n) = seed.parse::<i64>()
+        && locate::seed_mismatch(n)
+    {
+        c.line(Line::default().put(tr!("commands.locate.mismatch"), YELLOW));
     }
 }
 

@@ -36,6 +36,7 @@ pub struct State {
     pub backup_confirm: backup_confirm::State,
     pub lan: lan::State,
     pub disconnected_after_saving: bool,
+    pub disconnected_local: bool,
 }
 
 pub(in crate::gui) const TOOLTIP_W: f32 = 170.0;

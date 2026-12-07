@@ -123,11 +123,7 @@ fn setup(model: &BakedModel, parts: &mut [PartState], st: &BeState) {
 }
 
 fn is_extended_christmas() -> bool {
-    let Ok(now) =
-        crate::platform::time::SystemTime::now().duration_since(crate::platform::time::UNIX_EPOCH)
-    else {
-        return false;
-    };
+    let now = crate::platform::time::unix_time();
     let (_, month, day) = crate::util::calendar::civil_from_days((now.as_secs() / 86_400) as i64);
     month == 12 && (24..=26).contains(&day)
 }

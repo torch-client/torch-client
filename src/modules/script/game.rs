@@ -1895,15 +1895,10 @@ fn ui_prompt(ctx: &Ctx, spec: Table) -> mlua::Result<()> {
 }
 
 pub(super) fn time_table(lua: &Lua) -> mlua::Result<Table> {
-    use crate::platform::time::{SystemTime, UNIX_EPOCH};
     let t = lua.create_table()?;
     t.raw_set(
         "now",
-        lua.create_function(|_, ()| {
-            Ok(SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0.0, |d| d.as_secs_f64()))
-        })?,
+        lua.create_function(|_, ()| Ok(crate::platform::time::unix_time().as_secs_f64()))?,
     )?;
     t.set_readonly(true);
     Ok(t)

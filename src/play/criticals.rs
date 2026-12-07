@@ -2,6 +2,7 @@ use azalea::app::{App, Plugin};
 use azalea::attack::{AttackQueued, TicksSinceLastAttack, get_attack_strength_scale};
 use azalea::block::fluid_state::FluidKind;
 use azalea::ecs::prelude::*;
+use azalea::ecs::query::QueryData;
 use azalea::entity::indexing::EntityIdIndex;
 use azalea::entity::inventory::Inventory;
 use azalea::entity::metadata::{
@@ -11,6 +12,7 @@ use azalea::entity::{
     ActiveEffects, Attributes, EntityKindComponent, EntityUuid, FluidOnEyes, HasClientLoaded,
     LocalEntity, LookDirection, OnClimbable, Physics, Position,
 };
+use azalea::movement::LastSentLookDirection;
 use azalea::packet::game::SendGamePacketEvent;
 use azalea::physics::collision::world_collisions::get_block_collisions;
 use azalea::physics::jump_from_ground;
@@ -23,7 +25,8 @@ use azalea_inventory::components::{Enchantments, EquipmentSlotGroup};
 use azalea_protocol::common::movements::MoveFlags;
 use azalea_protocol::packets::game::ServerboundAttack;
 use azalea_protocol::packets::game::s_move_player_pos::ServerboundMovePlayerPos;
-use azalea_protocol::packets::game::s_move_player_status_only::ServerboundMovePlayerStatusOnly;
+use azalea_protocol::packets::game::s_move_player_pos_rot::ServerboundMovePlayerPosRot;
+use azalea_protocol::packets::game::s_move_player_rot::ServerboundMovePlayerRot;
 use azalea_protocol::packets::game::s_punch::ServerboundPunch;
 use azalea_registry::builtin::{Attribute, BlockKind, ItemKind, MobEffect};
 
@@ -63,28 +66,30 @@ impl Plugin for CriticalsPlugin {
     }
 }
 
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct Player {
+    entity: Entity,
+    physics: &'static mut Physics,
+    position: &'static mut Position,
+    direction: &'static LookDirection,
+    sprinting: &'static Sprinting,
+    world_name: &'static WorldName,
+    effects: &'static ActiveEffects,
+    inventory: &'static Inventory,
+    climbing: &'static OnClimbable,
+    eyes: &'static FluidOnEyes,
+    ids: &'static EntityIdIndex,
+    since_attack: &'static mut TicksSinceLastAttack,
+    attributes: &'static Attributes,
+    sent_look: &'static LastSentLookDirection,
+    fall_flying: Option<&'static FallFlying>,
+    queued: Option<&'static AttackQueued>,
+}
+
 #[allow(clippy::type_complexity)]
 fn criticals(
-    mut query: Query<
-        (
-            Entity,
-            &mut Physics,
-            &mut Position,
-            &LookDirection,
-            &Sprinting,
-            &WorldName,
-            &ActiveEffects,
-            &Inventory,
-            &OnClimbable,
-            &FluidOnEyes,
-            &EntityIdIndex,
-            &mut TicksSinceLastAttack,
-            &Attributes,
-            Option<&FallFlying>,
-            Option<&AttackQueued>,
-        ),
-        (With<LocalEntity>, With<HasClientLoaded>),
-    >,
+    mut query: Query<Player, (With<LocalEntity>, With<HasClientLoaded>)>,
     kinds: Query<&EntityKindComponent>,
     targets: Query<(
         Option<&Health>,
@@ -101,7 +106,7 @@ fn criticals(
         return;
     }
 
-    for (
+    for PlayerItem {
         entity,
         mut physics,
         mut position,
@@ -115,9 +120,10 @@ fn criticals(
         ids,
         mut since_attack,
         attributes,
+        sent_look,
         fall_flying,
         queued,
-    ) in &mut query
+    } in &mut query
     {
         if let Some(p) = held.0.as_mut().filter(|p| p.client == entity) {
             let due = !on
@@ -189,6 +195,9 @@ fn criticals(
                 let Some(target) = target else {
                     continue;
                 };
+                if crate::client::tracking::local_vehicle_id().is_some() {
+                    continue;
+                }
                 let Some(world) = worlds.get(world_name) else {
                     continue;
                 };
@@ -215,11 +224,13 @@ fn criticals(
                 }
                 commands.entity(entity).remove::<AttackQueued>();
                 since_attack.0 = 0;
+                let look = LookDirection::new(sent_look.y_rot, sent_look.x_rot);
                 if let Some(landing) = one_hit(
                     &mut commands,
                     entity,
                     &physics,
                     **position,
+                    look,
                     target,
                     plan,
                     falls,
@@ -287,6 +298,7 @@ fn one_hit(
     entity: Entity,
     physics: &Physics,
     at: Vec3,
+    look: LookDirection,
     target: MinecraftEntityId,
     plan: OneHit,
     falls: Hops,
@@ -299,25 +311,32 @@ fn one_hit(
     let send_move = |commands: &mut Commands, pos: Vec3| {
         commands.trigger(SendGamePacketEvent::new(
             entity,
-            ServerboundMovePlayerPos { pos, flags },
+            ServerboundMovePlayerPosRot {
+                pos,
+                look_direction: look,
+                flags,
+            },
         ));
     };
     for _ in 0..plan.spare {
         commands.trigger(SendGamePacketEvent::new(
             entity,
-            ServerboundMovePlayerStatusOnly { flags },
+            ServerboundMovePlayerRot {
+                look_direction: look,
+                flags,
+            },
         ));
     }
     for &fall in falls.heights() {
         send_move(commands, Vec3::new(at.x, at.y + fall, at.z));
         send_move(commands, at);
+        if plan.swing {
+            commands.trigger(SendGamePacketEvent::new(entity, ServerboundPunch));
+        }
         commands.trigger(SendGamePacketEvent::new(
             entity,
             ServerboundAttack { entity_id: target },
         ));
-        if plan.swing {
-            commands.trigger(SendGamePacketEvent::new(entity, ServerboundPunch));
-        }
     }
     let (side, up) = plan.offset?;
     let mut sides = OneHit::sides(side);
@@ -391,14 +410,16 @@ fn blocked(id: Option<i32>, uuid: Option<&EntityUuid>, using: bool, off_hand: bo
     if creative {
         return true;
     }
+    id.is_some_and(|id| shield_raised(id, using, off_hand))
+}
+
+pub(crate) fn shield_raised(id: i32, using: bool, off_hand: bool) -> bool {
     using
-        && id.is_some_and(|id| {
-            crate::client::tracking::equipment()
-                .lock()
-                .unwrap()
-                .get(&id)
-                .is_some_and(|e| (if off_hand { &e.off_hand } else { &e.main_hand }).id == "shield")
-        })
+        && crate::client::tracking::equipment()
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|e| (if off_hand { &e.off_hand } else { &e.main_hand }).id == "shield")
 }
 
 fn swing(

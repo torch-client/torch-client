@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const ABI_VERSION: u32 = 3;
+const ABI_VERSION: u32 = 4;
 const NAME: &str = "torch_world";
 
 pub(crate) const TW_STARTING: u32 = 0;
@@ -35,6 +35,32 @@ type StopFn = unsafe extern "C" fn(*mut TwWorld);
 type ErrorFn = unsafe extern "C" fn(*mut TwWorld, *mut u8, usize) -> usize;
 type FreeFn = unsafe extern "C" fn(*mut TwWorld);
 
+#[repr(C)]
+pub(crate) struct TwLocator {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct TwLocateResult {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub chunks_checked: u32,
+}
+
+pub(crate) const TW_LOCATE_PENDING: i32 = 0;
+pub(crate) const TW_LOCATE_FOUND: i32 = 1;
+pub(crate) const TW_LOCATE_NOT_FOUND: i32 = 2;
+
+type LocatorNewFn = unsafe extern "C" fn(*const u8, usize) -> *mut TwLocator;
+type LocateStartFn =
+    unsafe extern "C" fn(*mut TwLocator, *const u8, usize, u32, i32, i32, i32) -> i32;
+type LocatePollFn = unsafe extern "C" fn(*mut TwLocator, *mut TwLocateResult) -> i32;
+type LocateCancelFn = unsafe extern "C" fn(*mut TwLocator);
+type LocatorErrorFn = unsafe extern "C" fn(*mut TwLocator, *mut u8, usize) -> usize;
+type LocatorFreeFn = unsafe extern "C" fn(*mut TwLocator);
+
 struct Api {
     start: StartFn,
     poll: PollFn,
@@ -45,6 +71,12 @@ struct Api {
     stop: StopFn,
     error: ErrorFn,
     free: FreeFn,
+    locator_new: LocatorNewFn,
+    locate_start: LocateStartFn,
+    locate_poll: LocatePollFn,
+    locate_cancel: LocateCancelFn,
+    locator_error: LocatorErrorFn,
+    locator_free: LocatorFreeFn,
     _library: libloading::Library,
 }
 
@@ -102,6 +134,12 @@ fn open(path: &Path) -> Result<Api, String> {
             stop: symbol!("tw_stop", StopFn),
             error: symbol!("tw_error", ErrorFn),
             free: symbol!("tw_free", FreeFn),
+            locator_new: symbol!("tw_locator_new", LocatorNewFn),
+            locate_start: symbol!("tw_locate_start", LocateStartFn),
+            locate_poll: symbol!("tw_locate_poll", LocatePollFn),
+            locate_cancel: symbol!("tw_locate_cancel", LocateCancelFn),
+            locator_error: symbol!("tw_locator_error", LocatorErrorFn),
+            locator_free: symbol!("tw_locator_free", LocatorFreeFn),
             _library: library,
         })
     }
@@ -207,5 +245,67 @@ impl Drop for World {
             return;
         }
         unsafe { (self.api.free)(self.ptr.as_ptr()) }
+    }
+}
+
+pub(crate) struct Locator {
+    api: &'static Api,
+    ptr: std::ptr::NonNull<TwLocator>,
+}
+
+unsafe impl Send for Locator {}
+unsafe impl Sync for Locator {}
+
+impl Locator {
+    pub(crate) fn new(options: &str) -> Result<Locator, String> {
+        let api = api()?;
+        let ptr = unsafe { (api.locator_new)(options.as_ptr(), options.len()) };
+        let ptr = std::ptr::NonNull::new(ptr).ok_or_else(|| {
+            crate::log_error!("locate", "tw_locator_new refused its options");
+            crate::lang::tr!("singleplayer.bad_locator").to_owned()
+        })?;
+        Ok(Locator { api, ptr })
+    }
+
+    pub(crate) fn start(&self, query: &str, dimension: u32, at: [i32; 3]) -> bool {
+        unsafe {
+            (self.api.locate_start)(
+                self.ptr.as_ptr(),
+                query.as_ptr(),
+                query.len(),
+                dimension,
+                at[0],
+                at[1],
+                at[2],
+            ) == 0
+        }
+    }
+
+    pub(crate) fn poll(&self) -> (i32, TwLocateResult) {
+        let mut out = TwLocateResult::default();
+        let code = unsafe { (self.api.locate_poll)(self.ptr.as_ptr(), &mut out) };
+        (code, out)
+    }
+
+    pub(crate) fn cancel(&self) {
+        unsafe { (self.api.locate_cancel)(self.ptr.as_ptr()) }
+    }
+
+    pub(crate) fn error(&self) -> String {
+        let mut buf = vec![0u8; 512];
+        let len =
+            unsafe { (self.api.locator_error)(self.ptr.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+        if len > buf.len() {
+            buf.resize(len, 0);
+            unsafe { (self.api.locator_error)(self.ptr.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+        }
+        buf.truncate(len);
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+}
+
+impl Drop for Locator {
+    fn drop(&mut self) {
+        unsafe { (self.api.locator_free)(self.ptr.as_ptr()) }
     }
 }

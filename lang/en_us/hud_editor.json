@@ -16,6 +16,7 @@
   "hud_editor.element.pad": "Movement",
   "hud_editor.element.use_button": "Use button",
   "hud_editor.element.jump_button": "Jump button",
+  "hud_editor.element.attack_button": "Attack button",
   "hud_editor.element.chat_button": "Chat button",
   "hud_editor.element.mod_button": "Modules button",
   "hud_editor.element.debug": "Debug (F3)",

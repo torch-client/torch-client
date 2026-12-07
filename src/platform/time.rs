@@ -11,6 +11,20 @@ pub(crate) fn epoch() -> Instant {
     *EPOCH.get_or_init(Instant::now)
 }
 
+pub(crate) fn epoch_ms() -> u64 {
+    epoch().elapsed().as_millis() as u64
+}
+
+pub(crate) fn unix_time() -> std::time::Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+pub(crate) fn unix_ms() -> u64 {
+    unix_time().as_millis() as u64
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn sleep(duration: std::time::Duration) {
     tokio::time::sleep(duration).await;

@@ -242,6 +242,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     crate::modules::new_chunks::tick(shared);
     crate::modules::coord_logger::tick();
     crate::modules::gamemode_notifier::tick(bot);
+    crate::modules::logout_spots::tick(shared);
 
     crate::modules::aim_assist::tick(bot, shared);
 
@@ -283,6 +284,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::pathfinder::place_tick(bot, shared);
     crate::modules::pathfinder::tick(bot, shared);
+    #[cfg(feature = "click_gui")]
+    crate::modules::locate::tick(bot, shared);
 
     let attack_entity = attack_entity
         || (crate::modules::triggerbot::enabled() && {
@@ -342,6 +345,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
         return;
     }
 
+    crate::modules::attribute_swap::tick(bot, shared, attack_entity, crosshair.as_ref());
+
     let weapon = if attack_entity || attack_held {
         crate::play::spear::held_weapon(bot)
     } else {
@@ -372,6 +377,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
                 bot.attack(e.entity);
                 swing_attack(bot, shared);
                 note_entity_attack(bot);
+                crate::modules::sprint_reset::on_hit(bot, e.entity);
                 true
             }
             _ => false,
@@ -381,6 +387,10 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
         crate::client::tick::request_attack_ticker_reset();
         swing_attack(bot, shared);
         send_punch(bot);
+    }
+
+    if attack_clicked || attack_entity {
+        crate::modules::reach::on_attack();
     }
 
     if !piercing && !attacked_entity {

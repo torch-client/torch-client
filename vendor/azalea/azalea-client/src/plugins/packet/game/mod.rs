@@ -509,6 +509,16 @@ impl GamePacketHandler<'_> {
                     direction: *direction,
                 },
             ));
+            if crate::join::HANDSHAKE_PROTOCOL.load(std::sync::atomic::Ordering::Relaxed) < 777 {
+                commands.trigger(SendGamePacketEvent::new(
+                    self.player,
+                    ServerboundMovePlayerPosRot {
+                        pos: **position,
+                        look_direction: *direction,
+                        flags: MoveFlags::default(),
+                    },
+                ));
+            }
 
         });
     }

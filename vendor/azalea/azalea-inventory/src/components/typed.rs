@@ -14,6 +14,12 @@ pub struct TypedDataComponent {
     value: DataComponentUnion,
 }
 impl TypedDataComponent {
+    pub fn new<T: EncodableDataComponent + DataComponentTrait>(value: T) -> Self {
+        Self {
+            kind: T::KIND,
+            value: value.into(),
+        }
+    }
     pub fn kind(&self) -> &DataComponentKind {
         &self.kind
     }

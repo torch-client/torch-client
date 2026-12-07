@@ -7,6 +7,7 @@ use azalea::entity::Physics;
 use azalea::entity::metadata::{FallFlying, Sprinting};
 
 use super::auto_totem::{Landing, landing};
+use super::hotbar::{HotbarSlot, pick_slot};
 use super::registry::{Id, auto_mace as setting, options};
 use super::sent::{
     Look, box_distance, centre, cos_toward, eye_next_tick, look_at, ray_hits, sent_ray, view_vector,
@@ -22,21 +23,6 @@ options! {
         Head = "Head",
         Center = "Center",
         Nearest = "Nearest",
-    }
-}
-
-options! {
-    pub enum MaceSlot {
-        Auto = "Auto",
-        One = "1",
-        Two = "2",
-        Three = "3",
-        Four = "4",
-        Five = "5",
-        Six = "6",
-        Seven = "7",
-        Eight = "8",
-        Nine = "9",
     }
 }
 
@@ -467,20 +453,13 @@ fn settle(bot: &Client, sw: Swung, swap_back: bool) {
     }
 }
 
-fn mace_slot(hotbar: &[SlotStack], selected: u8, choice: MaceSlot) -> Option<u8> {
+fn mace_slot(hotbar: &[SlotStack], selected: u8, choice: HotbarSlot) -> Option<u8> {
     let is_mace = |i: u8| {
         hotbar
             .get(i as usize)
             .is_some_and(|st| !st.is_empty() && st.item == "mace")
     };
-    match choice {
-        MaceSlot::Auto if is_mace(selected) => Some(selected),
-        MaceSlot::Auto => (0..9).find(|&i| is_mace(i)),
-        fixed => {
-            let i = fixed as u8 - 1;
-            is_mace(i).then_some(i)
-        }
-    }
+    pick_slot(selected, choice.fixed(), is_mace)
 }
 
 struct Found {
@@ -760,19 +739,23 @@ mod tests {
         bar[4] = mace.clone();
         bar[7] = mace;
         assert_eq!(
-            mace_slot(&bar, 0, MaceSlot::Auto),
+            mace_slot(&bar, 0, HotbarSlot::Auto),
             Some(4),
             "first in the bar"
         );
-        assert_eq!(mace_slot(&bar, 7, MaceSlot::Auto), Some(7), "the held one");
-        assert_eq!(mace_slot(&bar, 0, MaceSlot::Eight), Some(7));
         assert_eq!(
-            mace_slot(&bar, 0, MaceSlot::One),
+            mace_slot(&bar, 7, HotbarSlot::Auto),
+            Some(7),
+            "the held one"
+        );
+        assert_eq!(mace_slot(&bar, 0, HotbarSlot::Eight), Some(7));
+        assert_eq!(
+            mace_slot(&bar, 0, HotbarSlot::One),
             None,
             "a sword is no mace"
         );
         bar[4] = sword;
         bar[7] = SlotStack::default();
-        assert_eq!(mace_slot(&bar, 0, MaceSlot::Auto), None);
+        assert_eq!(mace_slot(&bar, 0, HotbarSlot::Auto), None);
     }
 }

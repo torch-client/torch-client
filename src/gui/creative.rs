@@ -48,7 +48,8 @@ const TAB_SPACING: f32 = 27.0;
 const TAB_SEARCH: usize = CREATIVE_TABS.len();
 const TAB_OP: usize = CREATIVE_TABS.len() + 1;
 const TAB_INVENTORY: usize = CREATIVE_TABS.len() + 2;
-const TAB_COUNT: usize = CREATIVE_TABS.len() + 3;
+const TAB_HOTBAR: usize = CREATIVE_TABS.len() + 3;
+const TAB_COUNT: usize = CREATIVE_TABS.len() + 4;
 
 pub struct CreativeState {
     pub just_opened: bool,
@@ -61,6 +62,8 @@ pub struct CreativeState {
     pub hovered_tab_title: Option<&'static str>,
     pub hovered_in_list: bool,
     pub op_items: bool,
+    saved: Option<std::sync::Arc<crate::play::saved_hotbars::Published>>,
+    want_saved: bool,
 }
 
 impl CreativeState {
@@ -70,6 +73,7 @@ impl CreativeState {
 
     pub fn open(&mut self) {
         self.just_opened = true;
+        self.want_saved = self.tab == TAB_HOTBAR;
     }
 }
 
@@ -86,6 +90,8 @@ impl Default for CreativeState {
             hovered_tab_title: None,
             hovered_in_list: false,
             op_items: false,
+            saved: None,
+            want_saved: false,
         }
     }
 }
@@ -118,6 +124,16 @@ fn tab_info(i: usize) -> TabInfo {
             title: label!("itemGroup.op"),
             icon: "command_block",
             top_row: false,
+            column: 5,
+            aligned_right: true,
+            background: "container/creative_inventory/tab_items",
+            can_scroll: true,
+            show_title: true,
+        },
+        TAB_HOTBAR => TabInfo {
+            title: label!("itemGroup.hotbar"),
+            icon: "bookshelf",
+            top_row: true,
             column: 5,
             aligned_right: true,
             background: "container/creative_inventory/tab_items",
@@ -243,6 +259,11 @@ pub enum ListItem {
         state: u8,
     },
     Painting(&'static str),
+    Saved {
+        row: u8,
+        slot: u8,
+    },
+    SavedHint(u8),
 }
 
 impl ListItem {
@@ -255,6 +276,8 @@ impl ListItem {
             ListItem::OminousBottle { .. } => "ominous_bottle",
             ListItem::BlockState { item, .. } => item,
             ListItem::Painting(_) => "painting",
+            ListItem::Saved { .. } => "air",
+            ListItem::SavedHint(_) => "paper",
         }
     }
 
@@ -486,6 +509,7 @@ fn search_filter(query: &str, op_items: bool) -> Vec<ListItem> {
                 name.to_lowercase().contains(&q) || item.contains(&q) || potion.contains(&q)
             }
             ListItem::Painting(variant) => "painting".contains(&q) || variant.contains(&q),
+            ListItem::Saved { .. } | ListItem::SavedHint(_) => false,
         })
         .cloned()
         .collect()
@@ -496,9 +520,29 @@ fn rebuild(st: &mut CreativeState) {
         TAB_SEARCH => search_filter(&st.search.text, st.op_items),
         TAB_OP => op_tab_items().to_vec(),
         TAB_INVENTORY => Vec::new(),
+        TAB_HOTBAR => saved_items(st.saved.as_deref()),
         i => tab_items(i.min(CREATIVE_TABS.len() - 1)),
     };
     st.dirty = false;
+}
+
+fn saved_items(saved: Option<&crate::play::saved_hotbars::Published>) -> Vec<ListItem> {
+    let Some(rows) = saved else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(rows.len() * COLS);
+    for (row, stacks) in rows.iter().enumerate() {
+        for slot in 0..COLS {
+            out.push(match stacks {
+                None if slot == row => ListItem::SavedHint(row as u8),
+                _ => ListItem::Saved {
+                    row: row as u8,
+                    slot: slot as u8,
+                },
+            });
+        }
+    }
+    out
 }
 
 fn row_count(len: usize) -> i32 {
@@ -603,10 +647,17 @@ pub fn draw(
     puppet: &crate::gui::puppet::Worn,
     ctx: &ScreenCtx,
     snap: &Snapshot,
+    keybinds: &crate::gui::keybinds::KeyBinds,
     out: &mut Vec<InvAction>,
 ) -> Option<SlotStack> {
     let left = left_pos(ctx);
     let top = ((ctx.vh - IMAGE_H) / 2.0).floor();
+
+    let published = snap.saved_hotbars.as_ref();
+    if published.map(std::sync::Arc::as_ptr) != st.saved.as_ref().map(std::sync::Arc::as_ptr) {
+        st.saved = published.cloned();
+        st.dirty |= st.tab == TAB_HOTBAR;
+    }
 
     st.tab = st.tab.min(TAB_COUNT - 1);
     let op_items = always_op_items || snap.op_level >= GAME_MASTER_LEVEL;
@@ -648,6 +699,9 @@ pub fn draw(
     } else if st.search.handle_input(search_input) {
         st.dirty = true;
         st.scroll = 0.0;
+    }
+    if st.tab == TAB_HOTBAR && (std::mem::take(&mut st.want_saved) || st.saved.is_none()) {
+        out.push(InvAction::ShowSavedHotbars);
     }
     if st.dirty {
         let row = row_index_for_scroll(st.scroll, st.visible.len());
@@ -732,7 +786,17 @@ pub fn draw(
             out,
         )
     } else {
-        draw_item_grid(p, st, ctx, left, top, &mut cursor, &mut hovered, out);
+        draw_item_grid(
+            p,
+            st,
+            ctx,
+            keybinds,
+            left,
+            top,
+            &mut cursor,
+            &mut hovered,
+            out,
+        );
         draw_hotbar_row(
             p,
             ctx,
@@ -924,6 +988,7 @@ fn select_tab(st: &mut CreativeState, tab: usize) {
     st.dirty = true;
     st.search.clear();
     st.search.focused = tab == TAB_SEARCH;
+    st.want_saved = tab == TAB_HOTBAR;
 }
 
 fn draw_tab(p: &mut Painter, t: &TabInfo, selected: bool, left: f32, top: f32) {
@@ -971,6 +1036,7 @@ fn draw_item_grid(
     p: &mut Painter,
     st: &mut CreativeState,
     ctx: &ScreenCtx,
+    keybinds: &crate::gui::keybinds::KeyBinds,
     left: f32,
     top: f32,
     cursor: &mut SlotStack,
@@ -992,6 +1058,37 @@ fn draw_item_grid(
         };
         let x = left + GRID_X + (cell % COLS) as f32 * PITCH;
         let y = top + GRID_Y + (cell / COLS) as f32 * PITCH;
+        match it {
+            ListItem::Saved { row, slot } => {
+                let stack = st
+                    .saved
+                    .as_ref()
+                    .and_then(|rows| rows[row as usize].as_ref())
+                    .map(|stacks| stacks[slot as usize].clone())
+                    .unwrap_or_default();
+                slots::draw_stack(p, &stack, x, y);
+                if hover_cell == Some(cell) {
+                    p.slot_highlight(x, y);
+                    st.hovered_in_list = true;
+                    saved_click(&stack, ctx, cursor, out);
+                    if !stack.is_empty() {
+                        *hovered = Some(stack);
+                    }
+                }
+                continue;
+            }
+            ListItem::SavedHint(row) => {
+                let paper = saved_hint(keybinds, row as usize);
+                slots::draw_stack(p, &paper, x, y);
+                if hover_cell == Some(cell) {
+                    p.slot_highlight(x, y);
+                    st.hovered_in_list = true;
+                    *hovered = Some(paper);
+                }
+                continue;
+            }
+            _ => {}
+        }
         let glint = crate::items::glint::default_foil(it.base_id());
         let use_ = crate::items::dispatch::ItemUse {
             owner: p.owner_at(x, y),
@@ -1005,6 +1102,111 @@ fn draw_item_grid(
             st.hovered_in_list = true;
             list_click(&it, ctx, cursor, out);
         }
+    }
+}
+
+fn saved_hint(keybinds: &crate::gui::keybinds::KeyBinds, row: usize) -> SlotStack {
+    use crate::gui::keybinds::{Action, HOTBAR};
+    use azalea_inventory::components as comp;
+
+    let text = crate::gui::tooltip::translate(
+        "inventory.hotbarInfo",
+        &[
+            keybinds
+                .bound(Action::SaveHotbarActivator)
+                .display_name()
+                .to_owned(),
+            keybinds
+                .bound(HOTBAR[row.min(HOTBAR.len() - 1)])
+                .display_name()
+                .to_owned(),
+        ],
+    );
+    let stack = azalea_inventory::ItemStack::new(azalea_registry::builtin::ItemKind::Paper, 1)
+        .with_component(comp::ItemName {
+            name: azalea_chat::FormattedText::from(text),
+        })
+        .with_component(comp::CreativeSlotLock);
+    crate::play::inventory_bridge::slot_stack(&stack, None, false)
+}
+
+fn saved_max(stack: &SlotStack) -> u8 {
+    stack
+        .raw
+        .as_ref()
+        .and_then(|raw| {
+            raw.get_component::<azalea_inventory::components::MaxStackSize>()
+                .map(|c| c.count)
+        })
+        .map_or_else(
+            || item(stack.item).map_or(64, |d| d.max_stack),
+            |n| n.clamp(1, 99) as u8,
+        )
+}
+
+fn saved_click(
+    clicked: &SlotStack,
+    ctx: &ScreenCtx,
+    cursor: &mut SlotStack,
+    out: &mut Vec<InvAction>,
+) {
+    let input = ctx.input;
+    let idle = cursor.is_empty();
+    if !clicked.is_empty() {
+        let max = saved_max(clicked);
+        for (i, pressed) in input.hotbar_keys.iter().enumerate() {
+            if *pressed && idle {
+                let mut stack = clicked.clone();
+                stack.count = max;
+                out.push(InvAction::CreativeSet {
+                    slot: (36 + i) as u16,
+                    stack: stack.into(),
+                });
+            }
+        }
+        if input.drop_key {
+            let mut stack = clicked.clone();
+            stack.count = if input.ctrl { max } else { 1 };
+            out.push(InvAction::CreativeDrop {
+                stack: stack.into(),
+            });
+        }
+    }
+    if !(input.left_click || input.right_click) {
+        return;
+    }
+    let same = !idle
+        && !clicked.is_empty()
+        && cursor.item == clicked.item
+        && cursor.modded == clicked.modded
+        && cursor.raw == clicked.raw;
+    if same {
+        let max = saved_max(clicked);
+        if input.left_click {
+            cursor.count = if input.shift {
+                max
+            } else {
+                (cursor.count + 1).min(max)
+            };
+        } else if cursor.count > 1 {
+            cursor.count -= 1;
+        } else {
+            *cursor = SlotStack::default();
+        }
+    } else if idle {
+        if !clicked.is_empty() {
+            let mut stack = clicked.clone();
+            if input.shift {
+                stack.count = saved_max(clicked);
+            }
+            *cursor = stack;
+        }
+    } else if input.left_click {
+        *cursor = SlotStack::default();
+    } else if cursor.count > 1 {
+        cursor.count -= 1;
+    } else {
+        *cursor = SlotStack::default();
     }
 }
 
@@ -1397,6 +1599,14 @@ mod tests {
             "container/creative_inventory/tab_bottom_unselected_6"
         );
 
+        let hotbar = tab_info(TAB_HOTBAR);
+        assert_eq!(tab_x(&hotbar), IMAGE_W - 2.0 * 27.0 + 1.0);
+        assert_eq!(tab_hit_y(&hotbar), -32.0);
+        assert_eq!(
+            tab_sprite(&hotbar, false),
+            "container/creative_inventory/tab_top_unselected_6"
+        );
+
         let inventory = tab_info(TAB_INVENTORY);
         assert_eq!(tab_draw_y(&inventory), 132.0);
         assert_eq!(tab_hit_y(&inventory), 136.0);
@@ -1405,6 +1615,19 @@ mod tests {
             tab_sprite(&inventory, true),
             "container/creative_inventory/tab_bottom_selected_7"
         );
+    }
+
+    #[test]
+    fn saved_rows_lay_out_like_select_tab() {
+        let mut rows: crate::play::saved_hotbars::Published = Default::default();
+        rows[1] = Some(Default::default());
+        let items = saved_items(Some(&rows));
+        assert_eq!(items.len(), 81);
+        assert_eq!(items[0], ListItem::SavedHint(0));
+        assert_eq!(items[1], ListItem::Saved { row: 0, slot: 1 });
+        assert_eq!(items[9 + 1], ListItem::Saved { row: 1, slot: 1 });
+        assert_eq!(items[2 * 9 + 2], ListItem::SavedHint(2));
+        assert!(saved_items(None).is_empty());
     }
 
     #[test]

@@ -14,6 +14,7 @@ use azalea_inventory::components::EquipmentSlotGroup as Group;
 use azalea_registry::builtin::ItemKind;
 
 use self::search::{Body, Crystal, Rules, Scene, click_on, top_click};
+use super::hotbar::{Restore, held_or_first};
 use super::outline::{Outline, block_box};
 use super::registry::{Id, crystal_aura as setting, options};
 use super::sent::{Look, look_at, sent_view};
@@ -76,13 +77,6 @@ impl Run {
 enum Spot {
     Base(BlockPos),
     Crystal(i32),
-}
-
-#[derive(Clone, Copy)]
-struct Restore {
-    home: u8,
-    taken: u8,
-    at: i64,
 }
 
 struct Hit {
@@ -162,7 +156,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Stopped => {
             let mut run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
             if let Some(r) = run.restore {
-                put_back(bot, r);
+                r.put_back(bot);
             }
             run.outline.reset();
             return;
@@ -175,12 +169,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let mut run = RUN.lock().unwrap();
     let busy = act(bot, shared, s, &mut run, now);
 
-    if !busy
-        && let Some(r) = run.restore
-        && r.at < now
-    {
-        put_back(bot, r);
-        run.restore = None;
+    if !busy {
+        Restore::release(&mut run.restore, bot, now, true);
     }
 
     let base = if s.flag(setting::RENDER) {
@@ -293,7 +283,9 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
             if me.weak && s.flag(setting::ANTI_WEAKNESS) {
                 match me.weapon {
-                    Some(slot) if slot != me.selected => take(bot, run, me.selected, slot, now),
+                    Some(slot) if slot != me.selected => {
+                        Restore::take(&mut run.restore, bot, me.selected, slot, now)
+                    }
                     Some(_) => {}
                     None => return true,
                 }
@@ -334,7 +326,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 Some(Hand::Off) => InteractionHand::Off,
                 Some(Hand::Slot(slot)) => {
                     if silent {
-                        take(bot, run, me.selected, slot, now);
+                        Restore::take(&mut run.restore, bot, me.selected, slot, now);
                     } else {
                         select_hotbar_slot(bot, slot);
                     }
@@ -347,7 +339,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 && silent
                 && let Some(r) = run.restore.take()
             {
-                put_back(bot, r);
+                r.put_back(bot);
             }
             run.placed.push((base.up(1), now));
             run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
@@ -369,22 +361,6 @@ fn face(run: &mut Run, s: &Store, spot: Spot, aim: Option<[f64; 3]>) {
     }
     if aim.is_some() {
         run.aim = aim;
-    }
-}
-
-fn take(bot: &Client, run: &mut Run, selected: u8, slot: u8, now: i64) {
-    let home = run.restore.map_or(selected, |r| r.home);
-    select_hotbar_slot(bot, slot);
-    run.restore = (home != slot).then_some(Restore {
-        home,
-        taken: slot,
-        at: now,
-    });
-}
-
-fn put_back(bot: &Client, r: Restore) {
-    if bot.selected_hotbar_slot().is_ok_and(|s| s == r.taken) {
-        select_hotbar_slot(bot, r.home);
     }
 }
 
@@ -455,17 +431,9 @@ fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<Me> {
                 .map_or("", |stack| stack.item)
         };
         let is_crystal = |i: u8| item(i) == "end_crystal";
-        let crystals = if is_crystal(selected) {
-            Some(selected)
-        } else {
-            (0..9u8).find(|&i| is_crystal(i))
-        };
+        let crystals = held_or_first(selected, is_crystal);
         let is_weapon = |i: u8| super::triggerbot::is_weapon(item(i));
-        let weapon = if is_weapon(selected) {
-            Some(selected)
-        } else {
-            (0..9u8).find(|&i| is_weapon(i))
-        };
+        let weapon = held_or_first(selected, is_weapon);
         let health = st.session.health + st.session.health_display.absorption;
         (health, resistance, weak, selected, crystals, weapon)
     };

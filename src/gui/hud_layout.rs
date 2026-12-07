@@ -92,6 +92,7 @@ elements! {
     Pad = "pad", Key::of("hud_editor.element.pad"), Controls;
     UseButton = "use_button", Key::of("hud_editor.element.use_button"), Controls;
     JumpButton = "jump_button", Key::of("hud_editor.element.jump_button"), Controls;
+    AttackButton = "attack_button", Key::of("hud_editor.element.attack_button"), Controls;
     ChatButton = "chat_button", Key::of("hud_editor.element.chat_button"), Controls;
     ModButton = "mod_button", Key::of("hud_editor.element.mod_button"), Controls;
     Debug = "debug", Key::of("hud_editor.element.debug"), Debug;
@@ -245,7 +246,7 @@ impl ElementId {
     }
 
     pub const fn required(self) -> bool {
-        matches!(self.layer(), Layer::Controls)
+        matches!(self.layer(), Layer::Controls) && !matches!(self, ElementId::AttackButton)
     }
 
     #[cfg(feature = "mobile_ui")]
@@ -322,6 +323,7 @@ impl ElementId {
             ElementId::Pad => Rect::new(8.0, vh - 110.0, 90.0, 90.0),
             ElementId::UseButton => Rect::new(vw - 60.0, vh - 80.0, 50.0, 50.0),
             ElementId::JumpButton => Rect::new(vw - 100.0, vh - 60.0, 30.0, 30.0),
+            ElementId::AttackButton => Rect::new(vw - 100.0, vh - 100.0, 30.0, 30.0),
             ElementId::ChatButton => Rect::new(vw - 30.0, 8.0, 24.0, 24.0),
             ElementId::ModButton => Rect::new(vw - 60.0, 8.0, 24.0, 24.0),
             _ => Rect::new(2.0, 2.0, 60.0, 9.0),

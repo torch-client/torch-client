@@ -689,6 +689,7 @@ pub(crate) struct AppliedInv {
     pub creative_cursor: Option<CreativeAnswer>,
     pub horse_selected: Vec<(usize, i32)>,
     pub chat: Vec<Vec<crate::text::Span>>,
+    pub saved_hotbars: Option<std::sync::Arc<crate::play::saved_hotbars::Published>>,
 }
 
 fn next_selection(selected: i32, size: usize, step: i8) -> Option<i32> {
@@ -857,6 +858,7 @@ pub(crate) fn apply_inv_actions(
     bot: &Client,
     actions: Vec<InvAction>,
     mut horse: Option<HorseMenu>,
+    advanced_tooltips: bool,
 ) -> AppliedInv {
     use azalea_protocol::packets::game::s_bundle_item_selected::ServerboundBundleItemSelected;
     use azalea_protocol::packets::game::s_container_button_click::ServerboundContainerButtonClick;
@@ -1003,6 +1005,42 @@ pub(crate) fn apply_inv_actions(
                         entity: bot.entity,
                         id,
                     });
+            }
+            InvAction::SaveHotbar(row) => {
+                let Some(registries) = registries else {
+                    continue;
+                };
+                let stacks: Vec<ItemStack> =
+                    match bot.component::<azalea::entity::inventory::Inventory>() {
+                        Ok(inv) => (36..45)
+                            .map(|i| inv.inventory_menu.slot(i).cloned().unwrap_or_default())
+                            .collect(),
+                        Err(_) => continue,
+                    };
+                crate::play::saved_hotbars::save(row as usize, &stacks, registries);
+                applied.saved_hotbars = Some(crate::play::saved_hotbars::publish(
+                    registries,
+                    advanced_tooltips,
+                ));
+            }
+            InvAction::LoadHotbar(row) => {
+                let Some(registries) = registries else {
+                    continue;
+                };
+                for (i, stack) in crate::play::saved_hotbars::load(row as usize, registries)
+                    .into_iter()
+                    .enumerate()
+                {
+                    set_creative_slot(bot, 36 + i as u16, stack);
+                }
+            }
+            InvAction::ShowSavedHotbars => {
+                if let Some(registries) = registries {
+                    applied.saved_hotbars = Some(crate::play::saved_hotbars::publish(
+                        registries,
+                        advanced_tooltips,
+                    ));
+                }
             }
             #[cfg(feature = "click_gui")]
             InvAction::ItemEdit(edit) => {

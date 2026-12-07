@@ -1,6 +1,7 @@
 use azalea_core::position::BlockPos;
 
 use super::lanes::{self, ARRIVE, Axis, Cell};
+use crate::modules::sent::distance;
 
 pub(super) const PICKUP: f64 = 0.3 + 1.0 + 0.125;
 
@@ -58,10 +59,6 @@ fn along_of(axis: Axis, p: [f64; 3]) -> f64 {
 
 fn centre(b: BlockPos) -> [f64; 3] {
     [f64::from(b.x) + 0.5, f64::from(b.y), f64::from(b.z) + 0.5]
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
 
 fn segment_d2(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {

@@ -8,6 +8,7 @@ use azalea_inventory::ItemStack;
 use azalea_registry::builtin::{EntityKind, ItemKind};
 
 use super::Crop;
+pub(super) use crate::modules::auto_mine::shared::dist2;
 use crate::modules::esp::table::Merged;
 
 pub(super) struct Sweep {
@@ -98,11 +99,6 @@ pub(super) fn targets_in(
     out.sort_unstable_by_key(|p| (dist2(*p, home), p.x, p.y, p.z));
     out.dedup();
     out
-}
-
-pub(super) fn dist2(a: BlockPos, b: BlockPos) -> i64 {
-    let d = [a.x - b.x, a.y - b.y, a.z - b.z].map(i64::from);
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
 #[derive(Clone, Copy, Debug)]

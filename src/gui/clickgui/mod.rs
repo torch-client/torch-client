@@ -1,5 +1,6 @@
 #[cfg(not(feature = "module_panel"))]
 mod columns;
+pub(crate) mod kit;
 #[cfg(lua_mods)]
 mod mod_editor;
 #[cfg(lua_mods)]
@@ -73,8 +74,8 @@ const POP_FROM: f32 = 0.93;
 #[cfg(not(feature = "module_panel"))]
 const BUTTON_W: f32 = PROFILE_W;
 const BUTTON_H: f32 = if TOUCH { 20.0 } else { 12.0 };
-const PILL_W: f32 = if TOUCH { 24.0 } else { 16.0 };
-const PILL_H: f32 = if TOUCH { 12.0 } else { 8.0 };
+pub(crate) const PILL_W: f32 = if TOUCH { 24.0 } else { 16.0 };
+pub(crate) const PILL_H: f32 = if TOUCH { 12.0 } else { 8.0 };
 
 const SEARCH_ROWS: usize = 6;
 
@@ -534,8 +535,42 @@ struct Editor {
     title: String,
     max_len: usize,
     text: MultiLineTextBox,
+    scroll: TextScroll,
+}
+
+struct TextScroll {
     top: usize,
     caret: usize,
+}
+
+impl TextScroll {
+    const START: Self = Self {
+        top: 0,
+        caret: usize::MAX,
+    };
+
+    fn update(
+        &mut self,
+        text: &mut MultiLineTextBox,
+        font: &crate::text::Font,
+        width: f32,
+        rows: usize,
+        wheel: f32,
+    ) -> usize {
+        let caret = text.inner.cursor;
+        if caret != self.caret {
+            self.caret = caret;
+            let row = text.caret_row(font, width);
+            self.top = self.top.clamp((row + 1).saturating_sub(rows), row);
+        }
+        if wheel != 0.0 {
+            let step = (wheel * TEXT_WHEEL_ROWS).round() as isize;
+            self.top = (self.top as isize - step).max(0) as usize;
+        }
+        let lines = text.line_count(font, width);
+        self.top = self.top.min(lines.saturating_sub(rows));
+        lines
+    }
 }
 
 enum Overlay {
@@ -638,12 +673,17 @@ const TAB_CONFIG: Key = Key::of("clickgui.tab.config");
 #[cfg(lua_mods)]
 const TAB_MODS: Key = Key::of("clickgui.tab.mods");
 
-#[cfg(not(lua_mods))]
-const TABS: [(Tab, Key); 2] = [(Tab::Modules, TAB_MODULES), (Tab::Config, TAB_CONFIG)];
-#[cfg(lua_mods)]
-const TABS: [(Tab, Key); 3] = [
+const TAB_COUNT: usize = [
+    (),
+    (),
+    #[cfg(lua_mods)]
+    (),
+]
+.len();
+const TABS: [(Tab, Key); TAB_COUNT] = [
     (Tab::Modules, TAB_MODULES),
     (Tab::Config, TAB_CONFIG),
+    #[cfg(lua_mods)]
     (Tab::Mods, TAB_MODS),
 ];
 
@@ -1474,8 +1514,7 @@ impl ClickGuiState {
             title: editor_title(id, slot),
             max_len,
             text,
-            top: 0,
-            caret: usize::MAX,
+            scroll: TextScroll::START,
         }));
         self.owner.drop_field();
         #[cfg(feature = "module_panel")]
@@ -2216,8 +2255,7 @@ impl ClickGuiState {
 
         let box_h = editor_box_h(lines);
         let (bx, by, bw) = (x + 5.0, y + 3.0, ew - 10.0);
-        p.rounded_rect(bx, by, bw, box_h, 3.0, look.nest());
-        p.fill(bx + 2.0, by + box_h - 1.0, bw - 4.0, 1.0, look.accent());
+        field_box(p, look, bx, by, bw, box_h, true);
 
         self.band = (y, y + view);
         self.sync_pointer(ui, active);
@@ -2225,33 +2263,24 @@ impl ClickGuiState {
         let ty = by + 3.0;
         if e.text.line_limit == 0 {
             let rows = EDITOR_MAX_LINES;
-            let caret = e.text.inner.cursor;
-            if caret != e.caret {
-                e.caret = caret;
-                let row = e.text.caret_row(&p.atlas.font, inner_w);
-                e.top = e.top.clamp((row + 1).saturating_sub(rows), row);
-            }
-            let in_box = ui
-                .input
-                .mouse
-                .is_some_and(|m| m.x >= bx && m.x <= bx + bw && m.y >= by && m.y <= by + box_h);
-            if active && in_box && ui.input.scroll != 0.0 {
-                let step = (ui.input.scroll * EDITOR_WHEEL_ROWS).round() as isize;
-                e.top = (e.top as isize - step).max(0) as usize;
-            }
-            e.top = e.top.min(lines.saturating_sub(rows));
-            let shift = e.top as f32 * crate::text::LINE_HEIGHT;
+            let in_box = self.hit(ui, bx, by, bw, box_h);
+            let wheel = if active && in_box {
+                ui.input.scroll
+            } else {
+                0.0
+            };
+            let lines = e
+                .scroll
+                .update(&mut e.text, &p.atlas.font, inner_w, rows, wheel);
+            let top = e.scroll.top;
             if in_box {
+                let shift = top as f32 * crate::text::LINE_HEIGHT;
                 e.text
                     .handle_mouse(&self.mouse_input, &p.atlas.font, tx, ty - shift, inner_w);
             }
             e.text
-                .draw_rows(p, tx, ty, inner_w, look.text_title(), e.top, rows);
-            if lines > rows {
-                let th = (box_h * rows as f32 / lines as f32).max(4.0);
-                let tyy = by + (box_h - th) * e.top as f32 / (lines - rows) as f32;
-                p.rounded_rect(bx + bw - 3.0, tyy, 2.0, th, 1.0, look.text_dim());
-            }
+                .draw_rows(p, tx, ty, inner_w, look.text_title(), top, rows);
+            scroll_thumb(p, look, bx, by, bw, box_h, rows, lines, top);
         } else {
             e.text
                 .handle_mouse(&self.mouse_input, &p.atlas.font, tx, ty, inner_w);
@@ -2347,9 +2376,9 @@ impl ClickGuiState {
         let all = on == total && total > 0;
         let (px, py) = (x + pw - PILL_W - 4.0, y + (BLOCK_H - PILL_H) * 0.5);
         if on > 0 && !all {
-            pill_mixed(p, look, px, py);
+            kit::pill_mixed(p, look, px, py);
         } else {
-            pill(p, look, px, py, all);
+            kit::pill(p, look, px, py, all);
         }
         if self.press(ui, px, y, PILL_W + 4.0, BLOCK_H, active) {
             list.set_group(g, !all);
@@ -2745,7 +2774,7 @@ impl ClickGuiState {
             w - PILL_W - 4.0,
             if on { look.text() } else { look.text_dim() },
         );
-        pill(p, look, x + w - PILL_W, y + (TOGGLE_H - PILL_H) * 0.5, on);
+        kit::pill(p, look, x + w - PILL_W, y + (TOGGLE_H - PILL_H) * 0.5, on);
         on ^ self.press(ui, x, y, w, TOGGLE_H, active)
     }
 
@@ -2859,8 +2888,6 @@ impl ClickGuiState {
         }
 
         let fy = y + 13.0;
-        p.rounded_rect(x, fy, w, FIELD_H, 3.0, look.nest());
-
         let hovered = active && self.hit(ui, x, fy, w, FIELD_H);
         let mine = self.owner.field_on(slot).is_some();
         if !mine && self.press(ui, x, fy, w, FIELD_H, active) {
@@ -2871,12 +2898,12 @@ impl ClickGuiState {
             self.owner = KeyOwner::None;
         }
 
-        let guard = p.push_clip(x + 3.0, fy, w - 6.0, FIELD_H);
-        if self.owner.field_on(slot).is_some() {
+        let focused = self.owner.field_on(slot).is_some();
+        let guard = field_frame(p, look, x, fy, w, FIELD_H, focused);
+        if focused {
             self.sync_pointer(ui, active);
         }
         if let Some(f) = self.owner.field_on(slot) {
-            p.fill(x + 2.0, fy + FIELD_H - 1.0, w - 4.0, 1.0, look.accent());
             f.text.color = look.text_title();
             f.text.handle_mouse(
                 &self.mouse_input,
@@ -3028,33 +3055,12 @@ impl ClickGuiState {
             w - bw - 4.0,
             if live { look.text() } else { look.text_dim() },
         );
-        p.rounded_rect(
-            bx,
-            y,
-            bw,
-            h,
-            3.0,
-            if !live {
-                look.nest_hi()
-            } else if hovered {
-                look.accent()
-            } else {
-                look.header()
-            },
-        );
-        p.text_plain(
-            text,
-            (bx + (bw - tw) * 0.5).floor(),
-            text_y(y, h),
-            if !live {
-                look.text_dim()
-            } else if hovered {
-                theme::TEXT_ON
-            } else {
-                look.text()
-            },
-            look.shadow,
-        );
+        let tone = if live {
+            kit::Tone::Action
+        } else {
+            kit::Tone::ActionIdle
+        };
+        kit::paint_button(p, look, bx, y, bw, h, text, tone, hovered);
         live && self.press(ui, bx, y, bw, h, active)
     }
 
@@ -3092,9 +3098,8 @@ impl ClickGuiState {
         let f = track_t_of(v, min, max, log);
         self.label(p, name, x, y + 1.0, w - tw - 4.0, look.text());
 
-        p.rounded_rect(x, ty, w, TRACK_H, TRACK_H * 0.5, look.track());
-        p.rounded_rect(x, ty, w * f, TRACK_H, TRACK_H * 0.5, look.accent());
-        knob(p, x + w * f, ty);
+        kit::track_span(p, look, x, ty, w, 0.0, f);
+        kit::knob(p, x + w * f, ty);
         v
     }
 
@@ -3120,12 +3125,15 @@ impl ClickGuiState {
         let (mut lo, mut hi) = (low, high);
         let ty = y + TRACK_Y;
 
-        let nearer = ui
-            .mouse()
-            .map(|m| {
-                let t = ((m.x - x) / w).clamp(0.0, 1.0);
+        let nearer = self
+            .track_t(ui, x, w)
+            .map(|t| {
                 let at = |v| (t - track_t_of(v, min, max, log)).abs();
-                u8::from(at(hi) < at(lo))
+                if lo == hi {
+                    u8::from(t > track_t_of(lo, min, max, log))
+                } else {
+                    u8::from(at(hi) < at(lo))
+                }
             })
             .unwrap_or(0);
         if self.grab(ui, id, nearer, x, w, y, active)
@@ -3156,17 +3164,9 @@ impl ClickGuiState {
         let (fl, fh) = (track_t_of(lo, min, max, log), track_t_of(hi, min, max, log));
         self.label(p, name, x, y + 1.0, w - hw - sep_w - lw - 4.0, look.text());
 
-        p.rounded_rect(x, ty, w, TRACK_H, TRACK_H * 0.5, look.track());
-        p.rounded_rect(
-            x + w * fl,
-            ty,
-            w * (fh - fl),
-            TRACK_H,
-            TRACK_H * 0.5,
-            look.accent(),
-        );
-        knob(p, x + w * fl, ty);
-        knob(p, x + w * fh, ty);
+        kit::track_span(p, look, x, ty, w, fl, fh);
+        kit::knob(p, x + w * fl, ty);
+        kit::knob(p, x + w * fh, ty);
         (lo, hi)
     }
 
@@ -3191,42 +3191,17 @@ impl ClickGuiState {
         let open = self.dropdown == Some(id);
         let box_h = CHOICE_H;
         let hovered = self.lit(ui, x, y, w, box_h, active);
-        p.rounded_rect(
+        kit::dropdown_box(
+            p,
+            look,
             x,
             y,
             w,
             box_h,
-            TAB_RADIUS,
-            if hovered {
-                look.nest_hi()
-            } else {
-                look.header()
-            },
-        );
-        let picked = shown(index as usize);
-        let vw = p.atlas.font.width_str(picked);
-        p.text_plain(
-            picked,
-            x + w - 12.0 - vw,
-            text_y(y, box_h),
-            look.text(),
-            look.shadow,
-        );
-        self.label(
-            p,
             name,
-            x + 4.0,
-            text_y(y, box_h),
-            w - 20.0 - vw,
-            look.text_dim(),
-        );
-        theme::chevron(
-            p,
-            x + w - 9.0,
-            (y + box_h * 0.5).floor() - 2.0,
-            6.0,
-            !open,
-            look.text_dim(),
+            shown(index as usize),
+            open,
+            hovered,
         );
         if self.press(ui, x, y, w, box_h, active) {
             self.dropdown = if open { None } else { Some(id) };
@@ -3235,35 +3210,12 @@ impl ClickGuiState {
             return index;
         }
 
-        p.rounded_rect(
-            x,
-            y + box_h,
-            w,
-            options_h(options.len()),
-            TAB_RADIUS,
-            look.header(),
-        );
+        kit::option_list(p, look, x, y + box_h, w, options.len());
         let mut oy = y + box_h + options_h(0);
         for i in 0..options.len() {
             let on = i as u8 == index;
             let over = self.lit(ui, x, oy, w, OPTION_H, active);
-            if on || over {
-                p.rounded_rect(
-                    x,
-                    oy,
-                    w,
-                    OPTION_H,
-                    2.0,
-                    if on { look.accent() } else { look.row_hover() },
-                );
-            }
-            p.text_plain(
-                shown(i),
-                x + 5.0,
-                text_y(oy, OPTION_H),
-                if on { theme::TEXT_ON } else { look.text() },
-                look.shadow,
-            );
+            kit::option_row(p, look, x, oy, w, shown(i), on, over);
             if self.press(ui, x, oy, w, OPTION_H, active) {
                 index = i as u8;
                 self.dropdown = None;
@@ -3449,7 +3401,7 @@ const EDITOR_W: f32 = 240.0;
 const EDITOR_MIN_LINES: usize = 2;
 const EDITOR_MAX_LINES: usize = 8;
 const EDITOR_SCROLL_LEN: usize = 512;
-const EDITOR_WHEEL_ROWS: f32 = 3.0;
+const TEXT_WHEEL_ROWS: f32 = 3.0;
 const EDITOR_PAD: f32 = 7.0;
 
 #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
@@ -3464,10 +3416,8 @@ pub(crate) fn search_field(
     h: f32,
     hint: &str,
 ) {
-    p.rounded_rect(x, y, w, h, 3.0, look.nest());
-    p.fill(x + 2.0, y + h - 1.0, w - 4.0, 1.0, look.accent());
+    let guard = field_frame(p, look, x, y, w, h, true);
     field.color = look.text_title();
-    let guard = p.push_clip(x + 3.0, y, w - 6.0, h);
     if let Some(pointer) = pointer {
         field.handle_mouse(pointer, &p.atlas.font, x + 4.0, y, w - 8.0, h);
     }
@@ -3478,38 +3428,51 @@ pub(crate) fn search_field(
     p.pop_clip(guard);
 }
 
-fn pill(p: &mut Painter, look: Look, x: f32, y: f32, on: bool) {
-    let (w, h) = (PILL_W, PILL_H);
-    p.rounded_rect(
-        x,
-        y,
-        w,
-        h,
-        h * 0.5,
-        if on { look.accent() } else { look.track() },
-    );
-    let knob = h - 1.0;
-    let kx = if on { x + w - knob - 0.5 } else { x + 0.5 };
-    p.rounded_rect(kx, y + 0.5, knob, knob, knob * 0.5, theme::KNOB);
+fn field_box(p: &mut Painter, look: Look, x: f32, y: f32, w: f32, h: f32, underline: bool) {
+    p.rounded_rect(x, y, w, h, 3.0, look.nest());
+    if underline {
+        p.fill(x + 2.0, y + h - 1.0, w - 4.0, 1.0, look.accent());
+    }
 }
 
-fn pill_mixed(p: &mut Painter, look: Look, x: f32, y: f32) {
-    let (w, h) = (PILL_W, PILL_H);
-    p.rounded_rect(x, y, w, h, h * 0.5, look.accent());
-    let knob = h - 1.0;
-    let kx = (x + (w - knob) * 0.5).floor();
-    p.rounded_rect(kx, y + 0.5, knob, knob, knob * 0.5, theme::KNOB);
+fn field_frame(
+    p: &mut Painter,
+    look: Look,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    underline: bool,
+) -> crate::gui::painter::ClipGuard {
+    field_box(p, look, x, y, w, h, underline);
+    p.push_clip(x + 3.0, y, w - 6.0, h)
 }
 
-fn knob(p: &mut Painter, x: f32, ty: f32) {
-    let r = KNOB_D * 0.5;
+#[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+fn scroll_thumb(
+    p: &mut Painter,
+    look: Look,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rows: usize,
+    lines: usize,
+    top: usize,
+) {
+    if lines <= rows {
+        return;
+    }
+    let track = h - 4.0;
+    let thumb = (track * rows as f32 / lines as f32).max(6.0);
+    let at = (track - thumb) * top as f32 / (lines - rows) as f32;
     p.rounded_rect(
-        x - r,
-        ty + TRACK_H * 0.5 - r,
-        KNOB_D,
-        KNOB_D,
-        r,
-        theme::KNOB,
+        x + w - 3.0,
+        y + 2.0 + at,
+        2.0,
+        thumb,
+        1.0,
+        0xFF00_0000 | look.text_dim(),
     );
 }
 

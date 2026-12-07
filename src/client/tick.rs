@@ -859,7 +859,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         );
     }
 
-    let (inv_actions, horse) = {
+    let (inv_actions, horse, advanced_tooltips) = {
         let mut s = shared.lock().unwrap();
         let actions = std::mem::take(&mut s.session.inv_actions);
         if let Some(hint) = actions.iter().rev().find_map(|a| match a {
@@ -881,17 +881,21 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         } else {
             s.session.horse.clone()
         };
-        (actions, horse)
+        (actions, horse, s.session.advanced_tooltips)
     };
     let applied_clicks = inv_actions.len();
     let closing = inv_actions.iter().any(|a| matches!(a, InvAction::Close));
-    let applied = apply_inv_actions(bot, inv_actions, horse);
+    let applied = apply_inv_actions(bot, inv_actions, horse, advanced_tooltips);
     if applied.creative_cursor.is_some()
         || !applied.horse_selected.is_empty()
         || !applied.chat.is_empty()
+        || applied.saved_hotbars.is_some()
     {
         let mut s = shared.lock().unwrap();
         let session = &mut s.session;
+        if applied.saved_hotbars.is_some() {
+            session.saved_hotbars = applied.saved_hotbars;
+        }
         #[cfg(feature = "click_gui")]
         for line in applied.chat {
             crate::modules::chat_math::show_local_spans(session, line);

@@ -319,7 +319,7 @@ fn new_summary(folder: String, settings: &WorldSettings) -> WorldSummary {
     WorldSummary {
         folder,
         settings: settings.clone(),
-        last_played: now_millis(),
+        last_played: crate::platform::time::unix_ms(),
         version: crate::ASSET_VERSION.to_string(),
         locked: false,
         icon: None,
@@ -506,12 +506,6 @@ fn check_folder(folder: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-pub(crate) fn now_millis() -> u64 {
-    crate::platform::time::SystemTime::now()
-        .duration_since(crate::platform::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 #[cfg(test)]

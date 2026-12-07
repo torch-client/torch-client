@@ -1,0 +1,13 @@
+{
+  "packet_log.capture_noisy": "Capture chunk and movement packets",
+  "packet_log.clear": "Clear",
+  "packet_log.copy": "Copy",
+  "packet_log.edit": "Edit",
+  "packet_log.filters": "Filters",
+  "packet_log.not_retroactive": "not retroactive: excluded packets are never copied",
+  "packet_log.resend": "Resend",
+  "packet_log.reset_filters": "Reset filters",
+  "packet_log.search": "Search",
+  "packet_log.starting_in": "Starting in %s",
+  "packet_log.stop_capture": "Stop capture"
+}

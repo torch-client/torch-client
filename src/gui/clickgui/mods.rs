@@ -1,51 +1,47 @@
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
 
+use super::kit::Tone;
 use super::{
-    BIND_H, BindTarget, ClickGuiState, Focus, INDENT, KeyOwner, Overlay, PILL_H, PILL_W, TAB_MODS,
-    TIP_LINE, Tab, Ui, Window, pill, text_y, theme,
+    BIND_H, BindTarget, ClickGuiState, Focus, INDENT, KeyOwner, Look, Overlay, PILL_H, PILL_W,
+    TAB_MODS, TIP_LINE, Tab, Ui, Window, kit,
 };
 use crate::gui::painter::Painter;
 use crate::lang::{tr, trf, trn};
 use crate::modules::registry::{self, COUNT, ModuleIx, SETTING_COUNT};
 use crate::modules::script::{self, Verdict};
 
-static DROPPED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
-pub(crate) fn collect_drops(
-    mut drops: bevy::prelude::MessageReader<bevy::window::FileDragAndDrop>,
-    state: bevy::prelude::Res<crate::gui::GuiState>,
-) {
-    let on_tab = state.screen == crate::gui::Screen::ClickGui && state.clickgui.tab == Tab::Mods;
-    for drop in drops.read() {
-        if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = drop
-            && on_tab
-        {
-            DROPPED
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(path_buf.clone());
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use crate::platform::upload::{self, Taker};
-        upload::accept(Taker::Mods, on_tab);
-        DROPPED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(upload::take(Taker::Mods));
-    }
+pub(crate) fn tab_is_up(state: &crate::gui::GuiState) -> bool {
+    state.screen == crate::gui::Screen::ClickGui && state.clickgui.tab == Tab::Mods
 }
 
-pub(super) const PENDING: u32 = 0xFF_FF_55;
+pub(super) const PENDING: u32 = crate::text::YELLOW;
 
-pub(super) const ERROR: u32 = 0xFF_55_55;
-pub(super) const OK: u32 = 0x55_FF_55;
+pub(super) const ERROR: u32 = crate::text::RED;
+pub(super) const OK: u32 = crate::text::GREEN;
 
 pub(super) const CARD_PAD: f32 = 5.0;
 pub(super) const CARD_GAP: f32 = 5.0;
 pub(super) const STRIP_W: f32 = 2.0;
+
+pub(super) fn card(
+    p: &mut Painter,
+    look: Look,
+    x: f32,
+    top: f32,
+    w: f32,
+    h: f32,
+    strip: u32,
+) -> (f32, f32, f32) {
+    if h > 0.0 {
+        p.rounded_rect(x, top, w, h, look.radius, look.nest());
+        p.rounded_rect(x, top, STRIP_W, h, 1.0, 0xFF00_0000 | strip);
+    }
+    (
+        x + STRIP_W + CARD_PAD,
+        w - STRIP_W - 2.0 * CARD_PAD,
+        top + CARD_PAD,
+    )
+}
 
 enum Act {
     Reload,
@@ -67,13 +63,6 @@ pub(super) const MODS_W: f32 = 330.0;
 const TILE_MIN_W: f32 = 100.0;
 const TILE_H: f32 = 2.0 * CARD_PAD + 3.0 * TIP_LINE;
 const TILE_GAP: f32 = 4.0;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Style {
-    Primary,
-    Plain,
-    Idle,
-}
 
 impl ClickGuiState {
     pub(super) fn sync_scripts(&mut self) {
@@ -128,21 +117,21 @@ impl ClickGuiState {
         let busy = script::busy();
         let profile = crate::modules::store().profile();
         let (reload, style) = if busy {
-            (tr!("clickgui.mods.reloading"), Style::Idle)
+            (tr!("clickgui.mods.reloading"), Tone::Idle)
         } else {
-            (tr!("clickgui.mods.reload"), Style::Primary)
+            (tr!("clickgui.mods.reload"), Tone::Primary)
         };
         let explore = tr!("clickgui.mods.explore");
         #[cfg(not(target_arch = "wasm32"))]
         let buttons = [
             (reload, style, Act::Reload),
-            (tr!("clickgui.mods.open_folder"), Style::Plain, Act::Folder),
-            (explore, Style::Plain, Act::Explore),
+            (tr!("clickgui.mods.open_folder"), Tone::Plain, Act::Folder),
+            (explore, Tone::Plain, Act::Explore),
         ];
         #[cfg(target_arch = "wasm32")]
         let buttons = [
             (reload, style, Act::Reload),
-            (explore, Style::Plain, Act::Explore),
+            (explore, Tone::Plain, Act::Explore),
         ];
         let n = buttons.len() as f32;
         let cell = ((iw - 4.0 * (n - 1.0)) / n).floor();
@@ -158,7 +147,7 @@ impl ClickGuiState {
         };
         for (k, (label, style, chosen)) in buttons.into_iter().enumerate() {
             let (bx, by) = (ix + k as f32 * step_x, cy + k as f32 * step_y);
-            if self.button(p, ui, bx, by, bw, bh, label, style, active) && style != Style::Idle {
+            if self.button(p, ui, bx, by, bw, bh, label, style, active) && style != Tone::Idle {
                 act = Some(chosen);
             }
         }
@@ -166,7 +155,7 @@ impl ClickGuiState {
         let new = tr!("clickgui.mods.new");
         let nw = (p.atlas.font.width_str(new) + 16.0).floor();
         let dw = iw - nw - 4.0;
-        if self.button(p, ui, ix + dw + 4.0, cy, nw, bh, new, Style::Plain, active) {
+        if self.button(p, ui, ix + dw + 4.0, cy, nw, bh, new, Tone::Plain, active) {
             act = Some(Act::Author(None));
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -178,7 +167,7 @@ impl ClickGuiState {
             dw,
             bh,
             tr!("clickgui.mods.drop_native"),
-            Style::Idle,
+            Tone::Idle,
             active,
         );
         #[cfg(target_arch = "wasm32")]
@@ -190,14 +179,14 @@ impl ClickGuiState {
             dw,
             bh,
             tr!("clickgui.mods.drop_web"),
-            Style::Plain,
+            Tone::Plain,
             active,
         ) {
             crate::platform::upload::choose_mods();
         }
         cy += bh + 6.0;
 
-        let dropped = std::mem::take(&mut *DROPPED.lock().unwrap_or_else(PoisonError::into_inner));
+        let dropped = crate::gui::drops::take(crate::gui::drops::Owner::ModsTab);
         if !dropped.is_empty() {
             let checked = script::check_drop(dropped, &self.mod_drop);
             self.mod_drop.extend(checked);
@@ -292,13 +281,8 @@ impl ClickGuiState {
                 } else {
                     ERROR
                 };
-                if h > 0.0 {
-                    p.rounded_rect(ix, cy, iw, h, look.radius, look.nest());
-                    p.rounded_rect(ix, cy, STRIP_W, h, 1.0, 0xFF00_0000 | strip);
-                }
-                let cx = ix + STRIP_W + CARD_PAD;
-                let cw = iw - STRIP_W - 2.0 * CARD_PAD;
-                cy += CARD_PAD;
+                let (cx, cw, body) = card(p, look, ix, cy, iw, h, strip);
+                cy = body;
 
                 let version = m.version.as_deref().unwrap_or("");
                 let vw = p.atlas.font.width_str(version);
@@ -416,9 +400,9 @@ impl ClickGuiState {
                     let text = if g.granted { g.block } else { g.allow };
                     let lw = (p.atlas.font.width_str(text) + 12.0).floor();
                     let style = if g.granted {
-                        Style::Plain
+                        Tone::Plain
                     } else {
-                        Style::Primary
+                        Tone::Primary
                     };
                     if self.button(p, ui, cx, cy, lw, bh, text, style, active) {
                         act = Some(Act::SetGrant(m.id.clone(), g.perm, !g.granted));
@@ -432,7 +416,7 @@ impl ClickGuiState {
                     cy = self.paragraph(p, cx, cy, cw, &q, PENDING);
                     cy += 2.0;
                     let half = ((cw - 4.0) * 0.5).floor();
-                    let style = if busy { Style::Idle } else { Style::Primary };
+                    let style = if busy { Tone::Idle } else { Tone::Primary };
                     if self.button(
                         p,
                         ui,
@@ -456,7 +440,7 @@ impl ClickGuiState {
                         cw - half - 4.0,
                         bh,
                         cancel,
-                        Style::Plain,
+                        Tone::Plain,
                         active,
                     ) {
                         act = Some(Act::AskUninstall(None));
@@ -464,7 +448,7 @@ impl ClickGuiState {
                 } else {
                     let reset = tr!("clickgui.mods.reset_data");
                     let rw = (p.atlas.font.width_str(reset) + 12.0).floor();
-                    if self.button(p, ui, cx + cw - rw, cy, rw, bh, reset, Style::Plain, active)
+                    if self.button(p, ui, cx + cw - rw, cy, rw, bh, reset, Tone::Plain, active)
                         && !busy
                     {
                         act = Some(Act::Reset(m.id.clone()));
@@ -473,13 +457,13 @@ impl ClickGuiState {
                         let edit = tr!("clickgui.mods.edit");
                         let ew = (p.atlas.font.width_str(edit) + 16.0).floor();
                         let ex = cx + cw - rw - 4.0 - ew;
-                        if self.button(p, ui, ex, cy, ew, bh, edit, Style::Primary, active) {
+                        if self.button(p, ui, ex, cy, ew, bh, edit, Tone::Primary, active) {
                             act = Some(Act::Author(Some(m.file.clone())));
                         }
                     }
                     let delete = tr!("clickgui.mods.delete");
                     let uw = (p.atlas.font.width_str(delete) + 12.0).floor();
-                    if self.button(p, ui, cx, cy, uw, bh, delete, Style::Plain, active) && !busy {
+                    if self.button(p, ui, cx, cy, uw, bh, delete, Tone::Plain, active) && !busy {
                         act = Some(Act::AskUninstall(Some(m.id.clone())));
                     }
                 }
@@ -588,7 +572,7 @@ impl ClickGuiState {
             cx + cw - PILL_W,
             cy + ((TIP_LINE - PILL_H) * 0.5).floor() - 1.0,
         );
-        pill(p, look, sx, sy, !m.disabled);
+        kit::pill(p, look, sx, sy, !m.disabled);
         let name = m.name.as_deref().unwrap_or(&m.id);
         let ink = if m.disabled {
             look.text_dim()
@@ -628,14 +612,7 @@ impl ClickGuiState {
     ) -> f32 {
         let look = self.look;
         let bh = BIND_H - 1.0;
-        let h = self.drop_card_h;
-        if h > 0.0 {
-            p.rounded_rect(ix, top, iw, h, look.radius, look.nest());
-            p.rounded_rect(ix, top, STRIP_W, h, 1.0, 0xFF00_0000 | PENDING);
-        }
-        let cx = ix + STRIP_W + CARD_PAD;
-        let cw = iw - STRIP_W - 2.0 * CARD_PAD;
-        let mut cy = top + CARD_PAD;
+        let (cx, cw, mut cy) = card(p, look, ix, top, iw, self.drop_card_h, PENDING);
 
         let installs = self.mod_drop.iter().filter(|c| c.installs()).count();
         let question = trn!("clickgui.mods.install_question", installs);
@@ -684,9 +661,9 @@ impl ClickGuiState {
         cy += 2.0;
         let half = ((cw - 4.0) * 0.5).floor();
         let style = if installs > 0 && !busy {
-            Style::Primary
+            Tone::Primary
         } else {
-            Style::Idle
+            Tone::Idle
         };
         if self.button(
             p,
@@ -698,7 +675,7 @@ impl ClickGuiState {
             tr!("clickgui.mods.install"),
             style,
             active,
-        ) && style == Style::Primary
+        ) && style == Tone::Primary
         {
             *act = Some(Act::Install);
         }
@@ -711,7 +688,7 @@ impl ClickGuiState {
             cw - half - 4.0,
             bh,
             cancel,
-            Style::Plain,
+            Tone::Plain,
             active,
         ) {
             *act = Some(Act::Cancel);
@@ -745,7 +722,7 @@ impl ClickGuiState {
             dw,
             bh,
             dismiss,
-            Style::Plain,
+            Tone::Plain,
             active,
         ) {
             script::clear_install_note();
@@ -800,39 +777,11 @@ impl ClickGuiState {
         w: f32,
         h: f32,
         text: &str,
-        style: Style,
+        style: Tone,
         active: bool,
     ) -> bool {
-        let look = self.look;
-        let hovered = self.lit(ui, x, y, w, h, active) && style != Style::Idle;
-        let (fill, ink) = match style {
-            Style::Primary => (
-                if hovered {
-                    look.accent_hi()
-                } else {
-                    look.accent()
-                },
-                theme::TEXT_ON,
-            ),
-            Style::Plain => (
-                if hovered {
-                    look.nest_hi()
-                } else {
-                    look.header()
-                },
-                look.text(),
-            ),
-            Style::Idle => (look.header(), look.text_dim()),
-        };
-        p.rounded_rect(x, y, w, h, 3.0, fill);
-        let tw = p.atlas.font.width_str(text);
-        p.text_plain(
-            text,
-            (x + (w - tw) * 0.5).floor(),
-            text_y(y, h),
-            ink,
-            look.shadow,
-        );
+        let lit = self.lit(ui, x, y, w, h, active);
+        kit::paint_button(p, self.look, x, y, w, h, text, style, lit);
         self.press(ui, x, y, w, h, active)
     }
 }

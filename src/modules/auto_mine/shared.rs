@@ -100,6 +100,20 @@ pub(in crate::modules) fn breakable(cache: &mut HashMap<u32, bool>, state: Block
     })
 }
 
+pub(in crate::modules) fn dist2(a: BlockPos, b: BlockPos) -> i64 {
+    let d = [a.x - b.x, a.y - b.y, a.z - b.z].map(i64::from);
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+}
+
+pub(in crate::modules) fn eye_d2(p: BlockPos, eye: [f64; 3]) -> f64 {
+    let c = [
+        f64::from(p.x) + 0.5,
+        f64::from(p.y) + 0.5,
+        f64::from(p.z) + 0.5,
+    ];
+    (0..3).map(|i| (c[i] - eye[i]).powi(2)).sum()
+}
+
 pub(in crate::modules) fn aim_at(
     chunks: &azalea_world::ChunkStorage,
     eye: [f64; 3],

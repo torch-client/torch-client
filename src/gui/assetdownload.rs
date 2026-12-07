@@ -1,3 +1,5 @@
+#[cfg(all(feature = "audio", not(feature = "small_audio")))]
+use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::client::assets::{
@@ -15,7 +17,35 @@ const TOP_UP_PROMPT: Key = Key::of("install.top_up_prompt");
 
 static TOP_UP: AtomicBool = AtomicBool::new(false);
 
+#[cfg(not(all(feature = "audio", not(feature = "small_audio"))))]
 static INSTALL_AUDIO: AtomicBool = AtomicBool::new(true);
+
+#[cfg(all(feature = "audio", not(feature = "small_audio")))]
+static AUDIO_SET: AtomicU8 = AtomicU8::new(AUDIO_FULL);
+#[cfg(all(feature = "audio", not(feature = "small_audio")))]
+const AUDIO_FULL: u8 = 0;
+#[cfg(all(feature = "audio", not(feature = "small_audio")))]
+const AUDIO_SMALL: u8 = 1;
+#[cfg(all(feature = "audio", not(feature = "small_audio")))]
+const AUDIO_NONE: u8 = 2;
+
+fn reset_audio() {
+    #[cfg(all(feature = "audio", not(feature = "small_audio")))]
+    AUDIO_SET.store(AUDIO_FULL, Ordering::Relaxed);
+    #[cfg(not(all(feature = "audio", not(feature = "small_audio"))))]
+    INSTALL_AUDIO.store(true, Ordering::Relaxed);
+}
+
+#[cfg(all(feature = "audio", not(feature = "small_audio")))]
+fn audio_request() -> (bool, bool) {
+    let set = AUDIO_SET.load(Ordering::Relaxed);
+    (set != AUDIO_NONE, set == AUDIO_SMALL)
+}
+
+#[cfg(not(all(feature = "audio", not(feature = "small_audio"))))]
+fn audio_request() -> (bool, bool) {
+    (INSTALL_AUDIO.load(Ordering::Relaxed), false)
+}
 
 static INSTALL_SINGLEPLAYER: AtomicBool = AtomicBool::new(true);
 
@@ -28,7 +58,7 @@ pub(crate) fn check_missing(state: &mut GuiState) -> bool {
     }
     TOP_UP.store(true, Ordering::Relaxed);
     FOR_WORLDS.store(false, Ordering::Relaxed);
-    INSTALL_AUDIO.store(true, Ordering::Relaxed);
+    reset_audio();
     INSTALL_SINGLEPLAYER.store(true, Ordering::Relaxed);
     state.nav = Some(Screen::AssetDownload);
     true
@@ -45,13 +75,16 @@ pub(crate) fn fetch_singleplayer(state: &mut GuiState) {
 }
 
 fn begin(dl: &'static Download) {
+    let (sounds, small_sounds) = audio_request();
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-    let sounds =
-        INSTALL_AUDIO.load(Ordering::Relaxed) && !crate::client::assets::transfer::kept_sounds();
-    #[cfg(not(all(target_arch = "wasm32", feature = "asset_download")))]
-    let sounds = INSTALL_AUDIO.load(Ordering::Relaxed);
+    let sounds = sounds && !crate::client::assets::transfer::kept_sounds();
     let singleplayer = INSTALL_SINGLEPLAYER.load(Ordering::Relaxed);
-    dl.start(crate::ASSET_VERSION.to_string(), sounds, singleplayer);
+    dl.start(
+        crate::ASSET_VERSION.to_string(),
+        sounds,
+        small_sounds,
+        singleplayer,
+    );
 }
 
 fn leave_label() -> &'static str {
@@ -168,10 +201,13 @@ const PERCENT_INSET: f32 = 18.0;
 const BOX_RIGHT: f32 = PERCENT_INSET * 2.0;
 
 const ASSETS_SIZE: &str = "43.7 MiB";
+const FULL_AUDIO_SIZE: &str = "330 MiB";
+const SMALL_AUDIO_SIZE: &str = "2.1 MiB";
+#[cfg(not(all(feature = "audio", not(feature = "small_audio"))))]
 const AUDIO_SIZE: &str = if cfg!(feature = "small_audio") {
-    "2.1 MiB"
+    SMALL_AUDIO_SIZE
 } else {
-    "330 MiB"
+    FULL_AUDIO_SIZE
 };
 const CONTACTING: Key = Key::of("install.contacting");
 const ASSETS_NAME: Key = Key::of("install.built_in");
@@ -376,15 +412,7 @@ fn prompt_boxes(p: &mut Painter, ctx: &ScreenCtx, mut y: f32) -> f32 {
         box_text(p, x + BOX_PAD, y, AUDIO_NAME.get(), FROM_FILE.get(), DETAIL);
         y += BOX_H + BOX_GAP;
     } else if offers_sounds() {
-        tick_box(
-            p,
-            ctx,
-            (x, w),
-            y,
-            &INSTALL_AUDIO,
-            AUDIO_NAME.get(),
-            AUDIO_SIZE,
-        );
+        audio_box(p, ctx, (x, w), y);
         y += BOX_H + BOX_GAP;
     }
     if offers_singleplayer() {
@@ -406,6 +434,42 @@ fn prompt_boxes(p: &mut Painter, ctx: &ScreenCtx, mut y: f32) -> f32 {
     y + BOX_GAP
 }
 
+#[cfg(not(all(feature = "audio", not(feature = "small_audio"))))]
+fn audio_box(p: &mut Painter, ctx: &ScreenCtx, span: (f32, f32), y: f32) {
+    tick_box(
+        p,
+        ctx,
+        span,
+        y,
+        &INSTALL_AUDIO,
+        AUDIO_NAME.get(),
+        AUDIO_SIZE,
+    );
+}
+
+#[cfg(all(feature = "audio", not(feature = "small_audio")))]
+fn audio_box(p: &mut Painter, ctx: &ScreenCtx, (x, w): (f32, f32), y: f32) {
+    let hovered = ctx.hovering(x, y, w, BOX_H);
+    if hovered && ctx.input.left_click {
+        let next = (AUDIO_SET.load(Ordering::Relaxed) + 1) % 3;
+        AUDIO_SET.store(next, Ordering::Relaxed);
+    }
+    let set = AUDIO_SET.load(Ordering::Relaxed);
+    chrome(p, x, y, w, BOX_H, hovered);
+    let inset = match set {
+        AUDIO_FULL => Some(CHECK_INSET),
+        AUDIO_SMALL => Some(CHECK_INSET + 2.0),
+        _ => None,
+    };
+    check_square(p, (x, w), y, inset);
+    let line = match set {
+        AUDIO_FULL => trf!("install.audio_full", FULL_AUDIO_SIZE),
+        AUDIO_SMALL => trf!("install.audio_small", SMALL_AUDIO_SIZE),
+        _ => tr!("install.audio_none").to_owned(),
+    };
+    box_text(p, x + BOX_PAD, y, AUDIO_NAME.get(), &line, DETAIL);
+}
+
 fn tick_box(
     p: &mut Painter,
     ctx: &ScreenCtx,
@@ -420,21 +484,24 @@ fn tick_box(
         tick.fetch_xor(true, Ordering::Relaxed);
     }
     chrome(p, x, y, w, BOX_H, hovered);
+    check_square(
+        p,
+        (x, w),
+        y,
+        tick.load(Ordering::Relaxed).then_some(CHECK_INSET),
+    );
+    box_text(p, x + BOX_PAD, y, name, size, DETAIL);
+}
+
+fn check_square(p: &mut Painter, (x, w): (f32, f32), y: f32, inset: Option<f32>) {
     let check_x = x + w - BOX_PAD - CHECK_SIZE;
     let check_y = y + ((BOX_H - CHECK_SIZE) * 0.5).floor();
     p.fill(check_x, check_y, CHECK_SIZE, CHECK_SIZE, 0xFF0A0A0C);
-    if tick.load(Ordering::Relaxed) {
-        let inner = CHECK_SIZE - CHECK_INSET * 2.0;
-        p.fill(
-            check_x + CHECK_INSET,
-            check_y + CHECK_INSET,
-            inner,
-            inner,
-            GREEN,
-        );
+    if let Some(inset) = inset {
+        let inner = CHECK_SIZE - inset * 2.0;
+        p.fill(check_x + inset, check_y + inset, inner, inner, GREEN);
     }
     p.outline(check_x, check_y, CHECK_SIZE, CHECK_SIZE, EDGE);
-    box_text(p, x + BOX_PAD, y, name, size, DETAIL);
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]

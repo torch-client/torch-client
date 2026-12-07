@@ -228,6 +228,21 @@ fn builtin_children(b: &mut B, shape: Shape, table: &Table) -> (bool, Vec<usize>
             out.push(b.lit("trust", false, sides));
             (true, out)
         }
+        Shape::Locate => {
+            use crate::modules::locate::{STRUCTURE_TAGS, STRUCTURES, Target};
+            let mut names: Vec<String> = Target::ALL.iter().map(|t| t.word().to_string()).collect();
+            names.extend(STRUCTURES.iter().map(|s| s.to_string()));
+            names.extend(STRUCTURE_TAGS.iter().map(|s| format!("#{s}")));
+            names.sort_unstable();
+            names.dedup();
+            let mut out = b.lits(names.iter().map(String::as_str), true, &[]);
+            out.extend(b.lits(["lodestone", "cancel"], true, &[]));
+            let clear = b.lit("clear", true, vec![]);
+            let value = b.arg(tr!("commands.arg.seed"), greedy(), true, vec![]);
+            out.push(b.lit("seed", true, vec![clear, value]));
+            out.push(b.arg(tr!("commands.arg.structure"), greedy(), true, vec![]));
+            (false, out)
+        }
         Shape::Friend => {
             let player = b.arg(
                 tr!("commands.arg.player"),

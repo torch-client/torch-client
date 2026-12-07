@@ -5,7 +5,6 @@ use azalea::block::properties::Charges;
 use azalea::entity::Physics;
 use azalea::entity::inventory::Inventory;
 use azalea::movement::LastSentInput;
-use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
 use azalea::physics::collision::BlockWithShape;
 use azalea_core::aabb::Aabb;
 use azalea_core::direction::Direction;
@@ -14,11 +13,12 @@ use azalea_core::position::{BlockPos, Vec3};
 use azalea_registry::builtin::{BlockKind, ItemKind};
 use azalea_world::World;
 
+use super::hotbar::{Restore, held_or_first};
 use super::registry::{Id, safe_anchor as setting};
-use super::sent::{Look, look_at, sent_view, view_vector};
+use super::sent::{Look, distance, look_at, outline_trace, sent_view, view_vector};
 use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, roll, store, turn};
-use crate::play::interaction::{module_place, module_use_on, select_hotbar_slot};
+use crate::play::interaction::{module_place, module_use_on};
 use crate::play::placement::{has_use_interaction, replaceable};
 use crate::session::{CameraAim, InteractionHand, SharedMutex};
 
@@ -68,13 +68,6 @@ struct Job {
 enum Stage {
     Charge,
     Shield,
-}
-
-#[derive(Clone, Copy)]
-struct Restore {
-    home: u8,
-    taken: u8,
-    at: i64,
 }
 
 enum Act {
@@ -186,7 +179,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Stopped => {
             let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
             if let Some(r) = run.restore {
-                put_back(bot, r);
+                r.put_back(bot);
             }
             shared.lock().unwrap().session.safe_anchor = None;
             return;
@@ -223,14 +216,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         run.aim = None;
     }
 
-    if !busy
-        && let Some(r) = run.restore
-        && r.at < now
-    {
-        if s.flag(setting::SWAP_BACK) {
-            put_back(bot, r);
-        }
-        run.restore = None;
+    if !busy {
+        Restore::release(&mut run.restore, bot, now, s.flag(setting::SWAP_BACK));
     }
 
     let camera = if s.flag(setting::SILENT) {
@@ -261,11 +248,7 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i6
                 .get(i as usize)
                 .is_some_and(|x| x.item == "glowstone")
         };
-        let hotbar = if is_glowstone(selected) {
-            Some(selected)
-        } else {
-            (0..9u8).find(|&i| is_glowstone(i))
-        };
+        let hotbar = held_or_first(selected, is_glowstone);
         (selected, hotbar)
     };
     let offhand = bot.component::<Inventory>().is_ok_and(|inv| {
@@ -333,7 +316,7 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i6
                 Some(slot) if slot == selected => InteractionHand::Main,
                 _ if offhand => InteractionHand::Off,
                 Some(slot) => {
-                    take(bot, run, selected, slot, now);
+                    Restore::take(&mut run.restore, bot, selected, slot, now);
                     InteractionHand::Main
                 }
                 None => return false,
@@ -355,7 +338,7 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i6
                 return false;
             };
             if slot != selected {
-                take(bot, run, selected, slot, now);
+                Restore::take(&mut run.restore, bot, selected, slot, now);
             }
             module_place(bot, shared, &hit, (look.pitch, look.yaw), shift);
             run.fence.push(hit.block_pos);
@@ -429,11 +412,12 @@ fn shield_support(
             eye[1] + (aim[1] - eye[1]) * 1.2,
             eye[2] + (aim[2] - eye[2]) * 1.2,
         ];
-        let hit = trace_to(w, eye, to);
+        let hit = outline_trace(w, eye, to);
+        let at = hit.location;
         (!hit.miss
             && hit.block_pos == support
             && hit.direction == face
-            && distance(eye, hit.location) <= REACH)
+            && distance(eye, [at.x, at.y, at.z]) <= REACH)
             .then_some((support, face, aim))
     })
 }
@@ -459,40 +443,7 @@ fn trace(w: &World, eye: [f64; 3], look: Look) -> Option<BlockHitResult> {
         eye[1] + d[1] * REACH,
         eye[2] + d[2] * REACH,
     ];
-    let hit = trace_to(w, eye, to);
-    (!hit.miss && distance(eye, hit.location) <= REACH).then_some(hit)
-}
-
-fn trace_to(w: &World, from: [f64; 3], to: [f64; 3]) -> BlockHitResult {
-    clip(
-        &w.chunks,
-        ClipContext {
-            from: Vec3::new(from[0], from[1], from[2]),
-            to: Vec3::new(to[0], to[1], to[2]),
-            block_shape_type: BlockShapeType::Outline,
-            fluid_pick_type: FluidPickType::None,
-            held_item: ItemKind::Air,
-            entity: None,
-        },
-    )
-}
-
-fn distance(a: [f64; 3], b: Vec3) -> f64 {
-    ((a[0] - b.x).powi(2) + (a[1] - b.y).powi(2) + (a[2] - b.z).powi(2)).sqrt()
-}
-
-fn take(bot: &Client, run: &mut Run, selected: u8, slot: u8, now: i64) {
-    let home = run.restore.map_or(selected, |r| r.home);
-    select_hotbar_slot(bot, slot);
-    run.restore = (home != slot).then_some(Restore {
-        home,
-        taken: slot,
-        at: now,
-    });
-}
-
-fn put_back(bot: &Client, r: Restore) {
-    if bot.selected_hotbar_slot().is_ok_and(|s| s == r.taken) {
-        select_hotbar_slot(bot, r.home);
-    }
+    let hit = outline_trace(w, eye, to);
+    let at = hit.location;
+    (!hit.miss && distance(eye, [at.x, at.y, at.z]) <= REACH).then_some(hit)
 }

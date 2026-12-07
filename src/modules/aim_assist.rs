@@ -7,7 +7,7 @@ use azalea_core::position::Vec3 as AzVec3;
 use azalea_registry::builtin::EntityKind;
 
 use super::registry::{Id, aim_assist as setting};
-use super::{Edge, MS_PER_TICK, Phase, roll, store, turn};
+use super::{Edge, Phase, delay_ticks, store, turn};
 use crate::session::{SharedMutex, SharedState};
 use crate::util::mth::wrap_degrees;
 use crate::util::offset_f32 as offset;
@@ -97,8 +97,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
 
     if TARGET.swap(id, Relaxed) != id {
-        let (lo, hi) = s.range(setting::REACTION);
-        ARM_AT.store(now + (roll(lo, hi) / MS_PER_TICK).round() as i64, Relaxed);
+        ARM_AT.store(now + delay_ticks(s.range(setting::REACTION)), Relaxed);
     }
     let armed = now >= ARM_AT.load(Relaxed);
     publish(&mut shared.lock().unwrap(), armed.then_some(id));

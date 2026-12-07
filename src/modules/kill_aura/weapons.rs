@@ -48,14 +48,14 @@ const ROWS: [(Weapon, &str, Key, bool); 8] = [
 
 static GROUPS: [Key; 1] = [Key::of("lists.weapons.group")];
 
-fn build_weapons() -> Built {
+fn build(all: bool) -> Built {
     let entries = ROWS
         .iter()
         .map(|&(_, label, shown, on)| Entry {
             group: 0,
             label: Cow::Borrowed(label),
             shown,
-            on,
+            on: on || all,
             color: 0,
         })
         .collect();
@@ -67,6 +67,14 @@ fn build_weapons() -> Built {
     (entries, keys)
 }
 
+fn build_weapons() -> Built {
+    build(false)
+}
+
+fn build_swap_weapons() -> Built {
+    build(true)
+}
+
 pub static WEAPONS: BitList = BitList::new(
     "kill_aura_weapons",
     Key::of("lists.weapons.title"),
@@ -75,6 +83,26 @@ pub static WEAPONS: BitList = BitList::new(
     false,
     &[Preset::Defaults, Preset::Clear],
     build_weapons,
+);
+
+pub static SWAP_WEAPONS: BitList = BitList::new(
+    "attribute_swap_weapons",
+    Key::of("lists.weapons.title"),
+    168.0,
+    &GROUPS,
+    false,
+    &[Preset::Defaults, Preset::Clear],
+    build_swap_weapons,
+);
+
+pub static HITBOX_WEAPONS: BitList = BitList::new(
+    "hitbox_weapons",
+    Key::of("lists.weapons.title"),
+    168.0,
+    &GROUPS,
+    false,
+    &[Preset::Defaults, Preset::Clear],
+    build_swap_weapons,
 );
 
 pub(crate) fn weapon_of(item: &str) -> Option<Weapon> {

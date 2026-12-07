@@ -17,7 +17,6 @@ mod attributes;
 pub mod category;
 pub(crate) mod defs;
 mod music;
-#[cfg(any(feature = "small_audio", test))]
 pub(crate) mod subset;
 mod voice;
 

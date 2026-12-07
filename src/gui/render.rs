@@ -76,6 +76,7 @@ pub struct GuiInput {
     pub home: bool,
     pub end: bool,
     pub ctrl: bool,
+    pub edit_ctrl: bool,
     pub shift: bool,
     pub space_down: bool,
     pub up_down: bool,
@@ -176,6 +177,14 @@ pub fn edit_key(input: &mut GuiInput, key: &Key) -> bool {
     true
 }
 
+pub(crate) fn edit_modifier(keys: &ButtonInput<KeyCode>, ctrl: bool) -> bool {
+    if cfg!(target_os = "macos") {
+        keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight)
+    } else {
+        ctrl
+    }
+}
+
 fn enter_key(input: &mut GuiInput) {
     input.enter = true;
     input.select = true;
@@ -249,17 +258,7 @@ impl Plugin for GuiPlugin {
                 Update,
                 (collect_input, draw_gui, upload_banner_icons).chain(),
             );
-        #[cfg(any(resource_packs, feature = "shader_support"))]
-        app.add_systems(Update, crate::gui::packdrop::collect_drops.before(draw_gui));
-        #[cfg(lua_mods)]
-        app.add_systems(
-            Update,
-            crate::gui::clickgui::mods::collect_drops.before(draw_gui),
-        );
-        #[cfg(lua_mods)]
-        app.add_systems(Update, crate::gui::lua_list::collect_drops.before(draw_gui));
-        #[cfg(all(eagler_skins, not(target_arch = "wasm32")))]
-        app.add_systems(Update, crate::gui::skinpick::collect_drops.before(draw_gui));
+        app.add_systems(Update, crate::gui::drops::collect_drops.before(draw_gui));
 
         if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render_app
@@ -742,6 +741,7 @@ pub(crate) fn collect_input(
     input.scroll_x = wx as f32;
 
     input.ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    input.edit_ctrl = edit_modifier(&keys, input.ctrl);
     input.shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     input.alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
     crate::modules::better_tooltips::poll_key(&keys, &buttons, elsewhere);
@@ -790,7 +790,7 @@ pub(crate) fn collect_input(
     };
     input.pressed_mouse = buttons.get_just_pressed().next().copied();
 
-    let shortcut = !elsewhere && input.ctrl && !input.shift && !input.alt;
+    let shortcut = !elsewhere && input.edit_ctrl && !input.shift && !input.alt;
     input.copy = shortcut && keys.just_pressed(KeyCode::KeyC);
     input.paste = shortcut && keys.just_pressed(KeyCode::KeyV);
     input.cut = shortcut && keys.just_pressed(KeyCode::KeyX);
@@ -801,7 +801,7 @@ pub(crate) fn collect_input(
     #[cfg(feature = "hud_editor")]
     {
         input.undo = shortcut && keys.just_pressed(KeyCode::KeyZ);
-        let shift_shortcut = !elsewhere && input.ctrl && input.shift && !input.alt;
+        let shift_shortcut = !elsewhere && input.edit_ctrl && input.shift && !input.alt;
         input.redo = (shortcut && keys.just_pressed(KeyCode::KeyY))
             || (shift_shortcut && keys.just_pressed(KeyCode::KeyZ));
         let bare = !elsewhere && !input.ctrl && !input.alt;

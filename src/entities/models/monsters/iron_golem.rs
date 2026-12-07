@@ -1,10 +1,6 @@
 use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
-
-fn triangle_wave(value: f32, period: f32) -> f32 {
-    ((value % period - period * 0.5).abs() - period * 0.25) / (period * 0.25)
-}
+use crate::util::mth::{DEG_TO_RAD, triangle_wave};
 
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new();

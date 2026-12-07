@@ -650,6 +650,8 @@ pub(crate) struct Download {
     sound_total: AtomicU64,
     sound_active: AtomicBool,
     sound_skip: AtomicBool,
+    #[cfg(all(feature = "audio", not(feature = "small_audio")))]
+    sound_small: AtomicBool,
     singleplayer: AtomicBool,
 }
 
@@ -665,6 +667,8 @@ pub(crate) fn download() -> &'static Download {
         sound_total: AtomicU64::new(0),
         sound_active: AtomicBool::new(false),
         sound_skip: AtomicBool::new(false),
+        #[cfg(all(feature = "audio", not(feature = "small_audio")))]
+        sound_small: AtomicBool::new(false),
         singleplayer: AtomicBool::new(false),
     })
 }
@@ -828,7 +832,13 @@ impl Download {
         self.fail(short, detail);
     }
 
-    pub(crate) fn start(&'static self, version: String, sounds: bool, singleplayer: bool) {
+    pub(crate) fn start(
+        &'static self,
+        version: String,
+        sounds: bool,
+        small_sounds: bool,
+        singleplayer: bool,
+    ) {
         if matches!(
             self.stage(),
             Stage::Asking
@@ -845,6 +855,10 @@ impl Download {
         self.sound_done.store(0, Ordering::Relaxed);
         self.sound_total.store(0, Ordering::Relaxed);
         self.sound_skip.store(!sounds, Ordering::Relaxed);
+        #[cfg(all(feature = "audio", not(feature = "small_audio")))]
+        self.sound_small.store(small_sounds, Ordering::Relaxed);
+        #[cfg(not(all(feature = "audio", not(feature = "small_audio"))))]
+        let _ = small_sounds;
         self.singleplayer
             .store(FETCHES_SINGLEPLAYER && singleplayer, Ordering::Relaxed);
         *self.error.lock().unwrap() = (Key::NONE, "");
@@ -1332,6 +1346,15 @@ impl Download {
     }
 
     #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+    fn sound_set(&self) -> crate::audio::store::Set {
+        #[cfg(not(feature = "small_audio"))]
+        if !self.sound_small.load(Ordering::Relaxed) {
+            return crate::audio::store::Set::Full;
+        }
+        crate::audio::store::Set::Small
+    }
+
+    #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
     async fn fetch_sounds(&self, index_url: &str, index_id: &str) -> Result<bool, Failure> {
         use std::sync::atomic::AtomicUsize;
 
@@ -1342,9 +1365,12 @@ impl Download {
         let Some(defs_text) = self.fetch_sound_defs(&index).await? else {
             return Ok(false);
         };
-        #[cfg(feature = "small_audio")]
-        let defs_text =
-            crate::audio::subset::trim(&defs_text).map_err(|e| Failure::new(SOUNDS_PARSE, e))?;
+        let set = self.sound_set();
+        let defs_text = if set == crate::audio::store::Set::Small {
+            crate::audio::subset::trim(&defs_text).map_err(|e| Failure::new(SOUNDS_PARSE, e))?
+        } else {
+            defs_text
+        };
         let defs = crate::audio::defs::Defs::parse(&defs_text)
             .map_err(|e| Failure::new(SOUNDS_PARSE, e))?;
         let wanted = sound_files(&index, &defs);
@@ -1352,7 +1378,7 @@ impl Download {
         self.sound_total.store(total, Ordering::Relaxed);
         log_info!(
             "assets",
-            "{} sound events, {} files, {total} bytes",
+            "{set:?} sound set: {} events, {} files, {total} bytes",
             defs.len(),
             wanted.len()
         );
@@ -1414,7 +1440,7 @@ impl Download {
         let entries = collected.into_inner().unwrap();
         log_info!("assets", "packing {} sounds", entries.len());
         let packed = pack(entries);
-        crate::audio::store::save(index_id, &packed, &defs_text)
+        crate::audio::store::save(index_id, set, &packed, &defs_text)
             .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
         Ok(true)
     }

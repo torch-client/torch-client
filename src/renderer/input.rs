@@ -86,10 +86,25 @@ impl Perspective {
 }
 
 pub(crate) fn run_exit_tasks() {
+    static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if RAN.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
     save_on_session_end();
     crate::client::bot::shutdown_connection();
     #[cfg(singleplayer)]
     crate::singleplayer::backend::shutdown();
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Resource)]
+pub(crate) struct ExitTasksOnDrop;
+
+#[cfg(target_os = "macos")]
+impl Drop for ExitTasksOnDrop {
+    fn drop(&mut self) {
+        run_exit_tasks();
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1226,6 +1241,34 @@ pub(super) fn handle_hotbar_keys(
                 {
                     shared.0.lock().unwrap().session.spectator_teleport_target = Some(uuid);
                 }
+            } else if s.session.gamemode == Gamemode::Creative
+                && (state
+                    .keybinds
+                    .down(Action::LoadHotbarActivator, &keys, &buttons)
+                    || state
+                        .keybinds
+                        .down(Action::SaveHotbarActivator, &keys, &buttons))
+            {
+                if state
+                    .keybinds
+                    .down(Action::LoadHotbarActivator, &keys, &buttons)
+                {
+                    s.session.inv_actions.push(InvAction::LoadHotbar(i as u8));
+                } else {
+                    s.session.inv_actions.push(InvAction::SaveHotbar(i as u8));
+                    let text = crate::gui::tooltip::translate(
+                        "inventory.hotbarSaved",
+                        &[
+                            state
+                                .keybinds
+                                .bound(Action::LoadHotbarActivator)
+                                .display_name()
+                                .to_owned(),
+                            state.keybinds.bound(action).display_name().to_owned(),
+                        ],
+                    );
+                    s.session.set_action_bar(vec![crate::text::Span::new(text)]);
+                }
             } else {
                 s.session.hotbar_target = Some(i as u8);
             }
@@ -1337,6 +1380,7 @@ pub(crate) fn next_scroll_selection(wheel: f64, current: i32, limit: i32) -> i32
 
 pub(super) fn handle_hotbar_scroll(
     wheel: Res<AccumulatedMouseScroll>,
+    keys: Res<ButtonInput<KeyCode>>,
     shared: Res<Shared>,
     state: Res<crate::gui::GuiState>,
     mut acc: Local<(f64, f64)>,
@@ -1351,6 +1395,11 @@ pub(super) fn handle_hotbar_scroll(
     }
     #[cfg(lua_mods)]
     if crate::modules::script::scroll(if dy == 0.0 { -dx as f32 } else { dy as f32 }) {
+        return;
+    }
+    if crate::modules::dash::claims_scroll(keys.pressed(KeyCode::AltLeft)) {
+        let (wx, wy) = accumulate_scroll(&mut acc, dx, dy);
+        crate::modules::dash::take_scroll(wx.unsigned_abs() + wy.unsigned_abs());
         return;
     }
     let mut s = shared.0.lock().unwrap();
@@ -1374,6 +1423,7 @@ pub(super) const HOTBAR_SLOTS: i32 = 9;
 
 pub(super) fn handle_spectator_fly_speed_scroll(
     wheel: Res<AccumulatedMouseScroll>,
+    keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     shared: Res<Shared>,
     mut state: ResMut<crate::gui::GuiState>,
@@ -1388,6 +1438,9 @@ pub(super) fn handle_spectator_fly_speed_scroll(
     }
     #[cfg(lua_mods)]
     if crate::modules::script::scroll_claimed() {
+        return;
+    }
+    if crate::modules::dash::claims_scroll(keys.pressed(KeyCode::AltLeft)) {
         return;
     }
     let mut s = shared.0.lock().unwrap();
@@ -1580,6 +1633,7 @@ pub(super) fn toggle_screen(
                     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
                     Screen::ExportAssets => Screen::ManageStorage,
                     Screen::ExportLog => Screen::ManageStorage,
+                    Screen::Networking => Screen::ManageStorage,
                     #[cfg(feature = "benchmark_feature")]
                     Screen::Benchmark => Screen::GameSettings,
                     s if s.is_options() => Screen::Options,

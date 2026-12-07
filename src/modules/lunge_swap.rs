@@ -11,26 +11,12 @@ use bevy::input::ButtonInput;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseButton;
 
+use super::hotbar::{HotbarSlot, pick_slot};
 use super::registry::{Id, lunge_swap as setting, options};
 use super::{Edge, Phase, store};
 use crate::gui::keybinds::Bound;
 use crate::items::kinetic;
 use crate::session::{Gamemode, SESSION_EPOCH, SharedMutex, SlotStack};
-
-options! {
-    pub enum SpearSlot {
-        Auto = "Auto",
-        One = "1",
-        Two = "2",
-        Three = "3",
-        Four = "4",
-        Five = "5",
-        Six = "6",
-        Seven = "7",
-        Eight = "8",
-        Nine = "9",
-    }
-}
 
 options! {
     pub enum Carrier {
@@ -306,18 +292,11 @@ fn is_lunge_spear(hotbar: &[SlotStack], i: u8, piercing: impl Fn(u8) -> bool) ->
 fn spear_slot(
     hotbar: &[SlotStack],
     selected: u8,
-    choice: SpearSlot,
+    choice: HotbarSlot,
     piercing: impl Fn(u8) -> bool,
 ) -> Option<u8> {
     let is_spear = |i: u8| is_lunge_spear(hotbar, i, &piercing);
-    match choice {
-        SpearSlot::Auto if is_spear(selected) => Some(selected),
-        SpearSlot::Auto => (0..9).find(|&i| is_spear(i)),
-        fixed => {
-            let i = fixed as u8 - 1;
-            is_spear(i).then_some(i)
-        }
-    }
+    pick_slot(selected, choice.fixed(), is_spear)
 }
 
 fn empty_slot(hotbar: &[SlotStack], spear: u8) -> Option<u8> {
@@ -364,28 +343,28 @@ mod tests {
         bar[7] = lunge_spear();
         let all = |_: u8| true;
         assert_eq!(
-            spear_slot(&bar, 0, SpearSlot::Auto, all),
+            spear_slot(&bar, 0, HotbarSlot::Auto, all),
             Some(4),
             "first in the bar"
         );
         assert_eq!(
-            spear_slot(&bar, 7, SpearSlot::Auto, all),
+            spear_slot(&bar, 7, HotbarSlot::Auto, all),
             Some(7),
             "the held one"
         );
-        assert_eq!(spear_slot(&bar, 0, SpearSlot::Eight, all), Some(7));
+        assert_eq!(spear_slot(&bar, 0, HotbarSlot::Eight, all), Some(7));
         assert_eq!(
-            spear_slot(&bar, 0, SpearSlot::Three, all),
+            spear_slot(&bar, 0, HotbarSlot::Three, all),
             None,
             "a spear without Lunge"
         );
         assert_eq!(
-            spear_slot(&bar, 0, SpearSlot::One, all),
+            spear_slot(&bar, 0, HotbarSlot::One, all),
             None,
             "a sword is no spear"
         );
         assert_eq!(
-            spear_slot(&bar, 0, SpearSlot::Auto, |i| i != 4),
+            spear_slot(&bar, 0, HotbarSlot::Auto, |i| i != 4),
             Some(7),
             "Lunge on a stack without PIERCING_WEAPON is skipped"
         );

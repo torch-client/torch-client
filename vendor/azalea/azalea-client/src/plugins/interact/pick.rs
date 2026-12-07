@@ -33,6 +33,11 @@ pub struct PickBoundingBox(pub Aabb);
 
 pub type PickBoxQuery<'world, 'state, 'a> = Query<'world, 'state, &'a PickBoundingBox>;
 
+#[derive(Clone, Component, Copy, Debug)]
+pub struct PickRadius(pub f64);
+
+pub type PickRadiusQuery<'world, 'state, 'a> = Query<'world, 'state, &'a PickRadius>;
+
 #[allow(clippy::type_complexity)]
 pub fn update_hit_result_component(
     mut commands: Commands,
@@ -54,6 +59,7 @@ pub fn update_hit_result_component(
     aabb_query: AabbQuery,
     pickable_query: MaybePickableEntityQuery,
     pick_box_query: PickBoxQuery,
+    pick_radius_query: PickRadiusQuery,
 ) {
     for (
         entity,
@@ -88,6 +94,7 @@ pub fn update_hit_result_component(
             aabb_query: &aabb_query,
             pickable_query: &pickable_query,
             pick_box_query: &pick_box_query,
+            pick_radius_query: &pick_radius_query,
             held_item: inventory.map_or(ItemKind::Air, |inv| inv.held_item().kind()),
         });
         if let Some(mut hit_result_ref) = hit_result_ref {
@@ -123,7 +130,7 @@ pub type MaybePickableEntityQuery<'world, 'state, 'a> = Query<
     ),
 >;
 
-pub struct PickOpts<'world, 'state, 'a, 'b, 'c, 'd> {
+pub struct PickOpts<'world, 'state, 'a, 'b, 'c, 'd, 'e> {
     source_entity: Entity,
     look_direction: LookDirection,
     eye_position: Vec3,
@@ -134,10 +141,11 @@ pub struct PickOpts<'world, 'state, 'a, 'b, 'c, 'd> {
     aabb_query: &'a AabbQuery<'world, 'state, 'b>,
     pickable_query: &'a MaybePickableEntityQuery<'world, 'state, 'c>,
     pick_box_query: &'a PickBoxQuery<'world, 'state, 'd>,
+    pick_radius_query: &'a PickRadiusQuery<'world, 'state, 'e>,
     held_item: ItemKind,
 }
 
-pub fn pick(opts: PickOpts<'_, '_, '_, '_, '_, '_>) -> HitResult {
+pub fn pick(opts: PickOpts<'_, '_, '_, '_, '_, '_, '_>) -> HitResult {
 
     let mut max_range = opts.entity_pick_range.max(opts.block_pick_range);
     let mut max_range_squared = max_range.powi(2);
@@ -187,6 +195,7 @@ pub fn pick(opts: PickOpts<'_, '_, '_, '_, '_, '_>) -> HitResult {
         aabb: &pick_aabb,
         aabb_query: opts.aabb_query,
         pick_box_query: opts.pick_box_query,
+        pick_radius_query: opts.pick_radius_query,
     });
 
     if let Some(entity_hit_result) = entity_hit_result
@@ -226,8 +235,10 @@ pub fn pick_from(
         AabbQuery,
         MaybePickableEntityQuery,
         PickBoxQuery,
+        PickRadiusQuery,
     )>::new(ecs);
-    let (names, worlds, aabb_query, pickable_query, pick_box_query) = state.get(ecs).ok()?;
+    let (names, worlds, aabb_query, pickable_query, pick_box_query, pick_radius_query) =
+        state.get(ecs).ok()?;
     let world_lock = worlds.get(names.get(source_entity).ok()?)?;
     let world = world_lock.read();
     Some(pick(PickOpts {
@@ -241,6 +252,7 @@ pub fn pick_from(
         aabb_query: &aabb_query,
         pickable_query: &pickable_query,
         pick_box_query: &pick_box_query,
+        pick_radius_query: &pick_radius_query,
         held_item,
     }))
 }
@@ -278,7 +290,7 @@ pub fn pick_block(
     )
 }
 
-struct PickEntityOpts<'world, 'state, 'a, 'b, 'd> {
+struct PickEntityOpts<'world, 'state, 'a, 'b, 'd, 'e> {
     source_entity: Entity,
     eye_position: Vec3,
     end_position: Vec3,
@@ -288,6 +300,7 @@ struct PickEntityOpts<'world, 'state, 'a, 'b, 'd> {
     aabb: &'a Aabb,
     aabb_query: &'a AabbQuery<'world, 'state, 'b>,
     pick_box_query: &'a PickBoxQuery<'world, 'state, 'd>,
+    pick_radius_query: &'a PickRadiusQuery<'world, 'state, 'e>,
 }
 
 fn pick_entity(opts: PickEntityOpts) -> Option<EntityHitResult> {
@@ -301,7 +314,11 @@ fn pick_entity(opts: PickEntityOpts) -> Option<EntityHitResult> {
         opts.predicate,
         opts.aabb_query,
     ) {
-        let candidate_pick_radius = 0.;
+        let candidate_pick_radius = 0.
+            + opts
+                .pick_radius_query
+                .get(candidate)
+                .map_or(0., |r| r.0);
         let candidate_aabb = opts
             .pick_box_query
             .get(candidate)

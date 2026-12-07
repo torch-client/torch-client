@@ -21,11 +21,7 @@ impl JavaRandom {
     }
 
     pub fn time_seeded() -> JavaRandom {
-        use crate::platform::time::{SystemTime, UNIX_EPOCH};
-        let seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as i64)
-            .unwrap_or(0);
+        let seed = crate::platform::time::unix_time().as_nanos() as i64;
         JavaRandom::new(seed)
     }
 

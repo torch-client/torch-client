@@ -99,6 +99,9 @@ const TITLE: Key = Key::of("lists.entities.title");
 
 pub static LIST: BitList = BitList::new("entities", TITLE, 168.0, &GROUPS, false, &[], build);
 
+pub static HITBOXES: BitList =
+    BitList::new("hitbox_entities", TITLE, 168.0, &GROUPS, false, &[], build);
+
 pub static ESP: BitList = BitList::new(
     "entity_esp",
     TITLE,

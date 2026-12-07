@@ -17,6 +17,7 @@ slots! {
     SERVERS = "servers.json";
     OPTIONS = "options.json";
     KEYBINDS = "keybinds.json";
+    HOTBARS = "hotbar.json";
     #[cfg(feature = "gamepad")]
     GAMEPAD = "gamepad.json";
     MODULES = "modules.json";

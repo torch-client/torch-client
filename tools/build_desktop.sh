@@ -76,6 +76,7 @@ if [ "$SINGLEPLAYER" = 1 ]; then
   cp "$TW_LIB" "$STAGE/$TW_FILE"
   files+=("$TW_FILE")
 fi
+if [ "$(uname -s)" = Darwin ]; then for f in "${files[@]}"; do codesign -f -s - "$STAGE/$f"; done; fi
 
 OUTPUT="$PWD/dist/$NAME"
 rm -f "$OUTPUT"

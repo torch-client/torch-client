@@ -58,6 +58,7 @@ pub enum Control {
     DPad,
     Key(Key),
     Use,
+    Attack,
     Hotbar(u8),
     Chat,
     #[cfg(feature = "module_panel")]
@@ -156,6 +157,7 @@ pub struct Layout {
     pub bedrock: Option<bedrock::Layout>,
     pub round_cells: Option<[(Cell, Vec2); 4]>,
     pub use_button: Rect,
+    pub attack_button: Option<Rect>,
     pub close_button: Rect,
     pub texting_button: Rect,
     hotbar: HotbarGeom,
@@ -168,7 +170,7 @@ const CELL_MIN: f32 = 18.0;
 const CELL_MAX: f32 = 44.0;
 const MARGIN_FRACTION: f32 = 0.04;
 const HOTBAR_H: f32 = 22.0;
-const USE_SCALE: f32 = 1.5;
+const USE_SCALE: f32 = 1.35;
 const STICK_RADIUS: f32 = 1.2;
 const STICK_TRAVEL_ROUND: f32 = STICK_RADIUS;
 const STICK_TRAVEL_PAD: f32 = 1.0;
@@ -226,6 +228,13 @@ impl Layout {
             h: cell,
         });
 
+        let attack_button = bedrock.is_none().then(|| Rect {
+            x: use_button.x - cell * 1.2,
+            y: bottom - cell * 2.2,
+            w: cell,
+            h: cell,
+        });
+
         let close_button = match bedrock {
             Some(b) => {
                 let (c, r) = b.close();
@@ -270,6 +279,7 @@ impl Layout {
             bedrock,
             round_cells,
             use_button,
+            attack_button,
             close_button,
             texting_button,
             hotbar: HotbarGeom::new(vw, vh),
@@ -358,6 +368,12 @@ impl Layout {
             .contains(xf.to_local(ElementId::UseButton, screen))
         {
             return Control::Use;
+        }
+        if let Some(attack) = self.attack_button
+            && xf.drawn(ElementId::AttackButton)
+            && attack.contains(xf.to_local(ElementId::AttackButton, screen))
+        {
+            return Control::Attack;
         }
         if self
             .close_button
@@ -605,6 +621,30 @@ mod tests {
             );
             assert!(l.use_button.x + l.use_button.w <= vw);
             assert!(l.pad.y >= 0.0);
+        }
+    }
+
+    #[test]
+    fn attack_button_clears_use_and_jump() {
+        let overlaps = |a: Rect, b: Rect| {
+            a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+        };
+        for (vw, vh) in [
+            (427.0, 240.0),
+            (640.0, 360.0),
+            (240.0, 427.0),
+            (1920.0, 1080.0),
+        ] {
+            for movement in [Movement::Buttons, Movement::Joystick, Movement::PadStick] {
+                let l = Layout::new(vw, vh, 0.0, movement);
+                let a = l.attack_button.expect("attack in a non-Bedrock mode");
+                assert!(!overlaps(a, l.use_button), "{movement:?} {vw}x{vh}");
+                if let Some(j) = l.jump_button {
+                    assert!(!overlaps(a, j), "{movement:?} {vw}x{vh}");
+                }
+                assert!(a.y >= 0.0);
+                assert_eq!(l.hit(a.center()), Control::Attack);
+            }
         }
     }
 

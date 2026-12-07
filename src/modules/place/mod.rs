@@ -241,10 +241,6 @@ pub fn vertical_need(held: &ItemStack, want: BlockState) -> Option<bool> {
     }
 }
 
-fn distance(a: [f64; 3], b: Vec3) -> f64 {
-    ((b.x - a[0]).powi(2) + (b.y - a[1]).powi(2) + (b.z - a[2]).powi(2)).sqrt()
-}
-
 pub fn placement_fits(placed: BlockState, want: BlockState) -> bool {
     let want = dry(want);
     same_placement(placed, want) || use_clicks(placed, want).is_some()
@@ -336,7 +332,7 @@ fn candidates_with(
         let sneak = has_use_interaction(state);
         let across: &[f64] = if fine { &FINE } else { &ACROSS };
         for p in face_points_at(lo, hi, face, across) {
-            if distance(eye, Vec3::new(p[0], p[1], p[2])) > reach {
+            if sent::distance(eye, p) > reach {
                 continue;
             }
             let look = look_at(eye, p);
@@ -356,7 +352,8 @@ fn candidates_with(
                 }
             };
             let hit = face_click(&raw);
-            let d = distance(eye, hit.location);
+            let at = hit.location;
+            let d = sent::distance(eye, [at.x, at.y, at.z]);
             if d > reach {
                 continue;
             }
@@ -402,7 +399,7 @@ pub fn air_candidates(
     for face in DIRECTIONS {
         for p in face_points(lo, hi, face) {
             let location = Vec3::new(p[0], p[1], p[2]);
-            let d = distance(eye, location);
+            let d = sent::distance(eye, p);
             if d > reach {
                 continue;
             }

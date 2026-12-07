@@ -76,7 +76,7 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
     }
     let lock = store::SessionLock::take(folder)?;
     let mut summary = store::read(folder)?;
-    summary.last_played = store::now_millis();
+    summary.last_played = crate::platform::time::unix_ms();
     summary.version = crate::ASSET_VERSION.to_string();
     let data = data()?;
     let config = config(&summary, view_distance, &data);
@@ -133,7 +133,7 @@ fn save_path(folder: &str) -> String {
     format!("/saves/{folder}")
 }
 
-fn data() -> Result<super::worldgen_data::Folders, String> {
+pub(super) fn data() -> Result<super::worldgen_data::Folders, String> {
     super::worldgen_data::ensure().map_err(|e| match e {
         super::worldgen_data::Error::Missing(dir) => {
             crate::log_error!("worlds", "no {dir} in the game files");

@@ -194,6 +194,23 @@ pub fn chunk_arrived() {
 }
 
 #[cfg(feature = "seed_cracker")]
+static FOUND: std::sync::Mutex<Option<i64>> = std::sync::Mutex::new(None);
+
+#[cfg(feature = "seed_cracker")]
+pub fn found_seed() -> Option<i64> {
+    *FOUND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(feature = "seed_cracker")]
+pub(super) fn publish_seed(seed: Option<i64>) {
+    *FOUND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = seed;
+}
+
+#[cfg(feature = "seed_cracker")]
 pub fn logged_in() {
     SESSION.fetch_add(1, Relaxed);
 }
@@ -201,6 +218,7 @@ pub fn logged_in() {
 #[cfg(feature = "seed_cracker")]
 pub fn disconnected() {
     SESSION.fetch_add(1, Relaxed);
+    publish_seed(None);
     run::flush();
 }
 

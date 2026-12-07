@@ -8,7 +8,7 @@ use azalea_core::position::BlockPos;
 
 use self::shared::{STALL_TICKS, exposes_fluid, is_fluid, present, state_at};
 use super::registry::{Id, auto_mine as setting, options};
-use super::{ButtonAction, Edge, MS_PER_TICK, Phase, Store, roll, store};
+use super::{ButtonAction, Edge, Phase, Store, delay_ticks, roll, store};
 use crate::session::{MineIntent, SharedMutex, SharedState};
 
 mod area;
@@ -344,11 +344,10 @@ fn choose(bot: &Client, run: &Run, now: i64, s: &Store) -> Result<Stage, Halt> {
             return Err(Halt::Hazard);
         }
         let (lo, hi) = s.range(setting::TURN);
-        let (dlo, dhi) = s.range(setting::DELAY);
         return Ok(Stage::Mine {
             pos,
             up: jitter(JITTER_PITCH),
-            arm_at: now + (roll(dlo, dhi) / MS_PER_TICK).round() as i64,
+            arm_at: now + delay_ticks(s.range(setting::DELAY)),
             stall_at: now + STALL_TICKS,
             turn: roll(lo, hi),
         });

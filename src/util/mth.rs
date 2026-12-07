@@ -16,6 +16,10 @@ pub fn frac(x: f32) -> f32 {
     x - x.floor()
 }
 
+pub fn triangle_wave(value: f32, period: f32) -> f32 {
+    ((value % period - period * 0.5).abs() - period * 0.25) / (period * 0.25)
+}
+
 pub fn lerp(t: f32, a: f32, b: f32) -> f32 {
     a + t * (b - a)
 }

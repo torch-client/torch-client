@@ -6,6 +6,8 @@ use azalea_inventory::ItemStack;
 use azalea_inventory::components::EquipmentSlot;
 use azalea_registry::builtin::ItemKind;
 
+use crate::modules::hotbar::held_or_first;
+
 pub fn item_for(state: BlockState) -> Option<ItemKind> {
     crate::items::placed::block_item(state.as_block_kind())
 }
@@ -66,9 +68,7 @@ pub fn hold(bot: &Client, item: ItemKind, spare: u8) -> Held {
                     .is_some_and(|s| s.is_present() && s.kind() == item)
             };
             let empty = |i: usize| menu.slot(i).is_none_or(|s| s.is_empty());
-            let hotbar = std::iter::once(selected)
-                .chain(0..9)
-                .find(|&h| holds(first + usize::from(h)));
+            let hotbar = held_or_first(selected, |h| holds(first + usize::from(h)));
             if let Some(h) = hotbar {
                 Step::Select(h)
             } else if let Some(source) =

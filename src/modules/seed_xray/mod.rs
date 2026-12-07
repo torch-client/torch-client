@@ -95,7 +95,10 @@ pub fn spawned(server_hash: i64) {
     GENERATION.fetch_add(1, Relaxed);
 }
 
-#[cfg_attr(not(feature = "seed_cracker"), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "seed_cracker", feature = "click_gui")),
+    allow(dead_code)
+)]
 pub(super) fn server_hash() -> i64 {
     SERVER_HASH.load(Relaxed)
 }
@@ -109,7 +112,12 @@ pub fn request_check() {
     CHECK.store(true, Relaxed);
 }
 
-fn parse_seed(text: &str) -> Option<i64> {
+#[cfg_attr(not(feature = "click_gui"), allow(dead_code))]
+pub fn setting_seed() -> Option<i64> {
+    parse_seed(&store().text(setting::SEED))
+}
+
+pub fn parse_seed(text: &str) -> Option<i64> {
     let text = text.trim();
     if text.is_empty() {
         return None;

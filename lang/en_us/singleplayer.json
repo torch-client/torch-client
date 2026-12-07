@@ -28,5 +28,6 @@
   "singleplayer.web.not_kept": "The browser did not keep the world server: %s",
   "singleplayer.web.unavailable": "Singleplayer is not available on this page.",
   "singleplayer.worldgen.failed": "Could not prepare the world generation data: %s",
-  "singleplayer.worldgen.missing": "The game files have no world generation data. Clear the cached assets in Options so they are downloaded again."
+  "singleplayer.worldgen.missing": "The game files have no world generation data. Clear the cached assets in Options so they are downloaded again.",
+  "singleplayer.bad_locator": "The world library refused the locator settings."
 }

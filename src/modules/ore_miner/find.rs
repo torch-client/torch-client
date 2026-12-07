@@ -4,6 +4,7 @@ use azalea::Client;
 use azalea_core::position::BlockPos;
 
 use super::{Halt, OreSource, Want};
+pub(super) use crate::modules::auto_mine::shared::dist2;
 use crate::modules::esp::scan::Found;
 use crate::modules::esp::table::Merged;
 use crate::modules::registry::{Id, ore_miner as setting};
@@ -11,11 +12,6 @@ use crate::modules::{Store, store};
 use crate::session::SharedMutex;
 
 const SWEEPS: [Option<i32>; 4] = [Some(20), Some(64), Some(160), None];
-
-pub(super) fn dist2(a: BlockPos, b: BlockPos) -> i64 {
-    let d = [a.x - b.x, a.y - b.y, a.z - b.z].map(i64::from);
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
-}
 
 pub(super) fn sort_nearest(list: &mut [BlockPos], feet: BlockPos) {
     list.sort_unstable_by_key(|p| (dist2(*p, feet), p.x, p.y, p.z));

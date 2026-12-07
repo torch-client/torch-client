@@ -1,7 +1,8 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 
-use crate::gui::clickgui::Look;
+use crate::gui::clickgui::kit::{self, Tap, Tone};
+use crate::gui::clickgui::{Look, Pane};
 use crate::gui::painter::{CORNERS_TOP, Painter};
 use crate::gui::widgets::TextBox;
 use crate::gui::{GuiState, Screen, ScreenCtx, options};
@@ -34,39 +35,16 @@ pub struct LuaListState {
     file_for: u64,
     file_error: Option<String>,
     canvas_press: Option<CanvasPress>,
+    tap: Tap,
 }
 
-static DROPPED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
-pub(crate) fn collect_drops(
-    mut drops: bevy::prelude::MessageReader<bevy::window::FileDragAndDrop>,
-    state: bevy::prelude::Res<GuiState>,
-) {
-    let on_card = state.screen == Screen::LuaList
+pub(crate) fn file_card_is_up(state: &GuiState) -> bool {
+    state.screen == Screen::LuaList
         && state
             .lua_list
             .list
             .as_ref()
-            .is_some_and(|l| matches!(l.form, UiForm::File(_)));
-    for drop in drops.read() {
-        if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = drop
-            && on_card
-        {
-            DROPPED
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(path_buf.clone());
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use crate::platform::upload::{self, Taker};
-        upload::accept(Taker::ModFile, on_card);
-        DROPPED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(upload::take(Taker::ModFile));
-    }
+            .is_some_and(|l| matches!(l.form, UiForm::File(_)))
 }
 
 fn read_dropped(paths: &[PathBuf]) -> Result<(String, Vec<u8>), String> {
@@ -205,7 +183,16 @@ fn draw_prompt(
         .update(p, ctx, x + PAD, fy, panel_w - 2.0 * PAD, FIELD_H);
     let by = fy + FIELD_H + PAD;
     let right = x + panel_w - PAD;
-    let (done_w, done) = card_button(p, look, ctx, right, by, crate::lang::tr!("lua_list.done"));
+    let (done_w, done) = card_button(
+        p,
+        look,
+        ctx,
+        &st.tap,
+        right,
+        by,
+        crate::lang::tr!("lua_list.done"),
+        Tone::Primary,
+    );
     if ctx.input.enter || done {
         return Some(Some(st.field.text.clone()));
     }
@@ -214,9 +201,11 @@ fn draw_prompt(
             p,
             look,
             ctx,
+            &st.tap,
             right - done_w - BUTTON_GAP,
             by,
             crate::lang::tr!("lua_list.cancel"),
+            Tone::Plain,
         )
         .1
     {
@@ -231,37 +220,27 @@ fn release_field(st: &mut LuaListState) {
     st.field.sync_keyboard();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn card_button(
     p: &mut Painter,
     look: Look,
     ctx: &ScreenCtx,
+    tap: &Tap,
     right: f32,
     y: f32,
     label: &str,
+    tone: Tone,
 ) -> (f32, bool) {
     let bw = (p.atlas.font.width_str(label) + 4.0 * BUTTON_PAD).floor();
     let bx = right - bw;
-    let bh = ROW_H + 2.0;
-    let hover = ctx.hovering(bx, y, bw, bh);
-    p.fill(
-        bx,
-        y,
+    let pane = Pane {
+        input: ctx.input,
+        mouse: ctx.mouse(),
+    };
+    (
         bw,
-        bh,
-        if hover {
-            look.row_hover()
-        } else {
-            look.header()
-        },
-    );
-    p.text_centered(
-        label,
-        bx + bw / 2.0,
-        y + ((bh - GLYPH_H) / 2.0).floor(),
-        look.text_title(),
-        look.shadow,
-    );
-    (bw, hover && ctx.input.left_click)
+        kit::button(p, look, &pane, tap, bx, y, bw, ROW_H + 2.0, label, tone),
+    )
 }
 
 const ERROR: u32 = 0xFF_55_55;
@@ -282,7 +261,7 @@ fn draw_file(
         let _ = crate::platform::upload::take_mod_file();
     }
 
-    let dropped = std::mem::take(&mut *DROPPED.lock().unwrap_or_else(PoisonError::into_inner));
+    let dropped = crate::gui::drops::take(crate::gui::drops::Owner::LuaFile);
     #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
     let mut file = (!dropped.is_empty()).then(|| read_dropped(&dropped));
     #[cfg(target_arch = "wasm32")]
@@ -361,15 +340,26 @@ fn draw_file(
     }
     let by = ly + PAD;
     let right = x + panel_w - PAD;
-    let (cancel_w, cancel) = card_button(p, look, ctx, right, by, tr!("lua_list.cancel"));
+    let (cancel_w, cancel) = card_button(
+        p,
+        look,
+        ctx,
+        &st.tap,
+        right,
+        by,
+        tr!("lua_list.cancel"),
+        Tone::Plain,
+    );
     #[cfg(target_arch = "wasm32")]
     if card_button(
         p,
         look,
         ctx,
+        &st.tap,
         right - cancel_w - BUTTON_GAP,
         by,
         tr!("lua_list.file.choose"),
+        Tone::Primary,
     )
     .1
     {
@@ -500,6 +490,10 @@ fn buttons_w(p: &Painter, labels: &[String]) -> f32 {
 }
 
 pub fn draw(p: &mut Painter, st: &mut LuaListState, look: Look, ctx: &ScreenCtx) {
+    st.tap.track(&Pane {
+        input: ctx.input,
+        mouse: ctx.mouse(),
+    });
     let Some(list) = st.list.clone() else {
         return;
     };
@@ -609,20 +603,7 @@ pub fn draw(p: &mut Painter, st: &mut LuaListState, look: Look, ctx: &ScreenCtx)
             for (b, label) in row.buttons.iter().enumerate() {
                 let bw = (p.atlas.font.width_str(label) + 2.0 * BUTTON_PAD).floor();
                 let over = rctx.hovering(bx, by, bw, bh);
-                p.fill(
-                    bx,
-                    by,
-                    bw,
-                    bh,
-                    if over { look.accent() } else { look.header() },
-                );
-                p.text_plain(
-                    label,
-                    bx + BUTTON_PAD,
-                    by + ((bh - GLYPH_H) / 2.0).floor(),
-                    look.text_title(),
-                    look.shadow,
-                );
+                kit::paint_button(p, look, bx, by, bw, bh, label, Tone::Action, over);
                 if over {
                     pressed = Some(b);
                 }

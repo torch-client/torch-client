@@ -30,6 +30,7 @@ pub mod death;
 pub mod dialog;
 pub mod disconnected;
 pub mod draw;
+pub(crate) mod drops;
 #[cfg(explore_modrinth)]
 pub mod explore_packs;
 pub mod focus;
@@ -53,6 +54,7 @@ pub mod menu;
 #[cfg(lua_mods)]
 pub mod mod_images;
 pub mod multiplayer;
+pub mod networking;
 #[cfg(feature = "audio")]
 pub mod now_playing;
 pub mod op_blocks;
@@ -196,6 +198,7 @@ pub enum Screen {
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     ExportAssets,
     ExportLog,
+    Networking,
     #[cfg(feature = "benchmark_feature")]
     Benchmark,
     #[cfg(feature = "audio")]
@@ -375,6 +378,7 @@ impl Screen {
                 | Screen::GameSettings
                 | Screen::ManageStorage
                 | Screen::ExportLog
+                | Screen::Networking
         )
     }
 
@@ -1584,6 +1588,7 @@ pub struct GuiState {
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     pub asset_transfer: assetexport::State,
     pub log_export: logexport::State,
+    pub networking: networking::State,
     #[cfg(feature = "asset_download")]
     pub language: language::State,
     #[cfg(singleplayer)]
@@ -1689,6 +1694,7 @@ pub struct Snapshot {
     pub armor: std::sync::Arc<[SlotStack]>,
     pub carried: SlotStack,
     pub creative_cursor: Option<crate::session::CreativeAnswer>,
+    pub saved_hotbars: Option<std::sync::Arc<crate::play::saved_hotbars::Published>>,
     pub selected: u8,
     pub gamemode: Gamemode,
     pub op_level: u8,

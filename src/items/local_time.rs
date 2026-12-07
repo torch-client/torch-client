@@ -56,7 +56,7 @@ pub fn intern(pattern: &str, locale: &str, time_zone: Option<&str>) -> Option<u1
 }
 
 pub fn pick<T>(index: u16, f: impl FnOnce(&str) -> T) -> T {
-    let now = now_ms();
+    let now = crate::platform::time::unix_time().as_millis() as i64;
     let mut formats = FORMATS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(format) = formats.get_mut(usize::from(index)) else {
         return f("");
@@ -66,12 +66,6 @@ pub fn pick<T>(index: u16, f: impl FnOnce(&str) -> T) -> T {
         format.next_update = now + UPDATE_INTERVAL_MS;
     }
     f(&format.last)
-}
-
-fn now_ms() -> i64 {
-    crate::platform::time::SystemTime::now()
-        .duration_since(crate::platform::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn english(locale: &str) -> bool {

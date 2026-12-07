@@ -6,6 +6,7 @@
   "mobile.pad.pause": "ESC",
   "mobile.jump": "JUMP",
   "mobile.use": "USE",
+  "mobile.attack": "HIT",
   "mobile.chat": "CHAT",
   "mobile.mod": "MOD",
   "mobile.swap": "SWAP"

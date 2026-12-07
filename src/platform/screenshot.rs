@@ -109,10 +109,7 @@ pub(crate) fn free_name(
     feature = "world_download"
 ))]
 pub(crate) fn epoch_secs() -> i64 {
-    crate::platform::time::SystemTime::now()
-        .duration_since(crate::platform::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    crate::platform::time::unix_time().as_secs() as i64
 }
 
 #[cfg(any(not(target_arch = "wasm32"), feature = "screen_record"))]

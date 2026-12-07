@@ -18,7 +18,7 @@ use super::shared::{
 use super::{FluidRule, InvFull, ReachMode, draw, hud};
 use crate::modules::pathfinder::{self, QuietGoal, QuietOpts, Travel};
 use crate::modules::registry::{Id, auto_mine as setting};
-use crate::modules::{MS_PER_TICK, Store, roll, store};
+use crate::modules::{Store, delay_ticks, roll, store};
 use crate::session::{MineIntent, SharedMutex};
 
 pub const MAX_VOLUME: i64 = 1 << 20;
@@ -449,11 +449,10 @@ fn choose(bot: &Client, run: &mut Run, area: &Area, pos: Vec3, now: i64, s: &Sto
                 }
             }
             let (lo, hi) = s.range(setting::TURN);
-            let (dlo, dhi) = s.range(setting::DELAY);
             return Next::Mine(Stage::Mine {
                 pos: t,
                 aim,
-                arm_at: now + (roll(dlo, dhi) / MS_PER_TICK).round() as i64,
+                arm_at: now + delay_ticks(s.range(setting::DELAY)),
                 stall_at: now + STALL_TICKS,
                 turn: roll(lo, hi),
             });

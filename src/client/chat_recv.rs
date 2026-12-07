@@ -1,4 +1,4 @@
-use crate::platform::time::{SystemTime, UNIX_EPOCH};
+use crate::platform::time::unix_ms;
 use crate::{log_debug, log_info};
 use azalea::client_chat::ChatPacket;
 use azalea::{Client, FormattedText};
@@ -197,10 +197,7 @@ fn trust_level(p: &ClientboundPlayerChat, decorated: &str) -> ChatTag {
     }
 
     const EXPIRY_MS: u64 = 7 * 60 * 1000;
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now_ms = unix_ms();
     if now_ms > p.body.timestamp.saturating_add(EXPIRY_MS) {
         return ChatTag::NotSecure;
     }

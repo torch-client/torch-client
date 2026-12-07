@@ -622,6 +622,7 @@ impl State {
         if IMPORT.swap(false, Relaxed) {
             self.import(shared);
         }
+        super::publish_seed(if self.foreign { None } else { self.seed });
 
         let sightings = if self.foreign {
             Vec::new()

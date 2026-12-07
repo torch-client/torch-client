@@ -25,7 +25,7 @@ use azalea_registry::builtin::ItemKind;
 use azalea_world::World;
 
 use super::auto_mine::shared::{
-    EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, breakable, creative_tool, gate,
+    EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, breakable, creative_tool, eye_d2, gate,
     present, select_tool, solid, state_at,
 };
 use super::outline::{Outline, block_box};
@@ -34,7 +34,7 @@ use super::place::stock::{self, Held};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, builder as setting, options};
 use super::sent::{self, Look};
-use super::{Edge, MS_PER_TICK, Phase, Store, roll, store};
+use super::{Edge, Phase, Store, roll, store};
 use crate::blocks::state_is_air;
 use crate::platform::time::Instant;
 use crate::session::{CameraAim, SharedMutex};
@@ -2729,15 +2729,6 @@ fn in_player_box(cell: BlockPos, pos: [f64; 3]) -> bool {
     (0..3).all(|i| lo[i] < c[i] + 1.0 && hi[i] > c[i])
 }
 
-fn eye_d2(p: BlockPos, eye: [f64; 3]) -> f64 {
-    let c = [
-        f64::from(p.x) + 0.5,
-        f64::from(p.y) + 0.5,
-        f64::from(p.z) + 0.5,
-    ];
-    (0..3).map(|i| (c[i] - eye[i]).powi(2)).sum()
-}
-
 fn missing(cands: &[Cand], stock: &Stock) -> Vec<(ItemKind, u32)> {
     let mut need: HashMap<ItemKind, u32> = HashMap::new();
     for c in cands
@@ -3291,7 +3282,7 @@ fn fly_step(bot: &Client, run: &mut Run, here: &Here, watch: fly::Watch, out: &m
     if run.fly.landing && last {
         p[1] -= fly::LAND_SINK;
     }
-    let left = fly::distance(here.pos, p);
+    let left = sent::distance(here.pos, p);
     let caps = match bot.world() {
         Ok(world) => {
             let w = world.read();
@@ -3379,10 +3370,10 @@ fn fly_step(bot: &Client, run: &mut Run, here: &Here, watch: fly::Watch, out: &m
         turn: fly::TURN,
     });
     let watch = match run.fly_watch {
-        Some((q, kept)) if watch.best.is_infinite() && fly::distance(q, p) < 0.01 => kept,
+        Some((q, kept)) if watch.best.is_infinite() && sent::distance(q, p) < 0.01 => kept,
         _ => watch,
     };
-    match watch.tick(fly::distance(here.pos, p), here.now, FLY_IDLE) {
+    match watch.tick(sent::distance(here.pos, p), here.now, FLY_IDLE) {
         Some(watch) => {
             run.fly_watch = Some((p, watch));
             run.stage = Stage::Fly { watch };
@@ -3602,8 +3593,7 @@ fn prefer_steady(w: &World, item: ItemKind, clicks: Vec<Click>) -> Vec<Click> {
 }
 
 fn delay_ticks(s: &Store) -> i64 {
-    let (lo, hi) = s.range(setting::DELAY);
-    (roll(lo, hi) / MS_PER_TICK).round() as i64
+    super::delay_ticks(s.range(setting::DELAY))
 }
 
 fn turn_ticks(degrees: f32, turn: f32) -> i64 {

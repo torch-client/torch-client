@@ -8,8 +8,7 @@ use azalea_inventory::ItemStack;
 use azalea_registry::builtin::{BlockKind, ItemKind};
 
 use super::{
-    Click, DIRECTIONS, Fired, Want, candidates_with, distance, face_axis, face_plane, face_points,
-    meets,
+    Click, DIRECTIONS, Fired, Want, candidates_with, face_axis, face_plane, face_points, meets,
 };
 use crate::modules::scaffold::aim::WorldCells;
 use crate::modules::sent::{self, Look, look_at, view_vector};
@@ -53,7 +52,7 @@ pub fn drain_candidates(
             continue;
         }
         for p in face_points(lo, hi, face) {
-            let d = distance(eye, Vec3::new(p[0], p[1], p[2]));
+            let d = sent::distance(eye, p);
             if d > reach {
                 continue;
             }
@@ -99,7 +98,8 @@ pub fn source_trace(
             entity: None,
         },
     );
-    (!hit.miss && distance(eye, hit.location) <= reach).then_some(hit)
+    let at = hit.location;
+    (!hit.miss && sent::distance(eye, [at.x, at.y, at.z]) <= reach).then_some(hit)
 }
 
 pub fn fire_pour(bot: &Client, want: &Want, reach: f64) -> Fired {

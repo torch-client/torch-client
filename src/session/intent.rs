@@ -32,6 +32,9 @@ pub enum InvAction {
     },
     Close,
     RunCommand(String),
+    SaveHotbar(u8),
+    LoadHotbar(u8),
+    ShowSavedHotbars,
     #[cfg(feature = "click_gui")]
     ItemEdit(Box<crate::play::item_components::ItemEdit>),
 }

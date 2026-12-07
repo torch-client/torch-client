@@ -6,7 +6,7 @@ use crate::gui::tooltip::translate;
 use crate::gui::widgets::{
     Button, FOOTER_GAP, FOOTER_W, HeaderFooter, TextBox, WIDGET_HEIGHT, centered_row_x,
 };
-use crate::gui::{GuiState, Screen, ScreenCtx, confirmlink};
+use crate::gui::{ScreenCtx, confirmlink};
 use crate::session::SharedMutex;
 use crate::text::{LINE_HEIGHT, Span, Style};
 
@@ -226,6 +226,10 @@ pub(in crate::gui) struct Drops {
 }
 
 impl Drops {
+    pub(in crate::gui) fn queue(&mut self, mut paths: Vec<PathBuf>) {
+        self.waiting.append(&mut paths);
+    }
+
     pub(in crate::gui) fn clear(&mut self) {
         discard(&self.waiting);
         if let Some(Prompt::Confirm(paths)) = &self.prompt {
@@ -315,36 +319,6 @@ impl Drops {
             self.prompt = Some(Prompt::Rejected(dropped.rejected.join(", ")));
         }
         Some(dropped.copied)
-    }
-}
-
-pub(crate) fn collect_drops(
-    mut drops: bevy::prelude::MessageReader<bevy::window::FileDragAndDrop>,
-    mut state: bevy::prelude::ResMut<GuiState>,
-) {
-    let mut paths: Vec<PathBuf> = drops
-        .read()
-        .filter_map(|drop| match drop {
-            bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } => Some(path_buf.clone()),
-            _ => None,
-        })
-        .collect();
-    let screen = state.screen;
-    let pending = match screen {
-        #[cfg(resource_packs)]
-        Screen::ResourcePacks => Some(&mut state.resourcepacks.drops),
-        #[cfg(feature = "shader_support")]
-        Screen::ShaderPacks => Some(&mut state.shaderpacks.drops),
-        _ => None,
-    };
-    #[cfg(any(target_arch = "wasm32", all(target_os = "android", resource_packs)))]
-    {
-        use crate::platform::upload::{self, Taker};
-        upload::accept(Taker::Packs, pending.is_some());
-        paths.extend(upload::take(Taker::Packs));
-    }
-    if let Some(pending) = pending {
-        pending.waiting.append(&mut paths);
     }
 }
 

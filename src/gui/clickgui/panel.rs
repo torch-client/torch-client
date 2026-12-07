@@ -1,8 +1,6 @@
-use bevy::prelude::Vec2;
-
 use super::{
     ClickGuiState, Control, Drag, FIELD_H, Focus, GAP, HINT_H, Overlay, PILL_H, PILL_W, Panel,
-    SLIDER_H, STRIP_PAD, TAB_PAD, TAB_RADIUS, TABS, Ui, Window, inside, listed, pill, search_field,
+    SLIDER_H, STRIP_PAD, TAB_PAD, TAB_RADIUS, TABS, Ui, Window, inside, kit, listed, search_field,
     text_y, theme,
 };
 use crate::gui::painter::{ClipGuard, Painter};
@@ -21,8 +19,6 @@ const HEAD_H: f32 = 24.0;
 const MAX_W: f32 = 460.0;
 pub(super) const MIN_W: f32 = RAIL_W + CARD_MIN_W + 4.0 * PAD;
 const TAB_BAR_H: f32 = 24.0;
-const TAP_SLOP: f32 = 4.0;
-const HOLD_SECS: f32 = 0.35;
 const SHEET_SECS: f32 = 0.18;
 
 const FAVORITES: u8 = u8::MAX;
@@ -81,29 +77,21 @@ impl State {
 
 #[derive(Clone, Copy)]
 struct Touch {
-    at: Option<Vec2>,
+    tap: kit::Tap,
     focus: Focus,
-    since: f32,
-    moved: bool,
     swiping: bool,
     base_y: f32,
     base_scroll: f32,
-    held: bool,
-    dead: bool,
 }
 
 impl Default for Touch {
     fn default() -> Self {
         Touch {
-            at: None,
+            tap: kit::Tap::default(),
             focus: Focus::None,
-            since: 0.0,
-            moved: false,
             swiping: false,
             base_y: 0.0,
             base_scroll: 0.0,
-            held: false,
-            dead: false,
         }
     }
 }
@@ -133,46 +121,37 @@ pub(super) struct SheetArea {
 
 impl ClickGuiState {
     pub(super) fn track_touch(&mut self, ui: &Ui) {
-        let now = ui.input.time;
+        self.modules.touch.tap.track(ui);
         if ui.input.left_click {
             self.modules.touch = Touch {
-                at: ui.mouse(),
+                tap: self.modules.touch.tap,
                 focus: self.focus,
-                since: now,
                 ..Touch::default()
             };
             if self.overlay.is_some() && self.focus != Focus::On(Window::Overlay) {
                 self.overlay = None;
-                self.modules.touch.dead = true;
+                self.modules.touch.tap.kill();
             }
-        } else if !ui.input.left_down && !ui.input.left_release {
-            self.modules.touch.at = None;
-        }
-        let t = &mut self.modules.touch;
-        if ui.input.left_down
-            && let (Some(at), Some(m)) = (t.at, ui.mouse())
-        {
-            t.moved |= m.distance(at) > TAP_SLOP;
-            t.held |= !t.moved && now - t.since >= HOLD_SECS;
         }
     }
 
     fn began_in(&self, x: f32, y: f32, w: f32, h: f32) -> bool {
-        let t = &self.modules.touch;
-        !t.dead && t.at.is_some_and(|a| self.band_has(a, x, y, w, h))
+        self.modules
+            .touch
+            .tap
+            .began(|a| self.band_has(a, x, y, w, h))
     }
 
     pub(super) fn press(&self, ui: &Ui, x: f32, y: f32, w: f32, h: f32, active: bool) -> bool {
-        let t = &self.modules.touch;
-        active && ui.input.left_release && !t.moved && !t.held && self.began_in(x, y, w, h)
+        active && self.modules.touch.tap.released(ui.input) && self.began_in(x, y, w, h)
     }
 
     pub(super) fn lit(&self, ui: &Ui, x: f32, y: f32, w: f32, h: f32, active: bool) -> bool {
-        active && ui.input.left_down && !self.modules.touch.moved && self.began_in(x, y, w, h)
+        active && self.modules.touch.tap.pressing(ui.input) && self.began_in(x, y, w, h)
     }
 
     pub(super) fn hint(&self, ui: &Ui, x: f32, y: f32, w: f32, h: f32, active: bool) -> bool {
-        active && ui.input.left_down && self.modules.touch.held && self.began_in(x, y, w, h)
+        active && self.modules.touch.tap.holding(ui.input) && self.began_in(x, y, w, h)
     }
 
     #[allow(clippy::too_many_arguments, reason = "one view, flat arguments")]
@@ -191,15 +170,15 @@ impl ClickGuiState {
         }
         let now = self.window_mut(view).scroll;
         let t = &mut self.modules.touch;
-        let (Some(at), Some(m)) = (t.at, ui.mouse()) else {
+        let (Some(at), Some(m)) = (t.tap.at(), ui.mouse()) else {
             return;
         };
-        if t.dead || t.focus != Focus::On(owner) || !inside(at, x, y, w, h) {
+        if t.focus != Focus::On(owner) || !inside(at, x, y, w, h) {
             return;
         }
         if !t.swiping {
             let (dx, dy) = ((m.x - at.x).abs(), (m.y - at.y).abs());
-            if dy <= TAP_SLOP || dx > dy {
+            if dy <= kit::TAP_SLOP || dx > dy {
                 return;
             }
             t.swiping = true;
@@ -224,12 +203,7 @@ impl ClickGuiState {
         let (gx, gy, gw, gh) = (x - 3.0, y + 8.0, w + 6.0, SLIDER_H - 8.0);
         if active && self.drag.is_none() {
             let t = &self.modules.touch;
-            let slid = ui.input.left_down
-                && !t.swiping
-                && t.at.zip(ui.mouse()).is_some_and(|(a, m)| {
-                    let (dx, dy) = ((m.x - a.x).abs(), (m.y - a.y).abs());
-                    dx > TAP_SLOP && dx > dy
-                });
+            let slid = !t.swiping && t.tap.slid(ui.input, ui.mouse());
             if self.began_in(gx, gy, gw, gh) && (slid || self.press(ui, gx, gy, gw, gh, active)) {
                 self.drag = Some(Drag::Slider { id, handle });
             }
@@ -243,21 +217,7 @@ impl ClickGuiState {
         let s = FIELD_H;
         let (x, y) = (fx + fw - PAD - s, fy + PAD);
         let lit = self.lit(ui, x, y, s, s, active);
-        p.rounded_rect(
-            x,
-            y,
-            s,
-            s,
-            TAB_RADIUS,
-            if lit { look.accent() } else { look.header() },
-        );
-        let ink = if lit { theme::TEXT_ON } else { look.text() };
-        theme::cross(
-            p,
-            x + ((s - 7.0) * 0.5).floor(),
-            y + ((s - 6.0) * 0.5).floor(),
-            0xFF00_0000 | ink,
-        );
+        kit::close_button(p, look, x, y, s, lit);
         if self.press(ui, x, y, s, s, active) {
             self.close = true;
         }
@@ -679,7 +639,7 @@ impl ClickGuiState {
                 look.row_hover(),
             );
         }
-        pill(p, look, px, py, on);
+        kit::pill(p, look, px, py, on);
 
         if self.press(ui, x + bw, y, sw, CARD_H, active) {
             store().toggle(id);
@@ -723,7 +683,7 @@ impl ClickGuiState {
 
         let on = store().armed(id);
         let sx = x + w - PAD - PILL_W;
-        pill(p, look, sx, top + ((HEAD_H - PILL_H) * 0.5).floor(), on);
+        kit::pill(p, look, sx, top + ((HEAD_H - PILL_H) * 0.5).floor(), on);
 
         let fx = sx - PAD - STAR_HIT;
         let starred = store().favorite(id);

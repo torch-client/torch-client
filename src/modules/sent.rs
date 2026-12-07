@@ -2,6 +2,10 @@ use azalea::Client;
 use azalea::entity::LastSentPosition;
 use azalea::entity::dimensions::EntityDimensions;
 use azalea::movement::LastSentLookDirection;
+use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
+use azalea_core::hit_result::BlockHitResult;
+use azalea_core::position::Vec3;
+use azalea_world::World;
 
 use crate::session::{MOVE_BACK, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT};
 use crate::util::mth::wrap_degrees;
@@ -109,6 +113,25 @@ pub fn cos_toward(forward: [f64; 3], eye: [f64; 3], to: [f64; 3]) -> Option<f64>
     (len > 1e-6).then(|| {
         ((forward[0] * d[0] + forward[1] * d[1] + forward[2] * d[2]) / len).clamp(-1.0, 1.0)
     })
+}
+
+pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+pub fn outline_trace(w: &World, from: [f64; 3], to: [f64; 3]) -> BlockHitResult {
+    clip(
+        &w.chunks,
+        ClipContext {
+            from: Vec3::new(from[0], from[1], from[2]),
+            to: Vec3::new(to[0], to[1], to[2]),
+            block_shape_type: BlockShapeType::Outline,
+            fluid_pick_type: FluidPickType::None,
+            held_item: azalea_registry::builtin::ItemKind::Air,
+            entity: None,
+        },
+    )
 }
 
 pub fn box_distance(p: [f64; 3], min: [f64; 3], max: [f64; 3]) -> f64 {

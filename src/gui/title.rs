@@ -6,7 +6,6 @@ use crate::gui::tooltip::label;
 use crate::gui::widgets::{Button, WIDGET_HEIGHT, WIDGET_WIDTH_BIG, centered_x};
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::lang::Key;
-use crate::platform::time::{SystemTime, UNIX_EPOCH};
 use crate::text::{Span, Style, texts};
 
 #[cfg(feature = "asset_download")]
@@ -347,10 +346,7 @@ fn session_splash() -> Option<&'static str> {
     static SPLASH: OnceLock<Option<String>> = OnceLock::new();
     SPLASH
         .get_or_init(|| {
-            let seed = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
+            let seed = crate::platform::time::unix_time().as_nanos() as u64;
             texts::splash_for(seed)
         })
         .as_deref()

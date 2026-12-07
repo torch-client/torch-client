@@ -46,6 +46,7 @@ enum Claim {
     },
     Key(Key),
     Use,
+    Attack,
     Hotbar,
     Chat,
     #[cfg(feature = "module_panel")]
@@ -66,6 +67,7 @@ impl Claim {
             },
             Control::Key(key) => Claim::Key(key),
             Control::Use => Claim::Use,
+            Control::Attack => Claim::Attack,
             Control::Hotbar(_) => Claim::Hotbar,
             Control::Chat => Claim::Chat,
             #[cfg(feature = "module_panel")]
@@ -85,6 +87,7 @@ pub struct MobileUi {
     owners: Vec<Owner>,
     pressed_cells: u16,
     use_pressed: bool,
+    attack_pressed: bool,
     stick_at: Option<Vec2>,
     dpad_held: Option<(i8, i8)>,
     dpad_sprint: bool,
@@ -105,6 +108,7 @@ impl MobileUi {
         self.owners.clear();
         self.pressed_cells = 0;
         self.use_pressed = false;
+        self.attack_pressed = false;
         self.stick_at = None;
         self.dpad_held = None;
         self.dpad_sprint = false;
@@ -243,6 +247,7 @@ fn mobile_input(
         owners,
         pressed_cells,
         use_pressed,
+        attack_pressed,
         stick_at,
         dpad_held,
         dpad_sprint,
@@ -291,6 +296,7 @@ fn mobile_input(
                 Control::Pad(cell) => pad.press(cell, now, cfg.double_tap_secs),
                 Control::Hotbar(slot) => hotbar = Some(slot),
                 Control::Use => use_click = true,
+                Control::Attack => attack_click = true,
                 Control::Chat => {
                     gui.chat.open("");
                     nav = Some(Screen::Chat);
@@ -373,7 +379,12 @@ fn mobile_input(
             Claim::Look(track) => (track, true),
             Claim::LookOnly(track) => (track, false),
             Claim::Zoom(track) => (track, false),
-            Claim::Pad(_) | Claim::Key(_) | Claim::Use | Claim::Hotbar | Claim::Chat => continue,
+            Claim::Pad(_)
+            | Claim::Key(_)
+            | Claim::Use
+            | Claim::Attack
+            | Claim::Hotbar
+            | Claim::Chat => continue,
             #[cfg(feature = "module_panel")]
             Claim::Modules => continue,
         };
@@ -405,6 +416,7 @@ fn mobile_input(
     let mut sprint_key = false;
     *pressed_cells = 0;
     *use_pressed = false;
+    *attack_pressed = false;
     *stick_at = None;
     *dpad_held = None;
     *dpad_sprint = false;
@@ -470,6 +482,10 @@ fn mobile_input(
             Claim::Use => {
                 *use_pressed = true;
                 use_held = true;
+            }
+            Claim::Attack => {
+                *attack_pressed = true;
+                attack_held = true;
             }
             Claim::Look(track) => {
                 if track.attacking(now, &cfg) {
@@ -633,6 +649,7 @@ fn close_target(gui: &mut GuiState) -> Screen {
         #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
         Screen::ExportAssets => Screen::ManageStorage,
         Screen::ExportLog => Screen::ManageStorage,
+        Screen::Networking => Screen::ManageStorage,
         #[cfg(feature = "benchmark_feature")]
         Screen::Benchmark => Screen::GameSettings,
         #[cfg(explore_modrinth)]
@@ -813,6 +830,18 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
                 jump.w * 0.5,
                 crate::lang::tr!("mobile.jump"),
                 ui.pressed(Cell::Jump.index()),
+                false,
+            );
+        });
+    }
+    if let Some(attack) = layout.attack_button {
+        hud.draw(p, vw, vh, ElementId::AttackButton, |p| {
+            round_button(
+                p,
+                attack.center(),
+                attack.w * 0.5,
+                crate::lang::tr!("mobile.attack"),
+                ui.attack_pressed,
                 false,
             );
         });

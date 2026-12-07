@@ -16,11 +16,11 @@ on:
         type: boolean
         default: false
       macos86:
-        description: Also build the macOS x86_64 zips
+        description: Also build the macOS x86_64 clickgui zip
         type: boolean
         default: false
       macos_arm:
-        description: Also build the macOS arm64 zips
+        description: Also build the macOS arm64 clickgui zip
         type: boolean
         default: false
 
@@ -60,7 +60,7 @@ jobs:
 
   linux:
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -84,7 +84,7 @@ jobs:
   linux-arm:
     if: inputs.linux_arm
     needs: version
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
 
@@ -122,7 +122,6 @@ jobs:
           cache-key: macos-x86_64
           free-disk: "false"
 
-      - run: tools/build_desktop.sh --features desktop
       - run: tools/build_desktop.sh --features desktop_clickgui
 
       - uses: actions/upload-artifact@v4
@@ -143,7 +142,6 @@ jobs:
           cache-key: macos-aarch64
           free-disk: "false"
 
-      - run: tools/build_desktop.sh --features desktop
       - run: tools/build_desktop.sh --features desktop_clickgui
 
       - uses: actions/upload-artifact@v4
@@ -257,7 +255,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'torch-client/torch-client' && !cancelled() && !failure()
-    needs: [version, linux, linux-arm, macos86, macos-arm, windows, web, android]
+    needs: [version, linux, linux-arm, windows, web, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -265,6 +263,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: "!macos-*"
           merge-multiple: true
 
       - env:
@@ -275,8 +274,6 @@ jobs:
           DRAFT: ${{ inputs.draft }}
           ANDROID: ${{ inputs.android }}
           LINUX_ARM: ${{ inputs.linux_arm }}
-          MACOS86: ${{ inputs.macos86 }}
-          MACOS_ARM: ${{ inputs.macos_arm }}
         run: |
           ls -l dist
           expected=7
@@ -285,12 +282,6 @@ jobs:
           fi
           if [ "$LINUX_ARM" = true ]; then
             expected=$((expected + 1))
-          fi
-          if [ "$MACOS86" = true ]; then
-            expected=$((expected + 2))
-          fi
-          if [ "$MACOS_ARM" = true ]; then
-            expected=$((expected + 2))
           fi
           count="$(find dist -maxdepth 1 -type f | wc -l)"
           if [ "$count" -ne "$expected" ]; then
@@ -307,3 +298,39 @@ jobs:
             --title "v$VERSION" \
             --generate-notes \
             "${draft[@]}"
+
+  attach-macos86:
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.macos86.result == 'success' }}
+    needs: [version, release, macos86]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-x86_64
+          path: dist
+
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release upload "v$VERSION" dist/*.zip --repo "$REPO" --clobber
+
+  attach-macos-arm:
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.macos-arm.result == 'success' }}
+    needs: [version, release, macos-arm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-aarch64
+          path: dist
+
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release upload "v$VERSION" dist/*.zip --repo "$REPO" --clobber

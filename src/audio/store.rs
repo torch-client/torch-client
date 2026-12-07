@@ -8,36 +8,58 @@ pub(crate) fn dir() -> PathBuf {
     crate::client::assets::root().join("sounds")
 }
 
-const SET: &str = if cfg!(feature = "small_audio") {
-    ".small"
-} else {
-    ""
-};
-
-fn pack_path(index_id: &str) -> PathBuf {
-    dir().join(format!("{index_id}{SET}.bin"))
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Set {
+    #[cfg(not(feature = "small_audio"))]
+    Full,
+    Small,
 }
 
-fn defs_path(index_id: &str) -> PathBuf {
-    dir().join(format!("{index_id}{SET}.json"))
+impl Set {
+    #[cfg(not(feature = "small_audio"))]
+    const ALL: [Set; 2] = [Set::Full, Set::Small];
+    #[cfg(feature = "small_audio")]
+    const ALL: [Set; 1] = [Set::Small];
+
+    fn suffix(self) -> &'static str {
+        match self {
+            #[cfg(not(feature = "small_audio"))]
+            Set::Full => "",
+            Set::Small => ".small",
+        }
+    }
+}
+
+fn pack_path(index_id: &str, set: Set) -> PathBuf {
+    dir().join(format!("{index_id}{}.bin", set.suffix()))
+}
+
+fn defs_path(index_id: &str, set: Set) -> PathBuf {
+    dir().join(format!("{index_id}{}.json", set.suffix()))
+}
+
+pub(crate) fn installed_set(index_id: &str) -> Option<Set> {
+    Set::ALL
+        .into_iter()
+        .find(|&set| pack_path(index_id, set).is_file() && defs_path(index_id, set).is_file())
 }
 
 pub(crate) fn installed(index_id: &str) -> bool {
-    pack_path(index_id).is_file() && defs_path(index_id).is_file()
+    installed_set(index_id).is_some()
 }
 
-pub(crate) fn save(index_id: &str, pack: &[u8], defs: &str) -> Result<(), String> {
+pub(crate) fn save(index_id: &str, set: Set, pack: &[u8], defs: &str) -> Result<(), String> {
     let write = |path: PathBuf, bytes: &[u8]| -> Result<(), String> {
         crate::client::assets::write_whole(&path, bytes)?;
         crate::log_debug!("audio", "wrote {} ({} bytes)", path.display(), bytes.len());
         Ok(())
     };
-    write(pack_path(index_id), pack)?;
-    write(defs_path(index_id), defs.as_bytes())
+    write(pack_path(index_id, set), pack)?;
+    write(defs_path(index_id, set), defs.as_bytes())
 }
 
-pub(crate) fn load_defs(index_id: &str) -> Option<String> {
-    std::fs::read_to_string(defs_path(index_id)).ok()
+pub(crate) fn load_defs(index_id: &str, set: Set) -> Option<String> {
+    std::fs::read_to_string(defs_path(index_id, set)).ok()
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +71,7 @@ struct Span {
 pub(crate) struct Pack {
     table: HashMap<String, Span>,
     file: File,
+    set: Set,
     cache: HashMap<String, Arc<[u8]>>,
 }
 
@@ -56,7 +79,9 @@ const MAX_CACHED: usize = 512;
 
 impl Pack {
     pub(crate) fn open(index_id: &str) -> Result<Pack, String> {
-        let path = pack_path(index_id);
+        let set =
+            installed_set(index_id).ok_or_else(|| format!("no sound set for index {index_id}"))?;
+        let path = pack_path(index_id, set);
         let file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut reader = std::io::BufReader::new(file);
 
@@ -70,10 +95,15 @@ impl Pack {
             offset += length as u64;
         }
 
-        crate::log_debug!("audio", "sound pack {index_id}: {} files", table.len());
+        crate::log_debug!(
+            "audio",
+            "sound pack {index_id} ({set:?}): {} files",
+            table.len()
+        );
         Ok(Pack {
             table,
             file: reader.into_inner(),
+            set,
             cache: HashMap::new(),
         })
     }
@@ -108,6 +138,10 @@ impl Pack {
     pub(crate) fn has(&self, key: &str) -> bool {
         self.table.contains_key(key)
             || crate::platform::assets::archive::pack_has(&super::defs::layer_key(key))
+    }
+
+    pub(crate) fn set(&self) -> Set {
+        self.set
     }
 
     pub(crate) fn clear_cache(&mut self) {

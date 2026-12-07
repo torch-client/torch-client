@@ -245,10 +245,7 @@ async fn poll_for_token(
 }
 
 fn unix_secs() -> u64 {
-    crate::platform::time::SystemTime::now()
-        .duration_since(crate::platform::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    crate::platform::time::unix_time().as_secs()
 }
 
 fn fail(generation: u64, message: String) {

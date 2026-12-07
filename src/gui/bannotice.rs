@@ -68,9 +68,7 @@ pub(crate) fn draw(p: &mut Painter, ctx: &ScreenCtx) -> Option<Screen> {
 fn message(ban: &BanDetails) -> String {
     let status = match ban.expires {
         Some(expires) => {
-            let now = crate::platform::time::SystemTime::now()
-                .duration_since(crate::platform::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64);
+            let now = crate::platform::time::unix_time().as_secs() as i64;
             let left = expires - now;
             let (key, amount) = duration_unit(left);
             let duration = translate(key, &[amount.to_string()]);

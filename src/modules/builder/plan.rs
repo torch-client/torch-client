@@ -9,6 +9,7 @@ use azalea_registry::builtin::{BlockKind, ItemKind};
 
 use super::BreakMode;
 use crate::blocks::state_is_air;
+pub(super) use crate::modules::auto_mine::shared::dist2;
 
 pub trait Cells: Send + Sync {
     fn get(&self, index: usize) -> u32;
@@ -543,15 +544,6 @@ pub(super) fn choose_hole(
         }
     }
     best.map(|((kind, _, _), hole)| (hole, kind))
-}
-
-pub(super) fn dist2(a: BlockPos, b: BlockPos) -> i64 {
-    let d = [
-        i64::from(a.x - b.x),
-        i64::from(a.y - b.y),
-        i64::from(a.z - b.z),
-    ];
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
 pub(super) struct Wrong {

@@ -562,14 +562,14 @@ impl TextBox {
     fn apply_edit(&mut self, key: EditKey, input: &GuiInput, limit: Limit<'_>) -> bool {
         match key {
             EditKey::Char(c) => {
-                if input.ctrl && !input.alt {
+                if (input.ctrl || input.edit_ctrl) && !input.alt {
                     return false;
                 }
                 self.insert_char(c, limit)
             }
             EditKey::Backspace => {
                 if !self.delete_selection() {
-                    if input.ctrl {
+                    if input.edit_ctrl {
                         let target = self.word_position(-1);
                         self.delete_span(target, self.cursor);
                     } else if self.cursor > 0 {
@@ -580,7 +580,7 @@ impl TextBox {
             }
             EditKey::Delete => {
                 if !self.delete_selection() {
-                    if input.ctrl {
+                    if input.edit_ctrl {
                         let target = self.word_position(1);
                         self.delete_span(self.cursor, target);
                     } else if self.cursor < self.char_count() {
@@ -590,7 +590,7 @@ impl TextBox {
                 true
             }
             EditKey::Left => {
-                if input.ctrl {
+                if input.edit_ctrl {
                     let pos = self.word_position(-1);
                     self.move_cursor_to(pos, input.shift);
                 } else if self.cursor > 0 {
@@ -599,7 +599,7 @@ impl TextBox {
                 false
             }
             EditKey::Right => {
-                if input.ctrl {
+                if input.edit_ctrl {
                     let pos = self.word_position(1);
                     self.move_cursor_to(pos, input.shift);
                 } else if self.cursor < self.char_count() {
@@ -1137,10 +1137,10 @@ impl MultiLineTextBox {
 
     fn key(&mut self, key: EditKey, input: &GuiInput, font: &Font, width: f32) -> bool {
         let selecting = input.shift;
-        let ctrl = input.ctrl;
+        let ctrl = input.edit_ctrl;
         match key {
             EditKey::Char(c) => {
-                if ctrl && !input.alt {
+                if (input.ctrl || ctrl) && !input.alt {
                     return false;
                 }
                 let mut buf = [0u8; 4];

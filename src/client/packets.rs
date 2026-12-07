@@ -175,6 +175,7 @@ pub(crate) fn handle_packet(
     session_state(world, shared, packet);
     level_lifecycle(world, shared, packet);
     crate::modules::gamemode_notifier::packet(shared, packet);
+    crate::modules::logout_spots::packet(packet);
     crate::client::tablist::packet(shared, packet);
     crate::client::bossbar::packet(shared, packet);
     crate::client::sky_flash::packet(shared, packet);

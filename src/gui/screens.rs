@@ -55,6 +55,7 @@ pub fn draw(
             armor: s.session.armor_stacks.clone(),
             carried: s.session.carried.clone(),
             creative_cursor: s.session.creative_cursor.take(),
+            saved_hotbars: s.session.saved_hotbars.clone(),
             selected: s.session.hotbar_selected,
             gamemode: s.session.gamemode,
             op_level: s.session.op_level,
@@ -452,6 +453,7 @@ pub fn draw(
             &state.puppet,
             &ctx,
             &snap,
+            &state.keybinds,
             &mut actions,
         ),
         Screen::Container(kind) => container::draw(p, state, &ctx, &snap, kind, &mut actions),
@@ -496,6 +498,11 @@ pub fn draw(
         Screen::ExportLog => {
             backdrop(p, state, &ctx);
             crate::gui::logexport::draw(p, state, &ctx);
+            None
+        }
+        Screen::Networking => {
+            backdrop(p, state, &ctx);
+            crate::gui::networking::draw(p, state, &ctx);
             None
         }
         #[cfg(feature = "benchmark_feature")]

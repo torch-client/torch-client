@@ -9,6 +9,7 @@ use azalea::entity::EntityUuid;
 
 use self::targets::find;
 use self::weapons::{Weapon, weapon_of};
+use super::hotbar::held_or_first;
 use super::outline::Outline;
 use super::registry::{Id, kill_aura as setting, options};
 use super::sent::{Look, eye_next_tick, look_at, ray_hits, sent_ray};
@@ -17,7 +18,7 @@ use super::{Edge, Phase, Store, roll, store, turn};
 use crate::session::{CameraAim, SharedMutex, SlotStack};
 use crate::util::mth::wrap_degrees;
 
-pub use self::weapons::WEAPONS;
+pub use self::weapons::{HITBOX_WEAPONS, SWAP_WEAPONS, WEAPONS};
 
 options! {
     pub enum AttackItems {
@@ -296,16 +297,9 @@ fn pass(bot: &Client, shared: &SharedMutex) {
     let item = |i: u8| me.hotbar.get(i as usize).map_or("", |st| st.item);
     let mut held = me.selected;
     if s.flag(setting::AUTO_SWITCH) {
-        let axe = |i: &u8| weapon_of(item(*i)) == Some(Weapon::Axe);
-        let want = if shield_break && axe(&me.selected) {
-            Some(me.selected)
-        } else if let Some(i) = (0..9u8).find(|i| shield_break && axe(i)) {
-            Some(i)
-        } else if accept(item(me.selected)) {
-            Some(me.selected)
-        } else {
-            (0..9u8).find(|&i| accept(item(i)))
-        };
+        let axe = |i: u8| weapon_of(item(i)) == Some(Weapon::Axe);
+        let want = held_or_first(me.selected, |i| shield_break && axe(i))
+            .or_else(|| held_or_first(me.selected, |i| accept(item(i))));
         if let Some(slot) = want
             && slot != me.selected
         {

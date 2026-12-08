@@ -61,6 +61,9 @@ struct Region {
     palette: Vec<u16>,
     alpha: u8,
     range: i32,
+    /// The rows of the region shown, `[first, last]` counted up from its
+    /// origin; the whole height unless a module narrowed it.
+    layers: [i32; 2],
 }
 
 struct Built {
@@ -284,7 +287,11 @@ fn wanted(regions: &BTreeMap<u64, Region>, w: &azalea_world::World, player: [i32
                     continue;
                 }
                 let (dx, dz) = (i64::from(cx - player[0]), i64::from(cz - player[1]));
-                for cy in lo[1]..=hi[1] {
+                let (y0, y1) = (
+                    (r.origin[1] + r.layers[0]) >> 4,
+                    (r.origin[1] + r.layers[1]) >> 4,
+                );
+                for cy in y0..=y1 {
                     out.push((dx * dx + dz * dz, (id, [cx, cy, cz])));
                 }
             }
@@ -338,8 +345,11 @@ fn build(
     let (sx, sz) = (r.size[0] as usize, r.size[2] as usize);
     let x0 = (base[0] - 1).max(r.origin[0]);
     let x1 = (base[0] + 17).min(end[0]);
+    // Only the layers asked for are ghosts; the rest read as no ghost, so
+    // they are neither drawn nor counted.
+    let (y_first, y_end) = (r.origin[1] + r.layers[0], r.origin[1] + r.layers[1] + 1);
     if x0 < x1 {
-        for y in (base[1] - 1).max(r.origin[1])..(base[1] + 17).min(end[1]) {
+        for y in (base[1] - 1).max(y_first)..(base[1] + 17).min(y_end) {
             for z in (base[2] - 1).max(r.origin[2])..(base[2] + 17).min(end[2]) {
                 let row = ((y - r.origin[1]) as usize * sz + (z - r.origin[2]) as usize) * sx;
                 let first = row + (x0 - r.origin[0]) as usize;
@@ -449,7 +459,14 @@ fn stats(lua: &Lua, id: u64) -> mlua::Result<Option<Table>> {
         missing.raw_set(name, before + n)?;
     }
     let sections: i64 = (0..3)
-        .map(|a| i64::from(((r.origin[a] + r.size[a] - 1) >> 4) - (r.origin[a] >> 4) + 1))
+        .map(|a| {
+            let (lo, hi) = if a == 1 {
+                (r.origin[1] + r.layers[0], r.origin[1] + r.layers[1])
+            } else {
+                (r.origin[a], r.origin[a] + r.size[a] - 1)
+            };
+            i64::from((hi >> 4) - (lo >> 4) + 1)
+        })
         .product();
     let t = lua.create_table()?;
     t.raw_set("missing", missing)?;
@@ -596,6 +613,24 @@ fn range_of(spec: &Table, what: &str) -> mlua::Result<Option<i32>> {
     }
 }
 
+/// `layer_min` and `layer_max`: rows of the region counted up from its
+/// origin, 0 to height - 1, either left out as nil.
+fn layers_of(spec: &Table, what: &str, height: i32) -> mlua::Result<[Option<i32>; 2]> {
+    let get = |key: &str| -> mlua::Result<Option<i32>> {
+        match spec.raw_get::<Option<f64>>(key)? {
+            None => Ok(None),
+            Some(v) if v.fract() == 0.0 && (0.0..f64::from(height)).contains(&v) => {
+                Ok(Some(v as i32))
+            }
+            Some(v) => Err(Error::runtime(format!(
+                "{what}: {key} is a row from 0 to {}, not {v}",
+                height - 1
+            ))),
+        }
+    };
+    Ok([get("layer_min")?, get("layer_max")?])
+}
+
 fn check_fields(spec: &Table, fields: &[&str], what: &str) -> mlua::Result<()> {
     for pair in spec.pairs::<String, Value>() {
         let (k, _) = pair?;
@@ -610,10 +645,19 @@ fn check_fields(spec: &Table, fields: &[&str], what: &str) -> mlua::Result<()> {
     Ok(())
 }
 
-const ADD_FIELDS: [&str; 8] = [
-    "origin", "size", "blocks", "bits", "spanning", "palette", "alpha", "range",
+const ADD_FIELDS: [&str; 10] = [
+    "origin",
+    "size",
+    "blocks",
+    "bits",
+    "spanning",
+    "palette",
+    "alpha",
+    "range",
+    "layer_min",
+    "layer_max",
 ];
-const SET_FIELDS: [&str; 3] = ["origin", "alpha", "range"];
+const SET_FIELDS: [&str; 5] = ["origin", "alpha", "range", "layer_min", "layer_max"];
 
 fn add(lua: &Lua, ctx: &Ctx, spec: Table) -> mlua::Result<(Handle, Table)> {
     let what = "torch.ghost.add";
@@ -679,6 +723,15 @@ fn add(lua: &Lua, ctx: &Ctx, spec: Table) -> mlua::Result<(Handle, Table)> {
     if missed > UNKNOWN_LISTED {
         unknown.raw_set("more", missed - UNKNOWN_LISTED)?;
     }
+    let height = size[1] as i32;
+    let [lo, hi] = layers_of(&spec, what, height)?;
+    let layers = [lo.unwrap_or(0), hi.unwrap_or(height - 1)];
+    if layers[0] > layers[1] {
+        return Err(Error::runtime(format!(
+            "{what}: layer_min {} is past layer_max {}",
+            layers[0], layers[1]
+        )));
+    }
     let region = Region {
         owner: k,
         origin,
@@ -687,6 +740,7 @@ fn add(lua: &Lua, ctx: &Ctx, spec: Table) -> mlua::Result<(Handle, Table)> {
         palette,
         alpha: alpha_of(&spec, what)?.unwrap_or((DEFAULT_ALPHA * 255.0) as u8),
         range: range_of(&spec, what)?.unwrap_or(DEFAULT_RANGE),
+        layers,
     };
     let mut s = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     if s.regions.values().filter(|r| r.owner == k).count() >= PER_MODULE {
@@ -708,26 +762,33 @@ pub(super) fn handle_id(ud: &AnyUserData) -> Option<u64> {
     ud.borrow::<Handle>().ok().map(|h| h.0)
 }
 
-struct BuildCells(Indices);
+/// The region's cells from `.1` on: the first row the builder is given.
+struct BuildCells(Indices, usize);
 
 impl crate::modules::builder::Cells for BuildCells {
     fn get(&self, index: usize) -> u32 {
-        self.0.get(index)
+        self.0.get(index + self.1)
     }
 
     fn each(&self, range: std::ops::Range<usize>, f: &mut dyn FnMut(u32)) {
-        self.0.each(range, f);
+        self.0.each(range.start + self.1..range.end + self.1, f);
     }
 }
 
 pub(super) fn region_for_build(id: u64, owner: usize) -> Option<crate::modules::builder::Region> {
     let s = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     let r = s.regions.get(&id).filter(|r| r.owner == owner)?;
+    // Only the layers shown are built: the region as the rows from the first
+    // to the last, its cells starting where the first row does.
+    let (mut origin, mut size) = (r.origin, r.size);
+    origin[1] += r.layers[0];
+    size[1] = r.layers[1] - r.layers[0] + 1;
+    let skipped = r.layers[0] as usize * r.size[0] as usize * r.size[2] as usize;
     Some(crate::modules::builder::Region {
-        origin: r.origin,
-        size: r.size,
+        origin,
+        size,
         palette: r.palette.clone(),
-        cells: Arc::new(BuildCells(r.blocks.clone())),
+        cells: Arc::new(BuildCells(r.blocks.clone(), skipped)),
     })
 }
 
@@ -745,8 +806,18 @@ impl UserData for Handle {
             let Some(r) = s.regions.get_mut(&h.0) else {
                 return Ok(false);
             };
-            let moved =
-                origin.is_some_and(|o| o != r.origin) || alpha.is_some_and(|a| a != r.alpha);
+            let [lo, hi] = layers_of(&spec, what, r.size[1])?;
+            let layers = [lo.unwrap_or(r.layers[0]), hi.unwrap_or(r.layers[1])];
+            if layers[0] > layers[1] {
+                return Err(Error::runtime(format!(
+                    "{what}: layer_min {} is past layer_max {}",
+                    layers[0], layers[1]
+                )));
+            }
+            let moved = origin.is_some_and(|o| o != r.origin)
+                || alpha.is_some_and(|a| a != r.alpha)
+                || layers != r.layers;
+            r.layers = layers;
             r.origin = origin.unwrap_or(r.origin);
             r.alpha = alpha.unwrap_or(r.alpha);
             r.range = range.unwrap_or(r.range);

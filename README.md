@@ -29,6 +29,10 @@ Measured on 26.1.1 at a 32 chunk render distance. Results vary by system.
 
 Builds for Linux, Android and Windows are on the [releases page](https://github.com/torch-client/torch-client/releases).
 
+Torch for Android is available on F-Droid. (GitHub updates faster than F-Droid)
+
+<a href="https://f-droid.org/packages/com.torchclient.game/"><img src="https://f-droid.org/badge/get-it-on.png" alt="Get it on F-Droid" height="80"></a>
+
 ## Build from source
 
 ```sh

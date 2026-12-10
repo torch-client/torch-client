@@ -126,6 +126,10 @@ self.onmessage = (e) => {
   const seedWasm = %(seed_wasm)s;
   const SEED_WASM_NAME = %(seed_wasm_name)s;
   const seedBytes = seedWasm === null ? null : Uint8Array.from(atob(seedWasm), (c) => c.charCodeAt(0));
+  const worldWorker = %(world_worker)s;
+  const worldWasm = %(world_wasm)s;
+  const WORLD_WASM_NAME = %(world_wasm_name)s;
+  const worldBytes = worldWasm === null ? null : Uint8Array.from(atob(worldWasm), (c) => c.charCodeAt(0));
 
   const wasmResponse = (b) => Promise.resolve(new Response(b.slice().buffer, {
     status: 200,
@@ -136,6 +140,7 @@ self.onmessage = (e) => {
     const url = typeof input === "string" ? input : input.url;
     if (url.endsWith(WASM_NAME)) return wasmResponse(bytes);
     if (seedBytes !== null && url.endsWith(SEED_WASM_NAME)) return wasmResponse(seedBytes);
+    if (worldBytes !== null && url.endsWith(WORLD_WASM_NAME)) return wasmResponse(worldBytes);
     return realFetch(input, init);
   };
 
@@ -143,6 +148,7 @@ self.onmessage = (e) => {
   const workers = new Map();
   if (workerBlob !== null) workers.set(%(worker_ref)s, workerBlob);
   if (seedWorker !== null) workers.set(%(seed_worker_ref)s, blobUrl(seedWorker));
+  if (worldWorker !== null) workers.set(%(world_worker_ref)s, blobUrl(worldWorker));
   const RealWorker = window.Worker;
   if (workers.size > 0) {
     window.Worker = class extends RealWorker {
@@ -219,6 +225,31 @@ def main():
         seed_wasm = base64.b64encode(read(os.path.join(site, seed_wasm_name), "rb")).decode("ascii")
         print("seed worker %s, search module %s (%.0f KB)" % (seed_worker_name, seed_wasm_name, len(seed_wasm) * 3 / 4 / 1e3))
 
+    world_worker_name = world_wasm_name = None
+    world_worker_src = world_wasm = None
+    ww = re.search(
+        r"""globalThis\.torchWorldWorker\s*=\s*["']\./(world_worker[^"']*\.js)["']""",
+        page,
+    )
+    wm = re.search(
+        r"""globalThis\.torchWorldWasm\s*=\s*["']\./(torch_world[^"']*\.wasm\.gz)["']""",
+        page,
+    )
+    if (
+        ww
+        and wm
+        and os.path.exists(os.path.join(site, ww.group(1)))
+        and os.path.exists(os.path.join(site, wm.group(1)))
+    ):
+        world_worker_name, world_wasm_name = ww.group(1), wm.group(1)
+        world_worker_src = read(os.path.join(site, world_worker_name))
+        world_wasm_bytes = read(os.path.join(site, world_wasm_name), "rb")
+        world_wasm = base64.b64encode(world_wasm_bytes).decode("ascii")
+        print(
+            "world worker %s, server module %s (%.1f MB)"
+            % (world_worker_name, world_wasm_name, len(world_wasm_bytes) / 1e6)
+        )
+
     imp = re.search(r"""import\s+init\s*,\s*\{([^}]*)\}\s*from\s*["']\./""" + re.escape(glue_name) + r"""["']\s*;?""", page)
     if not imp:
         sys.exit("could not find the page's `import init, {...}` line")
@@ -255,6 +286,10 @@ def main():
         "seed_worker_ref": js_string("./" + (seed_worker_name or "")),
         "seed_wasm": js_string(seed_wasm) if seed_wasm is not None else "null",
         "seed_wasm_name": js_string(seed_wasm_name or ""),
+        "world_worker": js_string(world_worker_src) if world_worker_src is not None else "null",
+        "world_worker_ref": js_string("./" + (world_worker_name or "")),
+        "world_wasm": js_string(world_wasm) if world_wasm is not None else "null",
+        "world_wasm_name": js_string(world_wasm_name or ""),
     }
 
     marker = '<script type="module">'

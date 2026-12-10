@@ -197,8 +197,23 @@ jobs:
           version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
           cargo install wasm-bindgen-cli --version "$version" --locked
 
+      - if: matrix.preset == 'web'
+        run: |
+          rev="$(sed -n 's/^TORCH_WORLD_REV="\(.*\)"/\1/p' tools/torch_world.sh)"
+          test -n "$rev"
+          mkdir torch-world
+          git -C torch-world init -q
+          git -C torch-world fetch -q --depth 1 https://github.com/torch-client/torch-world.git "$rev"
+          git -C torch-world checkout -q FETCH_HEAD
+
+      - if: matrix.preset == 'web'
+        run: |
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' torch-world/rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --target wasm32-wasip1-threads
+
       - env:
           NAME: ${{ matrix.preset }}
+          TORCH_WORLD: ${{ github.workspace }}/torch-world
         run: |
           tools/build_web.sh --harden --features "$NAME"
           python3 tools/pack_single_html.py "web-output/$NAME/site"

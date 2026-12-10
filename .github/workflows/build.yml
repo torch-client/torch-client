@@ -215,7 +215,11 @@ jobs:
           NAME: ${{ matrix.preset }}
           TORCH_WORLD: ${{ github.workspace }}/torch-world
         run: |
-          tools/build_web.sh --harden --features "$NAME"
+          features="$NAME"
+          if [ "$NAME" = web ]; then
+            features="$features,singleplayer"
+          fi
+          tools/build_web.sh --harden --features "$features"
           python3 tools/pack_single_html.py "web-output/$NAME/site"
 
       - uses: actions/upload-artifact@v4

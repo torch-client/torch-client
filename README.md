@@ -34,7 +34,7 @@ Torch for Android is available on F-Droid. (GitHub updates faster than F-Droid)
 <a href="https://f-droid.org/packages/com.torchclient.game/"><img src="https://f-droid.org/badge/get-it-on.png" alt="Get it on F-Droid" height="80"></a>
 ### iOS users read here
 If you are on iOS and want to enjoy torchclient, 
-  1. navigate to (torchclient)[https://torchclient.com/playmobile]
+  1. navigate to [torchclient](https://torchclient.com/playmobile)
   2. turn your screen sideways, then press share
   3. scroll to "add to homescreen" and press it
   4. press the blue check in the corner

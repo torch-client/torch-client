@@ -23,6 +23,8 @@ slots! {
     MODULES = "modules.json";
     FRIENDS = "friends.json";
     #[cfg(feature = "click_gui")]
+    LOGINS = ".logins.json";
+    #[cfg(feature = "click_gui")]
     CLICKGUI = "clickgui.json";
     #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
     PROXY = "proxy.txt";
@@ -43,6 +45,10 @@ slots! {
     SHADER_PACK = "shaderpack.txt";
     #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
     SOUNDS_SKIPPED = "sounds_skipped.txt";
+    #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+    SOUNDS_FAILED = "sounds_failed.txt";
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    IMPORT_PROMPT = "import_prompt.txt";
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
     UPDATE_CHECK = "update_check.json";
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
@@ -57,6 +63,8 @@ slots! {
     MODS_PACKETS = "mods_packets.json";
     #[cfg(lua_mods)]
     MODS_LARGE_FILES = "mods_large_files.json";
+    #[cfg(lua_mods)]
+    MODS_WEB = "mods_web.json";
     #[cfg(lua_mods)]
     MODS_ONLINE = "mods_online.json";
     #[cfg(feature = "asset_download")]

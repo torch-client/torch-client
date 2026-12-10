@@ -3680,6 +3680,8 @@ pub fn run(
     app.add_plugins(crate::renderer::packdraw::ShaderPackPlugin);
 
     #[cfg(target_arch = "wasm32")]
+    app.add_systems(Update, super::input::toggle_web_console);
+    #[cfg(target_arch = "wasm32")]
     app.add_systems(Last, super::input::run_exit_tasks_on_exit);
 
     #[cfg(target_os = "macos")]

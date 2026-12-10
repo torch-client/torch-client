@@ -23,7 +23,7 @@ resolver = "3"
 [workspace.package]
 version = "0.16.0+mc26.3"
 edition = "2024"
-license = "MIT"
+license = "MIT AND AGPL-3.0-or-later"
 repository = "https://github.com/azalea-rs/azalea"
 
 [workspace.dependencies]

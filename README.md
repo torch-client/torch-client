@@ -116,10 +116,19 @@ Drag and right click element to open delete menu</br>
 
 [GNU Affero General Public License v3.0 or later](LICENSE)
 
-This project vendors modified source from:
-- azalea: [vendor/azalea/LICENSE.md](vendor/azalea/LICENSE.md)
-- bevy_camera: [vendor/bevy_camera/LICENSE-MIT](vendor/bevy_camera/LICENSE-MIT) or [vendor/bevy_camera/LICENSE-APACHE](vendor/bevy_camera/LICENSE-APACHE)
-- simdnbt: [vendor/simdnbt/LICENSE](vendor/simdnbt/LICENSE)
+All of Torch's own code is under the AGPL, including its [changes to the crates in `vendor/`](vendor/LICENSE-torch-changes.md).
+
+These notices cover only the third-party code named beside them:
+
+| Code | Notice |
+| --- | --- |
+| upstream azalea, in `vendor/azalea` | [MIT](vendor/azalea/LICENSE.md) |
+| upstream bevy_camera, in `vendor/bevy_camera` | [MIT](vendor/bevy_camera/LICENSE-MIT) or [Apache-2.0](vendor/bevy_camera/LICENSE-APACHE) |
+| upstream mlua and mlua-sys, in `vendor/mlua` and `vendor/mlua-sys` | [MIT](vendor/mlua/LICENSE) |
+| upstream Luau, in `vendor/mlua-sys/luau` | [MIT](vendor/mlua-sys/luau/LICENSE) |
+| upstream simdnbt, in `vendor/simdnbt` | [MIT](vendor/simdnbt/LICENSE) |
+| AMD FSR 1, in `src/gui/fsr.wgsl` only | [MIT](src/gui/LICENSE-fsr) |
+| `src/modules/extra_hud/warn.png` only | [MIT](src/modules/extra_hud/LICENSE-armor-hud) |
 
 Torch is not affiliated with Mojang Studios or Microsoft. Torch does not distribute Mojang's assets, all are downloaded at runtime.
 

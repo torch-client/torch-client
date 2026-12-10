@@ -33,6 +33,7 @@ pub(super) enum JobResult {
     Read(Result<(), String>),
     Captured(Result<bool, String>),
     Loaded(Mutex<Option<Result<super::image::Loaded, String>>>),
+    Http(super::web::Answer),
 }
 
 impl JobResult {
@@ -63,9 +64,18 @@ impl JobResult {
                 e.raw_set("size", *size)?;
                 e.raw_set("ok", true)
             }
+            JobResult::Http(Ok((status, body))) => match lua.create_string(body) {
+                Ok(body) => {
+                    e.raw_set("status", *status)?;
+                    e.raw_set("body", body)?;
+                    e.raw_set("ok", true)
+                }
+                Err(err) => failed(&format!("no room for the response: {err}")),
+            },
             JobResult::Saved(Err(why))
             | JobResult::Read(Err(why))
-            | JobResult::Captured(Err(why)) => failed(why),
+            | JobResult::Captured(Err(why))
+            | JobResult::Http(Err(why)) => failed(why),
             JobResult::Read(Ok(())) => e.raw_set("ok", true),
             JobResult::Captured(Ok(partial)) => {
                 e.raw_set("partial", *partial)?;

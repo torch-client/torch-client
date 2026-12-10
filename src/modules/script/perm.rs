@@ -4,7 +4,9 @@ use std::sync::{Mutex, PoisonError};
 use mlua::Error;
 
 use super::api::Ctx;
-use crate::platform::storage::{MODS_FILES, MODS_LARGE_FILES, MODS_LOOKUP, MODS_PACKETS, Slot};
+use crate::platform::storage::{
+    MODS_FILES, MODS_LARGE_FILES, MODS_LOOKUP, MODS_PACKETS, MODS_WEB, Slot,
+};
 
 pub(super) struct Perm {
     pub name: &'static str,
@@ -18,7 +20,8 @@ pub(super) const LOOKUP: usize = 0;
 pub(super) const FILES: usize = 1;
 pub(super) const PACKETS: usize = 2;
 pub(super) const LARGE_FILES: usize = 3;
-const COUNT: usize = 4;
+pub(super) const WEB: usize = 4;
+const COUNT: usize = 5;
 
 pub(super) static PERMS: [Perm; COUNT] = [
     Perm {
@@ -49,6 +52,13 @@ pub(super) static PERMS: [Perm; COUNT] = [
         allow: "Allow large files",
         block: "Block large files",
     },
+    Perm {
+        name: "web",
+        slot: MODS_WEB,
+        on_install: false,
+        allow: "Allow web",
+        block: "Block web",
+    },
 ];
 
 pub(super) fn large_files(id: &str) -> bool {
@@ -67,10 +77,7 @@ pub(super) fn index(name: &str) -> Option<usize> {
 
 pub fn notice(perm: &str, id: &str) -> String {
     match index(perm) {
-        Some(LOOKUP) => {
-            "Sends the uuids it looks up to sessionserver.mojang.com for the player's name."
-                .to_string()
-        }
+        Some(LOOKUP) => "Sends the uuids it looks up to sessionserver.mojang.com for the player's name.".to_string(),
         Some(FILES) => format!(
             "Reads and writes files in mod-data/{id}/ only, up to {} MiB.",
             super::fs::QUOTA >> 20
@@ -86,6 +93,9 @@ pub fn notice(perm: &str, id: &str) -> String {
             super::fs::LARGE_QUOTA >> 20,
             super::fs::QUOTA >> 20
         ),
+        Some(WEB) => "Sends and receives web data, what it sees of your game included. Blocked until you allow \
+                      the hosts named on its card."
+            .to_string(),
         _ => String::new(),
     }
 }
@@ -104,7 +114,7 @@ pub(super) fn store_id_set(slot: &Slot, ids: &BTreeSet<String>) {
 
 static GRANTED: Mutex<[Option<BTreeSet<String>>; COUNT]> = Mutex::new([const { None }; COUNT]);
 
-fn with<R>(perm: usize, f: impl FnOnce(&mut BTreeSet<String>) -> R) -> R {
+pub(super) fn with<R>(perm: usize, f: impl FnOnce(&mut BTreeSet<String>) -> R) -> R {
     let mut all = GRANTED.lock().unwrap_or_else(PoisonError::into_inner);
     f(all[perm].get_or_insert_with(|| id_set(&PERMS[perm].slot)))
 }

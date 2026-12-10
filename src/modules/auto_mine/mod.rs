@@ -14,6 +14,7 @@ use crate::session::{MineIntent, SharedMutex, SharedState};
 mod area;
 mod draw;
 pub mod hud;
+mod one_block;
 mod pick;
 pub(in crate::modules) mod shared;
 
@@ -24,6 +25,7 @@ options! {
     pub enum MineMode {
         Corridor = "Corridor",
         Area = "Area",
+        OneBlock = "OneBlock",
     }
 }
 
@@ -67,6 +69,7 @@ pub fn button(key: &str) -> ButtonAction {
 
 pub fn reset() {
     pick::cancel();
+    one_block::release();
     area::forget();
     *RUN.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -115,6 +118,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         Phase::Stopped => {
             *RUN.lock().unwrap() = None;
             area::stop_run(bot);
+            one_block::release();
             pick::cancel();
             draw::clear();
             clear(shared);
@@ -123,6 +127,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         Phase::Started => {
             *RUN.lock().unwrap() = None;
             area::stop_run(bot);
+            one_block::release();
             if s.enabled(Id::OreMiner) {
                 s.set_enabled(Id::OreMiner, false);
                 let mut st = shared.lock().unwrap();
@@ -144,8 +149,16 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         return false;
     }
     match s.choice(setting::MODE) {
-        MineMode::Corridor => corridor(bot, shared, hit, s),
-        MineMode::Area => area::tick(bot, shared, hit, s),
+        MineMode::Corridor => {
+            one_block::release();
+            draw::clear();
+            corridor(bot, shared, hit, s)
+        }
+        MineMode::Area => {
+            one_block::release();
+            area::tick(bot, shared, hit, s)
+        }
+        MineMode::OneBlock => one_block::tick(bot, shared, hit, s),
     }
 }
 

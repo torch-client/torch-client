@@ -21,6 +21,55 @@ pub(crate) fn unix_time() -> std::time::Duration {
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
+pub(crate) fn local_secs(secs: i64) -> i64 {
+    use core::ffi::{c_char, c_int, c_long};
+    #[repr(C)]
+    struct Tm {
+        fields: [c_int; 9],
+        gmtoff: c_long,
+        zone: *const c_char,
+    }
+    unsafe extern "C" {
+        fn localtime_r(time: *const c_long, out: *mut Tm) -> *mut Tm;
+    }
+    let time = secs as c_long;
+    let mut tm = Tm {
+        fields: [0; 9],
+        gmtoff: 0,
+        zone: std::ptr::null(),
+    };
+    if unsafe { localtime_r(&time, &mut tm) }.is_null() {
+        return secs;
+    }
+    secs + i64::from(tm.gmtoff)
+}
+
+#[cfg(windows)]
+pub(crate) fn local_secs(secs: i64) -> i64 {
+    #[repr(C)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FileTimeToLocalFileTime(utc: *const FileTime, local: *mut FileTime) -> i32;
+    }
+    const TO_1601: i64 = 11_644_473_600;
+    const STEPS: i64 = 10_000_000;
+    let steps = (secs + TO_1601) * STEPS;
+    let utc = FileTime {
+        low: steps as u32,
+        high: (steps >> 32) as u32,
+    };
+    let mut local = FileTime { low: 0, high: 0 };
+    if unsafe { FileTimeToLocalFileTime(&utc, &mut local) } == 0 {
+        return secs;
+    }
+    ((i64::from(local.high) << 32) | i64::from(local.low)) / STEPS - TO_1601
+}
+
 pub(crate) fn unix_ms() -> u64 {
     unix_time().as_millis() as u64
 }

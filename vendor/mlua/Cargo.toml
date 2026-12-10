@@ -30,7 +30,7 @@ categories = [
     "api-bindings",
     "asynchronous",
 ]
-license = "MIT"
+license = "MIT AND AGPL-3.0-or-later"
 repository = "https://github.com/mlua-rs/mlua"
 
 [package.metadata.docs.rs]

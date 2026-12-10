@@ -193,8 +193,13 @@ pub enum Click {
     SuggestCommand(String),
     ChangePage(i32),
     CopyToClipboard(String),
+    #[cfg(feature = "click_gui")]
+    Client(String),
     ShowDialog(Arc<Dialog>),
-    Custom { id: String, payload: Option<NbtTag> },
+    Custom {
+        id: String,
+        payload: Option<NbtTag>,
+    },
 }
 
 static SUBMIT_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

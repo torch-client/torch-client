@@ -18,7 +18,7 @@ use azalea_core::{
 };
 use azalea_entity::{
     ActiveEffects, Attributes, EntityKindComponent, HasClientLoaded, Jumping, LocalEntity,
-    LookDirection, OnClimbable, Physics, PlayerAbilities, Position,
+    LookDirection, Physics, PlayerAbilities, Position,
     dimensions::EntityDimensions,
     inventory::Inventory,
     metadata::{Sprinting, TicksFrozen},

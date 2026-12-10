@@ -115,7 +115,11 @@ impl ProfileState {
         };
         let name = account.name.clone();
         self.editing = Some(index);
-        self.username.set_text(&name);
+        if !valid_username(&name) {
+            (self.username.raw, self.username.max_len) = (true, usize::MAX);
+        }
+        self.username.set_text("");
+        self.username.insert_text(&name);
         self.username.focus();
         #[cfg(eagler_skins)]
         self.skin.open(Some(&name));
@@ -123,9 +127,6 @@ impl ProfileState {
 
     fn commit_form(&mut self) {
         let name = self.username.text.trim().to_string();
-        if !valid_username(&name) {
-            return;
-        }
         #[cfg(eagler_skins)]
         {
             let old = self
@@ -655,9 +656,12 @@ pub fn draw_edit(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     p.text_plain(USERNAME_LABEL.get(), x + 1.0, 53.0, 0xA0A0A0, true);
 
     let field = &mut state.profile.username;
+    if ctx.input.page_up {
+        (field.raw, field.max_len) = (true, usize::MAX);
+    }
     field.update(p, ctx, x, 66.0, WIDGET_WIDTH_BIG, WIDGET_HEIGHT);
 
-    let valid = valid_username(&field.text);
+    let valid = valid_username(&field.text) || field.raw && !field.text.trim().is_empty();
 
     #[cfg(eagler_skins)]
     state.profile.skin.draw(

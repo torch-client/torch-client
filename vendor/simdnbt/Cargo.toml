@@ -10,7 +10,7 @@ autotests = false
 autobenches = false
 description = "an unnecessarily fast nbt decoder"
 readme = "README.md"
-license = "MIT"
+license = "MIT AND AGPL-3.0-or-later"
 repository = "https://github.com/azalea-rs/simdnbt"
 resolver = "2"
 

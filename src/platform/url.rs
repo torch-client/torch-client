@@ -4,6 +4,13 @@ pub(crate) fn is_web_url(url: &str) -> bool {
         && !url.chars().any(|c| c.is_control() || c == ' ')
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+pub(crate) fn page_is_local() -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().protocol().ok())
+        .is_some_and(|p| p == "file:" || p == "content:")
+}
+
 pub(crate) fn open(url: &str) {
     if !is_web_url(url) {
         return;

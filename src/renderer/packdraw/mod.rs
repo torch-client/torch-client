@@ -218,7 +218,7 @@ impl Plugin for ShaderPackPlugin {
         let pack_installed = resource_exists::<install::CompiledPack>;
         #[cfg(feature = "native_shaders")]
         let pack_installed =
-            resource_exists::<install::CompiledPack>.or(resource_exists::<native::NativePack>);
+            resource_exists::<install::CompiledPack>.or_else(resource_exists::<native::NativePack>);
         app.init_resource::<inputs::Inputs>().add_systems(
             Update,
             (

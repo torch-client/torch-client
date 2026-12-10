@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use image::RgbaImage;
 
 use crate::util::global;
-use crate::{log_debug, log_warn};
 
 const SKIN_W: u32 = 64;
 const SKIN_H: u32 = 64;
@@ -465,7 +464,7 @@ fn submit(url: Arc<str>, kind: Kind) {
                 }
             });
         if let Err(e) = &spawned {
-            log_warn!("skins", "no worker thread: {e}");
+            crate::log_warn!("skins", "no worker thread: {e}");
         }
         tx
     });
@@ -512,7 +511,7 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
 
     const MAX_BODY: u64 = 2 * 1024 * 1024;
 
-    log_debug!("skins", "fetching {url}");
+    crate::log_debug!("skins", "fetching {url}");
     match crate::platform::executor::block_on(crate::platform::http::get_bytes(
         url,
         0,

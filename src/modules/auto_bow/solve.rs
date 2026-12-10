@@ -15,7 +15,7 @@ const YAW_PASSES: usize = 3;
 const YAW_DONE: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Shot {
+pub(in crate::modules) struct Shot {
     pub flight: Flight,
     pub origin: [f64; 3],
     pub speed: f64,
@@ -105,7 +105,7 @@ fn bisect(error: &impl Fn(f32) -> f64, mut under: f32, mut over: f32) -> f32 {
     over
 }
 
-pub(super) fn solve(shot: &Shot, target: [f64; 3]) -> Option<Look> {
+pub(in crate::modules) fn solve(shot: &Shot, target: [f64; 3]) -> Option<Look> {
     let want = look_at(shot.origin, target).yaw;
     let mut look = Look {
         yaw: want,

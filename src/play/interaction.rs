@@ -226,6 +226,11 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     } else {
         (use_held, use_clicked)
     };
+    let (use_held, use_clicked) =
+        crate::modules::auto_eat::use_gate(bot, shared, use_held, use_clicked);
+    let attack_held = attack_held && !crate::modules::auto_eat::eating();
+    let (use_held, use_clicked) =
+        crate::modules::auto_cart::use_gate(bot, shared, use_held, use_clicked);
     #[cfg(feature = "mobile_ui")]
     let attack_entity = attack_clicked || (attack_held && attack_strength >= 1.0 && !hands_busy);
     #[cfg(not(feature = "mobile_ui"))]
@@ -251,6 +256,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     crate::modules::spam::tick(shared);
 
     crate::modules::mass_tpa::tick(shared);
+    crate::modules::message_aura::tick(bot, shared);
 
     crate::modules::auto_totem::tick(bot, shared);
 
@@ -270,11 +276,26 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     let attack_held = crate::modules::builder::tick(bot, shared, hit.as_ref()) || attack_held;
     let attack_held = crate::modules::farmer::tick(bot, shared, hit.as_ref()) || attack_held;
 
+    crate::modules::auto_wind_charge::tick(bot, shared);
+    crate::modules::pearl_catch::tick(bot, shared);
+    let (use_held, use_clicked) = if crate::modules::throws::busy() && !is_using_item() {
+        (false, false)
+    } else {
+        (use_held, use_clicked)
+    };
+
     crate::modules::auto_mace::tick(bot, shared);
 
     crate::modules::lunge_swap::tick(bot, shared);
 
     crate::modules::crystal_aura::tick(bot, shared);
+
+    crate::modules::auto_anchor::tick(bot, shared);
+    let (use_held, use_clicked) = if crate::modules::auto_anchor::masks_use() {
+        (false, false)
+    } else {
+        (use_held, use_clicked)
+    };
 
     crate::modules::kill_aura::tick(bot, shared);
 
@@ -1445,8 +1466,22 @@ fn instant_use(bot: &Client, hand: InteractionHand, stack: &HandStack) -> Used {
                 .is_some_and(|state| crate::blocks::block_name(state) == "end_portal_frame"),
             CONSUME,
         ),
-        I::Bow => pass_unless(has_ammo(bot, false), CONSUME),
-        I::Crossbow => pass_unless(crossbow_charged(bot, hand) || has_ammo(bot, true), CONSUME),
+        I::Bow => {
+            if !has_ammo(bot, false) {
+                return Used::Pass;
+            }
+            start_using_item(stack.kind, HELD_INDEFINITELY, hand, None);
+            CONSUME
+        }
+        I::Crossbow => {
+            if !crossbow_charged(bot, hand) {
+                if !has_ammo(bot, true) {
+                    return Used::Pass;
+                }
+                start_using_item(stack.kind, HELD_INDEFINITELY, hand, None);
+            }
+            CONSUME
+        }
         I::Bucket => pass_unless(
             fluid_at(pov_hit(bot, Fluid::SourceOnly)).is_source(),
             SUCCESS,
@@ -1647,12 +1682,17 @@ pub(crate) fn has_ammo(bot: &Client, fireworks: bool) -> bool {
     let Ok(inventory) = bot.component::<azalea::entity::inventory::Inventory>() else {
         return false;
     };
+    let selected = inventory.selected_hotbar_slot;
+    let in_hand = |i: usize| {
+        i == InteractionHand::Main.menu_slot(selected)
+            || i == InteractionHand::Off.menu_slot(selected)
+    };
     (9..=45).any(|i| match inventory.inventory_menu.slot(i) {
         Some(ItemStack::Present(data)) => {
             matches!(
                 data.kind,
                 ItemKind::Arrow | ItemKind::TippedArrow | ItemKind::SpectralArrow
-            ) || (fireworks && data.kind == ItemKind::FireworkRocket)
+            ) || (fireworks && data.kind == ItemKind::FireworkRocket && in_hand(i))
         }
         _ => false,
     })
@@ -2387,6 +2427,49 @@ pub(crate) fn module_use_on(
     consume_held_item(bot, hand);
     item_used(shared, hand);
     swing_hand(bot, shared, hand);
+}
+
+pub(crate) fn module_click_block(bot: &Client, shared: &SharedMutex, hit: &BlockHitResult) {
+    send_use_item_on(bot, hit, false, InteractionHand::Main);
+    swing_hand(bot, shared, InteractionHand::Main);
+}
+
+pub(crate) fn module_use_item(bot: &Client, shared: &SharedMutex, hand: InteractionHand) -> bool {
+    let game_mode = bot
+        .component::<GameMode>()
+        .map(|gm| *gm)
+        .unwrap_or(GameMode::Survival);
+    if game_mode == GameMode::Spectator
+        || crate::play::riding::hands_busy()
+        || bot.is_mining()
+        || is_using_item()
+    {
+        return false;
+    }
+    let Some(stack) = hand_stack(bot, hand) else {
+        return false;
+    };
+    let click = Click {
+        hit: None,
+        secondary_use: false,
+        fresh: true,
+        spectator: false,
+    };
+    let used = use_item(bot, shared, hand, stack, &click);
+    PLACE_DELAY.store(RIGHT_CLICK_DELAY, Ordering::Relaxed);
+    match used {
+        Used::Done { swing } => {
+            if swing {
+                swing_hand(bot, shared, hand);
+            }
+            true
+        }
+        Used::Pass => false,
+    }
+}
+
+pub(crate) fn hold_off_repeat() {
+    PLACE_DELAY.store(RIGHT_CLICK_DELAY, Ordering::Relaxed);
 }
 
 pub(crate) fn select_hotbar_slot(bot: &Client, slot: u8) {

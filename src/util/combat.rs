@@ -1,6 +1,6 @@
 use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
 use azalea_core::attribute_modifier_operation::AttributeModifierOperation as Op;
-use azalea_core::position::Vec3;
+use azalea_core::position::{BlockPos, Vec3};
 use azalea_core::registry_holder::RegistryHolder;
 use azalea_inventory::ItemStack;
 use azalea_inventory::components::{self as comp, EquipmentSlotGroup as Group};
@@ -8,6 +8,12 @@ use azalea_registry::builtin::Attribute;
 use azalea_world::ChunkStorage;
 
 pub(crate) const CRYSTAL_POWER: f32 = 6.0;
+
+pub(crate) const ANCHOR_POWER: f32 = 5.0;
+
+pub(crate) const TNT_MINECART_POWER: f32 = 4.0;
+
+pub(crate) const TNT_MINECART_MAX_POWER: f32 = 8.5;
 
 pub(crate) fn blast(power: f32, distance: f64, exposure: f32) -> f32 {
     let reach = power as f64 * 2.0;
@@ -24,6 +30,7 @@ pub(crate) fn seen_percent(
     center: [f64; 3],
     min: [f64; 3],
     max: [f64; 3],
+    gone: Option<BlockPos>,
 ) -> f32 {
     let xs = 1.0 / ((max[0] - min[0]) * 2.0 + 1.0);
     let ys = 1.0 / ((max[1] - min[1]) * 2.0 + 1.0);
@@ -48,18 +55,25 @@ pub(crate) fn seen_percent(
                     lerp(yy, min[1], max[1]),
                     lerp(zz, min[2], max[2]) + z_offset,
                 );
-                let hit = clip(
-                    chunks,
-                    ClipContext {
-                        from,
-                        to,
-                        block_shape_type: BlockShapeType::Collider,
-                        fluid_pick_type: FluidPickType::None,
-                        held_item: azalea_registry::builtin::ItemKind::Air,
-                        entity: None,
-                    },
-                );
-                if hit.miss {
+                let end = match gone {
+                    None => Some(to),
+                    Some(cell) => short_of_cell(from, to, cell),
+                };
+                let clear = end.is_none_or(|to| {
+                    clip(
+                        chunks,
+                        ClipContext {
+                            from,
+                            to,
+                            block_shape_type: BlockShapeType::Collider,
+                            fluid_pick_type: FluidPickType::None,
+                            held_item: azalea_registry::builtin::ItemKind::Air,
+                            entity: None,
+                        },
+                    )
+                    .miss
+                });
+                if clear {
                     hits += 1;
                 }
                 count += 1;
@@ -74,6 +88,30 @@ pub(crate) fn seen_percent(
     } else {
         hits as f32 / count as f32
     }
+}
+
+fn short_of_cell(from: Vec3, to: Vec3, cell: BlockPos) -> Option<Vec3> {
+    let entry = |from: f64, to: f64, lo: i32| {
+        let (lo, hi) = (f64::from(lo), f64::from(lo) + 1.0);
+        if from < lo {
+            (lo - from) / (to - from)
+        } else if from > hi {
+            (hi - from) / (to - from)
+        } else {
+            0.0
+        }
+    };
+    let t = entry(from.x, to.x, cell.x)
+        .max(entry(from.y, to.y, cell.y))
+        .max(entry(from.z, to.z, cell.z))
+        - 1e-6;
+    (t > 0.0).then(|| {
+        Vec3::new(
+            from.x + (to.x - from.x) * t,
+            from.y + (to.y - from.y) * t,
+            from.z + (to.z - from.z) * t,
+        )
+    })
 }
 
 pub(crate) fn scale_difficulty(damage: f32, difficulty: u8) -> f32 {
@@ -273,6 +311,14 @@ mod tests {
         assert_eq!(blast(6.0, 12.01, 1.0), 0.0);
         assert_eq!(blast(4.0, 4.0, 1.0), 22.0);
         assert_eq!(blast(6.0, 0.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn a_ray_stops_at_the_gone_cell() {
+        let to = Vec3::new(0.5, 0.5, 0.5);
+        let p = short_of_cell(Vec3::new(4.5, 0.5, 0.5), to, BlockPos::new(0, 0, 0)).unwrap();
+        assert!(p.x > 1.0 && p.x < 1.0 + 1e-4, "{p:?}");
+        assert!(short_of_cell(Vec3::new(0.2, 0.9, 0.5), to, BlockPos::new(0, 0, 0)).is_none());
     }
 
     #[test]

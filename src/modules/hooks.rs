@@ -2,9 +2,9 @@ use azalea::Client;
 
 use super::turn::{self, Shape};
 use super::{
-    aim_assist, auto_bow, auto_mace, auto_mine, auto_walk, builder, crystal_aura, crystal_macro,
-    elytra_fly, farmer, kill_aura, ore_miner, pathfinder, safe_anchor, scaffold, sneak,
-    sprint_reset,
+    aim_assist, auto_anchor, auto_bow, auto_cart, auto_mace, auto_mine, auto_walk,
+    auto_wind_charge, builder, crystal_aura, crystal_macro, elytra_fly, farmer, kill_aura,
+    ore_miner, pathfinder, pearl_catch, safe_anchor, scaffold, sneak, sprint_reset,
 };
 use crate::session::{SharedMutex, SharedState};
 
@@ -15,6 +15,8 @@ pub fn shapes_look() -> bool {
         || kill_aura::drives_camera()
         || auto_bow::drives_camera()
         || safe_anchor::drives_camera()
+        || auto_wind_charge::drives_camera()
+        || pearl_catch::drives_camera()
         || pathfinder::drives_camera()
         || ore_miner::drives_camera()
         || builder::drives_camera()
@@ -28,6 +30,8 @@ pub fn drives_look() -> bool {
         || kill_aura::drives_camera()
         || auto_bow::drives_camera()
         || safe_anchor::drives_camera()
+        || auto_wind_charge::drives_camera()
+        || pearl_catch::drives_camera()
         || pathfinder::drives_camera()
         || ore_miner::drives_camera()
         || builder::drives_camera()
@@ -63,6 +67,16 @@ pub fn look_delta(s: &SharedState, yaw: f32, pitch: f32, dt: f32, hand: (f32, f3
             safe_anchor::drives_camera(),
             s.session.safe_anchor,
             Shape::Eased,
+        ),
+        (
+            auto_wind_charge::drives_camera(),
+            s.session.auto_wind_charge,
+            Shape::Capped,
+        ),
+        (
+            pearl_catch::drives_camera(),
+            s.session.pearl_catch,
+            Shape::Capped,
         ),
         (
             pathfinder::drives_camera(),
@@ -157,8 +171,28 @@ fn sent_look_aims(
     if let Some(l) = look {
         return (l.yaw, l.pitch, flags);
     }
+    if auto_wind_charge::enabled()
+        && let Some(sent) = auto_wind_charge::steer(bot, yaw, pitch, flags)
+    {
+        return sent;
+    }
+    if pearl_catch::enabled()
+        && let Some(sent) = pearl_catch::steer(bot, yaw, pitch, flags)
+    {
+        return sent;
+    }
     if crystal_aura::enabled()
         && let Some(sent) = crystal_aura::steer(bot, yaw, pitch, flags)
+    {
+        return sent;
+    }
+    if auto_anchor::enabled()
+        && let Some(sent) = auto_anchor::steer(bot, yaw, pitch, flags)
+    {
+        return sent;
+    }
+    if auto_cart::enabled()
+        && let Some(sent) = auto_cart::steer(bot, yaw, pitch, flags)
     {
         return sent;
     }

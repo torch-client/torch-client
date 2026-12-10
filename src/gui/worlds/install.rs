@@ -54,7 +54,7 @@ mod web {
     use crate::gui::tooltip::label;
     use crate::gui::widgets::{Button, WIDGET_HEIGHT};
     use crate::gui::{GuiState, Screen, ScreenCtx};
-    use crate::lang::tr;
+    use crate::lang::{tr, trf};
     use crate::singleplayer::install::{self, Stage};
 
     const TITLE_ABOVE: f32 = 50.0;
@@ -64,8 +64,19 @@ mod web {
     const CANCEL_GAP: f32 = 22.0;
     const DETAIL: u32 = 0xA0A0A8;
 
+    const WEBSITE: &str = if cfg!(feature = "mobile_ui") {
+        "https://torchclient.com/playmobile"
+    } else if cfg!(feature = "click_gui") {
+        "https://torchclient.com/play"
+    } else {
+        "https://torchclient.com/playlegit"
+    };
+
     pub(crate) fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         crate::gui::menu::background(p, ctx.vw, ctx.vh);
+        if install::unsupported_local_page() {
+            return unsupported(p, state, ctx);
+        }
         let stage = install::stage();
         match &stage {
             Stage::Idle => {
@@ -154,6 +165,30 @@ mod web {
         );
         match chosen {
             Some(0) => install::start(),
+            Some(_) => leave(state),
+            None if ctx.input.escape => leave(state),
+            None => {}
+        }
+    }
+
+    fn unsupported(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
+        let site = WEBSITE.trim_start_matches("https://");
+        let message = trf!("singleplayer.web.local_message", site);
+        let buttons = [
+            tr!("singleplayer.web.local_open").to_owned(),
+            label!("gui.back").to_owned(),
+        ];
+        let chosen = draw_box(
+            p,
+            ctx,
+            tr!("singleplayer.web.local_title"),
+            &message,
+            None,
+            &buttons,
+            BUTTON_W,
+        );
+        match chosen {
+            Some(0) => crate::platform::url::open(WEBSITE),
             Some(_) => leave(state),
             None if ctx.input.escape => leave(state),
             None => {}

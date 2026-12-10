@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+#[cfg(feature = "asset_download")]
+use crate::client::programmer_art::{self, Fetch};
 use crate::gui::dialog::CONFIRM_BUTTON_WIDTH;
 use crate::gui::packdrop::{self, Drops, GRAY, LAYOUT, Search};
 use crate::gui::painter::Painter;
@@ -114,6 +116,8 @@ impl ServerRow {
 enum Entry {
     Server(usize),
     Pack(usize),
+    #[cfg(feature = "asset_download")]
+    ProgrammerArt,
     Default,
 }
 
@@ -259,6 +263,10 @@ impl State {
     }
 
     fn keyboard_select(&mut self, side: usize) {
+        #[cfg(feature = "asset_download")]
+        if self.cursor[side] == Some(Entry::ProgrammerArt) {
+            programmer_art::start();
+        }
         if let Some(Entry::Pack(index)) = self.cursor[side] {
             if side == 0 {
                 self.select(index);
@@ -303,6 +311,11 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &Sha
         return;
     }
 
+    #[cfg(feature = "asset_download")]
+    if programmer_art::take_saved() {
+        packs.rescan();
+    }
+
     packdrop::header(
         p,
         ctx,
@@ -334,10 +347,20 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &Sha
 
     let search = Search::of(&packs.search);
     let matches = |haystack: &str| search.matches(haystack);
-    let available: Vec<Entry> = (0..packs.rows.len())
+    #[cfg_attr(not(feature = "asset_download"), allow(unused_mut))]
+    let mut available: Vec<Entry> = (0..packs.rows.len())
         .filter(|i| !packs.selected.contains(i) && matches(&packs.rows[*i].haystack))
         .map(Entry::Pack)
         .collect();
+    #[cfg(feature = "asset_download")]
+    if !packs
+        .rows
+        .iter()
+        .any(|row| row.name == programmer_art::FILE && row.info.compat == Compat::Compatible)
+        && matches(&translate("resourcePack.programmer_art.name", &[]).to_lowercase())
+    {
+        available.push(Entry::ProgrammerArt);
+    }
     let mut chosen: Vec<Entry> = (0..packs.server.len())
         .filter(|&i| matches(&packs.server[i].haystack))
         .map(Entry::Server)
@@ -432,6 +455,28 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &Sha
                         cy,
                         text_w,
                     );
+                    continue;
+                }
+                #[cfg(feature = "asset_download")]
+                Entry::ProgrammerArt => {
+                    let fetch = programmer_art::fetch();
+                    let description = match fetch {
+                        Fetch::Fetching => crate::lang::tr!("gui.resource_packs.art_downloading"),
+                        Fetch::Failed => crate::lang::tr!("gui.resource_packs.art_failed"),
+                        Fetch::Idle | Fetch::Saved => {
+                            crate::lang::tr!("gui.resource_packs.art_download")
+                        }
+                    };
+                    p.sprite("unknown_pack", cx, cy, ICON, ICON);
+                    let name = translate("resourcePack.programmer_art.name", &[]);
+                    entry_text(p, &name, &plain(description), cx, cy, text_w);
+                    if fetch != Fetch::Fetching && (hovered || (is_cursor && focused[side])) {
+                        p.fill(cx, cy, ICON, ICON, HOVER_FILL);
+                        control(p, "select", hovered, cx, cy);
+                        if hovered && list_ctx.input.left_click {
+                            programmer_art::start();
+                        }
+                    }
                     continue;
                 }
                 Entry::Server(i) => {

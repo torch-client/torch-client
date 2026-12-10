@@ -314,9 +314,13 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         .ok()
         .map(|n| n.clone());
     let in_gui = s.flag(setting::IN_GUI);
-    let (hand, look) = {
+    let (hand, look, in_world) = {
         let st = shared.lock().unwrap();
-        (st.hand_move_keys != 0, (st.camera_yaw, st.camera_pitch))
+        (
+            st.hand_move_keys != 0,
+            (st.camera_yaw, st.camera_pitch),
+            st.in_world,
+        )
     };
     let user = pathfinder::user_route();
     let held = gate(shared, in_gui).is_none() || hand || user;
@@ -337,7 +341,17 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
     let crop_now: Crop = s.choice(setting::CROP);
     let items = find::held_count(bot, crop_now.drop_item());
 
+    if !in_world {
+        end_run(bot);
+        draw::clear();
+    }
     let mut guard = RUN.lock().unwrap_or_else(PoisonError::into_inner);
+    if guard.is_none() && held {
+        drop(guard);
+        hud::publish(State::Paused, (why_held, 0), 0, 0, 0, false);
+        publish(shared, None);
+        return false;
+    }
     let run = guard.get_or_insert_with(|| Run::new(world.clone(), feet, s));
     let out = if run.world != world {
         Out {
@@ -395,7 +409,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             run.plan_gen,
             &run.lane_lines,
             || {
-                let mut left: Vec<BlockPos> = work.ready(i64::MIN).collect();
+                let mut left: Vec<BlockPos> = work.listed().collect();
                 left.sort_unstable_by_key(|p| find::dist2(*p, feet));
                 left.truncate(draw::SHOWN + 1);
                 left
@@ -489,6 +503,10 @@ fn watchdog(
         run.watch_since = here.now;
         run.watch_harvested = run.work.harvested;
         run.watch_items = items;
+        return None;
+    }
+    if run.stage.walking() && bot.is_calculating_path() {
+        run.watch_since = here.now;
         return None;
     }
     if here.now - run.watch_since < WATCH_TICKS {

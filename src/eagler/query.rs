@@ -67,41 +67,55 @@ pub(crate) async fn protocol(url: &str) -> i32 {
     }
 }
 
+fn spoken() -> impl Iterator<Item = i32> {
+    #[cfg(feature = "multiversion")]
+    {
+        crate::protocol::version::selectable().map(|v| v.protocol)
+    }
+    #[cfg(not(feature = "multiversion"))]
+    {
+        std::iter::once(azalea_protocol::packets::PROTOCOL_VERSION)
+    }
+}
+
 fn protocol_for(version: &serde_json::Value) -> i32 {
     let ours = azalea_protocol::packets::PROTOCOL_VERSION;
     let Some(data) = version.get("data") else {
         return ours;
     };
 
-    let handshakes = data.get("handshakeVersions").and_then(|v| v.as_array());
-    let speaks_ours = handshakes.is_none_or(|list| {
+    let handshakes: Option<Vec<u16>> = data
+        .get("handshakeVersions")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_i64())
+                .filter_map(|v| u16::try_from(v).ok())
+                .collect()
+        });
+    let speaks_ours = handshakes.as_ref().is_none_or(|list| {
         list.iter()
-            .filter_map(|v| v.as_i64())
-            .filter_map(|v| u16::try_from(v).ok())
-            .any(|v| super::handshake::HANDSHAKE_VERSIONS.contains(&v))
+            .any(|v| super::handshake::HANDSHAKE_VERSIONS.contains(v))
     });
+    let takes_v5 = handshakes.as_ref().is_some_and(|list| list.contains(&5));
 
     let range = data.get("protocolVersions");
     let min = range.and_then(|r| r.get("min")).and_then(|v| v.as_i64());
     let max = range.and_then(|r| r.get("max")).and_then(|v| v.as_i64());
 
-    #[cfg(feature = "multiversion")]
     let joined = match (min, max) {
-        (Some(min), Some(max)) => (min..=max)
-            .rev()
-            .find(|p| crate::protocol::joinable(*p as i32))
-            .map(|p| p as i32),
-        _ => Some(ours),
-    };
-    #[cfg(not(feature = "multiversion"))]
-    let joined = match (min, max) {
-        (Some(min), Some(max)) => (min..=max).contains(&(ours as i64)).then_some(ours),
+        (Some(min), Some(max)) => {
+            let ceiling = if max == -1 { i64::MAX } else { max };
+            spoken()
+                .find(|p| (min..=ceiling).contains(&i64::from(*p)))
+                .or_else(|| spoken().find(|p| takes_v5 && i64::from(*p) >= min))
+        }
         _ => Some(ours),
     };
 
     match joined {
         Some(protocol) if speaks_ours => protocol,
-        _ => max.unwrap_or(-1) as i32,
+        _ => -1,
     }
 }
 

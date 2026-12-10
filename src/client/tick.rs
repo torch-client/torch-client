@@ -1508,6 +1508,17 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     };
 
     let camera = crate::modules::sent::Look::from_camera(yaw, pitch);
+    crate::play::riding::set_fly_input(
+        camera.yaw,
+        crate::play::riding::Keys {
+            up: flags & 1 != 0,
+            down: flags & 2 != 0,
+            left: flags & 4 != 0,
+            right: flags & 8 != 0,
+            jump: flags & crate::session::MOVE_JUMP != 0,
+            sprint: flags & crate::session::MOVE_SPRINT != 0,
+        },
+    );
     let (sent_yaw, sent_pitch, flags) =
         crate::modules::hooks::sent_look(bot, shared, camera.yaw, camera.pitch, flags);
     if let Err(e) = bot.set_direction(sent_yaw, sent_pitch) {
@@ -1551,6 +1562,8 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             });
         }
     }
+    #[cfg(feature = "click_gui")]
+    crate::modules::fake_player::tick(bot, shared);
     interaction::handle_interaction(bot, shared);
 
     viewwindow::apply_client_information_requests(bot, shared);
@@ -1805,11 +1818,7 @@ fn collect_other_players(bot: &Client) -> (Vec<OtherPlayerInfo>, HashSet<i32>) {
                 .as_ref()
                 .map(|g| g.0.name.clone())
                 .unwrap_or_else(|| "Player".to_string());
-            let tag = tab.name_tag(
-                &username,
-                crate::text::styled(&username, crate::text::Style::default()),
-                &viewer,
-            );
+            let tag = tab.name_tag(&username, &viewer);
             let gamemode = profile
                 .as_ref()
                 .and_then(|g| tab.gamemode(g.0.uuid.as_u128()));
@@ -2371,6 +2380,8 @@ fn apply_movement(bot: &Client, flags: u8, auto_jump_enabled: bool) {
         right,
         up: fwd,
         down: back,
+        jump,
+        sprint,
     });
 
     let flying = bot

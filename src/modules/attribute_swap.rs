@@ -190,6 +190,9 @@ impl Swapper<'_> {
     }
 
     fn swap(&self, slot: u8) {
+        if super::auto_mace::slamming() {
+            return;
+        }
         let mut back = BACK.lock().unwrap();
         if back.is_some() || slot > 8 || slot == self.selected {
             return;

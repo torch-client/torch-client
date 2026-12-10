@@ -7,7 +7,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use azalea_core::position::ChunkPos;
 use seedcrack::cracker::{BEDROCK_TARGET, OVERWORLD_BEDROCK_CAP};
 use seedcrack::{
-    Band, BedrockCell, Event, FinderKind, Mode, Observation, Trust, Version, Yields, scan_chunk,
+    Band, BedrockCell, DecoratorKind, Event, FinderKind, Mode, Observation, Trust, Version, Yields,
+    scan_chunk,
 };
 
 use super::cache::{self, Cache, Drawn};
@@ -99,13 +100,13 @@ fn bedrock_cap(band: Band) -> usize {
     }
 }
 
-fn settings() -> (Mode, bool) {
+fn settings() -> (Mode, bool, bool) {
     let s = store();
     let mode = match s.choice(setting::MODE) {
         CrackMode::Normal => Mode::Normal,
         CrackMode::Fast => Mode::Fast,
     };
-    (mode, s.flag(setting::BEDROCK))
+    (mode, s.flag(setting::BEDROCK), s.flag(setting::IGNORE_HASH))
 }
 
 const SAVE_AFTER: u32 = 20;
@@ -142,7 +143,7 @@ struct State {
     parked: Vec<Parked>,
     warned_hidden: bool,
     bedrock: [HashSet<BedrockCell>; 3],
-    applied: Option<(Mode, bool)>,
+    applied: Option<(Mode, bool, bool)>,
     trusted: Option<Trust>,
 }
 
@@ -187,9 +188,20 @@ pub(super) fn flush() {
 }
 
 pub(super) fn finder_on(kind: FinderKind) -> bool {
+    if kind == FinderKind::Geode && !store().flag(setting::IGNORE_HASH) {
+        return false;
+    }
     FINDERS
         .find(kind.name())
         .is_some_and(|i| FINDERS.enabled(i))
+}
+
+fn is_geode(observation: &Observation) -> bool {
+    matches!(observation, Observation::Decorator(d) if d.kind == DecoratorKind::Geode)
+}
+
+fn seed_allowed(seed: i64, hash: i64) -> bool {
+    !store().flag(setting::IGNORE_HASH) || seedcrack::hash::obfuscate(seed) != hash
 }
 
 pub(super) fn to_seedcrack(dimension: Dimension) -> seedcrack::Dimension {
@@ -249,10 +261,10 @@ impl seedcrack::World for View<'_> {
 
 impl State {
     fn new(shared: &SharedMutex, session: u32, version: Option<Version>) -> State {
-        let (mode, bedrock) = settings();
+        let (mode, bedrock, ignore_hash) = settings();
         let search = match version {
             Some(version) => {
-                let search = Search::start(version, mode, bedrock);
+                let search = Search::start(version, mode, bedrock, ignore_hash);
                 if search.is_none() {
                     tell(shared, RED, crate::lang::tr!("seed_cracker.no_thread"));
                     hud::off();
@@ -292,7 +304,7 @@ impl State {
             parked: Vec::new(),
             warned_hidden: false,
             bedrock: Default::default(),
-            applied: Some((mode, bedrock)),
+            applied: Some((mode, bedrock, ignore_hash)),
             trusted: None,
         }
     }
@@ -364,6 +376,7 @@ impl State {
             }
             if let Some(seed) = c.seed
                 && self.seed.is_none()
+                && seed_allowed(seed, hash)
             {
                 self.world_seeds(shared, &[seed]);
             }
@@ -402,9 +415,11 @@ impl State {
             }
             self.applied = None;
         } else {
-            let (mode, bedrock) = settings();
-            self.search = self.version.and_then(|v| Search::start(v, mode, bedrock));
-            self.applied = Some((mode, bedrock));
+            let (mode, bedrock, ignore_hash) = settings();
+            self.search = self
+                .version
+                .and_then(|v| Search::start(v, mode, bedrock, ignore_hash));
+            self.applied = Some((mode, bedrock, ignore_hash));
             if self.search.is_none() {
                 tell(shared, RED, crate::lang::tr!("seed_cracker.no_thread"));
             }
@@ -432,15 +447,19 @@ impl State {
         }
     }
 
-    fn apply_settings(&mut self) {
+    fn apply_settings(&mut self, shared: &SharedMutex) {
         let wanted = settings();
         if self.applied == Some(wanted) {
             return;
         }
-        let (mode, bedrock) = wanted;
+        let (mode, bedrock, ignore_hash) = wanted;
         self.send(Cmd::SetMode(mode));
         self.send(Cmd::SetBedrock(bedrock));
-        if let Some((_, was)) = self.applied
+        self.send(Cmd::SetIgnoreHash(ignore_hash));
+        if self.applied.is_none_or(|(_, _, was)| was != ignore_hash) {
+            self.hash_trust_changed(shared, ignore_hash);
+        }
+        if let Some((_, was, _)) = self.applied
             && was != bedrock
         {
             self.forget_bedrock();
@@ -450,6 +469,35 @@ impl State {
             }
         }
         self.applied = Some(wanted);
+    }
+
+    fn hash_trust_changed(&mut self, shared: &SharedMutex, ignored: bool) {
+        self.ignored.clear();
+        if ignored {
+            if let (Some(seed), Some(hash)) = (self.seed, self.target)
+                && !seed_allowed(seed, hash)
+            {
+                self.seed = None;
+                self.changed();
+            }
+            self.scanned.clear();
+            self.backlog = true;
+        } else {
+            let before = self.found.len();
+            self.found.retain(|o, _| !is_geode(o));
+            if self.found.len() != before {
+                self.redraw = true;
+                self.changed();
+            }
+        }
+        if self.applied.is_some() {
+            let text = if ignored {
+                crate::lang::tr!("seed_cracker.hash_ignored")
+            } else {
+                crate::lang::tr!("seed_cracker.hash_trusted")
+            };
+            tell(shared, YELLOW, text);
+        }
     }
 
     fn answered(&mut self, shared: &SharedMutex, trust: Option<Trust>) {
@@ -487,7 +535,9 @@ impl State {
         };
         let mut new = 0;
         for (observation, drawn) in finds {
-            if self.found.contains_key(&observation) {
+            if self.found.contains_key(&observation)
+                || (is_geode(&observation) && !finder_on(FinderKind::Geode))
+            {
                 continue;
             }
             search.send(Cmd::Add {
@@ -559,6 +609,7 @@ impl State {
         }
         if let Some(seed) = share.seed
             && self.seed.is_none()
+            && seed_allowed(seed, share.hash)
         {
             self.world_seeds(shared, &[seed]);
         }
@@ -591,7 +642,7 @@ impl State {
                 sighting: None,
             });
         }
-        self.apply_settings();
+        self.apply_settings(shared);
         match request {
             Some(Request::Status) => self.send(Cmd::Status),
             Some(Request::Clear) => {
@@ -662,7 +713,7 @@ impl State {
             .filter(|&k| k.dimension() == target && finder_on(k))
             .filter(|&k| structures || !matches!(k.yields(), Yields::Structure(_)))
             .collect();
-        let bedrock = self.applied.is_some_and(|(_, on)| on)
+        let bedrock = self.applied.is_some_and(|(_, on, _)| on)
             && self.trusted != Some(Trust::Structures)
             && Band::ALL.into_iter().any(|b| {
                 let here = match b {

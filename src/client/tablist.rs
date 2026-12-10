@@ -244,8 +244,12 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
                             .get("textures")
                             .map(|p| crate::client::skins::parse_textures(&p.value))
                             .unwrap_or_default();
+                        #[cfg(all(eagler_skins, feature = "click_gui"))]
+                        let fake = crate::modules::fake_player::owns(uuid);
+                        #[cfg(all(eagler_skins, not(feature = "click_gui")))]
+                        let fake = false;
                         #[cfg(eagler_skins)]
-                        if refs.body.is_none() {
+                        if refs.body.is_none() && !fake {
                             crate::eagler::skins::request(uuid);
                         }
                         crate::client::skins::remember(uuid, refs);
@@ -627,7 +631,7 @@ fn display_name(s: &State, e: &Entry) -> Vec<Span> {
         Some(name) => name.clone(),
         None => {
             let team = s.team_of.get(&e.name).and_then(|t| s.teams.get(t));
-            format_for_team(team, crate::text::styled(&e.name, Style::default()))
+            player_name(team, &e.name)
         }
     };
     if e.gamemode == Gamemode::Spectator {
@@ -636,6 +640,18 @@ fn display_name(s: &State, e: &Entry) -> Vec<Span> {
         }
     }
     spans
+}
+
+fn player_name(team: Option<&Team>, name: &str) -> Vec<Span> {
+    let root = team
+        .and_then(|t| t.color)
+        .map_or_else(Style::default, Style::colored);
+    let mut out = team.map_or_else(Vec::new, |t| t.prefix.clone());
+    crate::client::chat_text::push_legacy(&mut out, name, root);
+    if let Some(team) = team {
+        out.extend(team.suffix.iter().cloned());
+    }
+    out
 }
 
 fn format_for_team(team: Option<&Team>, name: Vec<Span>) -> Vec<Span> {
@@ -692,13 +708,8 @@ impl Lookup<'_> {
         (crate::client::skins::of(uuid), default)
     }
 
-    pub(crate) fn name_tag(
-        &self,
-        scoreboard_name: &str,
-        base: Vec<Span>,
-        viewer: &str,
-    ) -> NameTagText {
-        name_tag(self.0, scoreboard_name, base, viewer)
+    pub(crate) fn name_tag(&self, scoreboard_name: &str, viewer: &str) -> NameTagText {
+        name_tag(self.0, scoreboard_name, viewer)
     }
 
     pub(crate) fn team_color(&self, scoreboard_name: &str) -> Option<u32> {
@@ -744,7 +755,7 @@ impl State {
     }
 }
 
-fn name_tag(s: &State, scoreboard_name: &str, base: Vec<Span>, viewer: &str) -> NameTagText {
+fn name_tag(s: &State, scoreboard_name: &str, viewer: &str) -> NameTagText {
     let mut hidden_by_team = false;
     let team = s.team_of.get(scoreboard_name).and_then(|t| s.teams.get(t));
     if let Some(team) = team {
@@ -784,7 +795,7 @@ fn name_tag(s: &State, scoreboard_name: &str, base: Vec<Span>, viewer: &str) -> 
     };
 
     NameTagText {
-        name: format_for_team(team, base),
+        name: player_name(team, scoreboard_name),
         below,
         hidden_by_team,
     }

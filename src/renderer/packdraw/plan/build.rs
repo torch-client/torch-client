@@ -18,8 +18,7 @@ use super::super::install::Installed;
 use super::super::pipelines::{Building, Pipelines};
 use super::super::sources::{Depth, Stub, TextureSource};
 use super::super::targets::{
-    ShadowTargets, Statics, Target, Targets, display_view, image_target, storage_buffer,
-    zero_layout,
+    ShadowTargets, Statics, Target, Targets, image_target, storage_buffer, zero_layout,
 };
 use super::super::uniforms::PackUniforms;
 use super::super::usage::depth_index;
@@ -171,7 +170,7 @@ pub(crate) fn prepare_plan(
         image_snapshots: &gpu.image_snapshots,
         atlas: pack_atlas,
         #[cfg(not(gl_backend))]
-        lightmap: display_view(lightmap),
+        lightmap: super::super::targets::display_view(lightmap),
         #[cfg(gl_backend)]
         lightmap: super::super::rawviews::lightmap_view(&device),
         atlas_sampler: atlas.sampler.clone(),

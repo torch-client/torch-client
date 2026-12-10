@@ -13,3 +13,4 @@ pub(crate) mod menu;
 pub(crate) mod options;
 pub(crate) mod package;
 pub(crate) mod problem;
+mod webgl;

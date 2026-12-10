@@ -5870,7 +5870,7 @@ dependencies = [
 [[package]]
 name = "seedcrack"
 version = "0.1.0"
-source = "git+https://github.com/xpncvr/seedcrack?rev=9d183bf9e0563501cced992be94cd045687f0374#9d183bf9e0563501cced992be94cd045687f0374"
+source = "git+https://github.com/xpncvr/seedcrack?rev=f1628919de4dc9c369a50a96cd86414e0416ee56#f1628919de4dc9c369a50a96cd86414e0416ee56"
 dependencies = [
  "sha2",
 ]
@@ -6538,7 +6538,7 @@ dependencies = [
 
 [[package]]
 name = "torch-client"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "alsa",
  "arboard",

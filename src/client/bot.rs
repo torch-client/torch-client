@@ -194,6 +194,10 @@ impl azalea::app::Plugin for PacketRelayPlugin {
             azalea::app::Update,
             crate::play::event_particles::emit_event_particles,
         );
+        app.add_systems(
+            azalea::app::Update,
+            crate::modules::auto_totem::instant_refill,
+        );
     }
 }
 
@@ -261,7 +265,7 @@ fn wake_up(
     }
 }
 
-fn relay_packet(
+pub(crate) fn relay_packet(
     ecs: &mut azalea::ecs::prelude::World,
     entity: azalea::ecs::prelude::Entity,
     packet: &azalea_protocol::packets::game::ClientboundGamePacket,
@@ -274,6 +278,8 @@ fn relay_packet(
     }
     crate::client::server_packs::game_packet(shared, packet);
     wake_up(ecs, entity, packet);
+    #[cfg(feature = "click_gui")]
+    crate::modules::fake_player::incoming(packet);
     let Some(world) = ecs
         .get::<azalea::local_player::WorldHolder>(entity)
         .map(|w| azalea::local_player::WorldHolder {
@@ -994,8 +1000,12 @@ fn reset_session_side_tables(blocking: bool) {
     crate::modules::seed_cracker::disconnected();
     crate::modules::sound_esp::disconnected();
     crate::modules::basefinder::disconnected();
+    crate::modules::auto_totem::disconnected();
+    crate::modules::message_aura::disconnected();
     #[cfg(feature = "click_gui")]
     crate::modules::locate::disconnected();
+    #[cfg(feature = "click_gui")]
+    crate::modules::fake_player::disconnected();
     #[cfg(feature = "world_download")]
     crate::modules::world_download::disconnected();
     if blocking {

@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn placeables_are_meteors() {
+    fn placeable_items() {
         assert_eq!(
             placeable(ItemKind::Stone),
             Some(Placeable::Block(BlockKind::Stone))

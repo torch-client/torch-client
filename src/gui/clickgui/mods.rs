@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use super::kit::Tone;
 use super::{
     BIND_H, BindTarget, ClickGuiState, Focus, INDENT, KeyOwner, Look, Overlay, PILL_H, PILL_W,
@@ -54,7 +52,7 @@ enum Act {
     Install,
     Cancel,
     SetEnabled(String, bool),
-    SetGrant(String, &'static str, bool),
+    SetGrant(String, &'static str, bool, Vec<String>),
     Select(String),
     Author(Option<String>),
 }
@@ -388,14 +386,7 @@ impl ClickGuiState {
                     };
                     let ink = if g.granted { OK } else { PENDING };
                     cy = self.paragraph(p, cx, cy, cw, &line, ink);
-                    cy = self.paragraph(
-                        p,
-                        cx,
-                        cy,
-                        cw,
-                        &script::permission_notice(g.perm, &m.id),
-                        look.text_dim(),
-                    );
+                    cy = self.paragraph(p, cx, cy, cw, &g.notice(&m.id), look.text_dim());
                     cy += 2.0;
                     let text = if g.granted { g.block } else { g.allow };
                     let lw = (p.atlas.font.width_str(text) + 12.0).floor();
@@ -405,7 +396,12 @@ impl ClickGuiState {
                         Tone::Primary
                     };
                     if self.button(p, ui, cx, cy, lw, bh, text, style, active) {
-                        act = Some(Act::SetGrant(m.id.clone(), g.perm, !g.granted));
+                        act = Some(Act::SetGrant(
+                            m.id.clone(),
+                            g.perm,
+                            !g.granted,
+                            g.hosts.clone(),
+                        ));
                     }
                     cy += bh;
                 }
@@ -490,7 +486,7 @@ impl ClickGuiState {
             Some(Act::Install) => self.answer_mod_drop(true),
             Some(Act::Cancel) => self.answer_mod_drop(false),
             Some(Act::SetEnabled(id, on)) => script::set_mod_enabled(id, on),
-            Some(Act::SetGrant(id, perm, on)) => script::set_granted(&id, perm, on),
+            Some(Act::SetGrant(id, perm, on, hosts)) => script::set_granted(&id, perm, &hosts, on),
             Some(Act::Select(id)) => {
                 self.mod_uninstall = None;
                 self.mod_selected = if self.mod_selected.as_deref() == Some(id.as_str()) {
@@ -507,7 +503,7 @@ impl ClickGuiState {
     pub(super) fn answer_mod_drop(&mut self, install: bool) {
         let drop = std::mem::take(&mut self.mod_drop);
         #[cfg(target_arch = "wasm32")]
-        let staged: Vec<PathBuf> = drop.iter().map(|c| c.path.clone()).collect();
+        let staged: Vec<std::path::PathBuf> = drop.iter().map(|c| c.path.clone()).collect();
         if install {
             script::install(drop);
         }

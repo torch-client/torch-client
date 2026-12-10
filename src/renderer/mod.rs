@@ -100,10 +100,11 @@ pub use atlas::{
 };
 pub use frame_view::{FrameView, FrameViewSystems};
 pub use mesh::{
-    MeshBuf, build_section_mesh, cutout_leaves_enabled, fake_air_pocket, lighting_enabled,
-    set_cutout_leaves, set_fake_air_pocket, set_lighting_enabled, set_smooth_lighting,
-    smooth_lighting_enabled,
+    MeshBuf, build_section_mesh, fake_air_pocket, lighting_enabled, set_cutout_leaves,
+    set_fake_air_pocket, set_lighting_enabled, set_smooth_lighting,
 };
+#[cfg(target_arch = "wasm32")]
+pub use mesh::{cutout_leaves_enabled, smooth_lighting_enabled};
 pub use occupancy::{Beyond, Occupancy};
 pub use origin::RenderOrigin;
 pub use systems::{Shared, run};

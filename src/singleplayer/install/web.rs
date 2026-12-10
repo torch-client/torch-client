@@ -8,6 +8,10 @@ use super::{PROGRESS, Stage, set_stage};
 use crate::platform::describe_js;
 use crate::platform::http::{self, Fetched};
 
+pub(crate) fn unsupported_local_page() -> bool {
+    crate::platform::url::page_is_local() && !js::cross_origin_isolated()
+}
+
 pub(crate) fn start() {
     if !super::begin() {
         return;

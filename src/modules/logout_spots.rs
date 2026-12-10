@@ -66,7 +66,10 @@ pub fn packet(packet: &ClientboundGamePacket) {
     if !store().enabled(Id::LogoutSpots) {
         return;
     }
-    with(|st| st.pending.extend(p.profile_ids.iter().map(|u| u.as_u128())));
+    let uuids = p.profile_ids.iter().map(|u| u.as_u128());
+    #[cfg(feature = "click_gui")]
+    let uuids = uuids.filter(|&u| !super::fake_player::owns(u));
+    with(|st| st.pending.extend(uuids));
 }
 
 pub fn button(key: &str) {

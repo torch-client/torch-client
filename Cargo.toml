@@ -1,7 +1,8 @@
 [package]
 name = "torch-client"
-version = "0.1.14"
+version = "0.1.15"
 edition = "2024"
+license = "AGPL-3.0-or-later"
 
 [lib]
 name = "torch_client"
@@ -39,6 +40,7 @@ desktop_clickgui = [
     "ui_utils",
 ]
 web = [
+    "singleplayer",
     "world_download",
     "explore_modrinth",
     "benchmark_feature",
@@ -51,12 +53,14 @@ web = [
     "native_shaders",
 ]
 web_legit = [
+    "singleplayer",
     "explore_modrinth",
     "benchmark_feature",
     "screen_record",
     "small_audio",
 ]
 web_mobile = [
+    "singleplayer",
     "world_download",
     "explore_modrinth",
     "benchmark_feature",
@@ -105,9 +109,9 @@ click_gui = ["dep:sha2"]
 
 module_panel = ["click_gui"]
 
-lua_mods = ["click_gui", "dep:mlua", "dep:flate2", "dep:reqwest", "dep:rustls", "dep:azalea-crypto", "dep:sha1"]
+lua_mods = ["click_gui", "dep:mlua", "dep:reqwest", "dep:rustls", "dep:azalea-crypto", "dep:sha1"]
 
-world_download = ["click_gui", "dep:flate2"]
+world_download = ["click_gui"]
 
 singleplayer = ["dep:libloading", "asset_download", "dep:sha2"]
 
@@ -131,7 +135,7 @@ render_lod = []
 
 builtin_shaders = ["bevy/bevy_anti_alias", "bevy/bevy_post_process"]
 
-shader_support = ["dep:flate2", "dep:naga", "dep:wgpu"]
+shader_support = ["dep:naga", "dep:wgpu"]
 
 opengl = ["wgpu/gles"]
 
@@ -139,7 +143,7 @@ native_shaders = ["shader_support", "naga/wgsl-in", "dep:toml_edit"]
 
 animated_textures = []
 
-resourcepacks = ["dep:flate2", "dep:sha1"]
+resourcepacks = ["dep:sha1"]
 
 cem = ["resourcepacks"]
 
@@ -166,7 +170,7 @@ microsoft_web = [
     "uuid/js",
 ]
 
-asset_download = ["dep:flate2", "dep:reqwest", "dep:rustls", "dep:sha1"]
+asset_download = ["dep:reqwest", "dep:rustls", "dep:sha1"]
 
 multiversion = ["azalea/multiversion"]
 
@@ -254,7 +258,7 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 sha1 = { version = "0.11", optional = true }
 sha2 = { version = "0.11", optional = true }
-seedcrack = { git = "https://github.com/xpncvr/seedcrack", rev = "9d183bf9e0563501cced992be94cd045687f0374", optional = true }
+seedcrack = { git = "https://github.com/xpncvr/seedcrack", rev = "f1628919de4dc9c369a50a96cd86414e0416ee56", optional = true }
 
 base64 = "0.22"
 
@@ -264,7 +268,7 @@ uuid = "1"
 
 reqwest = { version = "0.13", default-features = false, optional = true }
 
-flate2 = { version = "1", optional = true }
+flate2 = "1"
 
 naga = { version = "29", default-features = false, features = [
     "glsl-in",
@@ -336,6 +340,11 @@ web-sys = { version = "0.3", features = [
     "ReadableStreamDefaultReader",
     "Request",
     "RequestInit",
+    "RequestCredentials",
+    "RequestRedirect",
+    "ReferrerPolicy",
+    "AbortController",
+    "AbortSignal",
     "DragEvent",
     "DataTransfer",
     "DataTransferItem",

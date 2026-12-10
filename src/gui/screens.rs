@@ -479,14 +479,7 @@ pub fn draw(
         | Screen::GameSettings
         | Screen::ManageStorage => {
             backdrop(p, state, &ctx);
-            match state.screen {
-                Screen::VideoSettings => options::draw_video(p, state, &ctx),
-                Screen::Controls => options::draw_controls(p, state, &ctx),
-                Screen::MouseSettings => options::draw_mouse(p, state, &ctx),
-                Screen::GameSettings => options::draw_game(p, state, &ctx),
-                Screen::ManageStorage => options::draw_manage_storage(p, state, &ctx),
-                _ => options::draw(p, state, &ctx),
-            }
+            draw_options_page(p, state, &ctx);
             None
         }
         #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -573,6 +566,12 @@ pub fn draw(
         Screen::UpdateCheck => {
             backdrop(p, state, &ctx);
             crate::gui::updatecheck::draw(p, state, &ctx);
+            None
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        Screen::AssetImport => {
+            backdrop(p, state, &ctx);
+            crate::gui::assetimport::draw(p, state, &ctx);
             None
         }
         Screen::Multiplayer => {
@@ -1798,6 +1797,17 @@ fn apply_book_out(out: book::BookOut, state: &mut GuiState, shared: &SharedMutex
 
 pub fn dim_background(p: &mut Painter, vw: f32, vh: f32) {
     p.gradient_v(0.0, 0.0, vw, vh, 0xC0101010, 0xD0101010);
+}
+
+fn draw_options_page(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
+    match state.screen {
+        Screen::VideoSettings => options::draw_video(p, state, ctx),
+        Screen::Controls => options::draw_controls(p, state, ctx),
+        Screen::MouseSettings => options::draw_mouse(p, state, ctx),
+        Screen::GameSettings => options::draw_game(p, state, ctx),
+        Screen::ManageStorage => options::draw_manage_storage(p, state, ctx),
+        _ => options::draw(p, state, ctx),
+    }
 }
 
 fn backdrop(p: &mut Painter, state: &GuiState, ctx: &ScreenCtx) {

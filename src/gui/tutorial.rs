@@ -295,7 +295,10 @@ impl Run {
     }
 }
 
-#[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+#[cfg(any(
+    all(feature = "update_checker", not(target_arch = "wasm32")),
+    all(feature = "asset_download", target_arch = "wasm32")
+))]
 pub fn running() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }

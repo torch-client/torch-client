@@ -15,6 +15,8 @@ pub(crate) struct Keys {
     pub right: bool,
     pub up: bool,
     pub down: bool,
+    pub jump: bool,
+    pub sprint: bool,
 }
 
 impl Keys {
@@ -23,6 +25,8 @@ impl Keys {
         right: false,
         up: false,
         down: false,
+        jump: false,
+        sprint: false,
     };
 
     pub(crate) fn any(self) -> bool {

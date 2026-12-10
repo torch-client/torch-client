@@ -1,9 +1,8 @@
 TORCH_WORLD_URL="https://github.com/torch-client/torch-world"
 TORCH_WORLD_REV="89f64af49ccd69afcda94113225918a4ddf72259"
 
-build_torch_world() {
-  local target="$1" file="$2"
-  shift 2
+find_torch_world() {
+  local target="$1"
   local dir="${TORCH_WORLD_DIR:-../torch-world}"
   if [ ! -f "$dir/Cargo.toml" ] && [ -z "${TORCH_WORLD_DIR:-}" ]; then
     dir="target/torch-world"
@@ -26,6 +25,15 @@ build_torch_world() {
   if [ -n "${CI:-}" ]; then
     rustup toolchain install --profile minimal "$toolchain" ${target:+--target "$target"}
   fi
+  TW_DIR="$dir"
+  TW_TOOLCHAIN="$toolchain"
+}
+
+build_torch_world() {
+  local target="$1" file="$2"
+  shift 2
+  find_torch_world "$target"
+  local dir="$TW_DIR" toolchain="$TW_TOOLCHAIN"
   rustup run "$toolchain" rustc --version >/dev/null 2>&1 || {
     echo "singleplayer: toolchain $toolchain is missing; run: rustup toolchain install $toolchain" >&2
     exit 1

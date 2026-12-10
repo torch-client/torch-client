@@ -12,6 +12,7 @@ use super::manifest::{self, Layout, Manifest};
 use super::options::Values;
 use super::package::{self, Package};
 use super::problem::Problem;
+use super::webgl;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Report {
@@ -19,6 +20,7 @@ pub(crate) struct Report {
     pub(crate) problems: Vec<Problem>,
     pub(crate) skipped: Vec<String>,
     pub(crate) tiers: Vec<TierName>,
+    pub(crate) webgl2: Vec<Problem>,
     pub(crate) needs: Needs,
     pub(crate) modules: Vec<ModuleReport>,
 }
@@ -38,11 +40,7 @@ pub(crate) const TOP_LEVEL: &str = "top level";
 
 impl Report {
     fn add(&mut self, problems: impl IntoIterator<Item = Problem>) {
-        for problem in problems {
-            if !self.problems.contains(&problem) {
-                self.problems.push(problem);
-            }
-        }
+        add_new(&mut self.problems, problems);
     }
 
     fn skip(&mut self, why: String) {
@@ -52,19 +50,6 @@ impl Report {
     }
 
     pub(crate) fn json(&self) -> serde_json::Value {
-        let problems: Vec<serde_json::Value> = self
-            .problems
-            .iter()
-            .map(|p| {
-                serde_json::json!({
-                    "file": p.file,
-                    "line": p.at.map(|at| at.line),
-                    "column": p.at.map(|at| at.column),
-                    "message": p.message,
-                    "hint": p.hint,
-                })
-            })
-            .collect();
         let modules: Vec<serde_json::Value> = self
             .modules
             .iter()
@@ -89,12 +74,40 @@ impl Report {
         serde_json::json!({
             "pack": self.pack,
             "ok": self.problems.is_empty(),
-            "problems": problems,
+            "problems": problems_json(&self.problems),
             "skipped": self.skipped,
             "tiers": tiers,
+            "webgl2": problems_json(&self.webgl2),
             "modules": modules,
         })
     }
+}
+
+fn add_new(list: &mut Vec<Problem>, problems: impl IntoIterator<Item = Problem>) {
+    for problem in problems {
+        if !list.contains(&problem) {
+            list.push(problem);
+        }
+    }
+}
+
+fn sort(problems: &mut [Problem]) {
+    problems.sort_by(|a, b| (a.file.as_str(), a.at).cmp(&(b.file.as_str(), b.at)));
+}
+
+fn problems_json(problems: &[Problem]) -> Vec<serde_json::Value> {
+    problems
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "file": p.file,
+                "line": p.at.map(|at| at.line),
+                "column": p.at.map(|at| at.column),
+                "message": p.message,
+                "hint": p.hint,
+            })
+        })
+        .collect()
 }
 
 impl fmt::Display for Report {
@@ -126,6 +139,12 @@ impl fmt::Display for Report {
         if !self.tiers.is_empty() {
             let tiers: Vec<&str> = self.tiers.iter().map(|tier| tier.name()).collect();
             writeln!(f, "\nruns on: {}", tiers.join(", "))?;
+        }
+        if !self.webgl2.is_empty() {
+            writeln!(f, "\nnot on {}", TierName::WebGl2.name())?;
+            for problem in &self.webgl2 {
+                writeln!(f, "  {problem}")?;
+            }
         }
         if !self.modules.is_empty() {
             writeln!(f, "\nmodules")?;
@@ -174,6 +193,7 @@ pub(crate) fn check_and_open(path: &Path) -> (Report, Option<Package>) {
         problems: Vec::new(),
         skipped: Vec::new(),
         tiers: Vec::new(),
+        webgl2: Vec::new(),
         needs: Needs::default(),
         modules: Vec::new(),
     };
@@ -192,9 +212,8 @@ pub(crate) fn check_and_open(path: &Path) -> (Report, Option<Package>) {
         }
         Some(package) => check_package(package, &mut report),
     }
-    report
-        .problems
-        .sort_by(|a, b| (a.file.as_str(), a.at).cmp(&(b.file.as_str(), b.at)));
+    sort(&mut report.problems);
+    sort(&mut report.webgl2);
     (report, opened.package)
 }
 
@@ -340,6 +359,11 @@ fn check_package(package: &Package, report: &mut Report) {
     report.add(manifest.requires_problems());
     needs.sampled_textures = checked.iter().map(|c| c.sampled).max().unwrap_or(0);
     report.tiers = caps::tiers_for(&needs);
+    if !report.tiers.contains(&TierName::WebGl2) {
+        report.webgl2.clear();
+    } else if !report.webgl2.is_empty() {
+        report.tiers.retain(|tier| *tier != TierName::WebGl2);
+    }
     if !caps::TIERS
         .iter()
         .any(|tier| tier.loads_packs && report.tiers.contains(&tier.name))
@@ -461,6 +485,7 @@ pub(super) struct Analysis {
     pub(super) skipped: Option<&'static str>,
     pub(super) options: Option<Vec<usize>>,
     pub(super) used: Option<Vec<Binding>>,
+    pub(super) webgl2: Vec<Problem>,
 }
 
 fn check_module(
@@ -477,6 +502,7 @@ fn check_module(
     let validated = analysis.used.is_some();
     let valid = validated && analysis.problems.is_empty();
     report.add(analysis.problems);
+    add_new(&mut report.webgl2, analysis.webgl2);
     let bindings = analysis.used.unwrap_or_default();
     let sampled = bindings
         .iter()
@@ -569,6 +595,7 @@ pub(super) fn analyse(
             );
         }
     }
+    out.webgl2 = webgl::problems(&module, &info, composed, kind);
     out.used = Some(used.into_iter().cloned().collect());
     out
 }

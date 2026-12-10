@@ -394,6 +394,8 @@ fn cpp_link_stdlib(target: &str, host: &str) -> Option<String> {
         Some("c++".to_string())
     } else if target.contains("android") {
         Some("c++_shared".to_string())
+    } else if target.contains("windows-gnu") {
+        Some("static:-bundle=stdc++".to_string())
     } else {
         Some("stdc++".to_string())
     }

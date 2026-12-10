@@ -103,6 +103,8 @@ fn candidates(tree: &CommandTree, node: usize, remaining: &str, source: &Source)
         } => match provider {
             Provider::Argument => argument_candidates(parser, remaining, &lower, source),
             Provider::AskServer => Candidates::AskServer,
+            #[cfg(feature = "click_gui")]
+            Provider::FakePlayers => suggest(&lower, crate::modules::fake_player::names()),
             Provider::AvailableSounds => {
                 Candidates::Values(suggest_resource(&lower, registry_ids!(SoundEvent)))
             }

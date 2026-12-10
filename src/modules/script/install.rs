@@ -208,6 +208,7 @@ pub fn uninstall(id: String) {
         for ix in 0..perm::PERMS.len() {
             perm::set_granted(ix, &id, false);
         }
+        super::web::set_granted(&id, &[], false);
         super::enable_ids([id.as_str()]);
         let world = super::in_world();
         super::load(world, world);

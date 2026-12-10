@@ -790,6 +790,7 @@ pub(super) fn flight_toggle_input(
         return;
     }
     let now = time.elapsed_secs();
+    crate::modules::auto_wind_charge::tap(now);
     let doubled = last_tap.is_some_and(|t| now - t <= FLY_DOUBLE_TAP_SECS);
     if !doubled {
         *last_tap = Some(now);
@@ -946,8 +947,11 @@ pub(super) fn fullscreen_key(
     #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(unused_mut))]
     mut state: ResMut<crate::gui::GuiState>,
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] mut windows: Query<
-        &mut Window,
+        (&mut Window, Option<&bevy::window::OnMonitor>),
         With<bevy::window::PrimaryWindow>,
+    >,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] monitors: Query<
+        &bevy::window::Monitor,
     >,
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] time: Res<
         Time<bevy::time::Real>,
@@ -970,7 +974,20 @@ pub(super) fn fullscreen_key(
             crate::gui::save_options(&state.options);
         }
         let wanted = state.options.fullscreen;
-        if let Ok(mut window) = windows.single_mut()
+        if let Ok((window, Some(on))) = windows.single()
+            && let Ok(monitor) = monitors.get(on.0)
+        {
+            let scale = window.scale_factor();
+            let size = crate::gui::window_size(&state.options);
+            if size != crate::gui::WINDOW_SIZE_DEFAULT
+                && covers_monitor(size.0 as f32 * scale, size.1 as f32 * scale, monitor)
+            {
+                (state.options.window_width, state.options.window_height) =
+                    crate::gui::WINDOW_SIZE_DEFAULT;
+                crate::gui::save_options(&state.options);
+            }
+        }
+        if let Ok((mut window, _)) = windows.single_mut()
             && matches!(window.mode, WindowMode::Windowed) == wanted
         {
             window.mode = if wanted {
@@ -999,15 +1016,22 @@ pub(super) fn fullscreen_key(
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn covers_monitor(width: f32, height: f32, monitor: &bevy::window::Monitor) -> bool {
+    width.round() >= monitor.physical_width as f32
+        && height.round() >= monitor.physical_height as f32
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn remember_window_size(
     mut resized: bevy::ecs::message::MessageReader<bevy::window::WindowResized>,
-    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    windows: Query<(Entity, &Window, Option<&bevy::window::OnMonitor>), With<PrimaryWindow>>,
+    monitors: Query<&bevy::window::Monitor>,
     time: Res<Time<bevy::time::Real>>,
     mut state: ResMut<crate::gui::GuiState>,
     mut last_resize: Local<Option<f64>>,
 ) {
     const SETTLE_SECS: f64 = 0.5;
-    let Ok((entity, window)) = windows.single() else {
+    let Ok((entity, window, on)) = windows.single() else {
         resized.clear();
         return;
     };
@@ -1024,6 +1048,15 @@ pub(super) fn remember_window_size(
     }
     *last_resize = None;
     if state.options.fullscreen || !matches!(window.mode, bevy::window::WindowMode::Windowed) {
+        return;
+    }
+    if let Some(monitor) = on.and_then(|on| monitors.get(on.0).ok())
+        && covers_monitor(
+            window.physical_width() as f32,
+            window.physical_height() as f32,
+            monitor,
+        )
+    {
         return;
     }
     let size = (
@@ -1047,7 +1080,12 @@ pub(super) fn poll_module_binds(
     use crate::modules::store;
 
     #[cfg(lua_mods)]
-    crate::modules::script::poll_keys(&keys, &buttons, state.screen.is_open());
+    crate::modules::script::poll_keys(
+        &keys,
+        &buttons,
+        state.screen.is_open(),
+        state.screen == crate::gui::Screen::LuaList,
+    );
     crate::modules::inventory_tweaks::poll_override(&keys, &buttons);
     if state.screen.is_open() {
         return;
@@ -1055,6 +1093,8 @@ pub(super) fn poll_module_binds(
     #[cfg(feature = "ui_utils")]
     crate::modules::ui_utils::poll_restore(&keys, &buttons);
     crate::modules::lunge_swap::poll_key(&keys, &buttons);
+    crate::modules::pearl_catch::poll_key(&keys, &buttons);
+    crate::modules::auto_wind_charge::poll_key(&keys, &buttons);
     #[cfg(lua_mods)]
     if crate::modules::script::wants_keys() {
         let pressed = (keys.get_just_pressed().map(|&k| Bound::Key(k)))
@@ -1465,6 +1505,8 @@ pub(crate) fn send_typed(shared: &crate::session::SharedMutex, line: String) {
     let Some(line) = crate::modules::commands::intercept(shared, line) else {
         return;
     };
+    #[cfg(feature = "click_gui")]
+    crate::modules::login_manager::typed(shared, &line);
     #[cfg(target_arch = "wasm32")]
     crate::client::chat_trace::queued(&line);
     #[cfg(lua_mods)]
@@ -1929,6 +1971,33 @@ pub(super) fn toggle_chunk_borders(
 ) {
     if debug_combo(Action::ChunkBorders, &keys, &buttons, &state) {
         state.chunk_borders = !state.chunk_borders;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn toggle_web_console(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    state: Res<crate::gui::GuiState>,
+) {
+    if !state.keybinds.down(Action::DebugModifier, &keys, &buttons)
+        || !state.keybinds.just(Action::WebConsole, &keys, &buttons)
+    {
+        return;
+    }
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let (Some(status), Some(console)) = (
+        doc.get_element_by_id("status"),
+        doc.get_element_by_id("console"),
+    ) else {
+        return;
+    };
+    let open = status.class_name().contains("quiet");
+    status.set_class_name(if open { "overlay" } else { "overlay quiet" });
+    if open {
+        console.set_scroll_top(i32::MAX);
     }
 }
 

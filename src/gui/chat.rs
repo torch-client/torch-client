@@ -265,6 +265,13 @@ impl ChatState {
     }
 
     fn push_message(&mut self, msg: Message, font: &Font) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::diag::session_log::chat(
+            &msg.spans
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>(),
+        );
         self.wrap_into_display(&msg, font);
         self.messages.push_front(msg);
         while self.messages.len() > MAX_HISTORY {

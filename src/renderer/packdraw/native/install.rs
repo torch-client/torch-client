@@ -211,8 +211,14 @@ fn build_pack(
     }
     let package = package.ok_or_else(|| "the pack could not be read".to_owned())?;
     let running = caps::running();
-    if !report.tiers.contains(&running) {
+    let try_anyway = !cfg!(target_arch = "wasm32") && !report.webgl2.is_empty();
+    if !report.tiers.contains(&running) && !(running == caps::TierName::WebGl2 && try_anyway) {
         let tiers: Vec<&str> = report.tiers.iter().map(|t| t.name()).collect();
+        let why = if running == caps::TierName::WebGl2 && !report.webgl2.is_empty() {
+            problem::summary(&report.webgl2)
+        } else {
+            check::describe(&report.needs)
+        };
         return Err(format!(
             "it does not run on {} (it runs on {}): {}",
             running.name(),
@@ -221,7 +227,7 @@ fn build_pack(
             } else {
                 tiers.join(", ")
             },
-            check::describe(&report.needs)
+            why
         ));
     }
     let manifest = &package.manifest;

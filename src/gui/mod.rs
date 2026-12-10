@@ -6,6 +6,8 @@ pub mod advancements;
 pub mod assetdownload;
 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
 pub mod assetexport;
+#[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+pub mod assetimport;
 pub mod atlas;
 pub mod atlas_writes;
 pub mod banner_icons;
@@ -131,6 +133,8 @@ pub enum Screen {
     SelfUpdate,
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
     UpdateCheck,
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    AssetImport,
     Accounts,
     EditProfile,
     Credits,
@@ -298,6 +302,10 @@ impl Screen {
         if self == Screen::UpdateCheck {
             return true;
         }
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        if self == Screen::AssetImport {
+            return true;
+        }
         #[cfg(feature = "online_mode")]
         {
             matches!(
@@ -456,6 +464,10 @@ impl Screen {
         }
         #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
         if self == Screen::UpdateCheck {
+            return true;
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        if self == Screen::AssetImport {
             return true;
         }
         #[cfg(feature = "online_mode")]
@@ -656,6 +668,7 @@ pub struct GuiOptions {
     pub antialiasing: bool,
     pub menu_blur: bool,
     pub render_scale_step: u32,
+    pub upscaling: Upscaling,
     pub smooth_lighting: bool,
     pub lighting_enabled: bool,
     pub cutout_leaves: bool,
@@ -693,6 +706,7 @@ pub struct GuiOptions {
     pub lod_quality: LodQuality,
     pub allow_signed_chat: bool,
     pub always_show_op_items: bool,
+    pub log_everything: bool,
     pub toast_advancement: bool,
     pub toast_recipe: bool,
     pub toast_system: bool,
@@ -784,6 +798,50 @@ impl InactivityFpsLimit {
     }
 }
 
+pub(crate) const UPSCALING_KEY: &str = "upscaling";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Upscaling {
+    Pixelated,
+    Smooth,
+    Fsr,
+}
+
+impl Default for Upscaling {
+    fn default() -> Self {
+        if cfg!(feature = "mobile_ui") {
+            Upscaling::Smooth
+        } else {
+            Upscaling::Pixelated
+        }
+    }
+}
+
+impl Upscaling {
+    fn name(self) -> &'static str {
+        match self {
+            Upscaling::Pixelated => "pixelated",
+            Upscaling::Smooth => "smooth",
+            Upscaling::Fsr => "fsr",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        [Upscaling::Pixelated, Upscaling::Smooth, Upscaling::Fsr]
+            .into_iter()
+            .find(|upscaling| upscaling.name() == name)
+    }
+
+    #[cfg_attr(not(feature = "render_scale"), allow(dead_code))]
+    pub fn next(self) -> Self {
+        match self {
+            Upscaling::Pixelated => Upscaling::Smooth,
+            Upscaling::Smooth => Upscaling::Fsr,
+            Upscaling::Fsr => Upscaling::Pixelated,
+        }
+    }
+}
+
 pub(crate) const TERRAIN_CULLING_KEY: &str = "terrainCulling";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -834,6 +892,15 @@ pub(crate) fn saved_terrain_culling() -> TerrainCulling {
             })
             .unwrap_or_default()
     })
+}
+
+const LOG_EVERYTHING_KEY: &str = "logEverything";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn saved_log_everything() -> bool {
+    load_options()
+        .and_then(|json| json.get(LOG_EVERYTHING_KEY)?.as_bool())
+        .unwrap_or(false)
 }
 
 pub(crate) fn startup_terrain_culling() -> Option<TerrainCulling> {
@@ -1105,6 +1172,9 @@ impl GuiOptions {
                 })
                 .map(|step| step as u32)
                 .unwrap_or_else(render_scale_step_default),
+            upscaling: value(UPSCALING_KEY)
+                .and_then(|v| v.as_str().and_then(Upscaling::from_name))
+                .unwrap_or_default(),
             smooth_lighting: value("ao")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(SMOOTH_LIGHTING_DEFAULT),
@@ -1228,6 +1298,9 @@ impl GuiOptions {
             allow_signed_chat: value("allowSignedChat")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            log_everything: value(LOG_EVERYTHING_KEY)
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             always_show_op_items: value("alwaysShowOpItems")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
@@ -1348,6 +1421,8 @@ pub fn reset_options(options: &mut GuiOptions, is_key: impl Fn(&str) -> bool) {
 }
 
 pub fn save_options(options: &GuiOptions) {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::diag::session_log::set_everything(options.log_everything);
     let current = options_json(options);
     let defaults = options_json(&GuiOptions::defaults());
     let mut chosen = CHOSEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -1445,6 +1520,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "lodQuality": options.lod_quality.serialized_name(),
         "allowSignedChat": options.allow_signed_chat,
         "alwaysShowOpItems": options.always_show_op_items,
+        (LOG_EVERYTHING_KEY): options.log_everything,
         "toastAdvancement": options.toast_advancement,
         "toastRecipe": options.toast_recipe,
         "toastSystem": options.toast_system,
@@ -1455,6 +1531,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         let mut put = |key: &str, value: serde_json::Value| {
             map.insert(key.to_owned(), value);
         };
+        put(UPSCALING_KEY, options.upscaling.name().into());
         put("mouseSensitivity", options.mouse_sensitivity.into());
         put("invertXMouse", options.invert_mouse_x.into());
         put("invertYMouse", options.invert_mouse_y.into());
@@ -1587,6 +1664,8 @@ pub struct GuiState {
     pub benchmark: benchmark::Benchmark,
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     pub asset_transfer: assetexport::State,
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    pub asset_import: assetimport::State,
     pub log_export: logexport::State,
     pub networking: networking::State,
     #[cfg(feature = "asset_download")]

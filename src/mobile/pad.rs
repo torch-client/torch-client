@@ -161,8 +161,8 @@ pub struct Layout {
     pub close_button: Rect,
     pub texting_button: Rect,
     hotbar: HotbarGeom,
-    vw: f32,
-    vh: f32,
+    pub vw: f32,
+    pub vh: f32,
 }
 
 const CELL_FRACTION: f32 = 0.16;

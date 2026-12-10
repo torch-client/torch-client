@@ -1,13 +1,19 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 
 use azalea::Client;
 use azalea::attack::AttackQueued;
 use azalea::ecs::entity::Entity as AzEntity;
-use azalea::entity::Physics;
-use azalea::entity::metadata::{FallFlying, Sprinting};
+use azalea::entity::metadata::{
+    AbstractLivingUsingItem, AbstractLivingUsingOffhand, FallFlying, Sprinting,
+};
+use azalea::entity::{EntityKindComponent, Physics};
+use azalea_registry::builtin::EntityKind;
 
 use super::auto_totem::{Landing, landing};
-use super::hotbar::{HotbarSlot, pick_slot};
+use super::feedback::Feedback;
+use super::hotbar::{HotbarSlot, Restore, held_or_first, pick_slot};
+use super::kill_aura::weapons::{Weapon, weapon_of};
 use super::registry::{Id, auto_mace as setting, options};
 use super::sent::{
     Look, box_distance, centre, cos_toward, eye_next_tick, look_at, ray_hits, sent_ray, view_vector,
@@ -40,7 +46,33 @@ const SPRINT_TICKS: usize = 2;
 
 const STOP_SPRINT_LEAD: usize = SPRINT_TICKS + 4;
 
+const SLAM_TICKS: i64 = 10;
+
+const STUN_TICKS: i64 = 20;
+
+const CRIT_CHARGE: f32 = 0.95;
+const CHARGE_RANGE: f64 = 10.0;
+const SWORD_TICKS: usize = 14;
+const FIST_TICKS: usize = 6;
+
 static EDGE: Edge = Edge::new(Id::AutoMace);
+
+static SLAM_AT: AtomicI64 = AtomicI64::new(i64::MIN);
+
+pub(super) fn slamming() -> bool {
+    SLAM_AT.load(Relaxed) == crate::client::tracking::client_ticks()
+}
+
+pub(super) fn swinging() -> bool {
+    enabled() && {
+        let run = RUN.lock().unwrap();
+        run.swung.is_some() || run.stun.is_some()
+    }
+}
+
+pub(super) fn engaged() -> bool {
+    swinging() || enabled() && RUN.lock().unwrap().target.is_some()
+}
 
 static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
@@ -50,17 +82,48 @@ struct Run {
     turn: f32,
     swung: Option<Swung>,
     stop_sprint: bool,
+    stun: Option<(i32, i64)>,
+    stunned: Vec<(i32, i64)>,
+    home: Option<Restore>,
     reason: Option<Reason>,
+    last_y: Option<f64>,
+    spent: f64,
+    feedback: Feedback,
+}
+
+impl Run {
+    fn fall(&mut self, bot: &Client) -> f64 {
+        let Ok(total) = bot.component::<Physics>().map(|p| p.fall_distance) else {
+            return 0.0;
+        };
+        let y = bot.position().ok().map(|p| p.y);
+        if let (Some(before), Some(y)) = (self.last_y, y)
+            && y > before
+        {
+            self.spent = total;
+        }
+        self.last_y = y;
+        if total < self.spent {
+            self.spent = 0.0;
+        }
+        total - self.spent
+    }
 }
 
 impl Run {
     const IDLE: Run = Run {
+        stun: None,
+        stunned: Vec::new(),
+        home: None,
         target: None,
         silent: SilentTurn::IDLE,
         turn: 0.0,
         swung: None,
         stop_sprint: false,
         reason: None,
+        last_y: None,
+        spent: 0.0,
+        feedback: Feedback::NEW,
     };
 }
 
@@ -157,6 +220,9 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             if let Some(sw) = run.swung {
                 settle(bot, sw, s.flag(setting::SWAP_BACK));
             }
+            if let Some(r) = run.home {
+                r.put_back(bot);
+            }
             shared.lock().unwrap().session.auto_mace = None;
             return;
         }
@@ -166,6 +232,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 
     let now = crate::client::tracking::client_ticks();
     let mut run = RUN.lock().unwrap();
+    let fall = run.fall(bot);
+    let feedback = s.flag(setting::FEEDBACK);
 
     if let Some(sw) = run.swung {
         let queued = bot.component::<AttackQueued>().is_ok();
@@ -182,17 +250,40 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         settle(bot, sw, s.flag(setting::SWAP_BACK));
     }
 
+    if run.stun.is_some_and(|(_, at)| now - at >= SLAM_TICKS) {
+        run.stun = None;
+        Restore::release(&mut run.home, bot, now, s.flag(setting::SWAP_BACK));
+        if feedback {
+            run.feedback
+                .event(shared, now, crate::lang::tr!("modmsg.auto_mace.no_follow"));
+        }
+    }
+    run.stunned.retain(|&(_, at)| now - at < STUN_TICKS);
+
+    if super::throws::busy() {
+        run.target = None;
+        run.stop_sprint = false;
+        shared.lock().unwrap().session.auto_mace = None;
+        return;
+    }
+
     let silent = s.flag(setting::SILENT);
-    let ready = match ready(bot, shared) {
+    let ready = match ready(bot, shared, fall) {
         Ok(r) => r,
         Err(why) => {
             run.target = None;
             run.stop_sprint = false;
             shared.lock().unwrap().session.auto_mace = None;
+            if run.stun.is_none() {
+                Restore::release(&mut run.home, bot, now, true);
+            }
             note(&mut run, why);
             return;
         }
     };
+    if s.flag(setting::ATTRIBUTE_SWAP) && run.home.is_none() && run.stun.is_none() {
+        attribute_swap(bot, shared, &mut run, &ready, now);
+    }
 
     let range = s.num(setting::RANGE) as f64;
     let aim = s.choice(setting::AIM);
@@ -266,14 +357,36 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         && (charge.sprinting || run.stop_sprint)
         && last.is_some_and(|l| l <= STOP_SPRINT_LEAD && charge.crit_within(l));
 
-    if ready.fall < min_fall || box_distance(ready.eye, found.min, found.max) > range {
+    if box_distance(ready.eye, found.min, found.max) > range {
         note(&mut run, Reason::Approach);
         return;
     }
     let last = last.unwrap_or(0);
-    if !swing_now(&charge, last, s.flag(setting::WAIT_CHARGE)) {
-        note(&mut run, Reason::Strength);
+    let Ok(current) = bot.selected_hotbar_slot() else {
         return;
+    };
+    let shield = shielded(bot, &found);
+    let axe = if shield
+        && s.flag(setting::STUN)
+        && run.stun.is_none()
+        && last >= 1
+        && !run.stunned.iter().any(|&(id, _)| id == found.id)
+    {
+        let st = shared.lock().unwrap();
+        axe_slot(&st.session.hotbar, current)
+    } else {
+        None
+    };
+    let slam = run.stun.is_some_and(|(id, _)| id == found.id);
+    if axe.is_none() {
+        if ready.fall < min_fall {
+            note(&mut run, Reason::Approach);
+            return;
+        }
+        if !slam && !swing_now(&charge, last, s.flag(setting::WAIT_CHARGE)) {
+            note(&mut run, Reason::Strength);
+            return;
+        }
     }
     let Some((origin, dir)) = sent_ray(bot) else {
         return;
@@ -283,24 +396,68 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         return;
     }
 
-    let Ok(current) = bot.selected_hotbar_slot() else {
+    if let Some(axe) = axe {
+        if axe != current {
+            Restore::take(&mut run.home, bot, current, axe, now);
+        }
+        queue_attack(bot, shared, found.entity);
+        SLAM_AT.store(now, Relaxed);
+        run.stun = Some((found.id, now));
+        run.stunned.push((found.id, now));
+        run.swung = Some(Swung {
+            mace: axe,
+            restore: None,
+            queued_at: now,
+        });
+        if feedback {
+            run.feedback
+                .event(shared, now, crate::lang::tr!("modmsg.auto_mace.axe"));
+        }
+        crate::log_debug!("mace", "Stun: last tick in reach {last}");
         return;
-    };
-    let restore = (current != ready.mace).then(|| {
+    }
+
+    if slam {
+        SLAM_AT.store(now, Relaxed);
+    }
+    run.stun = None;
+    let home = run.home.take().map_or(current, Restore::home);
+    if current != ready.mace {
         bot.set_selected_hotbar_slot(ready.mace);
-        current
-    });
-    bot.ecs.write().entity_mut(bot.entity).insert(AttackQueued {
-        target: found.entity,
-    });
-    crate::play::interaction::swing_attack(bot, shared);
-    crate::play::interaction::note_entity_attack(bot);
+    }
+    let restore = (home != ready.mace).then_some(home);
+    queue_attack(bot, shared, found.entity);
     run.swung = Some(Swung {
         mace: ready.mace,
         restore,
         queued_at: now,
     });
     run.stop_sprint = false;
+    if feedback {
+        let fell = format!("{:.1}", ready.fall);
+        let line = if slam {
+            crate::lang::trf!("modmsg.auto_mace.slam", fell)
+        } else if shield {
+            if !s.flag(setting::STUN) {
+                crate::lang::tr!("modmsg.auto_mace.shield_off").to_string()
+            } else if axe_slot(&shared.lock().unwrap().session.hotbar, current).is_none() {
+                crate::lang::tr!("modmsg.auto_mace.shield_no_axe").to_string()
+            } else {
+                crate::lang::tr!("modmsg.auto_mace.shield_late").to_string()
+            }
+        } else if ready.strength <= 0.9 {
+            crate::lang::trf!(
+                "modmsg.auto_mace.smash_charge",
+                fell,
+                format!("{:.0}", ready.strength * 100.0)
+            )
+        } else if ready.sprinting {
+            crate::lang::trf!("modmsg.auto_mace.smash_sprint", fell)
+        } else {
+            crate::lang::trf!("modmsg.auto_mace.smash_crit", fell)
+        };
+        run.feedback.event(shared, now, line);
+    }
     run.reason = Some(Reason::Swung);
     crate::log_debug!(
         "mace",
@@ -309,6 +466,78 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         ready.fall,
         charge.crit_ready(0)
     );
+}
+
+fn attribute_swap(bot: &Client, shared: &SharedMutex, run: &mut Run, ready: &Ready, now: i64) {
+    let left = ready.path.len();
+    let Ok(current) = bot.selected_hotbar_slot() else {
+        return;
+    };
+    if current != ready.mace || ready.strength + left as f32 / ready.delay.max(1.0) >= CRIT_CHARGE {
+        return;
+    }
+    let slot = {
+        let st = shared.lock().unwrap();
+        let bar = &st.session.hotbar;
+        let find = |fits: &dyn Fn(&SlotStack) -> bool| {
+            (0..9u8).find(|&i| bar.get(i as usize).is_some_and(fits))
+        };
+        let sword = find(&|s| !s.is_empty() && weapon_of(s.item) == Some(Weapon::Sword))
+            .filter(|_| left >= SWORD_TICKS);
+        sword.or_else(|| find(&|s| s.is_empty()).filter(|_| left >= FIST_TICKS))
+    };
+    let Some(slot) = slot else {
+        return;
+    };
+    let eye = ready.eye;
+    let mut near = false;
+    super::nearby::each(bot, |e| {
+        if near
+            || !e.health.is_some_and(|h| h > 0.0)
+            || !super::entities::kind_enabled(e.kind)
+            || e.protected()
+        {
+            return;
+        }
+        let b = &e.physics.bounding_box;
+        let (x, z) = (
+            (b.min.x + b.max.x) * 0.5 - eye[0],
+            (b.min.z + b.max.z) * 0.5 - eye[2],
+        );
+        near = x.hypot(z) <= CHARGE_RANGE && b.min.y <= eye[1];
+    });
+    if near {
+        Restore::take(&mut run.home, bot, current, slot, now);
+    }
+}
+
+fn queue_attack(bot: &Client, shared: &SharedMutex, target: AzEntity) {
+    bot.ecs
+        .write()
+        .entity_mut(bot.entity)
+        .insert(AttackQueued { target });
+    crate::play::interaction::swing_attack(bot, shared);
+    crate::play::interaction::note_entity_attack(bot);
+}
+
+fn shielded(bot: &Client, found: &Found) -> bool {
+    let using = bot
+        .entity_component::<AbstractLivingUsingItem>(found.entity)
+        .is_ok_and(|u| u.0);
+    let off_hand = bot
+        .entity_component::<AbstractLivingUsingOffhand>(found.entity)
+        .is_ok_and(|o| o.0);
+    bot.entity_component::<EntityKindComponent>(found.entity)
+        .is_ok_and(|k| **k == EntityKind::Player)
+        && crate::play::criticals::shield_raised(found.id, using, off_hand)
+}
+
+fn axe_slot(hotbar: &[SlotStack], selected: u8) -> Option<u8> {
+    held_or_first(selected, |i| {
+        hotbar
+            .get(i as usize)
+            .is_some_and(|st| weapon_of(st.item) == Some(Weapon::Axe))
+    })
 }
 
 struct Ready {
@@ -323,16 +552,16 @@ struct Ready {
     mace: u8,
 }
 
-fn ready(bot: &Client, shared: &SharedMutex) -> Result<Ready, Reason> {
+fn ready(bot: &Client, shared: &SharedMutex, fall: f64) -> Result<Ready, Reason> {
     let s = store();
     let min_fall = s.num(setting::MIN_FALL) as f64;
-    let (fall, vel) = {
+    let vel = {
         let physics = bot.component::<Physics>().map_err(|_| Reason::NoFall)?;
         if physics.on_ground() || physics.was_touching_water {
             return Err(Reason::NoFall);
         }
         let v = physics.velocity;
-        (physics.fall_distance, [v.x, v.y, v.z])
+        [v.x, v.y, v.z]
     };
     if bot.component::<FallFlying>().is_ok_and(|f| **f) {
         return Err(Reason::NoFall);

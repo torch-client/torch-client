@@ -33,15 +33,17 @@ pub enum Shape {
     Mine,
     Choice(&'static [&'static str]),
     Friend,
+    FakePlayer,
     Nbt,
     Locate,
+    Login,
     #[cfg(feature = "seed_cracker")]
     Cracker,
 }
 
 impl Shape {
     pub fn raw_args(self) -> bool {
-        self == Shape::Nbt
+        matches!(self, Shape::Nbt | Shape::Login)
     }
 }
 
@@ -127,7 +129,7 @@ impl Call<'_> {
 const DEV_BUILTINS: usize = 0;
 
 pub static BUILTINS: [Builtin;
-    18 + cfg!(feature = "seed_cracker") as usize
+    20 + cfg!(feature = "seed_cracker") as usize
         + cfg!(feature = "world_download") as usize
         + DEV_BUILTINS] = [
     Builtin {
@@ -276,6 +278,15 @@ pub static BUILTINS: [Builtin;
         run: friend,
     },
     Builtin {
+        name: "fakeplayer",
+        aliases: &[],
+        usage: Key::of("commands.fakeplayer.usage"),
+        tip: Key::of("commands.fakeplayer.tip"),
+        tip_names: no_names,
+        shape: Shape::FakePlayer,
+        run: fake_player,
+    },
+    Builtin {
         name: "nbt",
         aliases: &[],
         usage: Key::of("commands.nbt.usage"),
@@ -292,6 +303,15 @@ pub static BUILTINS: [Builtin;
         tip_names: no_names,
         shape: Shape::Locate,
         run: locate,
+    },
+    Builtin {
+        name: "login",
+        aliases: &["l"],
+        usage: Key::of("commands.login.usage"),
+        tip: Key::of("commands.login.tip"),
+        tip_names: no_names,
+        shape: Shape::Login,
+        run: |c| crate::modules::login_manager::command(c.shared, c.raw),
     },
     Builtin {
         name: "server",
@@ -973,6 +993,96 @@ fn follow(c: &mut Call) {
         return c.err(usage);
     }
     request(Request::Follow(c.arg(0).map(str::to_string)));
+}
+
+fn fake_player(c: &mut Call) {
+    use crate::modules::fake_player::{self as fp, Armor, Change, Motion, Place, Request};
+    let usage = trf!("commands.fakeplayer.usage_line", c.prefix);
+    let sub = c
+        .arg(0)
+        .map_or("spawn".to_string(), str::to_ascii_lowercase);
+    let at = match sub.as_str() {
+        "list" => 0,
+        "spawn" | "remove" | "here" | "closer" | "freecam" => 1,
+        _ => 2,
+    };
+    let who = c.arg(at).filter(|_| at > 0).map(str::to_string);
+    let value = if at == 2 {
+        c.arg(1).map(str::to_string)
+    } else {
+        None
+    };
+    if c.toks.len() > at + 1 || (at == 2 && value.is_none()) {
+        return c.err(usage);
+    }
+    let rename = value.as_ref().filter(|_| sub == "name");
+    if let Some(bad) = [who.as_ref(), rename]
+        .into_iter()
+        .flatten()
+        .find(|n| !crate::modules::friends::valid_name(n))
+    {
+        let msg = trf!("commands.friend.invalid", bad);
+        return c.err(msg);
+    }
+    let value = value.unwrap_or_default().to_ascii_lowercase();
+    let on = match value.as_str() {
+        "on" | "true" | "yes" => Some(true),
+        "off" | "false" | "no" => Some(false),
+        _ => None,
+    };
+    let change = match sub.as_str() {
+        "spawn" => return fp::request(Request::Spawn(who)),
+        "remove" => return fp::request(Request::Remove(who)),
+        "list" => return fp::request(Request::List),
+        "closer" => return fp::request(Request::Place(Place::Closer, who)),
+        "freecam" => return fp::request(Request::Place(Place::Freecam, who)),
+        "name" => {
+            let to = c.arg(1).unwrap_or_default().to_string();
+            return fp::request(Request::Rename { to, who });
+        }
+        "here" => Some(Change::Here),
+        "hp" => value
+            .parse()
+            .ok()
+            .filter(|h: &f32| (1.0..=1024.0).contains(h))
+            .map(Change::Health),
+        "totems" => value.parse().ok().map(Change::Totems),
+        "armor" => match value.as_str() {
+            "none" => Some(Armor::None),
+            "leather" => Some(Armor::Leather),
+            "chainmail" => Some(Armor::Chainmail),
+            "iron" => Some(Armor::Iron),
+            "gold" => Some(Armor::Gold),
+            "diamond" => Some(Armor::Diamond),
+            "netherite" => Some(Armor::Netherite),
+            _ => None,
+        }
+        .map(Change::Armor),
+        "hold" if value == "none" => Some(Change::Hold(azalea_registry::builtin::ItemKind::Air)),
+        "hold" => value.parse().ok().map(Change::Hold),
+        "move" => match value.as_str() {
+            "still" => Some(Motion::Still),
+            "strafe" => Some(Motion::Strafe),
+            "circle" => Some(Motion::Circle),
+            "chase" => Some(Motion::Chase),
+            "run" => Some(Motion::Run),
+            _ => None,
+        }
+        .map(Change::Motion),
+        "face" => match value.as_str() {
+            "me" => Some(Change::Face(true)),
+            "away" => Some(Change::Face(false)),
+            _ => None,
+        },
+        "shield" => on.map(Change::Shield),
+        "jump" => on.map(Change::Jump),
+        "respawn" => on.map(Change::Respawn),
+        _ => None,
+    };
+    match change {
+        Some(change) => fp::request(Request::Change(change, who)),
+        None => c.err(usage),
+    }
 }
 
 fn friend(c: &mut Call) {

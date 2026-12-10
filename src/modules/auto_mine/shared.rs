@@ -233,6 +233,7 @@ pub(in crate::modules) fn harvests(bot: &Client, state: BlockState, slot: Option
 
 pub(in crate::modules) fn select_tool(bot: &Client, slot: Option<u8>) -> bool {
     match slot {
+        Some(_) if super::super::auto_eat::eating() => false,
         Some(slot) => {
             crate::play::interaction::select_hotbar_slot(bot, slot);
             bot.component::<LastSentSelectedHotbarSlot>()

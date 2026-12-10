@@ -215,6 +215,17 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         }
     }
 
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    {
+        #[cfg(feature = "tutorial")]
+        let tutorial = crate::gui::tutorial::running();
+        #[cfg(not(feature = "tutorial"))]
+        let tutorial = false;
+        if !tutorial && state.nav.is_none() && crate::gui::assetimport::take_prompt(state) {
+            state.nav = Some(Screen::AssetImport);
+        }
+    }
+
     #[cfg(all(feature = "mobile_ui", target_arch = "wasm32"))]
     {
         const W: f32 = 90.0;

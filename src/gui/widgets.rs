@@ -268,7 +268,13 @@ impl TextBox {
         {
             let mut clamped: String = text
                 .chars()
-                .filter(|&c| allowed_char(c))
+                .filter(|&c| {
+                    if self.raw {
+                        code_char(c)
+                    } else {
+                        allowed_char(c)
+                    }
+                })
                 .take(self.max_len)
                 .collect();
             if let Some((font, max)) = limit
@@ -2077,6 +2083,10 @@ pub struct Slider<F: Fn(i32) -> String> {
 
 impl<F: Fn(i32) -> String> Slider<F> {
     pub fn draw(&self, p: &mut Painter, ctx: &ScreenCtx) -> i32 {
+        self.draw_track(p, ctx)
+    }
+
+    fn draw_track(&self, p: &mut Painter, ctx: &ScreenCtx) -> i32 {
         let hovered = ctx.hovering(self.x, self.y, self.w, self.h);
         let focused = focus::next(true);
         let mut value = self.value.clamp(self.min, self.max);

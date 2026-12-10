@@ -8,6 +8,9 @@ pub fn keeps(data: &KnockbackData) -> bool {
     if !s.enabled(Id::Velocity) {
         return true;
     }
+    if matches!(data, KnockbackData::Add(_)) && super::auto_wind_charge::launching() {
+        return true;
+    }
     !s.flag(match data {
         KnockbackData::Set(_) => setting::KNOCKBACK,
         KnockbackData::Add(_) => setting::EXPLOSIONS,

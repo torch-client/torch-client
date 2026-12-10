@@ -8,6 +8,8 @@ pub enum Provider {
     AskServer,
     AvailableSounds,
     SummonableEntities,
+    #[cfg(feature = "click_gui")]
+    FakePlayers,
 }
 
 #[derive(Clone, Debug)]

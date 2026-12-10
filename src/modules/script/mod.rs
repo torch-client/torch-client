@@ -34,6 +34,7 @@ mod profile;
 mod render;
 mod run;
 mod state;
+mod web;
 
 pub use author::{
     SOURCE_MAX, SyntaxError, TEMPLATE, mod_id, open as open_source, save as save_source, syntax,
@@ -121,16 +122,31 @@ pub struct Grant {
     pub granted: bool,
     pub allow: &'static str,
     pub block: &'static str,
+    pub hosts: Vec<String>,
 }
 
 impl Grant {
-    fn of(perm: usize, id: &str) -> Grant {
+    fn of(perm: usize, id: &str, hosts: &[String]) -> Grant {
         let p = &perm::PERMS[perm];
+        let web = perm == perm::WEB;
         Grant {
             perm: p.name,
-            granted: perm::granted(perm, id),
+            granted: if web {
+                web::granted(id, hosts)
+            } else {
+                perm::granted(perm, id)
+            },
             allow: p.allow,
             block: p.block,
+            hosts: if web { hosts.to_vec() } else { Vec::new() },
+        }
+    }
+
+    pub fn notice(&self, id: &str) -> String {
+        if self.hosts.is_empty() {
+            perm::notice(self.perm, id)
+        } else {
+            web::notice(&self.hosts)
         }
     }
 }
@@ -156,12 +172,15 @@ impl ModInfo {
     }
 }
 
-pub fn set_granted(id: &str, perm: &str, on: bool) {
+pub fn set_granted(id: &str, perm: &str, hosts: &[String], on: bool) {
     let Some(ix) = perm::index(perm) else {
         return;
     };
-    perm::set_granted(ix, id, on);
-    let now = perm::granted(ix, id);
+    if ix == perm::WEB {
+        web::set_granted(id, hosts, on);
+    } else {
+        perm::set_granted(ix, id, on);
+    }
     let mut info = INFO.lock().unwrap_or_else(PoisonError::into_inner);
     for g in info
         .iter_mut()
@@ -169,7 +188,7 @@ pub fn set_granted(id: &str, perm: &str, on: bool) {
         .flat_map(|r| r.perms.iter_mut())
         .filter(|g| g.perm == perm)
     {
-        g.granted = now;
+        g.granted = Grant::of(ix, id, &g.hosts).granted;
     }
 }
 
@@ -331,6 +350,7 @@ pub fn leave() {
     ghost::clear();
     build::clear();
     image::clear();
+    web::clear();
     chunk::clear();
     nbt::forget();
     game::TYPED
@@ -398,6 +418,7 @@ fn load(in_world: bool, chat: bool) {
     ghost::clear();
     build::clear();
     image::clear();
+    web::clear();
     chunk::clear();
 
     registry::install(loaded.extras);
@@ -653,6 +674,7 @@ pub fn poll_keys(
     keys: &bevy::input::ButtonInput<bevy::input::keyboard::KeyCode>,
     buttons: &bevy::input::ButtonInput<bevy::input::mouse::MouseButton>,
     screen_open: bool,
+    canvas_open: bool,
 ) {
     use crate::gui::keybinds::Bound;
     static SCREEN_WAS: AtomicBool = AtomicBool::new(false);
@@ -660,7 +682,7 @@ pub fn poll_keys(
         return;
     }
     let unbound = Bound::Unbound.serialized_name();
-    if screen_open
+    if canvas_open
         && game::listens(api::UIKEY)
         && let Some(owner) = canvas_owner()
     {

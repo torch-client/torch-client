@@ -10,6 +10,8 @@ import re
 import struct
 import sys
 
+import world_wasm
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -39,9 +41,9 @@ def read(path, mode="r"):
 def js_string(text):
     return json.dumps(text).replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
-def compress(glue, wasm):
+def compress(glue, wasm, world):
     g = glue.encode("utf-8")
-    raw = struct.pack("<I", len(g)) + g + wasm
+    raw = struct.pack("<II", len(g), len(wasm)) + g + wasm + world
     filters = [{"id": lzma.FILTER_LZMA1, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 64 << 20,
                 "lc": 4, "lp": 0, "pb": 0, "nice_len": 273, "mf": lzma.MF_BT4, "depth": 0}]
     packed = bytearray(lzma.compress(raw, format=lzma.FORMAT_ALONE, filters=filters))
@@ -109,9 +111,10 @@ self.onmessage = (e) => {
     w.onerror = (e) => { w.terminate(); reject(new Error(e.message || "the unpack worker failed")); };
     w.postMessage(packed.buffer, [packed.buffer]);
   });
-  const glueLen = raw[0] | (raw[1] << 8) | (raw[2] << 16) | (raw[3] << 24);
-  const glue = new TextDecoder().decode(raw.subarray(4, 4 + glueLen));
-  const bytes = raw.subarray(4 + glueLen);
+  const lengths = new DataView(raw.buffer);
+  const glueLen = lengths.getUint32(0, true), wasmLen = lengths.getUint32(4, true);
+  const glue = new TextDecoder().decode(raw.subarray(8, 8 + glueLen));
+  const bytes = raw.subarray(8 + glueLen, 8 + glueLen + wasmLen);
   const WASM_NAME = %(wasm_name)s;
 
   const blobUrl = (t) => URL.createObjectURL(new Blob([t], { type: "text/javascript" }));
@@ -144,9 +147,20 @@ self.onmessage = (e) => {
   if (workerBlob !== null) workers.set(%(worker_ref)s, workerBlob);
   if (seedWorker !== null) workers.set(%(seed_worker_ref)s, blobUrl(seedWorker));
   const RealWorker = window.Worker;
-  if (workers.size > 0) {
+%(world_page)s
+  const worldWorker = %(world_worker)s;
+  // `WebAssembly.Suspending` is what lets the world's threads share a worker.
+  // Without it the page stays unisolated, and the client's Singleplayer button
+  // points at the website instead.
+  let WorldWorker = null;
+  if (worldWorker !== null && "Suspending" in WebAssembly && "promising" in WebAssembly) {
+    const module = new Blob([raw.subarray(8 + glueLen + wasmLen)], { type: "application/wasm" });
+    WorldWorker = worldRun(blobUrl(worldWorker), module, RealWorker);
+  }
+  if (workers.size > 0 || WorldWorker !== null) {
     window.Worker = class extends RealWorker {
       constructor(url, options) {
+        if (WorldWorker !== null && String(url) === %(world_worker_ref)s) return new WorldWorker();
         super(workers.get(String(url)) ?? url, options);
       }
     };
@@ -219,6 +233,19 @@ def main():
         seed_wasm = base64.b64encode(read(os.path.join(site, seed_wasm_name), "rb")).decode("ascii")
         print("seed worker %s, search module %s (%.0f KB)" % (seed_worker_name, seed_wasm_name, len(seed_wasm) * 3 / 4 / 1e3))
 
+    world_name = world_src = None
+    world = b""
+    ww = re.search(r"""globalThis\.torchWorldWorker\s*=\s*["']\./(world_worker[^"']*\.js)["']""", page)
+    wm = re.search(r"""globalThis\.torchWorldWasm\s*=\s*["']\./(torch_world[^"']*\.wasm\.gz)["']""", page)
+    if ww and wm and os.path.exists(os.path.join(site, ww.group(1))) and os.path.exists(os.path.join(site, wm.group(1))):
+        world_name = ww.group(1)
+        world_src = "\n".join([
+            '"use strict"; globalThis.SharedArrayBuffer ??= ArrayBuffer;',
+            read(os.path.join(site, world_name)),
+            read(os.path.join(HERE, "world_single.js")),
+        ])
+        world = world_wasm.patch(gzip.decompress(read(os.path.join(site, wm.group(1)), "rb")))
+
     imp = re.search(r"""import\s+init\s*,\s*\{([^}]*)\}\s*from\s*["']\./""" + re.escape(glue_name) + r"""["']\s*;?""", page)
     if not imp:
         sys.exit("could not find the page's `import init, {...}` line")
@@ -237,9 +264,9 @@ def main():
     page = page.replace('<meta charset="utf-8">', '<meta charset="windows-1252">', 1)
 
     wasm = gzip.decompress(read(wasm_path, "rb"))
-    packed = compress(glue, wasm)
+    packed = compress(glue, wasm, world)
     body, esc, table = escape(packed)
-    print("wasm %.1f MB, lzma %.1f MB, escaped %.1f MB" % (len(wasm) / 1e6, len(packed) / 1e6, len(body) / 1e6))
+    print("wasm %.1f MB, world %.1f MB, lzma %.1f MB, escaped %.1f MB" % (len(wasm) / 1e6, len(world) / 1e6, len(packed) / 1e6, len(body) / 1e6))
 
     boot = BOOT % {
         "size": len(packed),
@@ -255,6 +282,9 @@ def main():
         "seed_worker_ref": js_string("./" + (seed_worker_name or "")),
         "seed_wasm": js_string(seed_wasm) if seed_wasm is not None else "null",
         "seed_wasm_name": js_string(seed_wasm_name or ""),
+        "world_page": read(os.path.join(HERE, "world_page.js")) if world_src is not None else "",
+        "world_worker": js_string(world_src) if world_src is not None else "null",
+        "world_worker_ref": js_string("./" + (world_name or "")),
     }
 
     marker = '<script type="module">'

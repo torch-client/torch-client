@@ -15,7 +15,7 @@ use crate::util::pack::Source;
 
 const API: u64 = 1;
 
-const MANIFEST_FIELDS: [&str; 9] = [
+const MANIFEST_FIELDS: [&str; 10] = [
     "id",
     "name",
     "version",
@@ -25,6 +25,7 @@ const MANIFEST_FIELDS: [&str; 9] = [
     "author",
     "source",
     "permissions",
+    "web_hosts",
 ];
 
 pub(super) struct Loaded {
@@ -422,9 +423,14 @@ fn load_one(api: &Api, f: &Found, id: &'static str, row: &mut ModInfo) -> Result
     let mut declared = api.ctx.perms.lock().unwrap_or_else(PoisonError::into_inner);
     for &ix in &m.perms {
         declared.insert((id, ix));
-        row.perms.push(super::Grant::of(ix, id));
+        row.perms.push(super::Grant::of(ix, id, &m.web_hosts));
     }
     drop(declared);
+    api.ctx
+        .web_hosts
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(id, m.web_hosts);
     let init = source
         .read_text("/init.lua")
         .ok_or("has no init.lua at its top level")?;
@@ -458,6 +464,7 @@ struct Manifest {
     author: Option<String>,
     source: Option<String>,
     perms: Vec<usize>,
+    web_hosts: Vec<String>,
 }
 
 const DESCRIPTION_MAX: usize = 300;
@@ -561,6 +568,7 @@ fn manifest(text: &str, id: &str) -> Result<Manifest, String> {
         }
         Some(_) => return Err("mod.json: `permissions` is a list of strings".to_string()),
     }
+    let web_hosts = super::web::manifest_hosts(m.get("web_hosts"), perms.contains(&perm::WEB))?;
     Ok(Manifest {
         name: name.to_string(),
         version: version.to_string(),
@@ -569,6 +577,7 @@ fn manifest(text: &str, id: &str) -> Result<Manifest, String> {
         author,
         source,
         perms,
+        web_hosts,
     })
 }
 

@@ -12,7 +12,7 @@ description = "Provides a camera abstraction for Bevy Engine"
 homepage = "https://bevy.org"
 readme = false
 keywords = ["bevy"]
-license = "MIT OR Apache-2.0"
+license = "(MIT OR Apache-2.0) AND AGPL-3.0-or-later"
 repository = "https://github.com/bevyengine/bevy"
 
 [package.metadata.docs.rs]

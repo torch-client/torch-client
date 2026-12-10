@@ -254,6 +254,57 @@ fn builtin_children(b: &mut B, shape: Shape, table: &Table) -> (bool, Vec<usize>
             out.extend(b.lits(["list"], true, &[]));
             (true, out)
         }
+        Shape::FakePlayer => {
+            let new = b.arg(tr!("commands.arg.name"), word(), true, vec![]);
+            let mut out = b.lits(["spawn"], true, &[new]);
+            let who = NodeKind::Argument {
+                name: tr!("commands.arg.name").to_string(),
+                parser: word(),
+                provider: Provider::FakePlayers,
+            };
+            let who = b.add(who, true, vec![]);
+            out.extend(b.lits(["remove", "here", "closer", "freecam"], true, &[who]));
+            out.push(b.lit("list", true, vec![]));
+            let to = b.arg(tr!("commands.arg.name"), word(), true, vec![who]);
+            out.push(b.lit("name", false, vec![to]));
+            let hp = b.arg(
+                tr!("commands.arg.value"),
+                BrigadierParser::Double(BrigadierNumber::new(Some(1.0), Some(1024.0))),
+                true,
+                vec![who],
+            );
+            out.push(b.lit("hp", false, vec![hp]));
+            let totems = b.arg(
+                tr!("commands.arg.count"),
+                BrigadierParser::Integer(BrigadierNumber::new(Some(0), None)),
+                true,
+                vec![who],
+            );
+            out.push(b.lit("totems", false, vec![totems]));
+            let item = b.arg(tr!("commands.arg.value"), word(), true, vec![who]);
+            out.push(b.lit("hold", false, vec![item]));
+            let armor = b.lits(
+                [
+                    "none",
+                    "leather",
+                    "chainmail",
+                    "iron",
+                    "gold",
+                    "diamond",
+                    "netherite",
+                ],
+                true,
+                &[who],
+            );
+            out.push(b.lit("armor", false, armor));
+            let motion = b.lits(["still", "strafe", "circle", "chase", "run"], true, &[who]);
+            out.push(b.lit("move", false, motion));
+            let face = b.lits(["me", "away"], true, &[who]);
+            out.push(b.lit("face", false, face));
+            let switch = b.lits(["on", "off"], true, &[who]);
+            out.extend(b.lits(["shield", "jump", "respawn"], false, &switch));
+            (true, out)
+        }
         Shape::Mine => {
             use crate::modules::seed_xray::table::Kind;
             let mut names = vec!["log".to_string(), "wood".to_string()];
@@ -275,6 +326,14 @@ fn builtin_children(b: &mut B, shape: Shape, table: &Table) -> (bool, Vec<usize>
             let mut out = b.lits(names.iter().map(String::as_str), true, &[count]);
             out.push(b.lit("stop", true, vec![]));
             out.push(b.arg(tr!("commands.arg.name"), greedy(), true, vec![]));
+            (true, out)
+        }
+        Shape::Login => {
+            let password = b.arg(tr!("commands.arg.text"), greedy(), true, vec![]);
+            let mut out = b.lits(["add"], false, &[password]);
+            let all = b.lits(["all"], true, &[]);
+            out.extend(b.lits(["clear"], true, &all));
+            out.extend(b.lits(["confirm"], true, &[]));
             (true, out)
         }
         Shape::Category => {

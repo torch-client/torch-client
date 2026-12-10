@@ -65,6 +65,7 @@ pub(crate) const fn finder_key(kind: seedcrack::FinderKind) -> Key {
         F::EndGateway => const { Key::of("lists.finders.end_gateway") },
         F::Dungeon => const { Key::of("lists.finders.dungeon") },
         F::DesertWell => const { Key::of("lists.finders.desert_well") },
+        F::Geode => const { Key::of("lists.finders.geode") },
     }
 }
 
@@ -81,6 +82,7 @@ pub(crate) fn decorator_label(kind: seedcrack::DecoratorKind) -> &'static str {
         D::DeepDungeon => crate::lang::tr!("lists.finders.decorator.deep_dungeon"),
         D::DesertWell => crate::lang::tr!("lists.finders.decorator.desert_well"),
         D::EndGateway => crate::lang::tr!("lists.finders.decorator.end_gateway"),
+        D::Geode => crate::lang::tr!("lists.finders.decorator.geode"),
     }
 }
 

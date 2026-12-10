@@ -138,31 +138,31 @@ impl From<Vec<u8>> for JavaBitSet {
     }
 }
 
+const FIXED_BYTES: usize = 4;
+
+const FAST_LONGS: usize = 64;
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct FixedBitSet<const N: usize>
-where
-    [u8; bits_to_bytes(N)]: Sized,
-{
-    data: [u8; bits_to_bytes(N)],
+pub struct FixedBitSet<const N: usize> {
+    data: [u8; FIXED_BYTES],
 }
 
 pub const fn bits_to_bytes(n: usize) -> usize {
     n.div_ceil(8)
 }
 
-impl<const N: usize> FixedBitSet<N>
-where
-    [u8; bits_to_bytes(N)]: Sized,
-{
+impl<const N: usize> FixedBitSet<N> {
     #[must_use]
     pub const fn new() -> Self {
+        const { assert!(N <= FIXED_BYTES * 8) };
         FixedBitSet {
-            data: [0; bits_to_bytes(N)],
+            data: [0; FIXED_BYTES],
         }
     }
 
     #[must_use]
-    pub const fn new_with_data(data: [u8; bits_to_bytes(N)]) -> Self {
+    pub const fn new_with_data(data: [u8; FIXED_BYTES]) -> Self {
+        const { assert!(N <= FIXED_BYTES * 8) };
         FixedBitSet { data }
     }
 
@@ -205,20 +205,17 @@ where
     }
 }
 
-impl<const N: usize> AzBuf for FixedBitSet<N>
-where
-    [u8; bits_to_bytes(N)]: Sized,
-{
+impl<const N: usize> AzBuf for FixedBitSet<N> {
     fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
-        let mut data = [0; bits_to_bytes(N)];
-        for item in data.iter_mut() {
+        let mut set = Self::new();
+        for item in &mut set.data[..bits_to_bytes(N)] {
             *item = u8::azalea_read(buf)?;
         }
-        Ok(FixedBitSet { data })
+        Ok(set)
     }
     #[allow(clippy::needless_range_loop, reason = "Indexing into bitset")]
     fn azalea_write(&self, buf: &mut impl Write) -> io::Result<()> {
-        for item in self.data {
+        for item in &self.data[..bits_to_bytes(N)] {
             item.azalea_write(buf)?;
         }
         Ok(())
@@ -237,10 +234,7 @@ impl AzBufVar for FixedBitSet<32> {
     }
 }
 
-impl<const N: usize> Default for FixedBitSet<N>
-where
-    [u8; bits_to_bytes(N)]: Sized,
-{
+impl<const N: usize> Default for FixedBitSet<N> {
     #[inline]
     fn default() -> Self {
         Self::new()
@@ -248,25 +242,20 @@ where
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct FastFixedBitSet<const N: usize>
-where
-    [u64; bits_to_longs(N)]: Sized,
-{
-    data: [u64; bits_to_longs(N)],
+pub struct FastFixedBitSet<const N: usize> {
+    data: [u64; FAST_LONGS],
 }
 
 pub const fn bits_to_longs(n: usize) -> usize {
     n.div_ceil(64)
 }
 
-impl<const N: usize> FastFixedBitSet<N>
-where
-    [u64; bits_to_longs(N)]: Sized,
-{
+impl<const N: usize> FastFixedBitSet<N> {
     #[must_use]
     pub const fn new() -> Self {
+        const { assert!(N <= FAST_LONGS * 64) };
         FastFixedBitSet {
-            data: [0; bits_to_longs(N)],
+            data: [0; FAST_LONGS],
         }
     }
 
@@ -295,10 +284,7 @@ where
         self.data[bit_index / 64] |= 1u64 << (bit_index % 64);
     }
 }
-impl<const N: usize> Default for FastFixedBitSet<N>
-where
-    [u64; bits_to_longs(N)]: Sized,
-{
+impl<const N: usize> Default for FastFixedBitSet<N> {
     #[inline]
     fn default() -> Self {
         Self::new()

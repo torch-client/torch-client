@@ -58,6 +58,10 @@ impl Restore {
         });
     }
 
+    pub(super) fn home(self) -> u8 {
+        self.home
+    }
+
     pub(super) fn put_back(self, bot: &Client) {
         give_back(bot, self.home, self.taken);
     }
@@ -84,8 +88,12 @@ impl Borrow {
     }
 
     pub(super) fn lend(&self, bot: &Client, held: u8, slot: u8) {
-        self.0.store(((held as i32) << 8) | slot as i32, Relaxed);
+        self.record(held, slot);
         select_hotbar_slot(bot, slot);
+    }
+
+    pub(super) fn record(&self, held: u8, slot: u8) {
+        self.0.store(((held as i32) << 8) | slot as i32, Relaxed);
     }
 
     pub(super) fn put_back(&self, bot: &Client) {

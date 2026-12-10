@@ -93,6 +93,10 @@ pub(crate) fn handle_chat(bot: &Client, shared: &SharedMutex, m: ChatPacket) {
     };
     let (decorated_spans, decorated_events) = chat_text::to_spans_events(&decorated, registries);
     drop(world_guard);
+    #[cfg(feature = "click_gui")]
+    if !matches!(&m, ChatPacket::Player(_)) {
+        crate::modules::login_manager::received(shared, &decorated.to_string());
+    }
 
     let mut send_error: Option<String> = None;
     let mut signature_wanted = false;

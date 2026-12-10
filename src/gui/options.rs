@@ -226,6 +226,9 @@ const DOUBLE_TAP_SPRINT: Key = Key::of("options_screen.double_tap_sprint");
 
 const ALWAYS_OP_ITEMS: Key = Key::of("options_screen.always_op_items");
 
+#[cfg(not(target_arch = "wasm32"))]
+const LOG_EVERYTHING: Key = Key::of("options_screen.log_everything");
+
 #[cfg(feature = "skins")]
 const SKIN_HEADER: Key = Key::of("options_screen.skin_header");
 
@@ -736,6 +739,15 @@ const DAMAGE_TILT_SLIDER_ID: u32 = 34;
 const RENDER_SCALE: Key = Key::of("options_screen.render_scale");
 
 #[cfg(feature = "render_scale")]
+const UPSCALING: Key = Key::of("options_screen.upscaling");
+#[cfg(feature = "render_scale")]
+const UPSCALING_PIXELATED: Key = Key::of("options_screen.upscaling.pixelated");
+#[cfg(feature = "render_scale")]
+const UPSCALING_SMOOTH: Key = Key::of("options_screen.upscaling.smooth");
+#[cfg(feature = "render_scale")]
+const UPSCALING_FSR: Key = Key::of("options_screen.upscaling.fsr");
+
+#[cfg(feature = "render_scale")]
 const RENDER_SCALE_SLIDER_ID: u32 = 35;
 
 #[cfg(feature = "render_scale")]
@@ -933,6 +945,28 @@ macro_rules! opt_slider {
     };
 }
 
+#[cfg(feature = "mobile_ui")]
+pub(crate) fn corner_covers_list(
+    screen: Screen,
+    vw: f32,
+    vh: f32,
+    right_of: f32,
+    bottom: f32,
+) -> bool {
+    let list = match screen {
+        Screen::VideoSettings | Screen::Controls | Screen::MouseSettings | Screen::GameSettings => {
+            true
+        }
+        #[cfg(feature = "audio")]
+        Screen::AudioSettings => true,
+        #[cfg(feature = "gamepad")]
+        Screen::GamepadSettings => true,
+        _ => false,
+    };
+    let (_, list_y, _, _) = LAYOUT.content_rect(vw, vh);
+    list && bottom > list_y && right_of < vw / 2.0 - GRID_LEFT_OFFSET + BIG_W
+}
+
 pub(in crate::gui) fn draw_title(p: &mut Painter, ctx: &ScreenCtx, title: &str) {
     p.text_centered(title, ctx.vw / 2.0, LAYOUT.title_y(), 0xFFFFFF, true);
 }
@@ -961,7 +995,8 @@ const VIDEO_KEYS: &[&str] = &[
     "gamma",
     "antialiasing",
     "menuBlur",
-    "renderScale",
+    crate::gui::RENDER_SCALE_KEY,
+    crate::gui::UPSCALING_KEY,
     "ao",
     "lightingEnabled",
     "cutoutLeaves",
@@ -988,6 +1023,7 @@ const GAME_KEYS: &[&str] = &[
     "mainHand",
     "allowSignedChat",
     "alwaysShowOpItems",
+    "logEverything",
     "toastAdvancement",
     "toastRecipe",
     "toastSystem",
@@ -1104,6 +1140,35 @@ fn music_toast_caption(state: crate::gui::now_playing::MusicToast) -> &'static s
     }
 }
 
+fn open_page(state: &mut GuiState, screen: Screen) {
+    state.video_scroll = 0.0;
+    state.video_scroll_drag = None;
+    state.game_scroll = 0.0;
+    state.game_scroll_drag = None;
+    #[cfg(feature = "asset_download")]
+    {
+        state.confirm_clear_assets = false;
+        state.storage_nothing_missing = false;
+    }
+    #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+    {
+        state.storage_update_checker_reset = false;
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    {
+        state.asset_transfer.import_line = None;
+        state.asset_import.reset = false;
+    }
+    state.controls_scroll = 0.0;
+    state.controls_scroll_drag = None;
+    state.keybinds.capturing = None;
+    #[cfg(feature = "audio")]
+    if screen == Screen::AudioSettings {
+        crate::audio::devices::scan();
+    }
+    state.nav = Some(screen);
+}
+
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     draw_title(p, ctx, tr::title());
 
@@ -1166,33 +1231,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             continue;
         }
         match entry {
-            Entry::Screen(screen) => {
-                state.video_scroll = 0.0;
-                state.video_scroll_drag = None;
-                state.game_scroll = 0.0;
-                state.game_scroll_drag = None;
-                #[cfg(feature = "asset_download")]
-                {
-                    state.confirm_clear_assets = false;
-                    state.storage_nothing_missing = false;
-                }
-                #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
-                {
-                    state.storage_update_checker_reset = false;
-                }
-                #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-                {
-                    state.asset_transfer.import_line = None;
-                }
-                state.controls_scroll = 0.0;
-                state.controls_scroll_drag = None;
-                state.keybinds.capturing = None;
-                #[cfg(feature = "audio")]
-                if *screen == Screen::AudioSettings {
-                    crate::audio::devices::scan();
-                }
-                state.nav = Some(*screen);
-            }
+            Entry::Screen(screen) => open_page(state, *screen),
             #[cfg(resource_packs)]
             Entry::Packs => {
                 state.resourcepacks.open();
@@ -1249,6 +1288,12 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
     if cfg!(all(target_arch = "wasm32", feature = "asset_download")) {
         count += 3;
     }
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    let local_page = crate::platform::url::page_is_local();
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    if local_page {
+        count += 1;
+    }
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let top = LAYOUT.content_y(ctx.vh, menu_content_h(count));
     #[allow(unused)]
@@ -1261,7 +1306,8 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
     #[allow(unused)]
     let mut next = 1;
 
-    if Button::new(left, top, COLUMN_W, WIDGET_HEIGHT, RESET_ALL.get()).draw(p, ctx) {
+    let (x, y) = cell(0);
+    if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, RESET_ALL.get()).draw(p, ctx) {
         reset_video_options(&mut state.options);
         reset_game_options(&mut state.options);
         reset_mouse_options(&mut state.options);
@@ -1450,6 +1496,26 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
     }
 
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    if local_page {
+        use crate::gui::assetimport;
+        let (x, y) = cell(next);
+        next += 1;
+        let label = if state.asset_import.reset {
+            crate::lang::tr!("options_screen.update_checker_reset")
+        } else {
+            crate::lang::tr!("options_screen.reset_import_prompt")
+        };
+        let reset = Button {
+            active: !state.asset_import.reset && assetimport::dismissed(),
+            ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, label)
+        };
+        if reset.draw(p, ctx) {
+            assetimport::reset();
+            state.asset_import.reset = true;
+        }
+    }
+
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     {
         let (x, y) = cell(next);
         next += 1;
@@ -1486,7 +1552,10 @@ fn export_client_data() {
 pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     draw_title(p, ctx, tr::video_title());
 
-    let max = auto_gui_scale(ctx.vw * ctx.input.scale, ctx.vh * ctx.input.scale) as i32;
+    let max = auto_gui_scale(
+        ctx.input.size.x * ctx.input.scale,
+        ctx.input.size.y * ctx.input.scale,
+    ) as i32;
 
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
@@ -1495,6 +1564,7 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         crate::gui::tutorial::Spot::Video,
         crate::gui::hud_layout::Rect::new(list_x, list_y, list_w, list_h),
     );
+    let content_h = VIDEO_LIST_H;
     scroll_input(
         &mut state.video_scroll,
         &mut state.video_scroll_drag,
@@ -1503,7 +1573,7 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         BIG_W,
         list_y,
         list_h,
-        VIDEO_LIST_H,
+        content_h,
     );
     let top = (list_y - state.video_scroll).floor();
 
@@ -1520,13 +1590,8 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let cell = |column: f32, row_y: f32| (left + column * COLUMN_STEP, top + row_y + ROW_INSET);
     let header = |p: &mut Painter, row_y: f32, pad_top: f32, text: &str| {
-        p.text_plain(
-            text,
-            left,
-            top + row_y + ROW_INSET + pad_top,
-            0xFFFFFF,
-            true,
-        );
+        let y = top + row_y + ROW_INSET + pad_top;
+        p.text_plain(text, left, y, 0xFFFFFF, true);
     };
 
     header(p, Y_DISPLAY_HEADER, 0.0, tr::display_header());
@@ -1756,9 +1821,26 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         let (x, y) = cell(0.0, Y_RENDER_SCALE_ROW);
         opt_slider!(p, ctx, state; x, y, RENDER_SCALE_SLIDER_ID, render_scale_step, 0,
             crate::gui::RENDER_SCALE_PERCENTS.len() as i32 - 1, render_scale_label);
+
+        use crate::gui::Upscaling;
+        let caption = match state.options.upscaling {
+            Upscaling::Pixelated => UPSCALING_PIXELATED.get(),
+            Upscaling::Smooth => UPSCALING_SMOOTH.get(),
+            Upscaling::Fsr => UPSCALING_FSR.get(),
+        };
+        let label = generic_value(UPSCALING.get(), caption);
+        let (x, y) = cell(1.0, Y_RENDER_SCALE_ROW);
+        let upscaling = Button {
+            active: crate::gui::render_scale_percent(state.options.render_scale_step) < 100,
+            ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &label)
+        };
+        if upscaling.draw(p, ctx) {
+            state.options.upscaling = state.options.upscaling.next();
+            crate::gui::save_options(&state.options);
+        }
     }
 
-    #[cfg(all(feature = "render_scale", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         use crate::gui::TerrainCulling;
         let chosen = state.options.terrain_culling;
@@ -1774,7 +1856,7 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
                 caption.to_string()
             };
         let label = generic_value(TERRAIN_CULLING.get(), &caption);
-        let (x, y) = cell(1.0, Y_RENDER_SCALE_ROW);
+        let (x, y) = cell(1.0, Y_CHUNK_FADE_ROW);
         if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &label).draw(p, ctx) {
             state.options.terrain_culling = chosen.next();
             crate::gui::save_options(&state.options);
@@ -1817,7 +1899,7 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         BIG_W,
         list_y,
         list_h,
-        VIDEO_LIST_H,
+        content_h,
     );
 
     if draw_done(p, screen_ctx) {
@@ -2120,6 +2202,7 @@ pub fn draw_mouse(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
+    let content_h = MOUSE_LIST_H;
     scroll_input(
         &mut state.mouse_scroll,
         &mut state.mouse_scroll_drag,
@@ -2128,7 +2211,7 @@ pub fn draw_mouse(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         BIG_W,
         list_y,
         list_h,
-        MOUSE_LIST_H,
+        content_h,
     );
     let top = (list_y - state.mouse_scroll).floor();
 
@@ -2217,7 +2300,7 @@ pub fn draw_mouse(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         BIG_W,
         list_y,
         list_h,
-        MOUSE_LIST_H,
+        content_h,
     );
 
     if draw_done(p, screen_ctx) {
@@ -2408,6 +2491,7 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
+    let content_h = GAME_LIST_H;
     scroll_input(
         &mut state.game_scroll,
         &mut state.game_scroll_drag,
@@ -2416,7 +2500,7 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         BIG_W,
         list_y,
         list_h,
-        GAME_LIST_H,
+        content_h,
     );
     let top = (list_y - state.game_scroll).floor();
 
@@ -2431,6 +2515,10 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let clip = p.push_clip(list_x, list_y, list_w, list_h);
 
     let cell = |column: f32, row_y: f32| (left + column * COLUMN_STEP, top + row_y + ROW_INSET);
+    let header = |p: &mut Painter, row_y: f32, text: &str| {
+        let y = top + row_y + ROW_INSET + HEADER_PAD_TOP;
+        p.text_plain(text, left, y, 0xFFFFFF, true);
+    };
 
     let (x, y) = cell(0.0, Y_GAME_ROW_0);
     opt_toggle!(p, ctx, state; x, y, tr::auto_jump(), auto_jump);
@@ -2469,13 +2557,13 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let (x, y) = cell(0.0, Y_GAME_ROW_2);
     opt_toggle!(p, ctx, state; x, y, ALWAYS_OP_ITEMS.get(), always_show_op_items);
 
-    p.text_plain(
-        tr::chat_header(),
-        left,
-        top + Y_CHAT_HEADER + ROW_INSET + HEADER_PAD_TOP,
-        0xFFFFFF,
-        true,
-    );
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (x, y) = cell(1.0, Y_GAME_ROW_2);
+        opt_toggle!(p, ctx, state; x, y, LOG_EVERYTHING.get(), log_everything);
+    }
+
+    header(p, Y_CHAT_HEADER, tr::chat_header());
 
     let (x, y) = cell(0.0, Y_CHAT_ROW_0);
     let can_sign = signing_available(state);
@@ -2497,22 +2585,17 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &caption)
         }
         .draw(p, ctx);
+        let reason_x = x + COLUMN_STEP;
         p.text_plain(
             SIGNED_CHAT_UNAVAILABLE.get(),
-            x + COLUMN_STEP,
+            reason_x,
             y + (WIDGET_HEIGHT - LINE_HEIGHT) / 2.0,
             0xA0A0A0,
             true,
         );
     }
 
-    p.text_plain(
-        TOAST_HEADER.get(),
-        left,
-        top + Y_TOAST_HEADER + ROW_INSET + HEADER_PAD_TOP,
-        0xFFFFFF,
-        true,
-    );
+    header(p, Y_TOAST_HEADER, TOAST_HEADER.get());
 
     let (x, y) = cell(0.0, Y_TOAST_ROW_0);
     opt_toggle!(p, ctx, state; x, y, tr::toast_advancement(), toast_advancement);
@@ -2527,13 +2610,7 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     #[cfg(feature = "skins")]
     {
-        p.text_plain(
-            SKIN_HEADER.get(),
-            left,
-            top + Y_SKIN_HEADER + ROW_INSET + HEADER_PAD_TOP,
-            0xFFFFFF,
-            true,
-        );
+        header(p, Y_SKIN_HEADER, SKIN_HEADER.get());
         let rows = [Y_SKIN_ROW_0, Y_SKIN_ROW_1, Y_SKIN_ROW_2, Y_SKIN_ROW_3];
         for (i, (label, bit)) in skin_part_labels()
             .into_iter()
@@ -2551,13 +2628,7 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     {
-        p.text_plain(
-            STORAGE_HEADER.get(),
-            left,
-            top + Y_STORAGE_HEADER + ROW_INSET + HEADER_PAD_TOP,
-            0xFFFFFF,
-            true,
-        );
+        header(p, Y_STORAGE_HEADER, STORAGE_HEADER.get());
         let (x, y) = cell(0.0, Y_STORAGE_ROW_0);
         if Button::new(x, y, BIG_W, WIDGET_HEIGHT, CLEAR_ASSETS.get()).draw(p, ctx) {
             state.confirm_clear_assets = true;
@@ -2593,15 +2664,7 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     if let Some((reason, m)) = benchmark_tooltip {
         draw_bind_tooltip(p, &[reason.to_owned()], m.x, m.y, ctx.vw);
     }
-    draw_scrollbar(
-        p,
-        state.game_scroll,
-        left,
-        BIG_W,
-        list_y,
-        list_h,
-        GAME_LIST_H,
-    );
+    draw_scrollbar(p, state.game_scroll, left, BIG_W, list_y, list_h, content_h);
 
     if draw_done(p, screen_ctx) {
         state.nav = Some(Screen::Options);
@@ -2628,6 +2691,7 @@ pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
+    let content_h = AUDIO_LIST_H;
     scroll_input(
         &mut state.video_scroll,
         &mut state.video_scroll_drag,
@@ -2636,7 +2700,7 @@ pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         BIG_W,
         list_y,
         list_h,
-        AUDIO_LIST_H,
+        content_h,
     );
     let top = (list_y - state.video_scroll).floor();
     let list_input = masked_input(
@@ -2650,7 +2714,7 @@ pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let cell = |column: f32, row_y: f32| (left + column * COLUMN_STEP, top + row_y + ROW_INSET);
 
     let master = SoundCategory::Master;
-    let (x, y) = (left, top + Y_AUDIO_MASTER + ROW_INSET);
+    let (x, y) = cell(0.0, Y_AUDIO_MASTER);
     let master_slider = Slider {
         id: VOLUME_SLIDER_ID_BASE + master.index() as u32,
         x,
@@ -2755,7 +2819,7 @@ pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         BIG_W,
         list_y,
         list_h,
-        AUDIO_LIST_H,
+        content_h,
     );
 
     if draw_done(p, screen_ctx) {
@@ -2892,7 +2956,7 @@ mod tests {
         const EXTRA_ROWS: f32 = cfg!(feature = "builtin_shaders") as u32 as f32
             + cfg!(feature = "render_scale") as u32 as f32
             + cfg!(feature = "shader_support") as u32 as f32;
-        assert_eq!(Y_RESET_ROW, 319.0 + EXTRA_ROWS * ROW_H + LOD_GROUP);
+        assert_eq!(Y_RESET_ROW, 344.0 + EXTRA_ROWS * ROW_H + LOD_GROUP);
         assert_eq!(VIDEO_CONTENT_H, Y_RESET_ROW + ROW_H);
     }
 
@@ -2919,11 +2983,9 @@ mod tests {
     #[test]
     #[cfg(not(any(
         feature = "render_lod",
-        all(
-            feature = "builtin_shaders",
-            feature = "render_scale",
-            feature = "shader_support"
-        )
+        all(feature = "builtin_shaders", feature = "render_scale"),
+        all(feature = "builtin_shaders", feature = "shader_support"),
+        all(feature = "render_scale", feature = "shader_support")
     )))]
     fn a_tall_window_has_nothing_to_scroll() {
         let (_, _, _, list_h) = LAYOUT.content_rect(854.0, 480.0);

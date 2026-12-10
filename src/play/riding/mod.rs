@@ -311,6 +311,8 @@ struct Riding {
     charge: JumpCharge,
     pending_jump: f32,
     keys: Keys,
+    camera_yaw: f32,
+    fly_keys: Keys,
     driven: Option<Driven>,
     seat: Seat,
     turn: Option<RiderTurn>,
@@ -325,6 +327,8 @@ impl Riding {
         charge: JumpCharge::NEW,
         pending_jump: 0.0,
         keys: Keys::NONE,
+        camera_yaw: 0.0,
+        fly_keys: Keys::NONE,
         driven: None,
         seat: Seat {
             vehicle: -1,
@@ -388,6 +392,12 @@ pub(crate) fn tick(jump_held: bool) -> TickState {
 
 pub(crate) fn set_keys(keys: Keys) {
     RIDING.lock().unwrap().keys = keys;
+}
+
+pub(crate) fn set_fly_input(yaw: f32, keys: Keys) {
+    let mut riding = RIDING.lock().unwrap();
+    riding.camera_yaw = yaw;
+    riding.fly_keys = keys;
 }
 
 pub(crate) fn boat_yaw() -> Option<f32> {
@@ -1082,6 +1092,15 @@ fn ride_pre_travel(
             }
             let mut y_rot = driven.y_rot;
             let paddles = boat.control(riding.keys, &mut y_rot, &mut velocity);
+            if crate::modules::boat_fly::active() {
+                crate::modules::boat_fly::drive(
+                    &mut velocity,
+                    &mut y_rot,
+                    &mut boat.delta_rotation,
+                    riding.fly_keys,
+                    riding.camera_yaw,
+                );
+            }
             ctx.physics.velocity = velocity;
             ctx.direction = LookDirection::new(y_rot, driven.x_rot);
             commands.trigger(SendGamePacketEvent::new(

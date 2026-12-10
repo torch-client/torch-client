@@ -28,6 +28,8 @@ pub(crate) mod outbox;
 pub(crate) mod packets;
 #[cfg(any(feature = "eagler", target_arch = "wasm32", singleplayer))]
 pub(crate) mod parked;
+#[cfg(all(resource_packs, feature = "asset_download"))]
+pub(crate) mod programmer_art;
 pub(crate) mod recipes;
 #[cfg(any(self_update, all(singleplayer, target_arch = "wasm32")))]
 pub(crate) mod release;

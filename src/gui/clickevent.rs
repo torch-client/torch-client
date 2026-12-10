@@ -33,6 +33,11 @@ pub fn dispatch(click: Click, shared: &SharedMutex) -> Followup {
             crate::log_debug!("gui", "ignoring a change_page click to page {page}");
             Followup::None
         }
+        #[cfg(feature = "click_gui")]
+        Click::Client(line) => {
+            let _ = crate::modules::commands::intercept(shared, line);
+            Followup::None
+        }
         Click::SuggestCommand(command) => Followup::Suggest(command),
         Click::OpenUrl(url) => Followup::Link(url),
         Click::ShowDialog(dialog) => Followup::Dialog(dialog),

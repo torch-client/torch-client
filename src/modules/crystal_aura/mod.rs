@@ -1,5 +1,6 @@
 mod search;
 
+pub(in crate::modules) use search::{Body, Rules, Scene, click_on, difficulty, face_point};
 pub(crate) use search::{aim_in_reach, sees_box};
 
 use std::sync::Mutex;
@@ -13,7 +14,8 @@ use azalea_inventory::ItemStack;
 use azalea_inventory::components::EquipmentSlotGroup as Group;
 use azalea_registry::builtin::ItemKind;
 
-use self::search::{Body, Crystal, Rules, Scene, click_on, top_click};
+use self::search::{Crystal, NoBase, top_click};
+use super::feedback::Feedback;
 use super::hotbar::{Restore, held_or_first};
 use super::outline::{Outline, block_box};
 use super::registry::{Id, crystal_aura as setting, options};
@@ -22,7 +24,7 @@ use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, Store, delay_ticks, roll, store, turn};
 use crate::play::interaction::{module_use_on, select_hotbar_slot};
 use crate::session::{InteractionHand, SharedMutex};
-use crate::util::combat::{Defense, Worn};
+use crate::util::combat::{self, CRYSTAL_POWER, Defense, Worn};
 
 options! {
     pub enum CrystalSwitch {
@@ -36,6 +38,7 @@ const BLOCK_REACH: f32 = 4.5;
 pub(crate) const ENTITY_REACH: f32 = 3.0;
 const RETRY_TICKS: i64 = 4;
 const OWN_TICKS: i64 = 20;
+pub(super) const WHY_TICKS: i64 = 20;
 const OWNER: &str = "crystal_aura";
 const BOX_ARGB: u32 = 0x2DFF_FFFF;
 
@@ -55,6 +58,8 @@ struct Run {
     placed: Vec<(BlockPos, i64)>,
     base: Option<BlockPos>,
     outline: Outline,
+    feedback: Feedback,
+    next_why: i64,
 }
 
 impl Run {
@@ -70,6 +75,8 @@ impl Run {
         placed: Vec::new(),
         base: None,
         outline: Outline::new(OWNER, false),
+        feedback: Feedback::NEW,
+        next_why: 0,
     };
 }
 
@@ -97,7 +104,11 @@ pub(super) struct Me {
     pub body: Body,
     pub health: f32,
     pub defense: Defense,
-    selected: u8,
+    pub selected: u8,
+    pub invulnerable: bool,
+}
+
+struct Held {
     crystals: Option<Hand>,
     weapon: Option<u8>,
     weak: bool,
@@ -184,7 +195,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -> bool {
     let strict = s.flag(setting::STRICT);
     run.base = None;
-    let Some(me) = me(bot, shared, s) else {
+    let Some((me, held)) = me(bot, shared, s) else {
         idle(run);
         return false;
     };
@@ -192,6 +203,8 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     let place_reach = cap(s.num(setting::PLACE_RANGE), BLOCK_REACH);
     let break_reach = cap(s.num(setting::BREAK_RANGE), ENTITY_REACH);
     let rules = Rules {
+        power: CRYSTAL_POWER,
+        self_power: CRYSTAL_POWER,
         target_range: s.num(setting::TARGET_RANGE) as f64,
         min_damage: s.num(setting::MIN_DAMAGE),
         max_self: s.num(setting::MAX_SELF),
@@ -199,18 +212,26 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         face: s
             .flag(setting::FACE_PLACE)
             .then(|| (s.num(setting::FACE_HEALTH), s.num(setting::FACE_DURABILITY))),
-        difficulty: crate::client::tracking::difficulty(),
+        difficulty: difficulty(s.flag(setting::IGNORE_PEACEFUL)),
     };
 
     let scene = Scene::gather(bot, &me, &rules, place_reach.max(break_reach));
     run.hits
         .retain(|h| scene.crystals.iter().any(|c| c.id == h.id));
     run.placed.retain(|&(_, at)| now - at < OWN_TICKS);
+    let feedback = s.flag(setting::FEEDBACK);
     if scene.targets.is_empty() {
         idle(run);
+        if feedback {
+            let line =
+                crate::lang::trf!("modmsg.blast.no_target", "CrystalAura", rules.target_range);
+            run.feedback.once(shared, now, line);
+        }
         return false;
     }
 
+    let asking = feedback && now >= run.next_why;
+    let mut why: Option<String> = None;
     let plan = {
         let attempts = s.num(setting::ATTEMPTS) as u8;
         let hits = &run.hits;
@@ -236,7 +257,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     });
                 Plan::Break(c, aim, seen)
             }
-            None if s.flag(setting::PLACE) && me.crystals.is_some() => {
+            None if s.flag(setting::PLACE) && held.crystals.is_some() => {
                 match scene.best_base(
                     &w,
                     &me,
@@ -256,16 +277,46 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                         };
                         Plan::Place { base, aim, click }
                     }
-                    None => Plan::Idle,
+                    None => {
+                        if asking {
+                            let reach = s.flag(setting::BREAK).then_some(break_reach);
+                            why = scene
+                                .no_base(&w, &me, &rules, place_reach, !strict, reach, &gone)
+                                .map(|n| match n {
+                                    NoBase::None => {
+                                        crate::lang::tr!("modmsg.crystal_aura.no_base").to_string()
+                                    }
+                                    NoBase::Blocked => {
+                                        crate::lang::tr!("modmsg.crystal_aura.blocked").to_string()
+                                    }
+                                    NoBase::Hidden => {
+                                        crate::lang::tr!("modmsg.crystal_aura.hidden").to_string()
+                                    }
+                                    NoBase::Blast(b) => b.line("CrystalAura", &rules),
+                                });
+                        }
+                        Plan::Idle
+                    }
                 }
             }
-            None => Plan::Idle,
+            None => {
+                if asking && s.flag(setting::PLACE) {
+                    why = Some(crate::lang::tr!("modmsg.crystal_aura.no_crystals").to_string());
+                }
+                Plan::Idle
+            }
         }
     };
 
     match plan {
         Plan::Idle => {
             idle(run);
+            if asking {
+                run.next_why = now + WHY_TICKS;
+                if let Some(line) = why {
+                    run.feedback.status(shared, now, line);
+                }
+            }
             false
         }
         Plan::Break(c, aim, seen) => {
@@ -281,8 +332,8 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             if !seen {
                 return true;
             }
-            if me.weak && s.flag(setting::ANTI_WEAKNESS) {
-                match me.weapon {
+            if held.weak && s.flag(setting::ANTI_WEAKNESS) {
+                match held.weapon {
                     Some(slot) if slot != me.selected => {
                         Restore::take(&mut run.restore, bot, me.selected, slot, now)
                     }
@@ -321,7 +372,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 return true;
             };
             let silent = s.choice(setting::SWITCH) == CrystalSwitch::Silent;
-            let hand = match me.crystals {
+            let hand = match held.crystals {
                 Some(Hand::Held) => InteractionHand::Main,
                 Some(Hand::Off) => InteractionHand::Off,
                 Some(Hand::Slot(slot)) => {
@@ -409,21 +460,18 @@ fn agreed_click(
         .then_some(hit)
 }
 
-fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<Me> {
+fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<(Me, Held)> {
     if s.flag(setting::PAUSE_EAT) && crate::play::interaction::is_using_item() {
         return None;
     }
-    let (health, resistance, weak, selected, hotbar_crystals, weapon) = {
+    let me = Me::read(bot, shared)?;
+    let selected = me.selected;
+    let (weak, hotbar_crystals, weapon) = {
         let st = shared.lock().unwrap();
-        if super::hands_off(&st) {
-            return None;
-        }
         let effects = &st.session.active_effects;
         let level =
             |id: &str| crate::play::mob_effects::find(effects, id).map_or(0, |e| e.amplifier + 1);
         let weak = 1 + 3 * level("strength") - 4 * level("weakness") <= 0;
-        let resistance = crate::play::mob_effects::find(effects, "resistance").map(|e| e.amplifier);
-        let selected = st.session.hotbar_selected;
         let item = |i: u8| {
             st.session
                 .hotbar
@@ -434,44 +482,83 @@ fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<Me> {
         let crystals = held_or_first(selected, is_crystal);
         let is_weapon = |i: u8| super::triggerbot::is_weapon(item(i));
         let weapon = held_or_first(selected, is_weapon);
-        let health = st.session.health + st.session.health_display.absorption;
-        (health, resistance, weak, selected, crystals, weapon)
+        (weak, crystals, weapon)
     };
-
-    let (offhand, armor) = {
-        let inv = bot.component::<Inventory>().ok()?;
-        let menu = &inv.inventory_menu;
-        let offhand = menu
-            .slot(45)
-            .is_some_and(|st| st.kind() == ItemKind::EndCrystal);
-        let armor: [ItemStack; 4] =
-            std::array::from_fn(|i| menu.slot(5 + i).cloned().unwrap_or(ItemStack::Empty));
-        (offhand, armor)
-    };
-    let worn: [Worn; 4] = {
-        let world = bot.world().ok()?;
-        let w = world.read();
-        const SLOTS: [Group; 4] = [Group::Head, Group::Chest, Group::Legs, Group::Feet];
-        std::array::from_fn(|i| Worn::of(&armor[i], SLOTS[i], Some(&w.registries)))
-    };
-
+    let offhand = bot
+        .component::<Inventory>()
+        .ok()?
+        .inventory_menu
+        .slot(45)
+        .is_some_and(|st| st.kind() == ItemKind::EndCrystal);
     let crystals = match hotbar_crystals {
         Some(i) if i == selected => Some(Hand::Held),
         _ if offhand => Some(Hand::Off),
         Some(i) if s.choice(setting::SWITCH) != CrystalSwitch::Off => Some(Hand::Slot(i)),
         _ => None,
     };
+    Some((
+        me,
+        Held {
+            crystals,
+            weapon,
+            weak,
+        },
+    ))
+}
 
-    let eye = bot.eye_position().ok()?;
-    let bb = bot.component::<Physics>().ok()?.bounding_box;
-    Some(Me {
-        eye: [eye.x, eye.y, eye.z],
-        body: Body::of(&bb),
-        health,
-        defense: Defense::of(&worn, resistance),
-        selected,
-        crystals,
-        weapon,
-        weak,
-    })
+impl Me {
+    pub fn blast(&self, rules: &Rules, center: [f64; 3], exposure: f32) -> f32 {
+        if self.invulnerable {
+            return 0.0;
+        }
+        let difficulty = crate::client::tracking::difficulty();
+        combat::explosion(
+            rules.self_power,
+            center,
+            self.body.feet,
+            exposure,
+            &self.defense,
+            difficulty,
+        )
+    }
+
+    pub fn safe(&self, rules: &Rules, damage: f32) -> bool {
+        damage <= rules.max_self && !(rules.anti_suicide && damage >= self.health)
+    }
+
+    pub fn read(bot: &Client, shared: &SharedMutex) -> Option<Me> {
+        let (health, resistance, selected, invulnerable) = {
+            let st = shared.lock().unwrap();
+            if super::hands_off(&st) {
+                return None;
+            }
+            let effects = &st.session.active_effects;
+            let resistance =
+                crate::play::mob_effects::find(effects, "resistance").map(|e| e.amplifier);
+            let health = st.session.health + st.session.health_display.absorption;
+            let invulnerable = st.session.gamemode == crate::session::Gamemode::Creative;
+            (health, resistance, st.session.hotbar_selected, invulnerable)
+        };
+        let armor: [ItemStack; 4] = {
+            let inv = bot.component::<Inventory>().ok()?;
+            let menu = &inv.inventory_menu;
+            std::array::from_fn(|i| menu.slot(5 + i).cloned().unwrap_or(ItemStack::Empty))
+        };
+        let worn: [Worn; 4] = {
+            let world = bot.world().ok()?;
+            let w = world.read();
+            const SLOTS: [Group; 4] = [Group::Head, Group::Chest, Group::Legs, Group::Feet];
+            std::array::from_fn(|i| Worn::of(&armor[i], SLOTS[i], Some(&w.registries)))
+        };
+        let eye = bot.eye_position().ok()?;
+        let bb = bot.component::<Physics>().ok()?.bounding_box;
+        Some(Me {
+            eye: [eye.x, eye.y, eye.z],
+            body: Body::of(&bb),
+            health,
+            defense: Defense::of(&worn, resistance),
+            selected,
+            invulnerable,
+        })
+    }
 }

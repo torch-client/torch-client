@@ -20,6 +20,8 @@ pub(crate) mod panic_report;
 #[cfg(feature = "profiling")]
 pub(crate) mod profiling;
 mod runtime;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod session_log;
 mod stats;
 mod watchdog;
 
@@ -84,6 +86,10 @@ pub fn line(level: Level, tag: &str, msg: &str) {
     }
     #[cfg(not(target_os = "android"))]
     export::push(&out);
+    #[cfg(not(target_arch = "wasm32"))]
+    if !(tag == "chat" && level == Level::Info) {
+        session_log::line(&out);
+    }
     emit(level, &out);
 }
 

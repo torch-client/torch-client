@@ -183,10 +183,16 @@ public final class TextMirror {
             return;
         }
         imm(activity).hideSoftInputFromWindow(e.getWindowToken(), 0);
+        View content = ((ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+        if (content != null && content != e) {
+            content.setDefaultFocusHighlightEnabled(false);
+            content.setFocusable(true);
+            content.setFocusableInTouchMode(true);
+            content.requestFocus();
+        }
         e.setFocusableInTouchMode(false);
         e.setFocusable(false);
         e.clearFocus();
-        activity.getWindow().getDecorView().requestFocus();
         Immersive.install(activity);
         final int at = hides;
         e.postDelayed(() -> {

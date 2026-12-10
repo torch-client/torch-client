@@ -296,6 +296,8 @@ impl BindDef {
             Action::Freecam => crate::lang::tr!("keybinds.freecam"),
             #[cfg(target_arch = "wasm32")]
             Action::Pause => crate::lang::tr!("keybinds.pause"),
+            #[cfg(target_arch = "wasm32")]
+            Action::WebConsole => crate::lang::tr!("keybinds.web_console"),
             #[cfg(feature = "click_gui")]
             Action::ClickGui => crate::lang::tr!("keybinds.click_gui"),
             #[cfg(feature = "hud_editor")]
@@ -391,6 +393,8 @@ pub static BINDS: LazyLock<Vec<BindDef>> = LazyLock::new(|| {
     ];
     #[cfg(target_arch = "wasm32")]
     binds.push(BindDef { action: Action::Pause, id: "key.client.pause", name: "Pause Menu", category: CLIENT, default: Bound::Key(KeyCode::Backquote) });
+    #[cfg(target_arch = "wasm32")]
+    binds.push(BindDef { action: Action::WebConsole, id: "key.client.webConsole", name: "Web Console", category: CLIENT, default: Bound::Key(KeyCode::KeyL) });
     #[cfg(feature = "click_gui")]
     binds.push(BindDef { action: Action::ClickGui, id: "key.client.clickGui", name: "Click GUI", category: CLIENT, default: Bound::Key(KeyCode::ShiftRight) });
     #[cfg(feature = "hud_editor")]
@@ -443,6 +447,8 @@ pub enum Action {
     Freecam,
     #[cfg(target_arch = "wasm32")]
     Pause,
+    #[cfg(target_arch = "wasm32")]
+    WebConsole,
     #[cfg(feature = "click_gui")]
     ClickGui,
     #[cfg(feature = "hud_editor")]

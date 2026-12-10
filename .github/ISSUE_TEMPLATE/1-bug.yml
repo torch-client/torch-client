@@ -2,6 +2,11 @@ name: Bug
 description: Something works wrong or looks wrong.
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Android from F-Droid:** the GitHub release is newer and has bug fixes. Try it before reporting.
+
   - type: textarea
     id: description
     attributes:
@@ -20,6 +25,7 @@ body:
         - macOS
         - Web (browser)
         - Android
+        - Android (F-Droid)
     validations:
       required: true
 

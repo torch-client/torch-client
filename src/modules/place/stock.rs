@@ -49,6 +49,9 @@ enum Step {
 }
 
 pub fn hold(bot: &Client, item: ItemKind, spare: u8) -> Held {
+    if crate::modules::auto_eat::eating() {
+        return Held::Moving;
+    }
     let spare = spare.min(8);
     let creative = bot
         .component::<GameMode>()

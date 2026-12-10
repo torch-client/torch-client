@@ -143,6 +143,8 @@ pub struct SessionState {
     pub kill_aura: Option<CameraAim>,
     pub auto_bow: Option<CameraAim>,
     pub safe_anchor: Option<CameraAim>,
+    pub auto_wind_charge: Option<CameraAim>,
+    pub pearl_catch: Option<CameraAim>,
     pub route_look: Option<CameraAim>,
     pub ore_miner_look: Option<CameraAim>,
     pub builder_look: Option<CameraAim>,
@@ -165,6 +167,8 @@ pub struct SessionState {
     pub chat_incoming: Vec<ChatEntry>,
     pub toast_incoming: Vec<crate::gui::toast::ToastEvent>,
     pub outgoing_chat: Vec<String>,
+    #[cfg(feature = "click_gui")]
+    pub login: crate::modules::login_manager::Login,
 
     pub chat_signing_session: bool,
     pub chat_signing_prompt: bool,

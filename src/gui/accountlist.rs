@@ -158,7 +158,7 @@ fn parse(text: &str) -> Accounts {
                     let name = v.get("name")?.as_str()?.trim().to_string();
                     let kind =
                         AccountKind::from_tag(v.get("type").and_then(|t| t.as_str()).unwrap_or(""));
-                    if name.is_empty() || (kind.editable() && !valid_username(&name)) {
+                    if name.is_empty() {
                         return None;
                     }
                     let string = |key: &str| {
@@ -319,9 +319,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unusable_offline_name_is_dropped_but_a_microsoft_one_is_not() {
+    fn an_empty_name_is_dropped() {
         let parsed = parse(
-            "{\"accounts\":[{\"name\":\"no\",\"type\":\"offline\"},\
+            "{\"accounts\":[{\"name\":\"\",\"type\":\"offline\"},\
              {\"name\":\"a name with spaces\",\"type\":\"microsoft\",\"token\":\"t\"}],\
              \"active\":1}",
         );

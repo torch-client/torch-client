@@ -157,6 +157,30 @@ pub(crate) fn offer() -> Offer {
     }
 }
 
+pub(crate) fn failed() -> Vec<Part> {
+    let available = offer().available;
+    Part::ALL
+        .into_iter()
+        .filter(|part| !available[part.index()])
+        .filter(|part| match part {
+            Part::Jar | Part::Language => false,
+            Part::Panorama => true,
+            Part::Unifont => cfg!(feature = "full_font"),
+            Part::Sounds => sounds_failed(),
+            Part::Languages => super::super::language::list().is_none(),
+        })
+        .collect()
+}
+
+fn sounds_failed() -> bool {
+    #[cfg(feature = "audio")]
+    return crate::platform::storage::SOUNDS_FAILED
+        .load()
+        .is_some_and(|s| s.trim() == "1");
+    #[cfg(not(feature = "audio"))]
+    false
+}
+
 pub(crate) fn export(on: [bool; 6]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut parts = 0u8;

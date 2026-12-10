@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use seedcrack::cracker::{
     BEDROCK_TARGET, LIFT_BITS, LIFT_COUNT, OVERWORLD_BEDROCK_MIN, PILLAR_BITS,
 };
-use seedcrack::{Band, BedrockNeed, Cracker, Event, Mode, Observation, Stage, Trust, Version};
+use seedcrack::{
+    Band, BedrockNeed, Cracker, DecoratorKind, Event, Mode, Observation, Stage, Trust, Version,
+};
 
 pub use imp::Search;
 
@@ -17,6 +19,7 @@ pub enum Cmd {
     Restart,
     SetMode(Mode),
     SetBedrock(bool),
+    SetIgnoreHash(bool),
     Resolve(Trust),
 }
 
@@ -40,10 +43,11 @@ pub enum Out {
     Resolved(Option<Trust>),
 }
 
-fn cracker(version: Version, mode: Mode, bedrock: bool) -> Cracker {
+fn cracker(version: Version, mode: Mode, bedrock: bool, ignore_hash: bool) -> Cracker {
     let mut cracker = Cracker::new(version);
     cracker.set_mode(mode);
     cracker.set_bedrock(bedrock);
+    cracker.set_ignore_hash(ignore_hash);
     cracker
 }
 
@@ -69,6 +73,12 @@ fn apply(cracker: &mut Cracker, cmd: Cmd, out: &mut Vec<Out>) {
         Cmd::Restart => cracker.restart(),
         Cmd::SetMode(mode) => cracker.set_mode(mode),
         Cmd::SetBedrock(on) => cracker.set_bedrock(on),
+        Cmd::SetIgnoreHash(on) => {
+            cracker.set_ignore_hash(on);
+            if !on {
+                cracker.forget_decorators(DecoratorKind::Geode);
+            }
+        }
         Cmd::Resolve(trust) => {
             let open = cracker.conflict();
             cracker.resolve_conflict(trust);
@@ -310,7 +320,12 @@ mod imp {
     }
 
     impl Search {
-        pub fn start(version: Version, mode: Mode, bedrock: bool) -> Option<Search> {
+        pub fn start(
+            version: Version,
+            mode: Mode,
+            bedrock: bool,
+            ignore_hash: bool,
+        ) -> Option<Search> {
             let (to, commands) = mpsc::channel();
             let (answers, from) = mpsc::channel();
             let cancel = Arc::new(AtomicBool::new(false));
@@ -323,7 +338,7 @@ mod imp {
                 .name("seed cracker".into())
                 .spawn(move || {
                     work(
-                        super::cracker(version, mode, bedrock),
+                        super::cracker(version, mode, bedrock, ignore_hash),
                         commands,
                         answers,
                         stop,
@@ -430,9 +445,14 @@ mod imp {
     }
 
     impl Search {
-        pub fn start(version: Version, mode: Mode, bedrock: bool) -> Option<Search> {
+        pub fn start(
+            version: Version,
+            mode: Mode,
+            bedrock: bool,
+            ignore_hash: bool,
+        ) -> Option<Search> {
             Some(Search {
-                cracker: super::cracker(version, mode, bedrock),
+                cracker: super::cracker(version, mode, bedrock, ignore_hash),
                 pool: Pool::new(),
                 busy: true,
                 out: Vec::new(),

@@ -527,6 +527,7 @@ pub(super) fn take(epoch: u64, out: &mut Vec<Pending>) {
     );
     drop(q);
     super::image::drain(out);
+    super::web::drain(out);
 }
 
 pub(super) fn drop_owned() {

@@ -165,6 +165,27 @@ pub(super) struct Runtime {
     queued: Vec<Pending>,
 }
 
+fn types_password(line: &str) -> bool {
+    const NAMES: [&str; 10] = [
+        "login",
+        "l",
+        "log",
+        "register",
+        "reg",
+        "changepassword",
+        "changepass",
+        "cp",
+        "unregister",
+        "authme",
+    ];
+    let Some(command) = line.trim_start().strip_prefix('/') else {
+        return false;
+    };
+    let name = command.split_whitespace().next().unwrap_or("");
+    let name = name.rsplit(':').next().unwrap_or(name);
+    NAMES.iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
 fn is_fixed(ev: usize) -> bool {
     matches!(
         EVENTS[ev],
@@ -359,6 +380,9 @@ impl Runtime {
             lines
                 .into_iter()
                 .filter(|line| {
+                    if types_password(line) {
+                        return true;
+                    }
                     !rt.dispatch(
                         api::CHATSEND,
                         |_, e| {

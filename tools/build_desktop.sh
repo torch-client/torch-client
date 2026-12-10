@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 WINDOWS=0
+OBJDUMP=
 kept=()
 for arg in "$@"; do
   case "$arg" in
@@ -18,6 +19,7 @@ if (( WINDOWS )); then
   TARGET=x86_64-pc-windows-gnu
   EXE=torch-client.exe
   STRIP=x86_64-w64-mingw32-strip
+  OBJDUMP=x86_64-w64-mingw32-objdump
   BUILT="target/$TARGET/release/$EXE"
   target_args=(--target "$TARGET")
   TW_FILE=torch_world.dll
@@ -53,7 +55,7 @@ for arg in "$@"; do
   case ",${arg// /,}," in *,desktop,*|*,desktop_clickgui,*) SINGLEPLAYER=1 ;; esac
 done
 
-for tool in zip "$STRIP"; do
+for tool in zip "$STRIP" ${OBJDUMP:+"$OBJDUMP"}; do
   command -v "$tool" >/dev/null || { echo "no $tool on PATH" >&2; exit 1; }
 done
 
@@ -75,6 +77,16 @@ if [ "$SINGLEPLAYER" = 1 ]; then
   build_torch_world "$TARGET" "$TW_FILE"
   cp "$TW_LIB" "$STAGE/$TW_FILE"
   files+=("$TW_FILE")
+fi
+if (( WINDOWS )); then
+  for f in "${files[@]}"; do
+    imports="$("$OBJDUMP" -p "$STAGE/$f")"
+    if bad="$(grep -iE 'DLL Name: (libstdc\+\+|libgcc_s|libwinpthread)' <<<"$imports")"; then
+      echo "$f imports mingw runtime DLLs that Windows does not have:" >&2
+      echo "$bad" >&2
+      exit 1
+    fi
+  done
 fi
 if [ "$(uname -s)" = Darwin ]; then for f in "${files[@]}"; do codesign -f -s - "$STAGE/$f"; done; fi
 

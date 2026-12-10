@@ -18,10 +18,14 @@ enum Outgoing {
 static QUEUE: Mutex<Vec<(Entity, Outgoing)>> = Mutex::new(Vec::new());
 
 pub(crate) fn send(bot: &Client, packet: impl Packet<ServerboundGamePacket>) {
+    send_from(bot.entity, packet);
+}
+
+pub(crate) fn send_from(entity: Entity, packet: impl Packet<ServerboundGamePacket>) {
     QUEUE
         .lock()
         .unwrap()
-        .push((bot.entity, Outgoing::Packet(packet.into_variant())));
+        .push((entity, Outgoing::Packet(packet.into_variant())));
 }
 
 pub(crate) fn send_legacy_swing(bot: &Client, off_hand: bool) {

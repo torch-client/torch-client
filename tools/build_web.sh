@@ -153,7 +153,10 @@ WORLD_SHA=
 WORLD_GZ=
 WORLD_WORKER=
 if (( WORLD )); then
-  WORLD_CRATE="${TORCH_WORLD:-../torch-world}"
+  . tools/torch_world.sh
+  TORCH_WORLD_DIR="${TORCH_WORLD:-${TORCH_WORLD_DIR:-}}"
+  find_torch_world wasm32-wasip1-threads
+  WORLD_CRATE="$TW_DIR"
   [ -f "$WORLD_CRATE/Cargo.toml" ] || { echo "no torch-world crate at $WORLD_CRATE; set TORCH_WORLD to its directory" >&2; exit 1; }
   WORLD_TARGET="$PWD/target/torch-world-wasm"
   WORLD_CHANNEL=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$WORLD_CRATE/rust-toolchain.toml" 2>/dev/null | head -n1)

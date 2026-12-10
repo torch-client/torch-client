@@ -1,10 +1,10 @@
-mod solve;
+pub(super) mod solve;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use azalea::Client;
-use azalea::entity::Physics;
+use azalea::entity::{LastSentPosition, LookDirection, Physics};
 use azalea_registry::builtin::ItemKind;
 
 use self::solve::Shot;
@@ -44,6 +44,7 @@ struct Run {
     lock: i64,
     turn: f32,
     outline: Outline,
+    sent: Option<(i64, [f64; 3])>,
 }
 
 impl Run {
@@ -52,7 +53,23 @@ impl Run {
         lock: 0,
         turn: 0.0,
         outline: Outline::new(OWNER, false),
+        sent: None,
     };
+
+    fn motion(&mut self, bot: &Client) -> [f64; 3] {
+        let now = crate::client::tracking::client_ticks();
+        let sent = bot
+            .component::<LastSentPosition>()
+            .ok()
+            .map(|p| [p.x, p.y, p.z]);
+        let last = std::mem::replace(&mut self.sent, sent.map(|p| (now, p)));
+        match (last, sent) {
+            (Some((tick, a)), Some(b)) if tick + 1 == now => {
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+            }
+            _ => [0.0; 3],
+        }
+    }
 }
 
 pub fn enabled() -> bool {
@@ -148,8 +165,9 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         Phase::Running => {}
     }
     let mut run = RUN.lock().unwrap();
-    let Some((me, weapon)) = me(bot, shared)
-        .filter(|me| !me.hands_off)
+    let motion = run.motion(bot);
+    let Some((me, weapon)) = me(bot, shared, motion)
+        .filter(|me| !me.hands_off && !super::auto_cart::drawing())
         .and_then(|me| me.weapon.map(|w| (me, w)))
     else {
         stop(shared, &mut run);
@@ -184,11 +202,12 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
 
     let charge =
         (s.num(setting::CHARGE).round() as i32).clamp(projectile::MIN_DRAW, projectile::MAX_DRAW);
+    let release = charge + 1;
     let draw = match weapon {
         Weapon::Bow { draw } => draw,
         Weapon::Crossbow { .. } => None,
     };
-    let aim_draw = draw.map_or(charge, |d| (d + 1).max(charge));
+    let aim_draw = draw.map_or(release, |d| (d + 1).max(release));
     let solved = if locked {
         solve::solve(&weapon.shot(me.eye, aim_draw, &me), aim_point(&target))
     } else {
@@ -212,7 +231,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         state,
         true,
         hand,
-        || locked && weapon.ready(charge) && lands(bot, &me, &target, weapon, draw.unwrap_or(0)),
+        || locked && weapon.ready(release) && lands(bot, &me, &target, weapon, draw.unwrap_or(0)),
         || (solved.is_some() || !locked) && weapon.has_ammo(bot),
     )
 }
@@ -229,12 +248,12 @@ fn decide(
     match (mode, state) {
         (ShootMode::Off, _) => hand,
         (ShootMode::Release, State::Drawing) if held && fire() => (false, false),
-        (ShootMode::Release, State::Loading { done: true }) if held => (false, false),
-        (ShootMode::Release, State::Loaded) if aiming && (held || clicked) => (false, fire()),
+        (ShootMode::Release, State::Loading { done: true }) if held && aiming => (false, false),
+        (ShootMode::Release, State::Loaded) if aiming && (held || clicked) => (fire(), false),
         (ShootMode::Release, _) => hand,
         (ShootMode::Full, State::Drawing) => (!fire(), false),
         (ShootMode::Full, State::Loading { done }) => (!done, false),
-        (ShootMode::Full, State::Loaded) if fire() => (false, true),
+        (ShootMode::Full, State::Loaded) if fire() => (true, false),
         (ShootMode::Full, State::Idle) if can_start() => (true, false),
         (ShootMode::Full, State::Loaded | State::Idle) => hand,
     }
@@ -252,8 +271,20 @@ fn inflate((min, max): Box3, m: f64) -> Box3 {
 }
 
 fn lands(bot: &Client, me: &Me, t: &Target, weapon: Weapon, draw: i32) -> bool {
-    let Some((eye, look)) = sent_view(bot) else {
+    let Some((eye, sent)) = sent_view(bot) else {
         return false;
+    };
+    let look = match weapon {
+        Weapon::Bow { .. } => sent,
+        Weapon::Crossbow { .. } => {
+            let Ok(own) = bot.component::<LookDirection>().map(|l| *l) else {
+                return false;
+            };
+            Look {
+                yaw: own.y_rot(),
+                pitch: own.x_rot(),
+            }
+        }
     };
     let shot = weapon.shot(eye, draw, me);
     let middle = aim_point(t);
@@ -356,13 +387,10 @@ struct Me {
     hands_off: bool,
 }
 
-fn me(bot: &Client, shared: &SharedMutex) -> Option<Me> {
+fn me(bot: &Client, shared: &SharedMutex, velocity: [f64; 3]) -> Option<Me> {
     let selected = bot.selected_hotbar_slot().ok()?;
     let eye = bot.eye_position().ok()?;
-    let (velocity, on_ground) = bot
-        .component::<Physics>()
-        .map(|p| ([p.velocity.x, p.velocity.y, p.velocity.z], p.on_ground()))
-        .ok()?;
+    let on_ground = bot.component::<Physics>().map(|p| p.on_ground()).ok()?;
     let st = shared.lock().unwrap();
     let weapon = st
         .session
@@ -514,12 +542,23 @@ mod tests {
             UP
         );
         assert_eq!(
+            decide(
+                ShootMode::Release,
+                State::Loading { done: true },
+                false,
+                HELD,
+                no,
+                yes
+            ),
+            HELD
+        );
+        assert_eq!(
             decide(ShootMode::Release, State::Loaded, true, HELD, no, yes),
             UP
         );
         assert_eq!(
             decide(ShootMode::Release, State::Loaded, true, HELD, yes, yes),
-            (false, true)
+            HELD
         );
         assert_eq!(
             decide(ShootMode::Release, State::Loaded, false, PRESSED, no, yes),
@@ -566,7 +605,7 @@ mod tests {
         );
         assert_eq!(
             decide(ShootMode::Full, State::Loaded, true, UP, yes, yes),
-            (false, true)
+            HELD
         );
         assert_eq!(
             decide(ShootMode::Full, State::Loaded, true, UP, no, yes),

@@ -13,7 +13,7 @@ autotests = false
 autobenches = false
 description = "Low level (FFI) bindings to Luau, with the Luau sources vendored and a wasm32-unknown-unknown build"
 readme = "README.md"
-license = "MIT"
+license = "MIT AND AGPL-3.0-or-later"
 publish = false
 
 [features]

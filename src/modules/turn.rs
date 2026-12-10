@@ -74,6 +74,33 @@ impl SilentTurn {
         self.out = Some(next);
         Some(next)
     }
+
+    pub fn toward(
+        &mut self,
+        bot: &Client,
+        camera: Look,
+        flags: u8,
+        aim: Option<[f64; 3]>,
+        rate: f32,
+        fix: bool,
+    ) -> Option<(f32, f32, u8)> {
+        let want = match aim {
+            Some(aim) => {
+                let Ok(eye) = bot.eye_position() else {
+                    self.drop_out();
+                    return None;
+                };
+                Some(super::sent::look_at([eye.x, eye.y, eye.z], aim))
+            }
+            None => None,
+        };
+        let next = self.next(bot, camera, want, rate, Shape::Eased)?;
+        Some((
+            next.yaw,
+            next.pitch,
+            walk_keys(flags, camera.yaw, next.yaw, fix),
+        ))
+    }
 }
 
 pub fn walk_keys(flags: u8, camera_yaw: f32, sent_yaw: f32, fix: bool) -> u8 {

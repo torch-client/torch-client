@@ -347,7 +347,7 @@
   "modules.nametags.DISTANCE.name": "Расстояние",
   "modules.nametags.DISTANCE.tip": "",
   "modules.nametags.ARMOR.name": "Броня",
-  "modules.nametags.ARMOR.tip": "Рисует броню каждого игрока над именем, как это делает Meteor",
+  "modules.nametags.ARMOR.tip": "Рисует броню каждого игрока над именем",
   "modules.nametags.HELD.name": "Предмет в руке",
   "modules.nametags.HELD.tip": "Добавляет предмет ведущей руки перед бронёй, а предмет второй руки после неё",
   "modules.nametags.DURABILITY.name": "Прочность",

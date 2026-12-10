@@ -57,11 +57,7 @@ fn epoch() -> u64 {
     SESSION_EPOCH.load(Relaxed)
 }
 
-pub fn install() {
-    let _ = azalea::packet::game::set_outgoing_game_filter(filter);
-}
-
-fn filter(packet: &ServerboundGamePacket) -> bool {
+pub(super) fn filter(packet: &ServerboundGamePacket) -> bool {
     let send = SEND.load(Relaxed);
     let delay = DELAY.load(Relaxed);
     if send && !delay {

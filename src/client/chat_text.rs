@@ -67,7 +67,7 @@ pub fn to_spans_styled(text: &FormattedText, root: Style) -> Vec<Span> {
     out
 }
 
-fn push_legacy(out: &mut Vec<Span>, text: &str, style: Style) {
+pub(super) fn push_legacy(out: &mut Vec<Span>, text: &str, style: Style) {
     if text.is_empty() {
         return;
     }

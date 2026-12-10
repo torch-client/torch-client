@@ -24,10 +24,9 @@ impl Plugin for NoFallPlugin {
             (
                 no_fall_claim_ground
                     .after(crate::play::flight::flight_post_travel)
+                    .after(crate::play::flight::flight_sink)
                     .before(azalea::movement::send_position),
-                no_fall_restore
-                    .after(azalea::movement::send_position)
-                    .before(crate::play::flight::flight_anti_kick),
+                no_fall_restore.after(azalea::movement::send_position),
             ),
         );
     }

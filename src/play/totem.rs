@@ -31,6 +31,7 @@ pub(crate) fn protected_from_death(shared: &SharedMutex, entity: i32) {
     if entity != crate::client::tracking::local_entity_id() {
         return;
     }
+    crate::modules::auto_totem::note_pop();
     let mut s = shared.lock().unwrap();
     let item = pick_totem(s.session.local_anim.held());
     let serial = LAST_SERIAL.fetch_add(1, Ordering::Relaxed).wrapping_add(1);

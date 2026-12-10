@@ -33,7 +33,7 @@ use bevy::shader::{Shader, ShaderDefVal};
 use bevy::window::WindowRef;
 
 use super::pool::{GLINT_UNIFORM_SIZE, GUI_VERTEX_STRIDE, GuiPool, GuiTextures};
-use crate::renderer::ssaa::{MenuBlur, SceneImage};
+use crate::renderer::ssaa::{FsrUpscale, MenuBlur, SceneImage};
 
 pub const UNIHEX_UV_BIAS: f32 = 2.0;
 
@@ -113,6 +113,8 @@ pub enum GuiPipelineKind {
     Vignette,
     BlurDown,
     BlurUp,
+    FsrUpscale,
+    FsrSharpen,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -201,12 +203,32 @@ impl SpecializedRenderPipeline for GuiPipeline {
                     None,
                     Vec::new(),
                 ),
+                GuiPipelineKind::FsrUpscale | GuiPipelineKind::FsrSharpen => {
+                    let (label, entry) = match key.kind {
+                        GuiPipelineKind::FsrUpscale => ("gui_fsr_upscale", "easu_fragment"),
+                        _ => ("gui_fsr_sharpen", "rcas_fragment"),
+                    };
+                    (
+                        label,
+                        &self.shaders.fsr,
+                        self.blit_layout.clone(),
+                        "blit_vertex",
+                        entry,
+                        Vec::new(),
+                        None,
+                        Vec::new(),
+                    )
+                }
             };
+        let vertex_shader = match key.kind {
+            GuiPipelineKind::FsrUpscale | GuiPipelineKind::FsrSharpen => &self.shaders.blit,
+            _ => shader,
+        };
         RenderPipelineDescriptor {
             label: Some(label.into()),
             layout: vec![layout],
             vertex: VertexState {
-                shader: shader.clone(),
+                shader: vertex_shader.clone(),
                 shader_defs: defs.clone(),
                 entry_point: Some(vertex_entry.into()),
                 buffers,
@@ -234,6 +256,59 @@ struct WindowPass {
     gui: Option<CachedRenderPipelineId>,
     vignette: Option<CachedRenderPipelineId>,
     blur: Option<BlurPipelines>,
+    fsr: Option<FsrPipelines>,
+}
+
+#[derive(Clone, Copy)]
+struct FsrPipelines {
+    upscale: CachedRenderPipelineId,
+    sharpen: CachedRenderPipelineId,
+}
+
+const FSR_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+
+#[derive(Resource, Default)]
+struct FsrTarget(Option<FsrImage>);
+
+struct FsrImage {
+    size: (u32, u32),
+    view: TextureView,
+    group: BindGroup,
+}
+
+impl FsrTarget {
+    fn ensure(
+        &mut self,
+        device: &RenderDevice,
+        layout: &bevy::render::render_resource::BindGroupLayout,
+        sampler: &Sampler,
+        size: (u32, u32),
+    ) {
+        if self.0.as_ref().is_some_and(|image| image.size == size) {
+            return;
+        }
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some("gui_fsr"),
+            size: Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: FSR_FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        let group = device.create_bind_group(
+            "gui_fsr",
+            layout,
+            &BindGroupEntries::sequential((&view, sampler)),
+        );
+        self.0 = Some(FsrImage { size, view, group });
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -314,14 +389,15 @@ impl BlurChain {
     }
 }
 
-fn blur_pass(
+fn full_pass(
     ctx: &mut RenderContext,
+    label: &'static str,
     pipeline: &bevy::render::render_resource::RenderPipeline,
     group: &BindGroup,
     target: &TextureView,
 ) {
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-        label: Some("gui_blur"),
+        label: Some(label),
         color_attachments: &[Some(RenderPassColorAttachment {
             view: target,
             depth_slice: None,
@@ -437,8 +513,8 @@ fn plan_gui_passes(
     gui_pipeline: Res<GuiPipeline>,
     mut pipelines: ResMut<SpecializedRenderPipelines<GuiPipeline>>,
     mut blit_group: ResMut<SceneBlitBindGroup>,
-    menu_blur: Option<Res<MenuBlur>>,
-    mut blur_chain: ResMut<BlurChain>,
+    (menu_blur, fsr_upscale): (Option<Res<MenuBlur>>, Option<Res<FsrUpscale>>),
+    (mut blur_chain, mut fsr_target): (ResMut<BlurChain>, ResMut<FsrTarget>),
     #[cfg(feature = "benchmark_feature")] bench: Option<
         Res<crate::renderer::benchmark::BenchImage>,
     >,
@@ -478,6 +554,10 @@ fn plan_gui_passes(
     if blur_wanted && let Some(image) = scene_image {
         let layout = pipeline_cache.get_bind_group_layout(&gui_pipeline.blit_layout);
         blur_chain.ensure(&device, &layout, image);
+    }
+    let fsr_wanted = bench_image.is_none() && !blur_wanted && fsr_upscale.is_some_and(|f| f.0);
+    if !fsr_wanted {
+        fsr_target.0 = None;
     }
 
     let scene_blit = &mut *blit_group;
@@ -553,7 +633,7 @@ fn plan_gui_passes(
             .or_insert_with(|| OutputColorAttachment::new(view.clone(), view_format))
             .view_format;
 
-        let mut specialize = |kind| {
+        let mut specialize = |kind, format| {
             let id = pipelines.specialize(
                 &pipeline_cache,
                 &gui_pipeline,
@@ -562,7 +642,7 @@ fn plan_gui_passes(
             pipeline_cache.get_render_pipeline(id).map(|_| id)
         };
         let blit = if wants_blit {
-            match specialize(GuiPipelineKind::Blit) {
+            match specialize(GuiPipelineKind::Blit, format) {
                 Some(id) => Some(id),
                 None => continue,
             }
@@ -572,7 +652,7 @@ fn plan_gui_passes(
         let gui = if !has_ranges {
             None
         } else {
-            match specialize(GuiPipelineKind::Gui) {
+            match specialize(GuiPipelineKind::Gui, format) {
                 Some(id) => Some(id),
                 None => continue,
             }
@@ -581,31 +661,36 @@ fn plan_gui_passes(
             .ranges
             .iter()
             .any(|r| r.window == window && r.texture == super::painter::VIGNETTE_TEXTURE)
-            .then(|| specialize(GuiPipelineKind::Vignette))
+            .then(|| specialize(GuiPipelineKind::Vignette, format))
             .flatten();
         let blur = if wants_blit && blur_wanted {
-            let up_window = specialize(GuiPipelineKind::BlurUp);
-            let mut level = |kind| {
-                let id = pipelines.specialize(
-                    &pipeline_cache,
-                    &gui_pipeline,
-                    GuiPipelineKey {
-                        kind,
-                        format: BLUR_FORMAT,
-                    },
-                );
-                pipeline_cache.get_render_pipeline(id).map(|_| id)
-            };
             match (
-                level(GuiPipelineKind::BlurDown),
-                level(GuiPipelineKind::BlurUp),
-                up_window,
+                specialize(GuiPipelineKind::BlurDown, BLUR_FORMAT),
+                specialize(GuiPipelineKind::BlurUp, BLUR_FORMAT),
+                specialize(GuiPipelineKind::BlurUp, format),
             ) {
                 (Some(down), Some(up), Some(up_window)) => Some(BlurPipelines {
                     down,
                     up,
                     up_window,
                 }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let fsr = if wants_blit
+            && fsr_wanted
+            && let Some(image) = scene_image
+        {
+            let layout = pipeline_cache.get_bind_group_layout(&gui_pipeline.blit_layout);
+            let size = (extracted.physical_width, extracted.physical_height);
+            fsr_target.ensure(&device, &layout, &image.sampler, size);
+            match (
+                specialize(GuiPipelineKind::FsrUpscale, FSR_FORMAT),
+                specialize(GuiPipelineKind::FsrSharpen, format),
+            ) {
+                (Some(upscale), Some(sharpen)) => Some(FsrPipelines { upscale, sharpen }),
                 _ => None,
             }
         } else {
@@ -624,6 +709,7 @@ fn plan_gui_passes(
             gui,
             vignette,
             blur,
+            fsr,
         });
     }
 }
@@ -723,6 +809,7 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
         None => scene_blit.image.as_ref().map(|(_, group)| group),
     };
     let chain = world.resource::<BlurChain>();
+    let fsr_image = world.resource::<FsrTarget>().0.as_ref();
 
     let recorder = ctx.diagnostic_recorder();
     let recorder = recorder.as_deref();
@@ -740,11 +827,24 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
         });
         if let Some((down, up, _)) = blur {
             for i in 0..BLUR_LEVELS {
-                blur_pass(&mut ctx, down, &chain.down[i], &chain.levels[i]);
+                full_pass(&mut ctx, "gui_blur", down, &chain.down[i], &chain.levels[i]);
             }
             for i in (1..BLUR_LEVELS).rev() {
-                blur_pass(&mut ctx, up, &chain.up[i], &chain.levels[i - 1]);
+                full_pass(&mut ctx, "gui_blur", up, &chain.up[i], &chain.levels[i - 1]);
             }
+        }
+
+        let fsr = pass.fsr.and_then(|ids| {
+            let get = |id| pipeline_cache.get_render_pipeline(id);
+            Some((
+                get(ids.upscale)?,
+                get(ids.sharpen)?,
+                blit_group?,
+                fsr_image?,
+            ))
+        });
+        if let Some((upscale, _, scene, image)) = fsr {
+            full_pass(&mut ctx, "gui_fsr_upscale", upscale, scene, &image.view);
         }
 
         let mut render_pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -760,6 +860,10 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
         if let Some((_, _, up_window)) = blur {
             render_pass.set_render_pipeline(up_window);
             render_pass.set_bind_group(0, &chain.up[0], &[]);
+            render_pass.draw(0..3, 0..1);
+        } else if let Some((_, sharpen, _, image)) = fsr {
+            render_pass.set_render_pipeline(sharpen);
+            render_pass.set_bind_group(0, &image.group, &[]);
             render_pass.draw(0..3, 0..1);
         } else if let (Some(id), Some(group)) = (pass.blit, blit_group)
             && let Some(pipeline) = pipeline_cache.get_render_pipeline(id)
@@ -835,6 +939,7 @@ fn present_gui_windows(plan: Res<GuiPlan>, mut windows: ResMut<ExtractedWindows>
 pub struct GuiShaders {
     pub gui: Handle<Shader>,
     pub blit: Handle<Shader>,
+    pub fsr: Handle<Shader>,
 }
 
 fn init_gui_pipeline(mut commands: Commands, shaders: Res<GuiShaders>) {
@@ -848,6 +953,7 @@ fn init_gui_pipeline(mut commands: Commands, shaders: Res<GuiShaders>) {
 pub fn build(app: &mut App) {
     embedded_asset!(app, "gui.wgsl");
     embedded_asset!(app, "scene_blit.wgsl");
+    embedded_asset!(app, "fsr.wgsl");
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
@@ -858,6 +964,7 @@ pub fn build(app: &mut App) {
         .init_resource::<GuiImageGroups>()
         .init_resource::<SceneBlitBindGroup>()
         .init_resource::<BlurChain>()
+        .init_resource::<FsrTarget>()
         .init_resource::<GuiPlan>()
         .init_resource::<GuiSwapchainRequests>()
         .init_resource::<SpecializedRenderPipelines<GuiPipeline>>()
@@ -900,6 +1007,7 @@ pub fn finish(app: &mut App) {
     let shaders = GuiShaders {
         gui: server.load(crate::renderer::embedded_path("gui/gui.wgsl")),
         blit: server.load(crate::renderer::embedded_path("gui/scene_blit.wgsl")),
+        fsr: server.load(crate::renderer::embedded_path("gui/fsr.wgsl")),
     };
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;

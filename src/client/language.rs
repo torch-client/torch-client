@@ -244,16 +244,20 @@ fn stored_table<'a>(stored: &'a str, version: &str) -> Option<&'a str> {
 }
 
 async fn fetch_list() -> Result<String, Failure> {
+    let index = fetch_index().await?;
+    let table = table_from_index(&index, &|| false)
+        .await?
+        .ok_or_else(|| Failure::plain("The download was interrupted"))?;
+    String::from_utf8(table).map_err(|e| Failure::new("Mojang sent something unreadable", e))
+}
+
+pub(super) async fn fetch_index() -> Result<serde_json::Value, Failure> {
     let manifest = assets::get_json(assets::VERSION_MANIFEST).await?;
     let meta = assets::get_json(&assets::pick_version(&manifest, crate::ASSET_VERSION)?).await?;
     let index_url = meta["assetIndex"]["url"]
         .as_str()
         .ok_or_else(|| Failure::plain("Mojang sent no asset index"))?;
-    let index = assets::get_json(index_url).await?;
-    let table = table_from_index(&index, &|| false)
-        .await?
-        .ok_or_else(|| Failure::plain("The download was interrupted"))?;
-    String::from_utf8(table).map_err(|e| Failure::new("Mojang sent something unreadable", e))
+    assets::get_json(index_url).await
 }
 
 pub(crate) fn retry() {

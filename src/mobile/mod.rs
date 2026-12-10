@@ -210,8 +210,8 @@ fn mobile_input(
                 .close_button
                 .contains(xf.to_local(ElementId::ChatButton, at)),
         };
-        let closed =
-            closable(gui.screen) && ui.pointers.iter().any(|p| p.pressed && on_close(p.pos));
+        let closed = closable(gui.screen, &layout)
+            && ui.pointers.iter().any(|p| p.pressed && on_close(p.pos));
         let swapped = gui.screen == Screen::Chat
             && crate::platform::orientation::SUPPORTED
             && ui.pointers.iter().any(|p| {
@@ -290,6 +290,7 @@ fn mobile_input(
                 Control::Pad(Cell::Inventory) => nav = inventory_screen(&shared).or(nav),
                 Control::Pad(Cell::Pause) => nav = Some(Screen::Pause),
                 Control::Pad(Cell::Jump) => {
+                    crate::modules::auto_wind_charge::tap(now);
                     fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs);
                 }
                 Control::Pad(Cell::SneakToggle) if sneak_hold => {}
@@ -308,7 +309,10 @@ fn mobile_input(
                 }
                 Control::Zoom => zoom.press(now, &cfg),
                 Control::Key(key) => match key {
-                    Key::Jump => fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs),
+                    Key::Jump => {
+                        crate::modules::auto_wind_charge::tap(now);
+                        fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs);
+                    }
                     Key::Sneak if sneak_hold || was_flying => {}
                     Key::Sneak if scheme == Some(bedrock::Scheme::Dpad) => pad.dpad_sneak_tap(now),
                     Key::Sneak => pad.press(Cell::SneakToggle, now, cfg.double_tap_secs),
@@ -621,12 +625,22 @@ fn swallow_click(input: &mut crate::gui::render::GuiInput) {
     input.triple_click = false;
 }
 
-fn closable(screen: Screen) -> bool {
+fn closable(screen: Screen, layout: &Layout) -> bool {
     #[cfg(feature = "module_panel")]
     if screen == Screen::ClickGui {
         return false;
     }
     if screen == Screen::TouchLayout {
+        return false;
+    }
+    let close = layout.close_button;
+    if crate::gui::options::corner_covers_list(
+        screen,
+        layout.vw,
+        layout.vh,
+        close.x,
+        close.y + close.h,
+    ) {
         return false;
     }
     !matches!(
@@ -724,7 +738,7 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
     let (vw, vh) = (ctx.vw, ctx.vh);
     let layout = Layout::new(vw, vh, ui.cfg.safe_inset, view.movement);
     if view.screen.is_open() && !shown {
-        if closable(view.screen) {
+        if closable(view.screen, &layout) {
             match layout.bedrock {
                 Some(b) => {
                     let (c, r) = b.close();

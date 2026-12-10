@@ -173,6 +173,7 @@ pub(super) struct Ctx {
     pub labels: OnceLock<Vec<String>>,
     pub mod_ids: OnceLock<Vec<&'static str>>,
     pub perms: Mutex<HashSet<(&'static str, usize)>>,
+    pub web_hosts: Mutex<HashMap<&'static str, Vec<String>>>,
     pub switches: Mutex<Vec<(usize, Switch)>>,
     warned: Mutex<HashSet<usize>>,
     epoch: Instant,
@@ -538,6 +539,7 @@ impl Ctx {
             labels: OnceLock::new(),
             mod_ids: OnceLock::new(),
             perms: Mutex::new(HashSet::new()),
+            web_hosts: Mutex::new(HashMap::new()),
             switches: Mutex::new(Vec::new()),
             warned: Mutex::new(HashSet::new()),
             epoch: Instant::now(),
@@ -635,6 +637,15 @@ impl Ctx {
             return Err(too_early(what));
         }
         Ok(())
+    }
+
+    pub(super) fn web_hosts(&self, id: &str) -> Vec<String> {
+        self.web_hosts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub(super) fn caller(&self, what: &str) -> mlua::Result<(usize, &'static str)> {
@@ -824,6 +835,7 @@ impl Api {
         torch.raw_set("json", super::json::table(&lua)?)?;
         torch.raw_set("render", super::render::table(&lua, &ctx)?)?;
         torch.raw_set("nbt", super::nbt::table(&lua, &ctx)?)?;
+        torch.raw_set("http", super::web::table(&lua, &ctx)?)?;
         torch.raw_set("net", super::packets::table(&lua, &ctx)?)?;
         torch.raw_set("ghost", super::ghost::table(&lua, &ctx)?)?;
         torch.raw_set("build", super::build::table(&lua, &ctx)?)?;

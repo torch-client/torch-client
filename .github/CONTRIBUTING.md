@@ -14,7 +14,7 @@ tools/build_android.sh --features android            # Android APK
 
 ## Building from source
 
-1. Install [rustup](https://rustup.rs). `rust-toolchain.toml` pins `nightly-2026-08-21` and rustup fetches it on the first build.
+1. Install [rustup](https://rustup.rs). `rust-toolchain.toml` pins `nightly-2026-11-17` and rustup fetches it on the first build.
 2. Clone the repository and run `cargo build --release` for desktop. The binary is `target/release/torch-client`.
 3. For the browser, add the target with `rustup target add wasm32-unknown-unknown`, then run `tools/build_web.sh`. It writes `web-output/default/site/`, which you can serve with `python3 -m http.server 8080 --directory web-output/default/site`.
 4. For Android, run `tools/build_android.sh`. It needs a JDK, the Android NDK and SDK build-tools; the script pins the exact versions. Add the target first with `rustup target add aarch64-linux-android`. With the `android` preset the script also builds the singleplayer world library, [torch-world](https://github.com/torch-client/torch-world): it uses a checkout in `../torch-world` if there is one, and otherwise clones the revision it pins into `target/torch-world`. The APK lands in `dist/`.

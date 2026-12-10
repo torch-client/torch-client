@@ -46,6 +46,7 @@ pub(crate) fn install_panic_hook() {
             let _ = err.write_all(report.as_bytes());
             let _ = err.flush();
             write_crash_log(&report);
+            crate::diag::session_log::try_line(&report);
         }
     }));
 }

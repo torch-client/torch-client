@@ -2329,6 +2329,16 @@ fn query(min: [f64; 3], max: [f64; 3], movement: [f64; 3]) -> (Aabb, AzVec3) {
     )
 }
 
+#[cfg(feature = "click_gui")]
+pub(crate) fn collide_box(
+    world: &azalea_world::World,
+    min: [f64; 3],
+    max: [f64; 3],
+    movement: [f64; 3],
+) -> [f64; 3] {
+    entities::physics::Level::collide(&ChunkLevel { world }, min, max, movement)
+}
+
 impl entities::physics::Level for ChunkLevel<'_> {
     fn rail(&self, pos: [i32; 3]) -> Option<crate::util::rail::RailShape> {
         let pos = AzBlockPos::new(pos[0], pos[1], pos[2]);

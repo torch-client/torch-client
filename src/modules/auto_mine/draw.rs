@@ -15,6 +15,7 @@ const PREVIEW: u32 = 0x0CFF_FFFF;
 enum Key {
     Preview(Option<BlockPos>, Option<BlockPos>, Option<BlockPos>),
     Area(BlockPos, BlockPos, Option<BlockPos>),
+    Block(BlockPos),
 }
 
 static DRAWN: Mutex<Option<Key>> = Mutex::new(None);
@@ -69,6 +70,10 @@ pub fn area(area: &Area, target: Option<BlockPos>) {
         }
         nodes
     });
+}
+
+pub fn block(pos: BlockPos) {
+    publish(Key::Block(pos), || vec![boxed(pos, pos, TARGET)]);
 }
 
 pub fn clear() {

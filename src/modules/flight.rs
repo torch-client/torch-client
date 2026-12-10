@@ -5,7 +5,7 @@ use super::{Edge, Phase, store};
 
 pub const SINK_STEP: f64 = 0.031_30;
 
-const SINK_TICKS: u32 = 3;
+const SINK_TICKS: u32 = 5;
 
 static EDGE: Edge = Edge::new(Id::Flight);
 
@@ -107,9 +107,11 @@ pub fn poll() -> State {
     if mode == AntiKick::Packet {
         hold = hold.max(SINK_TICKS);
     }
-    let window = PHASE.fetch_add(1, Relaxed) % (every + hold) >= every;
+    let phase = PHASE.fetch_add(1, Relaxed) % (every + hold);
+    let window = phase >= every;
 
-    SINK.store(window && mode == AntiKick::Packet, Relaxed);
+    let sink = window && (phase - every).is_multiple_of(2);
+    SINK.store(sink && mode == AntiKick::Packet, Relaxed);
     let drop = window && mode == AntiKick::Drop;
     match fly {
         FlyMode::Velocity => velocity(drop),

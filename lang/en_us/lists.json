@@ -61,8 +61,10 @@
   "lists.finders.end_gateway": "End gateway",
   "lists.finders.dungeon": "Dungeon",
   "lists.finders.desert_well": "Desert well",
+  "lists.finders.geode": "Geode",
   "lists.finders.decorator.dungeon": "dungeon",
   "lists.finders.decorator.deep_dungeon": "deep dungeon",
   "lists.finders.decorator.desert_well": "desert well",
-  "lists.finders.decorator.end_gateway": "end gateway"
+  "lists.finders.decorator.end_gateway": "end gateway",
+  "lists.finders.decorator.geode": "geode"
 }

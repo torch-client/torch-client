@@ -237,6 +237,13 @@ fn call_page(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+pub(crate) fn keep_and_reload() {
+    if let Err(e) = call_page("keepStoredAssetsAndReload") {
+        log_warn!("assets", "{e}; not reloading");
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn take_installed() -> Option<Vec<u8>> {
     store::INSTALLED.lock().unwrap().clone()
@@ -1134,10 +1141,17 @@ impl Download {
             }
             #[cfg(all(feature = "audio", target_arch = "wasm32"))]
             match web_sounds.finish().await {
-                Ok(Some(sounds)) => entries.extend(sounds),
+                Ok(Some(sounds)) => {
+                    crate::platform::storage::SOUNDS_FAILED.store("");
+                    entries.extend(sounds);
+                }
                 Ok(None) if self.cancelled() => return Ok(false),
-                Ok(None) => crate::log_debug!("assets", "installing without sounds"),
+                Ok(None) => {
+                    crate::platform::storage::SOUNDS_FAILED.store("");
+                    crate::log_debug!("assets", "installing without sounds");
+                }
                 Err(e) => {
+                    crate::platform::storage::SOUNDS_FAILED.store("1");
                     log_warn!("assets", "no sounds: {}", e.detail);
                     self.skip_sounds();
                 }

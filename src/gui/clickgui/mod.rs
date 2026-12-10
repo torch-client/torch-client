@@ -1046,6 +1046,22 @@ impl ClickGuiState {
             (at, s)
         }) {
             let ww = font.width_str(word);
+            if ww > w {
+                if end > start {
+                    self.tip_lines.push((start, end));
+                }
+                (start, width) = (at, 0.0);
+                for (i, c) in word.char_indices() {
+                    let cw = font.advance(c, false);
+                    if width + cw > w && at + i > start {
+                        self.tip_lines.push((start, at + i));
+                        (start, width) = (at + i, 0.0);
+                    }
+                    width += cw;
+                }
+                end = at + word.len();
+                continue;
+            }
             let gap = if end == start { 0.0 } else { space };
             if end > start && width + gap + ww > w {
                 self.tip_lines.push((start, end));

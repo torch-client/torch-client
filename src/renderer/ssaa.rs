@@ -9,6 +9,7 @@ use bevy::window::WindowRef;
 use super::hand::HandCamera;
 use super::panorama::PanoramaCamera;
 use super::systems::WorldCamera;
+use crate::gui::Upscaling;
 
 const SSAA_SCALE: f32 = 2.0;
 
@@ -59,6 +60,9 @@ pub struct SceneImage(pub Option<Handle<Image>>);
 #[derive(Resource, Clone, Copy, Default, ExtractResource)]
 pub struct MenuBlur(pub bool);
 
+#[derive(Resource, Clone, Copy, Default, ExtractResource)]
+pub struct FsrUpscale(pub bool);
+
 pub struct SsaaPlugin;
 
 impl Plugin for SsaaPlugin {
@@ -66,8 +70,10 @@ impl Plugin for SsaaPlugin {
         app.init_resource::<SsaaTarget>()
             .init_resource::<SceneImage>()
             .init_resource::<MenuBlur>()
+            .init_resource::<FsrUpscale>()
             .add_plugins(ExtractResourcePlugin::<SceneImage>::default())
             .add_plugins(ExtractResourcePlugin::<MenuBlur>::default())
+            .add_plugins(ExtractResourcePlugin::<FsrUpscale>::default())
             .add_systems(Update, apply_ssaa);
     }
 }
@@ -78,6 +84,7 @@ fn apply_ssaa(
     mut images: ResMut<Assets<Image>>,
     mut scene_image: ResMut<SceneImage>,
     mut menu_blur: ResMut<MenuBlur>,
+    mut fsr_upscale: ResMut<FsrUpscale>,
     mut terrain_params: ResMut<crate::renderer::terrain_pool::TerrainParams>,
     mut target: ResMut<SsaaTarget>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -111,9 +118,13 @@ fn apply_ssaa(
     if menu_blur.0 != blur {
         menu_blur.0 = blur;
     }
+    let fsr = scale < 1.0 && state.options.upscaling == Upscaling::Fsr;
+    if fsr_upscale.0 != fsr {
+        fsr_upscale.0 = fsr;
+    }
     let enabled = scale != 1.0 || blur;
     let camera_count = scene_cameras.iter().count();
-    let nearest = !cfg!(feature = "mobile_ui") && user_scale < 1.0 && scale < 1.0;
+    let nearest = scale < 1.0 && state.options.upscaling == Upscaling::Pixelated;
     if window_size == target.window_size
         && scale == target.scale
         && camera_count == target.camera_count

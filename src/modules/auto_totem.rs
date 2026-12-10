@@ -1,15 +1,19 @@
-use std::sync::atomic::{AtomicI32, AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering::Relaxed};
 
 use azalea::Client;
 use azalea::block::fluid_state::{FluidKind, FluidState};
-use azalea::entity::Physics;
+use azalea::ecs::prelude::{Commands, Entity, Query, With};
 use azalea::entity::inventory::Inventory;
 use azalea::entity::metadata::{FallFlying, IsPowered, SwellDir};
-use azalea::inventory::ContainerClickEvent;
+use azalea::entity::{LocalEntity, Physics};
+use azalea::inventory::{ContainerClickEvent, LastSentSelectedHotbarSlot};
 use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
-use azalea_core::position::Vec3 as AzVec3;
+use azalea_core::direction::Direction;
+use azalea_core::position::{BlockPos, Vec3 as AzVec3};
 use azalea_inventory::operations::SwapClick;
 use azalea_inventory::{ItemStack, Menu};
+use azalea_protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction};
+use azalea_protocol::packets::game::s_set_carried_item::ServerboundSetCarriedItem;
 use azalea_registry::builtin::{EntityKind, ItemKind};
 
 use super::hotbar::{Borrow, Pace};
@@ -17,7 +21,7 @@ use super::registry::{Id, auto_totem as setting, options};
 use super::sent::distance;
 use super::store;
 use crate::play::interaction::swap_hands;
-use crate::session::{Gamemode, SharedMutex};
+use crate::session::{Gamemode, InteractionHand, SharedMutex, SharedState};
 
 options! {
     pub enum TotemMode {
@@ -42,6 +46,10 @@ static NEXT: Pace = Pace::new();
 
 static AWAIT: AtomicI64 = AtomicI64::new(0);
 
+static POPPED: AtomicBool = AtomicBool::new(false);
+
+static HOLD: AtomicI64 = AtomicI64::new(0);
+
 static BORROW: Borrow = Borrow::new();
 
 static BACKUP: AtomicI32 = AtomicI32::new(NONE);
@@ -57,6 +65,109 @@ enum Screen {
     Other,
 }
 
+fn screen(st: &SharedState) -> Option<Screen> {
+    if !st.in_world
+        || st.session.dead
+        || matches!(
+            st.session.gamemode,
+            Gamemode::Creative | Gamemode::Spectator
+        )
+    {
+        return None;
+    }
+    Some(if !st.screen_open || st.chat_screen {
+        Screen::Hand
+    } else if st.slot_screen {
+        Screen::Slots
+    } else {
+        Screen::Other
+    })
+}
+
+pub(crate) fn note_pop() {
+    if enabled() && store().flag(setting::INSTANT_REFILL) {
+        POPPED.store(true, Relaxed);
+    }
+}
+
+pub(crate) fn disconnected() {
+    POPPED.store(false, Relaxed);
+    HOLD.store(0, Relaxed);
+}
+
+pub(crate) fn instant_refill(
+    mut players: Query<(Entity, &mut Inventory), With<LocalEntity>>,
+    mut commands: Commands,
+) {
+    if !POPPED.load(Relaxed) || !POPPED.swap(false, Relaxed) {
+        return;
+    }
+    let s = store();
+    if !enabled() || !s.flag(setting::INSTANT_REFILL) {
+        return;
+    }
+    let now = crate::client::tracking::client_ticks();
+    if NEXT.waiting(now) || now < AWAIT.load(Relaxed) {
+        return;
+    }
+    let Some(shared) = crate::SHARED.get() else {
+        return;
+    };
+    let screen = screen(&shared.lock().unwrap());
+    let Some(screen) = screen else {
+        return;
+    };
+    let Ok((entity, mut inv)) = players.single_mut() else {
+        return;
+    };
+    if hands_of(&inv).held {
+        return;
+    }
+    let offhand = InteractionHand::Off.menu_slot(inv.selected_hotbar_slot);
+    if let Some(stack) = inv.inventory_menu.slot_mut(offhand)
+        && is_totem(stack)
+    {
+        stack.split(1);
+    }
+    let h = hands_of(&inv);
+    if h.offhand {
+        return;
+    }
+
+    let can_click =
+        s.flag(setting::ILLEGIT) || (screen == Screen::Slots && !h.no_slots && h.cursor_empty);
+    if can_click {
+        let Some(slot) = h.spare else {
+            return;
+        };
+        commands.trigger(swap_click(entity, h.window, slot, OFFHAND));
+        HOLD.store(now + SETTLE_TICKS, Relaxed);
+    } else if screen == Screen::Hand {
+        let Some(slot) = h.hotbar else {
+            return;
+        };
+        BORROW.record(h.selected, slot);
+        inv.selected_hotbar_slot = slot;
+        commands
+            .entity(entity)
+            .insert(LastSentSelectedHotbarSlot { slot });
+        crate::client::outbox::send_from(entity, ServerboundSetCarriedItem { slot: slot as u16 });
+        crate::client::outbox::send_from(
+            entity,
+            ServerboundPlayerAction {
+                action: Action::SwapItemWithOffhand,
+                pos: BlockPos::new(0, 0, 0),
+                direction: Direction::Down,
+                seq: 0,
+            },
+        );
+        AWAIT.store(now + SETTLE_TICKS, Relaxed);
+    } else {
+        return;
+    }
+    NEXT.pace(now, s.range(setting::DELAY));
+}
+
 pub fn tick(bot: &Client, shared: &SharedMutex) {
     BORROW.put_back(bot);
     if !enabled() {
@@ -68,28 +179,14 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         return;
     }
 
-    let (health, screen, open) = {
+    let (health, screen) = {
         let st = shared.lock().unwrap();
-        if !st.in_world
-            || st.session.dead
-            || matches!(
-                st.session.gamemode,
-                Gamemode::Creative | Gamemode::Spectator
-            )
-        {
+        let Some(screen) = screen(&st) else {
             return;
-        }
-        let screen = if !st.screen_open || st.chat_screen {
-            Screen::Hand
-        } else if st.slot_screen {
-            Screen::Slots
-        } else {
-            Screen::Other
         };
         (
             st.session.health + st.session.health_display.absorption,
             screen,
-            st.screen_open,
         )
     };
 
@@ -99,7 +196,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let illegit = s.flag(setting::ILLEGIT);
     let can_click = !h.no_slots
         && if illegit {
-            open
+            screen != Screen::Hand
         } else {
             screen == Screen::Slots && h.cursor_empty
         };
@@ -120,7 +217,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         }
         return;
     }
-    if now < AWAIT.load(Relaxed) {
+    if now < AWAIT.load(Relaxed) || now < HOLD.load(Relaxed) {
         return;
     }
 
@@ -166,15 +263,21 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 }
 
 fn click(bot: &Client, window: i32, slot: u16, target: u8) {
-    bot.ecs.write().trigger(ContainerClickEvent {
-        entity: bot.entity,
+    bot.ecs
+        .write()
+        .trigger(swap_click(bot.entity, window, slot, target));
+}
+
+fn swap_click(entity: Entity, window: i32, slot: u16, target: u8) -> ContainerClickEvent {
+    ContainerClickEvent {
+        entity,
         window_id: window,
         operation: SwapClick {
             source_slot: slot,
             target_slot: target,
         }
         .into(),
-    });
+    }
 }
 
 struct Hands {
@@ -190,7 +293,10 @@ struct Hands {
 }
 
 fn hands(bot: &Client) -> Option<Hands> {
-    let inv = bot.component::<Inventory>().ok()?;
+    Some(hands_of(&*bot.component::<Inventory>().ok()?))
+}
+
+fn hands_of(inv: &Inventory) -> Hands {
     let player = &inv.inventory_menu;
     let menu = inv.menu();
     let selected = inv.selected_hotbar_slot;
@@ -213,7 +319,7 @@ fn hands(bot: &Client) -> Option<Hands> {
         (held_slot as u16, spare.map(|i| i as u16))
     };
 
-    Some(Hands {
+    Hands {
         window: inv.id,
         no_slots,
         cursor_empty: inv.carried.is_empty(),
@@ -223,7 +329,7 @@ fn hands(bot: &Client) -> Option<Hands> {
         held_slot,
         hotbar,
         spare,
-    })
+    }
 }
 
 fn is_totem(stack: &ItemStack) -> bool {

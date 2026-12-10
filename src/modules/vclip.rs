@@ -39,7 +39,7 @@ mod tests {
         assert_eq!(packets(-10.0), 1, "100 is not over 100");
         assert_eq!(packets(11.0), 2);
         assert_eq!(packets(-20.0), 4);
-        assert_eq!(packets(21.0), 3, "past the batch, Meteor's count");
+        assert_eq!(packets(21.0), 3, "past the batch");
         assert_eq!(packets(-500.0), MAX_PACKETS);
     }
 }

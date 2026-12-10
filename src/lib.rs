@@ -1,4 +1,5 @@
 #![cfg_attr(target_arch = "wasm32", feature(alloc_error_hook))]
+#![recursion_limit = "256"]
 
 #[cfg(feature = "audio")]
 mod audio;
@@ -520,6 +521,8 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     diag::alloc::label_thread(diag::alloc::Site::Render);
     diag::alloc::init_task_pools();
     diag::panic_report::install_panic_hook();
+    #[cfg(not(target_arch = "wasm32"))]
+    diag::session_log::start();
     client::bot::install_exit_signal_handlers();
     install_crypto_provider();
     let cli_account = authenticate(&args);
@@ -616,8 +619,8 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     gui::tooltip::install_chat_lookup();
     #[cfg(feature = "render_lod")]
     client::lod::cache::install();
-    #[cfg(feature = "ui_utils")]
-    crate::modules::ui_utils::install();
+    #[cfg(feature = "click_gui")]
+    crate::modules::fake_player::install();
     let tracing = crate::diag::trace_enabled();
     if tracing
         && azalea_protocol::packet_trace::set_sent_packet_hook(Box::new(move |p| {

@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use crate::client::release::Progress;
 
 mod web;
-pub(crate) use web::start;
+pub(crate) use web::{start, unsupported_local_page};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Stage {

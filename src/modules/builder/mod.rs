@@ -3850,6 +3850,9 @@ fn use_step(bot: &Client, shared: &SharedMutex, run: &mut Run, here: &Here, out:
         }
         return false;
     }
+    if super::auto_eat::eating() {
+        return false;
+    }
     empty_hand(bot);
     let hit = BlockHitResult {
         location: azalea_core::position::Vec3::new(aim[0], aim[1], aim[2]),

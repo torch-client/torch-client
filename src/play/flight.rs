@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use azalea::app::{App, Plugin};
 use azalea::ecs::prelude::*;
+use azalea::entity::dimensions::EntityDimensions;
 use azalea::entity::inventory::Inventory;
 use azalea::entity::metadata::Sprinting;
 use azalea::entity::{
@@ -9,13 +10,15 @@ use azalea::entity::{
     PlayerAbilities, Position, move_relative,
 };
 use azalea::packet::game::SendGamePacketEvent;
-use azalea::physics::{PhysicsSystems, ai_step, jump_from_ground, travel::travel};
-use azalea::world::{WorldName, Worlds};
+use azalea::physics::collision::entity_collisions::{AabbQuery, CollidableEntityQuery};
+use azalea::physics::collision::world_collisions::PowderSnowCollision;
+use azalea::physics::collision::{BorderSource, MovingBlocks};
+use azalea::physics::travel::{no_collision_with, travel};
+use azalea::physics::{PhysicsSystems, ai_step, jump_from_ground};
+use azalea::world::{WorldBorder, WorldName, Worlds};
 use azalea_core::game_type::GameMode;
 use azalea_core::position::Vec3;
 use azalea_core::tick::GameTick;
-use azalea_protocol::common::movements::MoveFlags;
-use azalea_protocol::packets::game::s_move_player_pos::ServerboundMovePlayerPos;
 use azalea_protocol::packets::game::s_player_abilities::ServerboundPlayerAbilities;
 
 use crate::session::{MOVE_DESCEND, MOVE_JUMP, MOVE_SNEAK};
@@ -62,6 +65,7 @@ impl Plugin for FlightPlugin {
         app.init_resource::<PreTravelVelocityY>()
             .init_resource::<JustToggledFlight>()
             .init_resource::<FlightDemand>()
+            .init_resource::<SunkPosition>()
             .add_systems(
                 GameTick,
                 (
@@ -74,7 +78,14 @@ impl Plugin for FlightPlugin {
                         .after(PhysicsSystems)
                         .after(azalea::attack::handle_attack_queued)
                         .before(azalea::movement::send_position),
-                    flight_anti_kick.after(azalea::movement::send_position),
+                    flight_sink
+                        .after(PhysicsSystems)
+                        .after(flight_post_travel)
+                        .after(azalea::movement::send_sprinting_if_needed)
+                        .before(azalea::movement::send_position),
+                    flight_anti_kick
+                        .after(azalea::movement::send_position)
+                        .before(azalea::pathfinder::PathfinderSystems),
                 ),
             );
     }
@@ -366,32 +377,76 @@ pub(crate) fn flight_post_travel(
     }
 }
 
-pub(crate) fn flight_anti_kick(
+#[derive(Resource, Default)]
+pub(crate) struct SunkPosition(Option<(Entity, Vec3, f64)>);
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn flight_sink(
     mut query: Query<
-        (Entity, &Physics, &mut LastSentPosition),
+        (
+            Entity,
+            &Physics,
+            &mut Position,
+            &LastSentPosition,
+            &EntityDimensions,
+            &WorldName,
+            Option<&WorldBorder>,
+            Option<&MovingBlocks>,
+        ),
         (With<LocalEntity>, With<HasClientLoaded>),
     >,
-    mut commands: Commands,
+    worlds: Res<Worlds>,
+    aabb_query: AabbQuery,
+    collidable_entity_query: CollidableEntityQuery,
+    mut sunk: ResMut<SunkPosition>,
 ) {
-    if !module::sinking() {
+    if !module::sinking() || crate::client::tracking::local_vehicle_id().is_some() {
         return;
     }
 
-    for (entity, physics, mut last_sent) in &mut query {
-        if physics.on_ground() {
+    for (entity, physics, mut position, last_sent, dimensions, world_name, border, moving) in
+        &mut query
+    {
+        let real = **position;
+        if physics.on_ground() || real.y < last_sent.y - module::SINK_STEP {
             continue;
         }
-        let pos = Vec3::new(last_sent.x, last_sent.y - module::SINK_STEP, last_sent.z);
-        commands.trigger(SendGamePacketEvent::new(
-            entity,
-            ServerboundMovePlayerPos {
-                pos,
-                flags: MoveFlags {
-                    on_ground: false,
-                    horizontal_collision: physics.horizontal_collision,
-                },
-            },
-        ));
-        **last_sent = pos;
+        let lowered = Vec3::new(real.x, real.y.min(last_sent.y) - module::SINK_STEP, real.z);
+        let Some(world) = worlds.get(world_name) else {
+            continue;
+        };
+        let free = no_collision_with(
+            &world.read(),
+            Some(entity),
+            &aabb_query,
+            &collidable_entity_query,
+            BorderSource::at(border, lowered.x, lowered.z),
+            &dimensions.make_bounding_box(lowered).deflate_all(1.0e-7),
+            false,
+            PowderSnowCollision::default(),
+            moving,
+        );
+        if !free {
+            continue;
+        }
+        **position = lowered;
+        sunk.0 = Some((entity, real, lowered.y));
+    }
+}
+
+pub(crate) fn flight_anti_kick(
+    mut query: Query<&mut Position, With<LocalEntity>>,
+    mut sunk: ResMut<SunkPosition>,
+) {
+    let Some((entity, real, lowered_y)) = sunk.0.take() else {
+        return;
+    };
+    let Ok(mut position) = query.get_mut(entity) else {
+        return;
+    };
+    if position.y == lowered_y {
+        **position = real;
+    } else {
+        position.y += real.y - lowered_y;
     }
 }

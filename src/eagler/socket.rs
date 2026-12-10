@@ -16,7 +16,7 @@ mod native {
         SinkExt, StreamExt,
         stream::{SplitSink, SplitStream},
     };
-    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::{Error, Message, error::ProtocolError};
 
     use super::Frame;
 
@@ -95,8 +95,10 @@ mod native {
     impl Rx {
         pub(in crate::eagler) async fn recv(&mut self) -> eyre::Result<Option<Frame>> {
             match self.0.next().await {
+                Some(Err(Error::Protocol(ProtocolError::ResetWithoutClosingHandshake))) | None => {
+                    Ok(None)
+                }
                 Some(message) => Ok(Some(convert(message?))),
-                None => Ok(None),
             }
         }
     }

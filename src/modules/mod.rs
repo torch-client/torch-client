@@ -3,15 +3,20 @@
 pub mod aim_assist;
 pub mod air_place;
 pub mod attribute_swap;
+pub mod auto_anchor;
 pub mod auto_armor;
 pub mod auto_bow;
+pub mod auto_cart;
+pub mod auto_eat;
 pub mod auto_mace;
 pub mod auto_mine;
 pub mod auto_sell;
 pub mod auto_totem;
 pub mod auto_walk;
+pub mod auto_wind_charge;
 pub mod basefinder;
 pub mod better_tooltips;
+pub mod boat_fly;
 pub mod builder;
 pub mod chat_math;
 pub mod commands;
@@ -25,7 +30,10 @@ pub mod elytra_fly;
 pub mod entities;
 pub mod esp;
 pub mod extra_hud;
+#[cfg(feature = "click_gui")]
+pub mod fake_player;
 pub mod farmer;
+mod feedback;
 pub mod flight;
 pub mod freecam;
 pub mod friends;
@@ -42,10 +50,13 @@ pub mod kill_aura;
 pub mod list;
 #[cfg(feature = "click_gui")]
 pub mod locate;
+#[cfg(feature = "click_gui")]
+pub mod login_manager;
 pub mod logout_spots;
 pub mod lunge_swap;
 pub mod mace_kill;
 pub mod mass_tpa;
+pub mod message_aura;
 pub mod nametags;
 mod nearby;
 pub mod new_chunks;
@@ -54,6 +65,7 @@ pub mod no_render;
 pub mod ore_miner;
 pub(crate) mod outline;
 pub mod pathfinder;
+pub mod pearl_catch;
 #[cfg(feature = "click_gui")]
 pub mod persist;
 pub mod place;
@@ -78,6 +90,7 @@ mod store;
 #[cfg(not(feature = "click_gui"))]
 #[path = "store_stub.rs"]
 mod store;
+pub mod throws;
 pub mod triggerbot;
 mod turn;
 #[cfg(feature = "ui_utils")]

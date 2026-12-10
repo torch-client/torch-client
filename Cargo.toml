@@ -39,7 +39,6 @@ desktop_clickgui = [
     "ui_utils",
 ]
 web = [
-    "singleplayer",
     "world_download",
     "explore_modrinth",
     "benchmark_feature",

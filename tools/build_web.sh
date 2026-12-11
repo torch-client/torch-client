@@ -173,7 +173,7 @@ if (( WORLD )); then
   world_env=(
     "RUSTFLAGS=$RUSTFLAGS --cfg tokio_unstable -C target-feature=+simd128 -C link-arg=--max-memory=2147483648"
     "CC_wasm32_wasip1_threads=$WORLD_CC"
-    "CFLAGS_wasm32_wasip1_threads=-matomics -mbulk-memory -mmutable-globals"
+    "CFLAGS_wasm32_wasip1_threads=-matomics -mbulk-memory -mmutable-globals -nostdlibinc"
   )
   if [[ -x "$(dirname "$WORLD_CC")/llvm-ar" ]]; then
     world_env+=("AR_wasm32_wasip1_threads=$(dirname "$WORLD_CC")/llvm-ar")

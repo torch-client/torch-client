@@ -36,12 +36,12 @@ Torch for Android is available on F-Droid. (GitHub updates faster than F-Droid)
 <details>
 <summary><strong>iOS user instructions</strong></summary>
 
-If you are on iOS and want to enjoy torchclient, 
-  1. navigate to [torchclient](https://torchclient.com/playmobile)
-  2. turn your screen sideways, then press share
-  3. scroll to "add to homescreen" and press it
-  4. press the blue check in the corner
-  5. enjoy torchclient as an "app"! (it is just a bookmark but you do get fullscreen now so yeah)
+How to install TorchClient on iOS:
+1. Open Safari and go to [TorchClient](https://torchclient.com/playmobile) (this won't work inside in-app browsers like Discord or Reddit).
+2. Tap the Share icon (the square with an arrow pointing up) at the bottom of the screen.
+3. Scroll down and tap Add to Home Screen.
+4. Tap Add in the top-right corner.
+5. Launch TorchClient from your Home Screen to play in fullscreen.
 
 </details>
 

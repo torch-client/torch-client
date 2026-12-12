@@ -24,7 +24,7 @@ Optional features are listed under [Feature system](#feature-system). If your ch
 ## Pull requests
 
 - Keep each PR to one change.
-- For anything large you want to work on, preferably open an issue first before writing the code describing what you will add.
+- For anything large you want to work on, open an issue first before writing the code describing what you will add (avoid duplication of effort).
 - Run `rustfmt` and match the style of the surrounding code.
 - Keep changes under `vendor/` small.
 - No including Mojang's assets in the source tree.

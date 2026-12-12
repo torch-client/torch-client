@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     fmt::{self, Display},
     sync::{Arc, Weak},
 };
@@ -8,7 +7,6 @@ use azalea_core::registry_holder::RegistryHolder;
 use azalea_registry::identifier::Identifier;
 use bevy_ecs::{component::Component, resource::Resource};
 use derive_more::{Deref, DerefMut};
-use nohash_hasher::IntMap;
 use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 use tracing::{debug, info};

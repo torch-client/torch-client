@@ -480,6 +480,36 @@ impl azalea::account::AccountTrait for MicrosoftAccount {
             joined
         })
     }
+
+    fn join_with_server_id_hash<'a>(
+        &'a self,
+        server_id_hash: &'a str,
+        proxy: Option<azalea_auth::HttpProxy>,
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = Result<(), azalea_auth::sessionserver::ClientSessionServerError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let access_token = self.access_token.lock().clone();
+            let joined = azalea_auth::sessionserver::join_with_server_id_hash_proxy(
+                &access_token,
+                &self.uuid,
+                server_id_hash,
+                proxy,
+            )
+            .await;
+            if matches!(
+                joined,
+                Err(azalea_auth::sessionserver::ClientSessionServerError::Banned)
+            ) {
+                crate::client::ban::join_refused();
+            }
+            joined
+        })
+    }
 }
 
 pub(crate) fn client() -> &'static azalea_auth::HttpClient {

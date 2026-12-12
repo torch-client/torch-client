@@ -3131,7 +3131,7 @@ fn rewrite_level_chunk(ids: &Ids, body: &[u8]) -> Result<Box<[u8]>, String> {
         format!("chunk {x},{z} was not translated: its block entities did not walk")
     })?;
     let mut light = Vec::with_capacity(r.remaining());
-    light_data(&mut r, &mut light)
+    light_data(ids.wire >= 777, &mut r, &mut light)
         .ok_or_else(|| format!("chunk {x},{z}: its light data did not walk"))?;
 
     let mut out =
@@ -3625,25 +3625,35 @@ fn entity_position_sync_778(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     (r.remaining() == 0).then(|| out.into_boxed_slice())
 }
 
-fn light_update(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+fn light_update(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     r.varint()?;
     r.varint()?;
     let mut out = Vec::with_capacity(body.len());
     out.extend_from_slice(r.slice_from(0));
-    light_data(&mut r, &mut out)?;
+    light_data(ids.wire >= 777, &mut r, &mut out)?;
     Some(out.into_boxed_slice())
 }
 
-fn light_data(r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+fn light_data(byte_array: bool, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
     for _ in 0..4 {
-        bit_set(r, out)?;
+        bit_set(byte_array, r, out)?;
     }
     out.extend_from_slice(r.rest());
     Some(())
 }
 
-fn bit_set(r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+fn bit_set(byte_array: bool, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
+    if byte_array {
+        let bytes = r.count()?;
+        let data = r.take(bytes)?;
+        write_varint(
+            out,
+            i32::try_from(bytes).ok()?,
+        );
+        out.extend_from_slice(data);
+        return Some(());
+    }
     let longs = r.count()?;
     let words = r.take(longs.checked_mul(8)?)?;
     let byte = |i: usize| words[i / 8 * 8 + (7 - i % 8)];
@@ -3658,7 +3668,7 @@ fn bit_set(r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
 
 const FILTER_PARTIALLY_FILTERED: i32 = 2;
 
-fn player_chat(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
+fn player_chat(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     r.varint()?;
     r.take(16)?;
@@ -3682,7 +3692,7 @@ fn player_chat(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mask = r.varint()?;
     write_varint(&mut out, mask);
     if mask == FILTER_PARTIALLY_FILTERED {
-        bit_set(&mut r, &mut out)?;
+        bit_set(ids.wire >= 777, &mut r, &mut out)?;
     }
     out.extend_from_slice(r.rest());
     Some(out.into_boxed_slice())
@@ -7933,6 +7943,14 @@ mod tests {
         body.extend_from_slice(&[0, 0, 0, 1, 0]);
         let out = light_update(ids776(), &body).unwrap();
         assert_eq!(&*out, &[5, 6, 2, 0x02, 0x01, 0, 0, 0, 1, 0]);
+    }
+
+    #[test]
+    fn a_777_light_mask_is_already_a_byte_array() {
+        let body = [
+            5, 6, 2, 0x02, 0x01, 0, 3, 0, 0, 1, 0, 9, 9,
+        ];
+        assert_eq!(&*light_update(ids777(), &body).unwrap(), &body[..]);
     }
 
     #[test]

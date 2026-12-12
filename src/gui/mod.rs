@@ -706,6 +706,7 @@ pub struct GuiOptions {
     pub lod_quality: LodQuality,
     pub allow_signed_chat: bool,
     pub always_show_op_items: bool,
+    pub click_gui_outside_game: bool,
     pub log_everything: bool,
     pub toast_advancement: bool,
     pub toast_recipe: bool,
@@ -1304,6 +1305,9 @@ impl GuiOptions {
             always_show_op_items: value("alwaysShowOpItems")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            click_gui_outside_game: value("clickGuiOutsideGame")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             toast_advancement: value("toastAdvancement")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
@@ -1520,6 +1524,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "lodQuality": options.lod_quality.serialized_name(),
         "allowSignedChat": options.allow_signed_chat,
         "alwaysShowOpItems": options.always_show_op_items,
+        "clickGuiOutsideGame": options.click_gui_outside_game,
         (LOG_EVERYTHING_KEY): options.log_everything,
         "toastAdvancement": options.toast_advancement,
         "toastRecipe": options.toast_recipe,

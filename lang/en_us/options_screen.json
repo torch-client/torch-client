@@ -87,6 +87,7 @@
   "options_screen.sprint_mode": "Sprint Mode",
   "options_screen.double_tap_sprint": "Double-Tap Sprint",
   "options_screen.always_op_items": "Always Show OP Items",
+  "options_screen.click_gui_outside_game": "ClickGUI outside games",
   "options_screen.log_everything": "Log Everything",
   "options_screen.signed_chat": "Allow Signed Chat",
   "options_screen.signed_chat.unavailable": "Needs a Microsoft account",

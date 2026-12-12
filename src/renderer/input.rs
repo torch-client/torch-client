@@ -1555,7 +1555,10 @@ pub(super) fn toggle_screen(
             }
             return;
         }
-        if click_gui && !state.screen.is_open() {
+        if click_gui
+            && (!state.screen.is_open()
+                || (state.options.click_gui_outside_game && state.screen_is_menu()))
+        {
             state.clickgui_parent = state.screen;
             enter_screen(
                 Screen::ClickGui,

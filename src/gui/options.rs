@@ -226,6 +226,9 @@ const DOUBLE_TAP_SPRINT: Key = Key::of("options_screen.double_tap_sprint");
 
 const ALWAYS_OP_ITEMS: Key = Key::of("options_screen.always_op_items");
 
+#[cfg(feature = "click_gui")]
+const CLICK_GUI_OUTSIDE_GAME: Key = Key::of("options_screen.click_gui_outside_game");
+
 #[cfg(not(target_arch = "wasm32"))]
 const LOG_EVERYTHING: Key = Key::of("options_screen.log_everything");
 
@@ -625,6 +628,11 @@ pub(in crate::gui) fn draw_scrollbar(
 const Y_GAME_ROW_0: f32 = 0.0;
 const Y_GAME_ROW_1: f32 = Y_GAME_ROW_0 + ROW_H;
 const Y_GAME_ROW_2: f32 = Y_GAME_ROW_1 + ROW_H;
+#[cfg(feature = "click_gui")]
+const Y_GAME_ROW_3: f32 = Y_GAME_ROW_2 + ROW_H;
+#[cfg(feature = "click_gui")]
+const Y_CHAT_HEADER: f32 = Y_GAME_ROW_3 + ROW_H;
+#[cfg(not(feature = "click_gui"))]
 const Y_CHAT_HEADER: f32 = Y_GAME_ROW_2 + ROW_H;
 const Y_CHAT_ROW_0: f32 = Y_CHAT_HEADER + HEADER_PAD_TOP + HEADER_H;
 const Y_TOAST_HEADER: f32 = Y_CHAT_ROW_0 + ROW_H;
@@ -1023,6 +1031,7 @@ const GAME_KEYS: &[&str] = &[
     "mainHand",
     "allowSignedChat",
     "alwaysShowOpItems",
+    "clickGuiOutsideGame",
     "logEverything",
     "toastAdvancement",
     "toastRecipe",
@@ -2561,6 +2570,12 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     {
         let (x, y) = cell(1.0, Y_GAME_ROW_2);
         opt_toggle!(p, ctx, state; x, y, LOG_EVERYTHING.get(), log_everything);
+    }
+
+    #[cfg(feature = "click_gui")]
+    {
+        let (x, y) = cell(0.0, Y_GAME_ROW_3);
+        opt_toggle!(p, ctx, state; x, y, CLICK_GUI_OUTSIDE_GAME.get(), click_gui_outside_game);
     }
 
     header(p, Y_CHAT_HEADER, tr::chat_header());

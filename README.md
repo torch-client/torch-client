@@ -17,7 +17,7 @@
 
 </details>
 
-Measured on 26.1.1 at a 32 chunk render distance. Results vary by system.
+Measured on 26.1.1 at a 32 chunk render distance (tested on `[CPU / GPU]`). Results vary by system.
 
 | | Torch | Java client |
 | --- | --- | --- |
@@ -27,7 +27,11 @@ Measured on 26.1.1 at a 32 chunk render distance. Results vary by system.
 
 ## Download
 
-Builds for Linux, Android and Windows are on the [releases page](https://github.com/torch-client/torch-client/releases).
+Builds for Linux, Android, and Windows are on the [releases page](https://github.com/torch-client/torch-client/releases).
+
+* **Web / HTML release:** Play directly in your browser at [torchclient.com](https://torchclient.com).
+* **Accounts & servers:** Supports `[Microsoft accounts / offline mode — update as applicable]` on standard multiplayer servers.
+* **Prebuilt features:** Standard release builds include `[list default enabled features, e.g., audio, shader support, Modrinth explorer, and Lua mods]`; download a `clickgui` build if you want the ClickGUI enabled.
 
 Torch for Android is available on F-Droid. (GitHub updates faster than F-Droid.)
 
@@ -37,7 +41,7 @@ Torch for Android is available on F-Droid. (GitHub updates faster than F-Droid.)
 <summary><strong>iOS user instructions</strong></summary>
 
 How to install Torch Client on iOS:
-1. Open Safari and go to [Torch Client](https://torchclient.com/playmobile) (this won't work inside in-app browsers like Discord or Reddit).
+1. Open Safari and go to [torchclient.com/playmobile](https://torchclient.com/playmobile) (this won't work inside in-app browsers like Discord or Reddit).
 2. Tap the Share icon (the square with an arrow pointing up) at the bottom of the screen.
 3. Scroll down and tap Add to Home Screen.
 4. Tap Add in the top-right corner.

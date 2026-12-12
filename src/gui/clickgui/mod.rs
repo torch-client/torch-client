@@ -203,6 +203,11 @@ const CFG: &[CfgRow] = &[
         field: |l| &mut l.animate,
     },
     CfgRow::Toggle {
+        name: "Unlock right shift",
+        label: Key::of("clickgui.config.unlock_right_shift"),
+        field: |l| &mut l.unlock_right_shift,
+    },
+    CfgRow::Toggle {
         name: "Text shadow",
         label: Key::of("clickgui.config.text_shadow"),
         field: |l| &mut l.shadow,
@@ -244,6 +249,7 @@ pub(crate) struct Look {
     pub(crate) row_h: f32,
     panel_w: f32,
     animate: bool,
+    pub(crate) unlock_right_shift: bool,
     pub(crate) shadow: bool,
     scrim: bool,
     attack_friends: bool,
@@ -268,6 +274,7 @@ impl Default for Look {
             row_h: 13.0,
             panel_w: 106.0,
             animate: true,
+            unlock_right_shift: false,
             shadow: false,
             scrim: true,
             attack_friends: false,
@@ -3535,6 +3542,16 @@ mod tests {
             "below a log track's floor"
         );
         assert_eq!(track_t_of(5.0, 5.0, 5.0, true), 0.0, "zero-width log track");
+    }
+
+    #[test]
+    fn unlock_right_shift_defaults_off_and_round_trips() {
+        assert!(!Look::default().unlock_right_shift);
+        assert!(!Look::from_json("{}").0.unlock_right_shift);
+        let mut look = Look::default();
+        look.unlock_right_shift = true;
+        let text = look.to_json(false);
+        assert!(Look::from_json(&text).0.unlock_right_shift);
     }
 
     #[test]

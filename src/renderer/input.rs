@@ -1555,7 +1555,10 @@ pub(super) fn toggle_screen(
             }
             return;
         }
-        if click_gui && (state.screen == Screen::None || state.screen_is_menu()) {
+        if click_gui
+            && (state.screen == Screen::None || state.screen_is_menu())
+            && !(state.clickgui.look().unlock_right_shift && state.typing_somewhere())
+        {
             state.clickgui_parent = state.screen;
             enter_screen(
                 Screen::ClickGui,

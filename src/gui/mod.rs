@@ -1710,6 +1710,23 @@ impl GuiState {
         self.screen == Screen::Container(ContainerKind::Anvil) && self.container.anvil.editable()
     }
 
+    #[cfg_attr(not(feature = "click_gui"), allow(dead_code))]
+    pub fn typing_somewhere(&self) -> bool {
+        #[cfg(feature = "ui_utils")]
+        let ui_utils_typing = self.ui_utils.holds_keyboard();
+        #[cfg(not(feature = "ui_utils"))]
+        let ui_utils_typing = false;
+        self.screen.chat_open()
+            || self.anvil_typing()
+            || (self.screen == Screen::Creative && self.creative.search_focused())
+            || matches!(
+                self.screen,
+                Screen::SignEdit | Screen::CommandBlock | Screen::BookEdit | Screen::BookSign
+            )
+            || self.screen.is_op_block_editor()
+            || ui_utils_typing
+    }
+
     pub fn screen_is_menu(&self) -> bool {
         if self.screen == Screen::Credits {
             return self.credits_parent.is_menu();

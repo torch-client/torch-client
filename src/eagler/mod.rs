@@ -27,6 +27,7 @@ struct Target {
 struct Tunnel {
     socket: socket::Socket,
     server: ServerAddr,
+    redirected_from: Option<ServerAddr>,
     wisp: Option<wisp::Stream>,
 }
 
@@ -83,10 +84,12 @@ async fn open_through(via: proxy::Proxy, destination: &proxy::Destination) -> ey
         }
         proxy::Transport::Wisp(url) => {
             let server = proxy::resolve(destination).await;
+            let redirected_from = proxy::redirected_from(destination, &server);
             let (socket, stream) = wisp::open(url, &server).await?;
             Ok(Tunnel {
                 socket,
                 server,
+                redirected_from,
                 wisp: Some(stream),
             })
         }
@@ -100,6 +103,7 @@ async fn open_relay(url: &str) -> eyre::Result<Tunnel> {
             Some(server) => Ok(Tunnel {
                 socket,
                 server,
+                redirected_from: None,
                 wisp: None,
             }),
             None => Err(eyre::eyre!(
@@ -152,7 +156,17 @@ pub(crate) async fn tunnel_status(
     };
     let tunnel = open_tunnel(&target).await?;
     let connection = stream::raw_connection(tunnel.socket, tunnel.wisp);
-    azalea::ping::ping_server_with_connection(tunnel.server, connection)
+    let ping_addr = match &tunnel.redirected_from {
+        Some(original) => ServerAddr {
+            host: format!(
+                "{}?_o={}:{}",
+                tunnel.server.host, original.host, original.port
+            ),
+            port: tunnel.server.port,
+        },
+        None => tunnel.server.clone(),
+    };
+    azalea::ping::ping_server_with_connection(ping_addr, connection)
         .await
         .map_err(|e| eyre::eyre!("{e}"))
 }
@@ -301,6 +315,7 @@ pub(crate) async fn prepare(address: &str, username: &str) -> eyre::Result<Optio
         stream::prepare_raw(tunnel.socket, tunnel.wisp);
         return Ok(Some(ResolvedAddr {
             server: tunnel.server,
+            redirected_from: tunnel.redirected_from,
             socket: SocketAddr::from((Ipv4Addr::LOCALHOST, target.port)),
         }));
     }
@@ -333,6 +348,7 @@ pub(crate) async fn prepare(address: &str, username: &str) -> eyre::Result<Optio
             host: target.host,
             port: target.port,
         },
+        redirected_from: None,
         socket: SocketAddr::from((Ipv4Addr::LOCALHOST, target.port)),
     }))
 }

@@ -773,6 +773,7 @@ fn start(
                         host: "localhost".to_string(),
                         port: 0,
                     },
+                    redirected_from: None,
                     socket: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
                 };
                 run_client(account, &resolved, generation, false, true).await

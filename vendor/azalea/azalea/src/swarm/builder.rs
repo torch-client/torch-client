@@ -238,6 +238,7 @@ where
 
             ResolvedAddr {
                 server: server_addr,
+                redirected_from: None,
                 socket: socket_addr,
             }
         } else {

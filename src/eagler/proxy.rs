@@ -129,6 +129,29 @@ impl Destination {
     }
 }
 
+/// The original address to report in the 26.4 handshake `_o=` suffix when
+/// SRV resolution redirected this destination to a different domain.
+pub(super) fn redirected_from(
+    destination: &Destination,
+    resolved: &ServerAddr,
+) -> Option<ServerAddr> {
+    if destination.port.is_some() {
+        return None;
+    }
+    let host = destination
+        .host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(&destination.host);
+    if resolved.host == host {
+        return None;
+    }
+    Some(ServerAddr {
+        host: host.to_string(),
+        port: DEFAULT_PORT,
+    })
+}
+
 pub(super) async fn resolve(destination: &Destination) -> ServerAddr {
     let host = destination
         .host

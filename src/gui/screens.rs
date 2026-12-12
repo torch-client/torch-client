@@ -929,27 +929,57 @@ pub fn draw(
         && (carried.is_empty() || stack.bundle.as_ref().is_some_and(|b| b.shows))
     {
         let creative = state.screen == Screen::Creative && state.creative.hovered_in_list;
+        // Jukebox "Playing Next": tick.rs publishes the next disc's slot in
+        // container_data[1] (encoded as slot + 1, 0 = none) for jukebox
+        // menus. Show the extra line when that slot is the hovered one.
+        let jukebox_next = usize::try_from(i32::from(snap.container_data[1]) - 1).ok();
+        let playing_next = (jukebox_next.is_some() && state.slots.hovered == jukebox_next)
+            .then(|| tooltip::translate("record.playingNext", &[]));
         if let Some(slot) = anchor {
-            tooltip::draw_over_slot(
-                p,
-                &stack,
-                slot,
-                ctx.vw,
-                ctx.vh,
-                state.advanced_tooltips,
-                creative,
-            );
+            match &playing_next {
+                Some(line) => tooltip::draw_with_line(
+                    p,
+                    &stack,
+                    Some(line.clone()),
+                    slot.0,
+                    slot.1,
+                    ctx.vw,
+                    ctx.vh,
+                    state.advanced_tooltips,
+                ),
+                None => tooltip::draw_over_slot(
+                    p,
+                    &stack,
+                    slot,
+                    ctx.vw,
+                    ctx.vh,
+                    state.advanced_tooltips,
+                    creative,
+                ),
+            }
         } else if let Some(m) = ctx.mouse() {
-            tooltip::draw(
-                p,
-                &stack,
-                m.x,
-                m.y,
-                ctx.vw,
-                ctx.vh,
-                state.advanced_tooltips,
-                creative,
-            );
+            match &playing_next {
+                Some(line) => tooltip::draw_with_line(
+                    p,
+                    &stack,
+                    Some(line.clone()),
+                    m.x,
+                    m.y,
+                    ctx.vw,
+                    ctx.vh,
+                    state.advanced_tooltips,
+                ),
+                None => tooltip::draw(
+                    p,
+                    &stack,
+                    m.x,
+                    m.y,
+                    ctx.vw,
+                    ctx.vh,
+                    state.advanced_tooltips,
+                    creative,
+                ),
+            }
         }
     }
 

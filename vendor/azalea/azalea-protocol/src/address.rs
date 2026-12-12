@@ -4,7 +4,7 @@ use std::{
     str::FromStr,
 };
 
-use crate::{resolve::resolve_address, resolver::ResolveError};
+use crate::{resolve::resolve_address_with_redirect, resolver::ResolveError};
 
 pub trait ResolvableAddr: Debug + Clone {
     fn server_addr(self) -> Result<ServerAddr, ResolveError>;
@@ -108,14 +108,84 @@ impl serde::Serialize for ServerAddr {
 
 #[derive(Clone, Debug)]
 pub struct ResolvedAddr {
+    /// Effective server to connect to: the SRV redirect target when an SRV
+    /// lookup redirected the connection, otherwise the address as given.
     pub server: ServerAddr,
     pub socket: SocketAddr,
+    /// Original address the user asked for, if an SRV lookup redirected the
+    /// connection to a different domain. `None` for direct connections.
+    pub redirected_from: Option<ServerAddr>,
 }
 
 impl ResolvedAddr {
     pub async fn new(server: impl Into<ServerAddr>) -> Result<Self, ResolveError> {
         let server = server.into();
-        let socket = resolve_address(&server).await?;
-        Ok(Self { server, socket })
+        let (socket, server, redirected_from) = resolve_address_with_redirect(&server).await?;
+        Ok(Self {
+            server,
+            socket,
+            redirected_from,
+        })
+    }
+
+    /// Hostname to put in the handshake (intention) packet.
+    ///
+    /// Since 26.4, when an SRV redirect was followed the resolved domain is
+    /// the primary host and the original `host:port` is carried as the `_o`
+    /// property: `<resolved>?_o=<original host>:<original port>`. The
+    /// intention packet's port field is separate and is [`Self::server`]'s
+    /// (resolved) port. Without a redirect this is just the host.
+    pub fn handshake_hostname(&self) -> String {
+        match &self.redirected_from {
+            Some(original) => {
+                format!("{}?_o={}:{}", self.server.host, original.host, original.port)
+            }
+            None => self.server.host.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    fn resolved(server: ServerAddr, redirected_from: Option<ServerAddr>) -> ResolvedAddr {
+        ResolvedAddr {
+            server,
+            socket: SocketAddr::from((Ipv4Addr::LOCALHOST, 25565)),
+            redirected_from,
+        }
+    }
+
+    #[test]
+    fn handshake_hostname_without_redirect_is_the_plain_host() {
+        let addr = resolved(
+            ServerAddr {
+                host: "play.example.com".to_owned(),
+                port: 25565,
+            },
+            None,
+        );
+        assert_eq!(addr.handshake_hostname(), "play.example.com");
+    }
+
+    #[test]
+    fn handshake_hostname_with_redirect_appends_the_origin() {
+        let addr = resolved(
+            ServerAddr {
+                host: "mc.example.net".to_owned(),
+                port: 25577,
+            },
+            Some(ServerAddr {
+                host: "play.example.com".to_owned(),
+                port: 25565,
+            }),
+        );
+        assert_eq!(
+            addr.handshake_hostname(),
+            "mc.example.net?_o=play.example.com:25565"
+        );
     }
 }

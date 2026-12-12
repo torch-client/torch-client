@@ -22,11 +22,10 @@ pub(crate) const VERSIONS: &[ProtocolVersion] = &[
 
 pub(crate) const NATIVE: ProtocolVersion = v("26.4", 778);
 
-// 26.4 replaced the RSA login handshake with X25519, so the old
-// packet-level hop alone cannot authenticate against a pre-26.4 server.
-// Keep the tables for the later dual-crypto follow-up, but only 26.4 is
-// joinable until the login translation lands.
-const TRANSLATED: &[i32] = &[];
+// Pre-26.4 protocols need the RSA login path in azalea (see
+// azalea_protocol::packets::RSA_LOGIN); the hop rewrites their packets
+// to native 26.4 shapes after the handshake.
+const TRANSLATED: &[i32] = &[777, 776, 775, 774];
 
 pub(crate) fn joinable(protocol: i32) -> bool {
     protocol == NATIVE.protocol || TRANSLATED.contains(&protocol)
@@ -68,6 +67,10 @@ mod tests {
         assert_eq!(picked.len(), 1 + TRANSLATED.len());
         assert!(picked.iter().all(|v| joinable(v.protocol)));
         assert_eq!(picked[0].name, "26.4");
+        assert_eq!(picked[1].name, "26.3");
+        assert_eq!(picked[2].name, "26.2");
+        assert_eq!(picked[3].name, "26.1.2");
+        assert_eq!(picked[4].name, "1.21.11");
     }
 
     #[test]
@@ -102,10 +105,10 @@ mod tests {
     fn a_translated_version_is_joinable_and_an_unknown_one_is_not() {
         assert!(joinable(NATIVE.protocol));
         assert!(joinable(778));
-        assert!(!joinable(777), "pre-26.4 needs the old RSA login");
-        assert!(!joinable(776));
-        assert!(!joinable(775));
-        assert!(!joinable(774));
+        assert!(joinable(777));
+        assert!(joinable(776));
+        assert!(joinable(775));
+        assert!(joinable(774));
         assert!(!joinable(773), "1.21.10 has no tables and no hop");
         assert!(!joinable(47));
     }

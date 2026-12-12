@@ -362,6 +362,7 @@ pub(crate) fn vehicle_attachment(
         K::Zombie
         | K::Husk
         | K::Drowned
+        | K::Frostbite
         | K::ZombieVillager
         | K::ZombifiedPiglin
         | K::Piglin

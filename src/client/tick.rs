@@ -51,6 +51,9 @@ struct TickSnapshot {
     container_id: i32,
     container_kind: ContainerKind,
     container_title: std::sync::Arc<[crate::text::Span]>,
+    /// For a jukebox menu, which of the 27 container slots carry a disc
+    /// (`JukeboxPlayable`); `None` for every other menu.
+    jukebox_discs: Option<[bool; 27]>,
     hotbar_sel: u8,
     health: f32,
     dead: bool,
@@ -78,6 +81,26 @@ struct TickSnapshot {
     xp_level: u32,
     border: azalea::world::WorldBorder,
     spectate: Option<crate::session::Spectate>,
+}
+
+fn is_jukebox_disc(stack: &ItemStack) -> bool {
+    stack.as_present().is_some_and(|data| {
+        data.count > 0
+            && crate::items::component::<azalea_inventory::components::JukeboxPlayable>(data)
+                .is_some()
+    })
+}
+
+/// Vanilla `JukeboxMenu.getPlayingNextPos`: `current` is container data[0],
+/// the slot currently playing (`-1` when nothing is playing). The scan
+/// starts at `current + 1`, wraps over all 27 container slots (so the
+/// current slot itself is the last candidate), and returns the first disc;
+/// no disc anywhere means no next slot.
+fn jukebox_playing_next(discs: &[bool; 27], current: i32) -> Option<usize> {
+    let start = (current + 1).rem_euclid(discs.len() as i32) as usize;
+    (0..discs.len())
+        .map(|step| (start + step) % discs.len())
+        .find(|&i| discs[i])
 }
 
 fn read_tick_snapshot(
@@ -192,6 +215,7 @@ fn read_tick_snapshot(
         container_id,
         container_kind,
         container_title,
+        jukebox_discs,
     ) = {
         let world_guard = world.as_ref().map(|w| w.read());
         let registries = world_guard.as_ref().map(|g| &g.registries);
@@ -200,10 +224,18 @@ fn read_tick_snapshot(
             crate::items::kinetic::refresh_quick_charge(registries);
             publish_tip_registries(registries, ticks_connected);
         }
+        let mut jukebox_discs = None;
         let menu_slots: Arc<[SlotStack]> = bot
             .menu()
             .map(|menu| {
                 let lectern = matches!(menu, azalea_inventory::Menu::Lectern { .. });
+                if matches!(menu, azalea_inventory::Menu::Jukebox { .. }) {
+                    let mut discs = [false; 27];
+                    for (i, s) in menu.slots().iter().take(27).enumerate() {
+                        discs[i] = is_jukebox_disc(s);
+                    }
+                    jukebox_discs = Some(discs);
+                }
                 menu.slots()
                     .iter()
                     .enumerate()
@@ -297,6 +329,7 @@ fn read_tick_snapshot(
             container_id,
             kind,
             container_title,
+            jukebox_discs,
         )
     };
 
@@ -465,6 +498,7 @@ fn read_tick_snapshot(
         container_id,
         container_kind,
         container_title,
+        jukebox_discs,
         hotbar_sel,
         health,
         dead,
@@ -943,6 +977,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         container_id,
         container_kind,
         container_title,
+        jukebox_discs,
         hotbar_sel,
         health,
         dead,
@@ -1127,6 +1162,19 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         }
         s.session.container_id = container_id;
         s.session.container_kind = container_kind;
+        if let Some(discs) = &jukebox_discs
+            && !click_in_flight
+        {
+            // A jukebox menu only uses container data[0] (the playing slot,
+            // `-1` for none). Publish vanilla's playing-next slot in the
+            // otherwise spare data[1], encoded as slot + 1 (0 = no next
+            // disc), so the GUI snapshot — which already carries
+            // container_data alongside menu_slots — can show the
+            // "Playing Next" tooltip line without new plumbing.
+            let current = i32::from(s.session.container_data[0]);
+            s.session.container_data[1] =
+                jukebox_playing_next(discs, current).map_or(0, |i| i as i16 + 1);
+        }
         if let Some(horse) = s.session.horse.take() {
             if !horse.slots.is_empty() {
                 s.session.container_kind = ContainerKind::Horse(horse.columns);

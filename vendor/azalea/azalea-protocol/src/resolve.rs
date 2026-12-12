@@ -30,8 +30,18 @@ impl From<&str> for ResolveError {
 
 #[cfg(not(feature = "dns"))]
 pub async fn resolve_address(address: &ServerAddr) -> Result<SocketAddr, ResolveError> {
+    Ok(resolve_address_with_redirect(address).await?.0)
+}
+
+/// Resolve `address` to a socket address, also returning the effective
+/// server and, if an SRV lookup redirected the connection to a different
+/// domain, the original address (`Some(..)`); `None` for direct connections.
+#[cfg(not(feature = "dns"))]
+pub async fn resolve_address_with_redirect(
+    address: &ServerAddr,
+) -> Result<(SocketAddr, ServerAddr, Option<ServerAddr>), ResolveError> {
     match address.host.parse::<IpAddr>() {
-        Ok(ip) => Ok(SocketAddr::new(ip, address.port)),
+        Ok(ip) => Ok((SocketAddr::new(ip, address.port), address.clone(), None)),
         Err(_) => Err(ResolveError::from(
             "this build has no DNS resolver, so the address must be a literal IP",
         )),
@@ -58,13 +68,30 @@ static RESOLVER: LazyLock<TokioResolver> = LazyLock::new(|| {
 });
 
 #[cfg(feature = "dns")]
-pub async fn resolve_address(mut address: &ServerAddr) -> Result<SocketAddr, ResolveError> {
-    let redirect = resolve_srv_redirect(address).await;
-    if let Ok(redirect_target) = &redirect {
-        address = redirect_target;
-    }
+pub async fn resolve_address(address: &ServerAddr) -> Result<SocketAddr, ResolveError> {
+    Ok(resolve_address_with_redirect(address).await?.0)
+}
 
-    resolve_ip_without_redirects(address).await
+/// Resolve `address` to a socket address, also returning the effective
+/// server and, if an SRV lookup redirected the connection to a different
+/// domain, the original address (`Some(..)`); `None` for direct connections.
+#[cfg(feature = "dns")]
+pub async fn resolve_address_with_redirect(
+    address: &ServerAddr,
+) -> Result<(SocketAddr, ServerAddr, Option<ServerAddr>), ResolveError> {
+    let (server, redirected_from) = match resolve_srv_redirect(address).await {
+        Ok(redirect_target) if redirect_target.host != address.host => {
+            (redirect_target, Some(address.clone()))
+        }
+        // SRV target with the same domain (different port only), or no SRV
+        // record at all: connect to the resolved/direct address with no
+        // `_o` origin to report in the handshake hostname.
+        Ok(redirect_target) => (redirect_target, None),
+        Err(_) => (address.clone(), None),
+    };
+
+    let socket = resolve_ip_without_redirects(&server).await?;
+    Ok((socket, server, redirected_from))
 }
 
 #[cfg(feature = "dns")]
@@ -103,8 +130,11 @@ pub async fn resolve_srv_redirect(address: &ServerAddr) -> Result<ServerAddr, Re
         ));
     };
 
-    Ok(ServerAddr {
-        host: srv.target.to_ascii(),
-        port: srv.port,
-    })
+    // `to_ascii` keeps the root dot of the FQDN target; drop it so the
+    // host is usable as-is in a handshake hostname.
+    let mut host = srv.target.to_ascii();
+    if host.ends_with('.') {
+        host.pop();
+    }
+    Ok(ServerAddr { host, port: srv.port })
 }

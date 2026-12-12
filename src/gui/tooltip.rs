@@ -24,6 +24,13 @@ const MARGIN: f32 = 9.0;
 const ROW_HEIGHT: f32 = 10.0;
 const TITLE_GAP: f32 = 2.0;
 
+/// Vanilla 26.4 tooltip text width: `Tooltip.MAX_WIDTH = 170`
+/// (`client/gui/components/Tooltip.java:22`), passed as the literal
+/// `170` to `font.split(message, 170)` in `splitTooltip`
+/// (Tooltip.java:142-144). It is a fixed text width, not derived from
+/// the screen size; the draw side only measures the widest split row.
+const TOOLTIP_MAX_WIDTH: f32 = 170.0;
+
 const GRAY: u32 = crate::text::GRAY;
 const DARK_GRAY: u32 = crate::text::DARK_GRAY;
 const BLUE: u32 = 0x5555FF;
@@ -423,8 +430,20 @@ fn enchantment_block(
 }
 
 #[cfg(test)]
+fn test_font() -> &'static Font {
+    static FONT: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        Font::load(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("reference/minecraft-26.4/assets/minecraft"),
+        )
+        .0
+    })
+}
+
+#[cfg(test)]
 fn build_lines(stack: &SlotStack, advanced: bool, creative: bool) -> Vec<Vec<Span>> {
-    build_lines_with(stack, advanced, creative, &Opts::OFF).0
+    build_lines_with(stack, advanced, creative, &Opts::OFF, test_font()).0
 }
 
 fn build_lines_with(
@@ -432,6 +451,7 @@ fn build_lines_with(
     advanced: bool,
     creative: bool,
     opts: &Opts,
+    font: &Font,
 ) -> (Vec<Vec<Span>>, Option<Preview>) {
     use azalea_inventory::components as comp;
 
@@ -604,15 +624,25 @@ fn build_lines_with(
     }
 
     // 26.4 `TooltipDisplay::split_lines` (default true, and also the
-    // behaviour when the component is absent): embedded newlines inside a
-    // line become separate rows. Long-line word wrapping is not implemented
-    // yet; that stays a follow-up.
+    // behaviour when the component is absent): vanilla `Tooltip` then
+    // runs the title and the (newline-joined) messages through
+    // `font.split(.., 170)` (Tooltip.java:116-123,142-144), so embedded
+    // newlines become rows AND long lines word-wrap at the fixed
+    // TOOLTIP_MAX_WIDTH — at the last space before the limit,
+    // hard-breaking longer words, with no continuation indent. The
+    // split happens before the draw side measures the widest row
+    // (GuiGraphicsExtractor.java:1301-1311), so wrapping here, where
+    // the font is threaded in from `with_lines`, uses the final width;
+    // `place_lines` later only measures the already-split rows.
+    // `Font::wrap` breaks at '\n' too, subsuming the old newline-only
+    // pass, and carries each char's style across a break. With
+    // `split_lines=false` lines stay verbatim: no splitting, no wrap.
     let split = data.is_none_or(|d| {
         crate::items::component::<comp::TooltipDisplay>(d).is_none_or(|display| display.split_lines)
     });
     let out = if split {
         out.into_iter()
-            .flat_map(crate::text::events::split_lines)
+            .flat_map(|line| font.wrap(&line, TOOLTIP_MAX_WIDTH))
             .collect()
     } else {
         out
@@ -1014,7 +1044,7 @@ fn with_lines(
                 && c.stack == *stack
         });
         if !hit {
-            let (mut lines, preview) = build_lines_with(stack, advanced, creative, &opts);
+            let (mut lines, preview) = build_lines_with(stack, advanced, creative, &opts, font);
             let food = (opts.food && !lines.is_empty())
                 .then(|| FoodRows::of(stack, font))
                 .flatten()
@@ -1314,16 +1344,17 @@ mod tests {
                 "Potion of Night Vision",
             ),
             ("splash_potion", Some("healing"), "Splash Potion of Healing"),
-            (
-                "lingering_potion",
-                Some("strong_turtle_master"),
-                "Lingering Potion of the Turtle Master",
-            ),
             ("tipped_arrow", Some("poison"), "Arrow of Poison"),
             ("potion", None, "Uncraftable Potion"),
         ] {
             assert_eq!(lines_text(&potion_stack(item, potion), false)[0], name);
         }
+        // 188 text-widths wide, so vanilla's 170 split (Tooltip.java:118)
+        // wraps the title itself onto a second row.
+        let stack = potion_stack("lingering_potion", Some("strong_turtle_master"));
+        let lines = lines_text(&stack, false);
+        assert_eq!(lines[0], "Lingering Potion of the Turtle");
+        assert_eq!(lines[1], "Master");
     }
 
     #[test]
@@ -1664,6 +1695,148 @@ mod tests {
                 "Unbreakable".to_string(),
             ]
         );
+    }
+
+    const LONG_LORE: &str =
+        "The quick brown fox jumps over the lazy dog and then keeps running far away from home";
+
+    /// A stick whose only lore line is `lore`, with tooltip-display
+    /// splitting forced on (`Some(true)`), off (`Some(false)`) or left
+    /// at the component-absent default (`None`).
+    fn lore_stack(lore: Vec<Span>, split_lines: Option<bool>) -> SlotStack {
+        let mut stack = stick(None);
+        stack.extra.make_mut().lore = vec![lore];
+        use azalea_registry::builtin::ItemKind;
+        let raw = match split_lines {
+            Some(split_lines) => azalea_inventory::ItemStack::new(ItemKind::Stick, 1)
+                .with_component(azalea_inventory::components::TooltipDisplay {
+                    split_lines,
+                    hide_tooltip: false,
+                    hidden_components: Vec::new(),
+                }),
+            None => azalea_inventory::ItemStack::new(ItemKind::Stick, 1),
+        };
+        stack.raw = Some(std::sync::Arc::new(raw));
+        stack
+    }
+
+    #[test]
+    fn long_lore_wraps_at_the_vanilla_tooltip_width() {
+        // `Font::wrap` at the fixed width 170 (Tooltip.java:142-144):
+        // breaks at spaces, trims the break space, no continuation indent.
+        let want = [
+            "The quick brown fox jumps over",
+            "the lazy dog and then keeps",
+            "running far away from home",
+        ];
+        for setting in [Some(true), None] {
+            let stack = lore_stack(crate::text::styled(LONG_LORE, Style::default()), setting);
+            let lines = build_lines(&stack, false, false);
+            let texts: Vec<String> = lines.iter().map(|l| text_of(l)).collect();
+            assert_eq!(
+                texts,
+                [
+                    "Stick".to_string(),
+                    want[0].to_string(),
+                    want[1].to_string(),
+                    want[2].to_string(),
+                    "Unbreakable".to_string(),
+                ],
+                "split_lines={setting:?}"
+            );
+            for row in &lines[1..4] {
+                assert!(
+                    test_font().width(row) <= TOOLTIP_MAX_WIDTH,
+                    "{row:?} is wider than {TOOLTIP_MAX_WIDTH}"
+                );
+            }
+            assert_eq!(want.join(" "), LONG_LORE, "no words lost at the breaks");
+        }
+    }
+
+    #[test]
+    fn split_lines_false_keeps_a_long_lore_line_on_one_row() {
+        let stack = lore_stack(
+            crate::text::styled(LONG_LORE, Style::default()),
+            Some(false),
+        );
+        let lines = lines_text(&stack, false);
+        assert_eq!(
+            lines,
+            vec![
+                "Stick".to_string(),
+                LONG_LORE.to_string(),
+                "Unbreakable".to_string(),
+            ]
+        );
+        // The unwrapped row really is over the vanilla width, so the
+        // single row is the opt-out at work, not a short line.
+        assert!(test_font().width_str(LONG_LORE) > TOOLTIP_MAX_WIDTH);
+    }
+
+    #[test]
+    fn wrapped_lore_preserves_span_styles_across_breaks() {
+        let mut lore = crate::text::styled(
+            "The quick brown fox jumps over the ",
+            Style {
+                color: RED,
+                ..Style::default()
+            },
+        );
+        lore.extend(crate::text::styled(
+            "lazy dog and then keeps running far away from home",
+            Style {
+                color: BLUE,
+                ..Style::default()
+            },
+        ));
+        let mut stack = lore_stack(lore, Some(true));
+        // A second lore line: one word longer than the whole width, so
+        // it hard-breaks inside a single span (28 a's = 168 <= 170).
+        stack.extra.make_mut().lore.push(crate::text::styled(
+            &"a".repeat(70),
+            Style {
+                color: BLUE,
+                ..Style::default()
+            },
+        ));
+        let lines = build_lines(&stack, false, false);
+        let texts: Vec<String> = lines.iter().map(|l| text_of(l)).collect();
+        assert_eq!(
+            texts,
+            [
+                "Stick".to_string(),
+                "The quick brown fox jumps over".to_string(),
+                "the lazy dog and then keeps".to_string(),
+                "running far away from home".to_string(),
+                "a".repeat(28),
+                "a".repeat(28),
+                "a".repeat(14),
+                "Unbreakable".to_string(),
+            ]
+        );
+        // The first row is the red span; the second row starts with the
+        // red span's last word, then turns blue; later rows are blue
+        // (plus lore's forced italic), and the hard-broken word keeps
+        // its style on every fragment.
+        let colors = |row: &[Span]| row.iter().map(|s| s.style.color).collect::<Vec<_>>();
+        assert!(
+            colors(&lines[1]).iter().all(|&c| c == RED),
+            "{:?}",
+            lines[1]
+        );
+        assert_eq!(colors(&lines[2]), [RED, BLUE], "{:?}", lines[2]);
+        assert!(
+            colors(&lines[3]).iter().all(|&c| c == BLUE),
+            "{:?}",
+            lines[3]
+        );
+        for row in &lines[2..7] {
+            assert!(row.iter().all(|s| s.style.italic), "{row:?}");
+        }
+        for row in &lines[4..7] {
+            assert!(colors(row).iter().all(|&c| c == BLUE), "{row:?}");
+        }
     }
 
     #[test]

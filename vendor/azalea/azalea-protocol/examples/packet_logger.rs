@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use azalea_auth::{AuthOpts, sessionserver::ClientSessionServerError};
+use azalea_auth::AuthOpts;
 use azalea_protocol::{
     address::ServerAddr,
     connect::Connection,
@@ -17,8 +17,7 @@ use azalea_protocol::{
             s_intention::ServerboundIntention,
         },
         login::{
-            ClientboundLoginPacket, ServerboundKey, ServerboundLoginPacket,
-            s_hello::ServerboundHello,
+            ClientboundLoginPacket, ServerboundLoginPacket, s_hello::ServerboundHello,
         },
         status::{
             ServerboundStatusPacket,
@@ -212,46 +211,23 @@ async fn proxy_conn(
         println!("got packet: {:?}", packet);
 
         match packet {
-            ClientboundLoginPacket::Hello(p) => {
-                debug!("Got encryption request");
-                let e = azalea_crypto::encrypt(&p.public_key, &p.challenge).unwrap();
-
-                if let Some(access_token) = account.access_token() {
-                    let mut attempts: usize = 1;
-
-                    while let Err(e) = {
-                        server_conn
-                            .authenticate(&access_token, &account.uuid(), e.secret_key, &p, None)
-                            .await
-                    } {
-                        if attempts >= 2 {
-                            return Err(e.into());
-                        }
-                        if matches!(
-                            e,
-                            ClientSessionServerError::InvalidSession
-                                | ClientSessionServerError::ForbiddenOperation
-                        ) {
-                            account.refresh().await?;
-                        } else {
-                            return Err(e.into());
-                        }
-                        attempts += 1;
-                    }
-                }
-
-                server_conn
-                    .write(ServerboundKey {
-                        key_bytes: e.encrypted_public_key,
-                        encrypted_challenge: e.encrypted_challenge,
-                    })
-                    .await?;
-
-                server_conn.set_encryption_key(e.secret_key);
+            ClientboundLoginPacket::Key(p) => {
+                // 26.4 login uses X25519 key agreement; this example does not
+                // implement the exchange, so close the proxied login here.
+                error!("Got key exchange request {p:?}; not implemented in this example");
+                return Err(
+                    "key exchange (ClientboundKey) is not implemented in this example".into(),
+                );
             }
-            ClientboundLoginPacket::LoginCompression(p) => {
+            ClientboundLoginPacket::SetupCompression(p) => {
                 debug!("Got compression request {:?}", p.compression_threshold);
                 server_conn.set_compression_threshold(p.compression_threshold);
+            }
+            ClientboundLoginPacket::ApplyOptions(p) => {
+                debug!("Got connection options {p:?}");
+                server_conn
+                    .write(packets::login::ServerboundOptionsApplied)
+                    .await?;
             }
             ClientboundLoginPacket::LoginFinished(p) => {
                 debug!(
@@ -445,6 +421,9 @@ impl Account {
         }
     }
 
+    // Retained for a future X25519 login implementation; the key exchange
+    // handler above currently aborts instead of authenticating.
+    #[allow(dead_code)]
     async fn refresh(&self) -> Result<(), azalea_auth::AuthError> {
         match self {
             Account::Microsoft {
@@ -473,6 +452,7 @@ impl Account {
             Account::Offline { username } => azalea_crypto::offline::generate_uuid(username),
         }
     }
+    #[allow(dead_code)]
     fn access_token(&self) -> Option<String> {
         match self {
             Account::Microsoft { access_token, .. } => Some(access_token.lock().to_owned()),

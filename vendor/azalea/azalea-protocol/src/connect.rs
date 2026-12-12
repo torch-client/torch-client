@@ -6,21 +6,13 @@ use std::{
     time::Duration,
 };
 
-#[cfg(feature = "online-mode")]
-use azalea_auth::sessionserver::ClientSessionServerError;
-#[cfg(all(feature = "online-mode", not(target_arch = "wasm32")))]
-use azalea_auth::{game_profile::GameProfile, sessionserver::ServerSessionServerError};
 use azalea_crypto::{Aes128CfbDec, Aes128CfbEnc};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::{io::BufStream, net::TcpStream};
 use tracing::{error, info};
-#[cfg(feature = "online-mode")]
-use uuid::Uuid;
 
-#[cfg(feature = "online-mode")]
-use crate::packets::login::ClientboundKey;
 use crate::{
     packets::{
         ProtocolPacket,
@@ -443,36 +435,6 @@ impl Connection<ClientboundLoginPacket, ServerboundLoginPacket> {
     pub fn config(self) -> Connection<ClientboundConfigPacket, ServerboundConfigPacket> {
         Connection::from(self)
     }
-
-    #[cfg(feature = "online-mode")]
-    pub async fn authenticate(
-        &self,
-        access_token: &str,
-        uuid: &Uuid,
-        private_key: [u8; 16],
-        packet: &ClientboundKey,
-        sessionserver_proxy: Option<Proxy>,
-    ) -> Result<(), ClientSessionServerError> {
-        use azalea_auth::sessionserver::{self, SessionServerJoinOpts};
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let proxy = sessionserver_proxy.map(Proxy::into);
-        #[cfg(target_arch = "wasm32")]
-        let proxy: Option<azalea_auth::HttpProxy> = {
-            let _ = sessionserver_proxy;
-            None
-        };
-
-        sessionserver::join(SessionServerJoinOpts {
-            access_token,
-            public_key: &packet.server_key,
-            private_key: &private_key,
-            uuid,
-            server_id: &packet.server_id,
-            proxy,
-        })
-        .await
-    }
 }
 
 impl Connection<ServerboundHandshakePacket, ClientboundHandshakePacket> {
@@ -507,17 +469,6 @@ impl Connection<ServerboundLoginPacket, ClientboundLoginPacket> {
     #[must_use]
     pub fn game(self) -> Connection<ServerboundGamePacket, ClientboundGamePacket> {
         Connection::from(self)
-    }
-
-    #[cfg(all(feature = "online-mode", not(target_arch = "wasm32")))]
-    pub async fn authenticate(
-        &self,
-        username: &str,
-        public_key: &[u8],
-        private_key: &[u8; 16],
-        ip: Option<&str>,
-    ) -> Result<GameProfile, ServerSessionServerError> {
-        azalea_auth::sessionserver::serverside_auth(username, public_key, private_key, ip).await
     }
 
     #[must_use]

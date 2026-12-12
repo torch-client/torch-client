@@ -1218,6 +1218,8 @@ static ENTRIES: &[Entry] = &[
     main("drowned_baby", &["drowned_baby"], BIPED),
     main("drowned_outer", &["drowned_outer"], BIPED),
     main("drowned_baby_outer", &["drowned_baby_outer"], BIPED),
+    main("frostbite", &["frostbite"], BIPED),
+    main("frostbite_baby", &["frostbite_baby"], BIPED),
     main("giant", &["giant"], BIPED),
     main("blaze", &["blaze"], BLAZE),
     main("breeze", &["breeze"], BREEZE),

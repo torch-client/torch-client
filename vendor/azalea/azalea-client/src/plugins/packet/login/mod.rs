@@ -1,7 +1,9 @@
 mod events;
 
+use std::sync::atomic::Ordering;
+
 use azalea_protocol::packets::{
-    ConnectionProtocol,
+    ConnectionProtocol, RSA_LOGIN,
     login::{
         ClientboundApplyOptions, ClientboundCookieRequest, ClientboundCustomQuery, ClientboundKey,
         ClientboundLoginDisconnect, ClientboundLoginFinished, ClientboundLoginPacket,
@@ -112,7 +114,12 @@ impl LoginPacketHandler<'_> {
                 .get_mut(self.player)
                 .expect("RawConnection component should be present when receiving packets");
             if let Some(net_conn) = &mut conn.net_conn() {
-                net_conn.set_pending_compression(Some(p.compression_threshold as u32));
+                if RSA_LOGIN.load(Ordering::Relaxed) {
+                    // Pre-26.4 servers turn compression on immediately.
+                    net_conn.set_compression_threshold(Some(p.compression_threshold as u32));
+                } else {
+                    net_conn.set_pending_compression(Some(p.compression_threshold as u32));
+                }
             }
         })
     }

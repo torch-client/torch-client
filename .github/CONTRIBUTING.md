@@ -21,6 +21,16 @@ tools/build_android.sh --features android            # Android APK
 
 Optional features are listed under [Feature system](#feature-system). If your change touches code behind a feature, build with that feature on (for example `--features builtin_shaders`), since code behind a feature that is off is not compiled at all.
 
+## Reference trees (code-generator inputs)
+
+`tools/protogen.py`, `gen_items.py` and friends read a local, gitignored `reference/minecraft-<version>/` tree (decompiled sources, assets, datapack and server reports). Build or refresh one with:
+
+```sh
+tools/build_reference.sh 26.4   # needs Java 25, python3, unzip, curl
+```
+
+Downloads are SHA-1-verified against Mojang's manifest. The tree is never committed.
+
 ## Pull requests
 
 - Keep each PR to one change.

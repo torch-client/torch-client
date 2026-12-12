@@ -158,9 +158,15 @@ async fn create_conn_and_send_intention_packet(
         Connection::new(&opts.address.socket).await?
     };
 
+    azalea_protocol::packets::RSA_LOGIN.store(
+        HANDSHAKE_PROTOCOL.load(atomic::Ordering::Relaxed) < 778,
+        atomic::Ordering::Relaxed,
+    );
     conn.write(ServerboundIntention {
         protocol_version: HANDSHAKE_PROTOCOL.load(atomic::Ordering::Relaxed),
-        hostname: opts.address.server.host.clone(),
+        // 26.4: carries `?_o=<original host>:<port>` after an SRV redirect;
+        // `server.port` is the resolved port in that case.
+        hostname: opts.address.handshake_hostname(),
         port: opts.address.server.port,
         intention,
     })

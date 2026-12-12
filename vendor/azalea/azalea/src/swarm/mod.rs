@@ -68,6 +68,7 @@ impl Swarm {
         let mut address = self.address.read().clone();
         if let Some(custom_server_addr) = join_opts.custom_server_addr.clone() {
             address.server = custom_server_addr;
+            address.redirected_from = None;
         }
         if let Some(custom_socket_addr) = join_opts.custom_socket_addr {
             address.socket = custom_socket_addr;

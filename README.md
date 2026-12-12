@@ -130,4 +130,4 @@ These notices cover only the third-party code named beside them:
 | AMD FSR 1, in `src/gui/fsr.wgsl` only | [MIT](src/gui/LICENSE-fsr) |
 | `src/modules/extra_hud/warn.png` only | [MIT](src/modules/extra_hud/LICENSE-armor-hud) |
 
-Torch is not affiliated with Mojang Studios or Microsoft. Torch does not distribute Mojang's assets, all are downloaded at runtime.
+Torch is not affiliated with Mojang Studios or Microsoft. Torch does not distribute Mojang's assets; all are downloaded at runtime.

@@ -2407,8 +2407,12 @@ fn slot_display(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
         SLOT_DISPLAY_ITEM => item(ids, r, out)?,
         SLOT_DISPLAY_ITEM_STACK => stack_template(ids, r, out)?,
         SLOT_DISPLAY_TAG => {
-            write_varint(out, 0);
-            identifier(r, out)?;
+            if ids.wire >= 777 {
+                ingredient(ids, r, out)?;
+            } else {
+                write_varint(out, 0);
+                identifier(r, out)?;
+            }
         }
         SLOT_DISPLAY_WITH_ANY_POTION => slot_display(ids, r, out)?,
         SLOT_DISPLAY_ONLY_WITH_COMPONENT => {
@@ -6018,6 +6022,30 @@ mod tests {
                 Some(&body(tag_display(SLOT_DISPLAY_TAG, true))[..])
             );
         }
+    }
+
+    #[test]
+    fn a_777_tag_display_is_already_a_holder_set() {
+        let named = {
+            let mut body = vec![7, 3];
+            body.extend_from_slice(&tag_display(SLOT_DISPLAY_TAG, true));
+            body.extend_from_slice(&[0, 0]);
+            body
+        };
+        assert_eq!(
+            place_ghost_recipe(ids777(), &named).as_deref(),
+            Some(&named[..])
+        );
+
+        let mut direct = vec![7, 3];
+        write_varint(&mut direct, SLOT_DISPLAY_TAG);
+        write_varint(&mut direct, 2);
+        write_varint(&mut direct, 1);
+        direct.extend_from_slice(&[0, 0]);
+        assert_eq!(
+            place_ghost_recipe(ids777(), &direct).as_deref(),
+            Some(&direct[..])
+        );
     }
 
     #[test]

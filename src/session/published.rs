@@ -116,7 +116,7 @@ pub struct ExplosionEmit {
     pub center: [f64; 3],
     pub radius: f32,
     pub block_count: i32,
-    pub particle: azalea::entity::particle::Particle,
+    pub particle: Option<azalea::entity::particle::Particle>,
     pub block_particles: Vec<
         azalea_protocol::packets::game::c_explode::Weighted<
             azalea_protocol::packets::game::c_explode::ExplosionParticleInfo,

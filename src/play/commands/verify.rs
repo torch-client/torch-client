@@ -94,12 +94,14 @@ fn exact(parser: &BrigadierParser, text: &[char]) -> bool {
         | BrigadierParser::Long(_)
         | BrigadierParser::Float(_)
         | BrigadierParser::Double(_)
-        | BrigadierParser::String(_)
+        | BrigadierParser::Word
+        | BrigadierParser::QuotedString
+        | BrigadierParser::GreedyString
         | BrigadierParser::Message
         | BrigadierParser::BlockPos
         | BrigadierParser::ColumnPos
-        | BrigadierParser::Vec3
-        | BrigadierParser::Vec2
+        | BrigadierParser::Vec3 { .. }
+        | BrigadierParser::Vec2 { .. }
         | BrigadierParser::Rotation => true,
         BrigadierParser::Entity(e) => selector_exact(text, |kind| {
             !(e.single && matches!(kind, 'a' | 'e') || e.players_only && matches!(kind, 'e' | 'n'))
@@ -115,7 +117,7 @@ fn exact(parser: &BrigadierParser, text: &[char]) -> bool {
         BrigadierParser::Objective | BrigadierParser::Team => {
             !text.is_empty() && text.iter().all(|&c| is_unquoted_char(c))
         }
-        BrigadierParser::Identifier => identifier(text),
+        BrigadierParser::ResourceLocation => identifier(text),
         _ => false,
     }
 }
@@ -145,7 +147,6 @@ fn identifier(text: &[char]) -> bool {
 mod tests {
     use super::*;
     use crate::play::commands::Node;
-    use azalea_protocol::packets::game::c_commands::BrigadierString;
 
     fn node(kind: NodeKind, children: Vec<usize>, executable: bool, restricted: bool) -> Node {
         Node {
@@ -183,12 +184,7 @@ mod tests {
                 false,
             ),
             node(NodeKind::Literal("op".into()), vec![6], false, true),
-            node(
-                arg("n", BrigadierParser::String(BrigadierString::SingleWord)),
-                vec![],
-                true,
-                true,
-            ),
+            node(arg("n", BrigadierParser::Word), vec![], true, true),
             node(NodeKind::Literal("give".into()), vec![8], false, false),
             node(arg("item", BrigadierParser::ItemStack), vec![], true, false),
             node(NodeKind::Literal("execute".into()), vec![10], false, false),

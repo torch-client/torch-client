@@ -290,7 +290,7 @@ fn emission(name: &str, p: &HashMap<&str, &str>) -> u8 {
         "enchanting_table" | "ender_chest" => 7,
         "sculk_catalyst" => 6,
         "amethyst_cluster" => 5,
-        "large_amethyst_bud" => 4,
+        "large_amethyst_bud" | "ice_crystal" => 4,
         "magma_block" => 3,
         "firefly_bush" => 2,
         "medium_amethyst_bud" => 2,

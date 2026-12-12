@@ -102,6 +102,7 @@ impl Motion {
             EntityKind::Tnt => Motion::Tnt,
             EntityKind::Arrow | EntityKind::SpectralArrow | EntityKind::Trident => Motion::Arrow,
             EntityKind::Snowball
+            | EntityKind::IceBall
             | EntityKind::Egg
             | EntityKind::EnderPearl
             | EntityKind::ExperienceBottle

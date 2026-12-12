@@ -3,9 +3,9 @@ mod events;
 use azalea_protocol::packets::{
     ConnectionProtocol,
     login::{
-        ClientboundCookieRequest, ClientboundCustomQuery, ClientboundHello,
-        ClientboundLoginCompression, ClientboundLoginDisconnect, ClientboundLoginFinished,
-        ClientboundLoginPacket, ServerboundLoginAcknowledged,
+        ClientboundApplyOptions, ClientboundCookieRequest, ClientboundCustomQuery, ClientboundKey,
+        ClientboundLoginDisconnect, ClientboundLoginFinished, ClientboundLoginPacket,
+        ClientboundSetupCompression, ServerboundLoginAcknowledged, ServerboundOptionsApplied,
     },
 };
 use bevy_ecs::prelude::*;
@@ -26,12 +26,13 @@ pub fn process_packet(ecs: &mut World, player: Entity, packet: &ClientboundLogin
         packet,
         handler,
         [
-            hello,
+            key,
             login_disconnect,
             login_finished,
-            login_compression,
+            setup_compression,
             custom_query,
-            cookie_request
+            cookie_request,
+            apply_options
         ]
     );
 }
@@ -44,17 +45,17 @@ pub struct LoginPacketHandler<'a> {
     pub player: Entity,
 }
 impl LoginPacketHandler<'_> {
-    pub fn hello(&mut self, p: &ClientboundHello) {
-        debug!("Got encryption request {p:?}");
+    pub fn key(&mut self, p: &ClientboundKey) {
+        debug!("Got key exchange request {p:?}");
 
         as_system::<(Commands, Query<&Account>)>(self.ecs, |(mut commands, query)| {
             let Ok(account) = query.get(self.player) else {
                 error!(
-                    "Expected Account component to be present on player when receiving hello packet."
+                    "Expected Account component to be present on player when receiving key packet."
                 );
                 return;
             };
-            commands.trigger(ReceiveHelloEvent {
+            commands.trigger(ReceiveKeyEvent {
                 entity: self.player,
                 account: account.clone(),
                 packet: p.clone(),
@@ -80,10 +81,18 @@ impl LoginPacketHandler<'_> {
         as_system::<(Commands, Query<&mut RawConnection>)>(
             self.ecs,
             |(mut commands, mut query)| {
-                commands.trigger(SendLoginPacketEvent::new(
-                    self.player,
-                    ServerboundLoginAcknowledged,
-                ));
+                let mut conn = query
+                    .get_mut(self.player)
+                    .expect("RawConnection component should be present when receiving packets");
+                // The acknowledgement must go out before compression is
+                // enabled, and `Commands::trigger` is deferred, so write it
+                // directly instead of through SendLoginPacketEvent.
+                if let Err(e) = conn.write(ServerboundLoginAcknowledged) {
+                    error!("Error sending login acknowledged packet: {e:?}");
+                }
+                if let Some(net_conn) = conn.net_conn() {
+                    net_conn.apply_connection_options(p.options);
+                }
 
                 commands
                     .entity(self.player)
@@ -91,14 +100,11 @@ impl LoginPacketHandler<'_> {
                     .insert(InConfigState)
                     .insert(GameProfileComponent(p.game_profile.clone()));
 
-                let mut conn = query
-                    .get_mut(self.player)
-                    .expect("RawConnection component should be present when receiving packets");
                 conn.state = ConnectionProtocol::Configuration;
             },
         );
     }
-    pub fn login_compression(&mut self, p: &ClientboundLoginCompression) {
+    pub fn setup_compression(&mut self, p: &ClientboundSetupCompression) {
         debug!("Got compression request {p:?}");
 
         as_system::<Query<&mut RawConnection>>(self.ecs, |mut query| {
@@ -106,9 +112,31 @@ impl LoginPacketHandler<'_> {
                 .get_mut(self.player)
                 .expect("RawConnection component should be present when receiving packets");
             if let Some(net_conn) = &mut conn.net_conn() {
-                net_conn.set_compression_threshold(Some(p.compression_threshold as u32));
+                net_conn.set_pending_compression(Some(p.compression_threshold as u32));
             }
         })
+    }
+    pub fn apply_options(&mut self, p: &ClientboundApplyOptions) {
+        debug!("Got connection options {p:?}");
+
+        as_system::<(Commands, Query<&mut RawConnection>)>(
+            self.ecs,
+            |(commands, mut query)| {
+                let _ = &commands;
+                let mut conn = query
+                    .get_mut(self.player)
+                    .expect("RawConnection component should be present when receiving packets");
+                // The acknowledgement itself is not encrypted, and
+                // `Commands::trigger` is deferred, so write it directly
+                // before enabling encryption/compression.
+                if let Err(e) = conn.write(ServerboundOptionsApplied) {
+                    error!("Error sending options applied packet: {e:?}");
+                }
+                if let Some(net_conn) = conn.net_conn() {
+                    net_conn.apply_connection_options(p.options.options);
+                }
+            },
+        );
     }
     pub fn custom_query(&mut self, p: &ClientboundCustomQuery) {
         debug!("Got custom query {p:?}");

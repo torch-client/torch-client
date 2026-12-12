@@ -1180,7 +1180,7 @@ fn fill_occupancy(
             let i = usize::try_from(sec_idx as i32 - lo).ok()?;
             states.get(i * SECTION_CELLS..(i + 1) * SECTION_CELLS)
         });
-        let mut biome_cells = [u16::MAX; 64];
+        let mut biome_cells = [u16::MAX; 4096];
         for ly in 0u8..16 {
             let y = sec_y + ly as i32;
             if !occ.covers_y(y) {
@@ -1207,13 +1207,13 @@ fn fill_occupancy(
                     let z = oz + lz as i32;
                     occ.set_filled(x, y, z);
                     occ.set_cull_group(x, y, z, rb.cull_group);
-                    let cell = &mut biome_cells
-                        [(ly as usize / 4) * 16 + (lz as usize / 4) * 4 + lx as usize / 4];
+                    let cell =
+                        &mut biome_cells[(ly as usize) * 256 + (lz as usize) * 16 + lx as usize];
                     if *cell == u16::MAX {
                         let biome = section.get_biome(ChunkSectionBiomePos {
-                            x: lx / 4,
-                            y: ly / 4,
-                            z: lz / 4,
+                            x: lx,
+                            y: ly,
+                            z: lz,
                         });
                         *cell = biomes
                             .get(biome.protocol_id() as usize)

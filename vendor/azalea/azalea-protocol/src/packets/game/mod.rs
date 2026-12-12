@@ -4,6 +4,7 @@ declare_state_packets!(GamePacket,
     Clientbound => [
         bundle_delimiter,
         add_entity,
+        add_entity_motion,
         animate,
         award_stats,
         block_changed_ack,

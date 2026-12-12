@@ -14,6 +14,7 @@ pub fn register(registry: &mut Registry) {
     register_zombie(registry);
     register_husk(registry);
     register_drowned(registry);
+    register_frostbite(registry);
     register_giant(registry);
 }
 
@@ -134,6 +135,64 @@ fn register_drowned(registry: &mut Registry) {
         zombie::drowned_setup_anim,
         armor::ADULT,
     );
+}
+
+fn register_frostbite(registry: &mut Registry) {
+    add_adult_and_baby(
+        registry,
+        &[EntityKind::Frostbite],
+        RenderSpec::new(
+            "frostbite",
+            zombie::zombie_layer,
+            frostbite_texture,
+            zombie::setup_anim,
+        ),
+        RenderSpec::new(
+            "frostbite_baby",
+            zombie::baby_zombie_layer,
+            frostbite_texture,
+            zombie::setup_anim,
+        ),
+    );
+    registry.add(
+        EntityKind::Frostbite,
+        RenderSpec::new(
+            "frostbite_outer",
+            zombie::frostbite_outer_layer,
+            frostbite_outer_texture,
+            zombie::setup_anim,
+        )
+        .with_visible(|st| !st.extras.is_baby),
+    );
+    armor::register_set(
+        registry,
+        &[EntityKind::Frostbite],
+        [
+            "frostbite_helmet",
+            "frostbite_chestplate",
+            "frostbite_leggings",
+            "frostbite_boots",
+        ],
+        armor::HUMANOID,
+        zombie::setup_anim,
+        armor::ADULT,
+    );
+}
+
+fn frostbite_texture(st: &EntityState) -> TexturePath {
+    aged_texture(
+        st,
+        "entity/zombie/frostbite",
+        "entity/zombie/frostbite_baby",
+    )
+}
+
+fn frostbite_outer_texture(st: &EntityState) -> TexturePath {
+    aged_texture(
+        st,
+        "entity/zombie/frostbite_outer_layer",
+        "entity/zombie/frostbite_outer_layer_baby",
+    )
 }
 
 fn drowned_texture(st: &EntityState) -> TexturePath {

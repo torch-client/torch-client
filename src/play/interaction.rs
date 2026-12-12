@@ -1509,6 +1509,7 @@ fn instant_use(bot: &Client, hand: InteractionHand, stack: &HandStack) -> Used {
         | I::LingeringPotion
         | I::KnowledgeBook
         | I::Snowball
+        | I::IceBall
         | I::Map
         | I::Egg
         | I::BlueEgg

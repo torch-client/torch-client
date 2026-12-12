@@ -361,6 +361,7 @@ fn walk_kind<S: Slot>(kind: K, slot: &mut S, f: &mut Remap) {
         | K::SignTextFront
         | K::SignTextBack
         | K::Waxed
+        | K::DispenseBehavior
         | K::CushionColor => {}
     }
 }

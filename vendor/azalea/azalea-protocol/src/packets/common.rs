@@ -12,10 +12,8 @@ use tracing::error;
 pub struct CommonPlayerSpawnInfo {
     pub dimension_type: DimensionKind,
     pub dimension: Identifier,
-    pub seed: i64,
     pub game_type: GameMode,
     pub previous_game_type: OptionalGameType,
-    pub is_debug: bool,
     pub is_flat: bool,
     pub last_death_location: Option<GlobalPos>,
     #[var]

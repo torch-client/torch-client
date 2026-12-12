@@ -63,6 +63,7 @@ const SOUNDS: &[(u32, &str, Bus, f32, Pitch)] = &[
     (1050, "block.crafter.fail", Bus::Blocks, 1.0, Pitch::Fixed(1.0)),
     (1052, "block.sulfur_spike.land", Bus::Blocks, 2.0, Pitch::Slight),
     (1053, "entity.splash_potion.break", Bus::Neutral, 1.0, Pitch::Slight),
+    (1055, "block.icicle.land", Bus::Blocks, 2.0, Pitch::Slight),
     (1054, "entity.splash_potion.break", Bus::Neutral, 1.0, Pitch::Slight),
 ];
 

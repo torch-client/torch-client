@@ -271,7 +271,9 @@ pub(crate) fn passenger_attachment(
         K::Cat => Vec3::new(0.0, 0.5125, 0.0),
         K::Chicken => Vec3::new(0.0, 0.7, -0.1),
         K::Cow | K::Mooshroom => Vec3::new(0.0, 1.36875, 0.0),
-        K::Zombie | K::Drowned | K::Piglin | K::PiglinBrute => Vec3::new(0.0, 2.0125, 0.0),
+        K::Zombie | K::Drowned | K::Frostbite | K::Piglin | K::PiglinBrute => {
+            Vec3::new(0.0, 2.0125, 0.0)
+        }
         K::Husk => Vec3::new(0.0, 2.075, 0.0),
         K::ZombieVillager => Vec3::new(0.0, 2.125, 0.0),
         K::ZombifiedPiglin | K::Evoker | K::Illusioner | K::Pillager | K::Vindicator => {

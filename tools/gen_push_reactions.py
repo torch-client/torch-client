@@ -7,8 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 _ap = argparse.ArgumentParser(description="Generate push_reactions.rs on stdout.")
-_ap.add_argument("--version", default="26.3",
-                 help="reference/minecraft-<version> tree to read (default 26.3)")
+_ap.add_argument("--version", default="26.4",
+                 help="reference/minecraft-<version> tree to read (default 26.4)")
 MC_DIR = Path("reference") / f"minecraft-{_ap.parse_args().version}" / "net/minecraft"
 BLOCK = ROOT / MC_DIR / "world/level/block"
 
@@ -65,7 +65,7 @@ def id_tables():
         for const, base in re.findall(r"\b([A-Z][A-Z0-9_]*) = createSimpleCopper\(\"(\w+)\"\)", text):
             copper[holder + "." + const] = [p + base for p in WEATHER_PREFIXES]
         special = re.search(r"COPPER_BLOCK_SPECIAL_NAMES = new WeatheringCopperCollection\.ByState"
-                            r"\(\"(\w+)\", \"(\w+)\", \"(\w+)\", \"(\w+)\"\)", text)
+                            r"(?:<[^>]*>)?\s*\(\s*\"(\w+)\"\s*,\s*\"(\w+)\"\s*,\s*\"(\w+)\"\s*,\s*\"(\w+)\"\s*\)", text)
         if special:
             copper[holder + ".COPPER_BLOCK"] = [p + n for p, n in zip(WEATHER_PREFIXES, special.groups() * 2)]
     return ids, colors, copper
@@ -73,11 +73,14 @@ def id_tables():
 def main():
     src = (BLOCK / "Blocks.java").read_text()
     helper = helpers(src)
-    static = src[src.index("   static {"):]
+    # 26.4 declares blocks as `public static final` fields (older trees used
+    # assignments in a static block). statements() can glue a field onto the
+    # preceding method text, so search the chunk instead of matching it.
+    body = src[src.index("{", src.index("class Blocks")) + 1:]
     ids, colors, copper = id_tables()
-    names_of, reaction = {}, {}
-    for st in statements(static[static.index("{") + 1:]):
-        m = re.match(r"(\w+) = ([\w.]+)\(((?:BlockIds|BlockItemIds)\.\w+)", st)
+    names_of, reaction, ref_names = {}, {}, {}
+    for st in statements(body):
+        m = re.search(r"(?:public\s+static\s+final\s+[\w.<>?]+\s+)?(\w+)\s*=\s*([\w.]+)\(\s*((?:BlockIds|BlockItemIds)\.\w+)", st)
         if not m:
             continue
         const, call, ref = m.groups()
@@ -88,9 +91,11 @@ def main():
         else:
             names = ids[ref]
         names_of[const] = names
+        ref_names[ref] = names
         direct = re.findall(r"pushReaction\(PushReaction\.(\w+)\)", st)
         copy = re.search(r"of(?:Full|Legacy)Copy\((?:\(BlockBehaviour\))?(\w+)(?:\.weathering\(\)\.pick\(\w+\))?\)", st)
-        stair = re.match(r"\w+ = register(?:Legacy)?(?:Stair|Slab|Wall)\([\w.]+, (\w+)\)", st)
+        stair = re.search(r"register(?:Legacy)?(?:Stair|Slab|Wall)\(\s*(?:BlockIds|BlockItemIds)\.\w+\s*,\s*(\w+)", st)
+        wall = re.search(r"wallVariant\(([A-Z][A-Z0-9_]*)", st)
         used = [h for h in helper if re.search(r"\b%s\(" % h, st)]
         if direct:
             r = rust(direct[-1])
@@ -98,6 +103,11 @@ def main():
             r = helper[used[0]]
         elif copy:
             r = reaction.get(copy.group(1), "Normal")
+        elif wall:
+            # 26.4's wallVariant is ofFullCopy(standingBlock), which copies
+            # pushReaction; 26.3 built fresh Properties and repeated an
+            # explicit .pushReaction(...) at each call site instead.
+            r = reaction.get(wall.group(1), "Normal")
         elif stair:
             r = reaction.get(stair.group(1), "Normal")
         else:
@@ -105,7 +115,16 @@ def main():
         reaction[const] = r
 
     bet = (BLOCK / "entity/BlockEntityTypes.java").read_text()
-    entity = sorted({n for c in re.findall(r"Blocks\.(\w+)", bet) for n in names_of.get(c, [])})
+    # BlockEntityTypes registers valid blocks as Blocks.<field> in 26.4 (via
+    # .asList()/Util helpers for collections); also accept the id hubs
+    # BlockIds./BlockItemIds., whose constants map through ref_names.
+    entity = set()
+    for holder, c in re.findall(r"\b(Blocks|BlockIds|BlockItemIds)\.(\w+)", bet):
+        names = names_of.get(c) if holder == "Blocks" else ref_names.get(holder + "." + c)
+        if names is None:
+            sys.exit("gen_push_reactions: BlockEntityTypes references unknown %s.%s" % (holder, c))
+        entity.update(names)
+    entity = sorted(entity)
 
     by = {}
     for const, r in reaction.items():

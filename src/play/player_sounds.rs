@@ -357,7 +357,7 @@ fn land(world: &World, me: &Me, ground: &Ground, distance: f64) {
             me.play("block.honey_block.slide", 1.0, 1.0);
             (distance, 0.2)
         }
-        BlockKind::PointedDripstone => {
+        BlockKind::PointedDripstone | BlockKind::Icicle => {
             let block = Box::<dyn BlockTrait>::from(state);
             let tip = block.get_property("vertical_direction") == Some("up")
                 && block.get_property("thickness") == Some("tip");

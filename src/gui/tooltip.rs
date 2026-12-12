@@ -603,6 +603,21 @@ fn build_lines_with(
         }
     }
 
+    // 26.4 `TooltipDisplay::split_lines` (default true, and also the
+    // behaviour when the component is absent): embedded newlines inside a
+    // line become separate rows. Long-line word wrapping is not implemented
+    // yet; that stays a follow-up.
+    let split = data.is_none_or(|d| {
+        crate::items::component::<comp::TooltipDisplay>(d).is_none_or(|display| display.split_lines)
+    });
+    let out = if split {
+        out.into_iter()
+            .flat_map(crate::text::events::split_lines)
+            .collect()
+    } else {
+        out
+    };
+
     (out, preview)
 }
 
@@ -1535,6 +1550,7 @@ mod tests {
         use azalea_registry::builtin::ItemKind;
         azalea_inventory::ItemStack::new(ItemKind::Stick, 1).with_component(
             azalea_inventory::components::TooltipDisplay {
+                split_lines: true,
                 hide_tooltip,
                 hidden_components: hidden,
             },
@@ -1590,6 +1606,7 @@ mod tests {
         stack.raw = Some(std::sync::Arc::new(
             azalea_inventory::ItemStack::new(ItemKind::Potion, 1).with_component(
                 azalea_inventory::components::TooltipDisplay {
+                    split_lines: true,
                     hide_tooltip: false,
                     hidden_components: vec![DataComponentKind::PotionContents],
                 },
@@ -1611,8 +1628,48 @@ mod tests {
     }
 
     #[test]
+    fn split_lines_setting_controls_newline_rows() {
+        use azalea_registry::builtin::ItemKind;
+
+        let stack_with = |split_lines: Option<bool>| {
+            let mut stack = stick(None);
+            stack.extra.make_mut().lore = vec![crate::text::styled("one\ntwo", Style::default())];
+            let raw = match split_lines {
+                Some(split_lines) => azalea_inventory::ItemStack::new(ItemKind::Stick, 1)
+                    .with_component(azalea_inventory::components::TooltipDisplay {
+                        split_lines,
+                        hide_tooltip: false,
+                        hidden_components: Vec::new(),
+                    }),
+                None => azalea_inventory::ItemStack::new(ItemKind::Stick, 1),
+            };
+            stack.raw = Some(std::sync::Arc::new(raw));
+            stack
+        };
+
+        let split = ["Stick", "one", "two", "Unbreakable"];
+        for setting in [Some(true), None] {
+            let lines = lines_text(&stack_with(setting), false);
+            assert_eq!(
+                lines,
+                split.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+            );
+        }
+        let lines = lines_text(&stack_with(Some(false)), false);
+        assert_eq!(
+            lines,
+            vec![
+                "Stick".to_string(),
+                "one\ntwo".to_string(),
+                "Unbreakable".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn enchantments_raise_the_rarity() {
         use azalea_inventory::components as comp;
+        use azalea_registry::DataRegistry as _;
         use azalea_registry::builtin::ItemKind;
 
         let enchanted = azalea_inventory::ItemStack::new(ItemKind::Stick, 1).with_component(

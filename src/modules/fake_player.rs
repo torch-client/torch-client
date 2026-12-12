@@ -552,6 +552,7 @@ impl Fake {
                 id,
                 position: PositionPath::Linear(vec3(self.pos)),
                 look_direction: LookDirection::new(self.yaw, self.pitch),
+                y_head_rot: self.yaw,
                 on_ground: self.ground,
             },
         );

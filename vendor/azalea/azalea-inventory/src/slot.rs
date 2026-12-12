@@ -753,10 +753,17 @@ mod tests {
     }
 
     fn nested_bundles(depth: usize) -> Vec<u8> {
-        let mut bytes = vec![1, 0x81, 0x09];
+        use azalea_registry::Registry as _;
+        let bundle = ItemKind::Bundle.to_u32();
+        let contents = azalea_registry::builtin::DataComponentKind::BundleContents.to_u32();
+        let mut bytes = vec![1];
+        bundle.azalea_write_var(&mut bytes).unwrap();
         for _ in 1..depth {
-            bytes.extend([1, 0, 52, 1]);
-            bytes.extend([0x81, 0x09, 1]);
+            bytes.extend([1, 0]);
+            contents.azalea_write_var(&mut bytes).unwrap();
+            bytes.push(1);
+            bundle.azalea_write_var(&mut bytes).unwrap();
+            bytes.push(1);
         }
         bytes.extend([0, 0]);
         bytes

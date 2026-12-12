@@ -145,7 +145,7 @@
   "commands.fakeplayer.immune": "%s took nothing: too soon after the last hit, and no harder",
   "commands.fakeplayer.popped": "%1$s used a totem, %2$s more",
   "commands.fakeplayer.died": "%s died",
-  "commands.fakeplayer.doubled": "Two position packets in one tick: a 26.3 server kicks for that",
+  "commands.fakeplayer.doubled": "Two position packets in one tick: 26.3 and 26.4 servers kick for that",
 
   "commands.modules.categories": "Categories are combat, render, world, movement and misc",
 

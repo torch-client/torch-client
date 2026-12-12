@@ -44,6 +44,7 @@ pub enum Particle {
     EntityEffect(ColorParticle),
     ExplosionEmitter,
     Explosion,
+    Freezing,
     Gust,
     SmallGust,
     GustEmitterLarge,
@@ -77,7 +78,6 @@ pub enum Particle {
     ResetMobGrowth,
     ItemSlime,
     ItemCobweb,
-    ItemSnowball,
     LargeSmoke,
     Lava,
     Mycelium,
@@ -96,8 +96,8 @@ pub enum Particle {
     Splash,
     Witch,
     BubblePop,
-    CurrentDown,
-    BubbleColumnUp,
+    CurrentDown(WaterCurrentDownParticle),
+    BubbleColumnUp(BubbleColumnUpParticle),
     Nautilus,
     Dolphin,
     CampfireCosySmoke,
@@ -171,6 +171,7 @@ impl From<ParticleKind> for Particle {
             ParticleKind::EntityEffect => Self::EntityEffect(ColorParticle::default()),
             ParticleKind::ExplosionEmitter => Self::ExplosionEmitter,
             ParticleKind::Explosion => Self::Explosion,
+            ParticleKind::Freezing => Self::Freezing,
             ParticleKind::Gust => Self::Gust,
             ParticleKind::SonicBoom => Self::SonicBoom,
             ParticleKind::FallingDust => Self::FallingDust(BlockParticle::default()),
@@ -193,7 +194,6 @@ impl From<ParticleKind> for Particle {
             ParticleKind::Item => Self::Item(ItemParticle::default()),
             ParticleKind::Vibration => Self::Vibration(Default::default()),
             ParticleKind::ItemSlime => Self::ItemSlime,
-            ParticleKind::ItemSnowball => Self::ItemSnowball,
             ParticleKind::LargeSmoke => Self::LargeSmoke,
             ParticleKind::Lava => Self::Lava,
             ParticleKind::Mycelium => Self::Mycelium,
@@ -212,8 +212,10 @@ impl From<ParticleKind> for Particle {
             ParticleKind::Splash => Self::Splash,
             ParticleKind::Witch => Self::Witch,
             ParticleKind::BubblePop => Self::BubblePop,
-            ParticleKind::CurrentDown => Self::CurrentDown,
-            ParticleKind::BubbleColumnUp => Self::BubbleColumnUp,
+            ParticleKind::CurrentDown => Self::CurrentDown(WaterCurrentDownParticle::default()),
+            ParticleKind::BubbleColumnUp => {
+                Self::BubbleColumnUp(BubbleColumnUpParticle::default())
+            }
             ParticleKind::Nautilus => Self::Nautilus,
             ParticleKind::Dolphin => Self::Dolphin,
             ParticleKind::CampfireCosySmoke => Self::CampfireCosySmoke,
@@ -283,6 +285,26 @@ impl From<ParticleKind> for Particle {
 impl Default for Particle {
     fn default() -> Self {
         Self::EntityEffect(ColorParticle::default())
+    }
+}
+
+#[derive(AzBuf, Clone, Debug, PartialEq)]
+pub struct WaterCurrentDownParticle {
+    pub radius: f32,
+}
+impl Default for WaterCurrentDownParticle {
+    fn default() -> Self {
+        Self { radius: 0.5 }
+    }
+}
+
+#[derive(AzBuf, Clone, Debug, PartialEq)]
+pub struct BubbleColumnUpParticle {
+    pub pop_chance: f32,
+}
+impl Default for BubbleColumnUpParticle {
+    fn default() -> Self {
+        Self { pop_chance: 0.0 }
     }
 }
 

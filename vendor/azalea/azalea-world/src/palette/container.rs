@@ -73,7 +73,7 @@ impl PalletedContainerKind for Biome {
     type SectionPos = ChunkSectionBiomePos;
 
     fn size_bits() -> usize {
-        2
+        4
     }
 
     fn storage_bits(bits_per_entry: u8) -> u8 {
@@ -83,7 +83,7 @@ impl PalletedContainerKind for Biome {
     fn bits_per_entry_to_palette_kind(bits_per_entry: u8) -> PaletteKind {
         match bits_per_entry {
             0 => PaletteKind::SingleValue,
-            1..=3 => PaletteKind::Linear,
+            1..=8 => PaletteKind::Linear,
             _ => PaletteKind::Global,
         }
     }

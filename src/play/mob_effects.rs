@@ -160,6 +160,7 @@ fn effect_meta(id: &str) -> EffectMeta {
         "oozing" => (H, 10092451),
         "infested" => (H, 9214860),
         "breath_of_the_nautilus" => (B, 65518),
+        "freezing" => (H, 0x9EEEEE),
         _ => (H, 0xFFFFFF),
     };
     let blend = match id {

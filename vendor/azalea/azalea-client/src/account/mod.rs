@@ -56,6 +56,25 @@ pub trait AccountTrait: Send + Sync + Debug {
         let _ = (public_key, private_key, server_id, proxy);
         Box::pin(async { Ok(()) })
     }
+
+    #[cfg(feature = "online-mode")]
+    fn join_with_server_id_hash<'a>(
+        &'a self,
+        server_id_hash: &'a str,
+        proxy: Option<azalea_auth::HttpProxy>,
+    ) -> BoxFuture<'a, Result<(), ClientSessionServerError>> {
+        let _ = (server_id_hash, proxy);
+        Box::pin(async { Ok(()) })
+    }
+    #[cfg(not(feature = "online-mode"))]
+    fn join_with_server_id_hash(
+        &self,
+        server_id_hash: &str,
+        proxy: Option<()>,
+    ) -> BoxFuture<'_, Result<(), ()>> {
+        let _ = (server_id_hash, proxy);
+        Box::pin(async { Ok(()) })
+    }
     #[cfg(not(feature = "online-mode"))]
     fn join(
         &self,

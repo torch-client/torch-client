@@ -3,11 +3,12 @@ use azalea_protocol_macros::declare_state_packets;
 declare_state_packets!(LoginPacket,
     Clientbound => [
         login_disconnect,
-        hello,
+        key,
         login_finished,
-        login_compression,
+        setup_compression,
         custom_query,
         cookie_request,
+        apply_options,
     ],
     Serverbound => [
         hello,
@@ -15,5 +16,6 @@ declare_state_packets!(LoginPacket,
         custom_query_answer,
         login_acknowledged,
         cookie_response,
+        options_applied,
     ]
 );

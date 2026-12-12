@@ -85,6 +85,7 @@ pub(crate) fn shadow(kind: EntityKind) -> (f32, f32) {
         K::Zombie
         | K::Husk
         | K::Drowned
+        | K::Frostbite
         | K::ZombieVillager
         | K::ZombifiedPiglin
         | K::Skeleton

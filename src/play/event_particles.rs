@@ -632,6 +632,14 @@ fn spawn(event: u8, body: &Body, rng: &mut JavaRandom, out: &mut Vec<ParticleEmi
                 add(out, particle.clone(), body.pos, [0.0; 3]);
             }
         }
+        DEATH if kind == K::IceBall => {
+            let Some(particle) = item_particle(body.item.unwrap_or("ice_ball")) else {
+                return;
+            };
+            for _ in 0..THROWN_PARTICLES {
+                add(out, particle.clone(), body.pos, [0.0; 3]);
+            }
+        }
         DEATH if kind == K::Egg => {
             let Some(particle) = item_particle(body.item.unwrap_or("egg")) else {
                 return;
@@ -778,7 +786,7 @@ fn spawn(event: u8, body: &Body, rng: &mut JavaRandom, out: &mut Vec<ParticleEmi
                 count: BREAK_PARTICLES,
             }));
         }
-        HONEY_SLIDE if !matches!(kind, K::Snowball | K::Egg | K::SpawnerMinecart) => {
+        HONEY_SLIDE if !matches!(kind, K::Snowball | K::IceBall | K::Egg | K::SpawnerMinecart) => {
             honey(out, body, HONEY_SLIDE_PARTICLES);
         }
         HONEY_JUMP if body.living => honey(out, body, HONEY_JUMP_PARTICLES),

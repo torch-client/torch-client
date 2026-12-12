@@ -26,6 +26,7 @@ fn reach(kind: EntityKind, size: f64) -> (Reach, Extra) {
         K::Phantom => Reach::Always,
         K::LightningBolt => Reach::Scaled(64.0),
         K::Snowball
+        | K::IceBall
         | K::Egg
         | K::EnderPearl
         | K::ExperienceBottle

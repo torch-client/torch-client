@@ -21,14 +21,23 @@ impl Fields {
         static FROM_774: OnceLock<Fields> = OnceLock::new();
         static FROM_775: OnceLock<Fields> = OnceLock::new();
         static FROM_776: OnceLock<Fields> = OnceLock::new();
+        static FROM_777: OnceLock<Fields> = OnceLock::new();
         match protocol {
             774 => Some(FROM_774.get_or_init(|| {
-                Fields::compose(&[pair_774_775(), pair_775_776(), pair_776_777()])
+                Fields::compose(&[
+                    pair_774_775(),
+                    pair_775_776(),
+                    pair_776_777(),
+                    pair_777_778(),
+                ])
             })),
-            775 => {
-                Some(FROM_775.get_or_init(|| Fields::compose(&[pair_775_776(), pair_776_777()])))
+            775 => Some(FROM_775.get_or_init(|| {
+                Fields::compose(&[pair_775_776(), pair_776_777(), pair_777_778()])
+            })),
+            776 => {
+                Some(FROM_776.get_or_init(|| Fields::compose(&[pair_776_777(), pair_777_778()])))
             }
-            776 => Some(FROM_776.get_or_init(|| Fields::compose(&[pair_776_777()]))),
+            777 => Some(FROM_777.get_or_init(|| Fields::compose(&[pair_777_778()]))),
             _ => None,
         }
     }
@@ -126,6 +135,14 @@ fn pair_775_776() -> &'static Pair {
     PAIR.get_or_init(|| {
         parse(include_str!("data/metadata-775-776.json"))
             .unwrap_or_else(|e| panic!("embedded 775 -> 776 metadata table: {e}"))
+    })
+}
+
+fn pair_777_778() -> &'static Pair {
+    static PAIR: OnceLock<Pair> = OnceLock::new();
+    PAIR.get_or_init(|| {
+        parse(include_str!("data/metadata-777-778.json"))
+            .unwrap_or_else(|e| panic!("embedded 777 -> 778 metadata table: {e}"))
     })
 }
 

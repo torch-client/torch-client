@@ -111,6 +111,15 @@ fn candidates(tree: &CommandTree, node: usize, remaining: &str, source: &Source)
             Provider::SummonableEntities => {
                 Candidates::Values(suggest_resource(&lower, registry_ids!(EntityKind)))
             }
+            Provider::PostEffects => {
+                let effects = crate::client::tracking::post_effects();
+                if effects.is_empty() {
+                    Candidates::AskServer
+                } else {
+                    Candidates::Values(suggest_resource(&lower, effects.iter().map(String::as_str)))
+                }
+            }
+            Provider::Literal(values) => suggest(&lower, values.iter().map(String::as_str)),
         },
     }
 }
@@ -162,10 +171,12 @@ fn argument_candidates(
                 suggest(lower, players.chain(SELECTORS))
             }
         }
-        BrigadierParser::Vec3 | BrigadierParser::BlockPos => {
+        // center_correct changes only how the server interprets the
+        // coordinates, not how they are typed or completed.
+        BrigadierParser::Vec3 { .. } | BrigadierParser::BlockPos => {
             suggest(lower, coordinate_candidates(parser, remaining, 3))
         }
-        BrigadierParser::ColumnPos | BrigadierParser::Vec2 => {
+        BrigadierParser::ColumnPos | BrigadierParser::Vec2 { .. } => {
             suggest(lower, coordinate_candidates(parser, remaining, 2))
         }
         BrigadierParser::ItemStack => Candidates::Values(suggest_resource(lower, item_ids())),
@@ -177,7 +188,7 @@ fn argument_candidates(
         }
         BrigadierParser::ItemSlot => suggest(lower, slot_names(false)),
         BrigadierParser::ItemSlots => suggest(lower, slot_names(true)),
-        BrigadierParser::Time { .. } => {
+        BrigadierParser::Time(_) => {
             let number = !remaining.is_empty()
                 && remaining
                     .chars()
@@ -192,19 +203,20 @@ fn argument_candidates(
             }
         }
         BrigadierParser::Resource { registry_key }
-        | BrigadierParser::ResourceKey { registry_key }
         | BrigadierParser::ResourceSelector { registry_key } => {
             registry_candidates(registry_key, lower)
         }
-        BrigadierParser::ResourceOrTag { registry_key }
-        | BrigadierParser::ResourceOrTagKey { registry_key } => {
+        BrigadierParser::ResourceOrTag { registry_key } => {
             if remaining.starts_with('#') {
                 Candidates::AskServer
             } else {
                 registry_candidates(registry_key, lower)
             }
         }
-        BrigadierParser::String(_)
+        BrigadierParser::Word
+        | BrigadierParser::QuotedString
+        | BrigadierParser::GreedyString
+        | BrigadierParser::Pattern { .. }
         | BrigadierParser::Message
         | BrigadierParser::Integer(_)
         | BrigadierParser::Long(_)

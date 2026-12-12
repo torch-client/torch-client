@@ -343,10 +343,8 @@ pub fn make_basic_login_packet(
         common: CommonPlayerSpawnInfo {
             dimension_type,
             dimension,
-            seed: 0,
             game_type: GameMode::Survival,
             previous_game_type: OptionalGameType(None),
-            is_debug: false,
             is_flat: false,
             last_death_location: None,
             portal_cooldown: 0,
@@ -365,10 +363,8 @@ pub fn make_basic_respawn_packet(
         common: CommonPlayerSpawnInfo {
             dimension_type,
             dimension,
-            seed: 0,
             game_type: GameMode::Survival,
             previous_game_type: OptionalGameType(None),
-            is_debug: false,
             is_flat: false,
             last_death_location: None,
             portal_cooldown: 0,

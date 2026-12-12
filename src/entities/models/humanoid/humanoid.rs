@@ -553,7 +553,13 @@ fn is_undead_state(kind: azalea_registry::builtin::EntityKind) -> bool {
     use azalea_registry::builtin::EntityKind as K;
     matches!(
         kind,
-        K::Zombie | K::Husk | K::Drowned | K::Giant | K::ZombieVillager | K::ZombifiedPiglin
+        K::Zombie
+            | K::Husk
+            | K::Drowned
+            | K::Frostbite
+            | K::Giant
+            | K::ZombieVillager
+            | K::ZombifiedPiglin
     )
 }
 

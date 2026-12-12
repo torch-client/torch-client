@@ -121,6 +121,7 @@ impl From<EntityKind> for EntityDimensions {
             EntityKind::Fireball => EntityDimensions::new(1.0, 1.0),
             EntityKind::FireworkRocket => EntityDimensions::new(0.25, 0.25),
             EntityKind::FishingBobber => EntityDimensions::new(0.25, 0.25),
+            EntityKind::Frostbite => EntityDimensions::new(0.6, 1.95).eye_height(1.74),
             EntityKind::Fox => EntityDimensions::new(0.6, 0.7).eye_height(0.4),
             EntityKind::Frog => EntityDimensions::new(0.5, 0.5),
             EntityKind::FurnaceMinecart => EntityDimensions::new(0.98, 0.7),
@@ -135,6 +136,7 @@ impl From<EntityKind> for EntityDimensions {
             EntityKind::HopperMinecart => EntityDimensions::new(0.98, 0.7),
             EntityKind::Horse => EntityDimensions::new(1.39648, 1.6).eye_height(1.52),
             EntityKind::Husk => EntityDimensions::new(0.6, 1.95).eye_height(1.74),
+            EntityKind::IceBall => EntityDimensions::new(0.25, 0.25),
             EntityKind::Illusioner => EntityDimensions::new(0.6, 1.95),
             EntityKind::Interaction => EntityDimensions::new(0.0, 0.0),
             EntityKind::IronGolem => EntityDimensions::new(1.4, 2.7),
@@ -252,7 +254,9 @@ pub fn baby_dimensions(kind: EntityKind) -> EntityDimensions {
     let adult = EntityDimensions::from(kind);
     let sized = |width, height, eye| EntityDimensions::new(width, height).eye_height(eye);
     match kind {
-        EntityKind::Zombie | EntityKind::Drowned => sized(0.49, 0.98, 0.775),
+        EntityKind::Zombie | EntityKind::Drowned | EntityKind::Frostbite => {
+            sized(0.49, 0.98, 0.775)
+        }
         EntityKind::Husk => sized(0.49, 0.98, 0.825),
         EntityKind::ZombieVillager => sized(0.49, 0.98, 0.67),
         EntityKind::ZombifiedPiglin | EntityKind::Piglin => sized(0.49, 0.98, 0.78),

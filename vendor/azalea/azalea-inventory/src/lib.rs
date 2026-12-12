@@ -99,6 +99,9 @@ declare_menus! {
         player: 36,
         result: 1,
     },
+    Jukebox {
+        contents: 27,
+    },
     Anvil {
         first: 1,
         second: 1,

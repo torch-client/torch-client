@@ -149,7 +149,7 @@ fn datapack_description(registry: &str, name: &Identifier) -> Option<FormattedTe
     serde_json::from_value(json.get("description")?.clone()).ok()
 }
 
-const DISC_SONGS: [(&str, &str); 22] = [
+const DISC_SONGS: [(&str, &str); 23] = [
     ("music_disc_13", "13"),
     ("music_disc_cat", "cat"),
     ("music_disc_blocks", "blocks"),
@@ -172,6 +172,7 @@ const DISC_SONGS: [(&str, &str); 22] = [
     ("music_disc_pigstep", "pigstep"),
     ("music_disc_precipice", "precipice"),
     ("music_disc_tears", "tears"),
+    ("music_disc_flurry", "flurry"),
 ];
 
 fn jukebox_line(data: &ItemStackData, ctx: &Ctx, out: &mut Vec<Line>) {

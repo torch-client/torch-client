@@ -19,6 +19,11 @@ thiserror.workspace = true
 tokio = { workspace = true }
 tracing.workspace = true
 uuid = { workspace = true, features = ["serde", "v3"] }
+rand.workspace = true
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
 
 [dev-dependencies]
 env_logger.workspace = true

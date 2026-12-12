@@ -16,6 +16,7 @@ pub(crate) fn container_kind(menu: &Menu) -> ContainerKind {
         Menu::Generic9x4 { .. } => ContainerKind::Chest(4),
         Menu::Generic9x5 { .. } => ContainerKind::Chest(5),
         Menu::Generic9x6 { .. } => ContainerKind::Chest(6),
+        Menu::Jukebox { .. } => ContainerKind::Chest(3),
         Menu::Crafting { .. } => ContainerKind::Crafting,
         Menu::Furnace { .. } => ContainerKind::Furnace(FurnaceKind::Furnace),
         Menu::BlastFurnace { .. } => ContainerKind::Furnace(FurnaceKind::BlastFurnace),

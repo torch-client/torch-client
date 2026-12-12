@@ -410,7 +410,7 @@ fn add_steps(
         PositionPath::Linear(pos) => {
             s.add_step([pos.x, pos.y, pos.z], y_rot, x_rot, interpolation_steps)
         }
-        PositionPath::Stepped(steps) => {
+        PositionPath::Stepped { steps, .. } => {
             if y_rot == previous.y_rot && x_rot == previous.x_rot {
                 for step in steps {
                     s.add_step(
@@ -505,16 +505,19 @@ mod tests {
     fn a_stepped_path_visits_each_point() {
         let mut entity = Entity::new();
         let mut interp = Interpolation::stepped(2);
-        let path = PositionPath::Stepped(vec![
-            PositionStep {
-                pos: Vec3::new(1.0, 0.0, 0.0),
-                tick_offset: 1,
-            },
-            PositionStep {
-                pos: Vec3::new(1.0, 2.0, 0.0),
-                tick_offset: 1,
-            },
-        ]);
+        let path = PositionPath::Stepped {
+            steps: vec![
+                PositionStep {
+                    pos: Vec3::new(1.0, 0.0, 0.0),
+                    tick_offset: 1,
+                },
+                PositionStep {
+                    pos: Vec3::new(1.0, 2.0, 0.0),
+                    tick_offset: 1,
+                },
+            ],
+            start_immediately: false,
+        };
         interp.interpolate_to(entity.target(), Some(&path), Some((0.0, 0.0)));
         tick(&mut interp, &mut entity);
         assert_eq!(entity.pos, [1.0, 0.0, 0.0]);

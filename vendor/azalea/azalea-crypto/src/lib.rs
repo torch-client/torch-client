@@ -75,6 +75,18 @@ pub fn create_cipher(key: &[u8]) -> (Aes128CfbEnc, Aes128CfbDec) {
     )
 }
 
+pub fn create_cipher_pair(
+    inbound_key: &[u8],
+    inbound_iv: &[u8],
+    outbound_key: &[u8],
+    outbound_iv: &[u8],
+) -> (Aes128CfbEnc, Aes128CfbDec) {
+    (
+        Aes128CfbEnc::new_from_slices(outbound_key, outbound_iv).unwrap(),
+        Aes128CfbDec::new_from_slices(inbound_key, inbound_iv).unwrap(),
+    )
+}
+
 pub fn encrypt_packet(cipher: &mut Aes128CfbEnc, packet: &mut [u8]) {
     let (chunks, rest) = InOutBuf::from(packet).into_chunks();
     assert!(rest.is_empty());

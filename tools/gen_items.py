@@ -2,8 +2,8 @@
 """Generate Rust item metadata and creative-tab tables from vanilla Minecraft data.
 
     python3 gen_items.py [--assets PATH] [--source PATH] [--azalea PATH] [--output PATH]
-    --assets <crate>/reference/minecraft-26.3/assets/minecraft
-    --source <crate>/reference/minecraft-26.3/net/minecraft
+    --assets <crate>/reference/minecraft-26.4/assets/minecraft
+    --source <crate>/reference/minecraft-26.4/net/minecraft
     --azalea <crate>/vendor/azalea
     --output <crate>/src/generated_items.rs
     item id list      <assets>/items/*.json
@@ -132,6 +132,23 @@ def load_constant_ids(source: Path) -> Tuple[Dict[str, str], Dict[str, str]]:
         if block_const in blocks:
             items[const] = blocks[block_const]
 
+    # Field-declaration layout (decompiled sources): map the const name to
+    # the referenced BlockItemIds/ItemIds constant, and literal register ids.
+    for const, ref in re.findall(
+            r'public static final Item ([A-Z][A-Z0-9_]*) = register(?:Item|Block)\(\s*(?:ItemIds|BlockItemIds)\.([A-Z][A-Z0-9_]*)',
+            items_src):
+        items.setdefault(const, ref.lower())
+    for const, ref in re.findall(
+            r'public static final Block ([A-Z][A-Z0-9_]*) = register\w*\(\s*(?:BlockItemIds|BlockIds)\.([A-Z][A-Z0-9_]*)',
+            blocks_src):
+        blocks.setdefault(const, ref.lower())
+    for const, item_id in re.findall(
+            r'public static final Item ([A-Z][A-Z0-9_]*) = register\w*\("([a-z0-9_]+)"', items_src):
+        items.setdefault(const, item_id)
+    for const, item_id in re.findall(
+            r'public static final Block ([A-Z][A-Z0-9_]*) = register\w*\("([a-z0-9_]+)"', blocks_src):
+        blocks.setdefault(const, item_id)
+
     id_of: Dict[str, str] = {}
     for name in ('BlockItemIds.java', 'ItemIds.java'):
         path = source / 'references' / name
@@ -144,6 +161,11 @@ def load_constant_ids(source: Path) -> Tuple[Dict[str, str], Dict[str, str]]:
     for const, ref in re.findall(
             r'^\s{6}([A-Z][A-Z0-9_]*) = register(?:Item|Block)\((?:BlockItemIds|ItemIds)\.'
             r'([A-Z][A-Z0-9_]*)\b', items_src, re.M):
+        if ref in id_of:
+            items[const] = id_of[ref]
+    for const, ref in re.findall(
+            r'public static final Item ([A-Z][A-Z0-9_]*) = register(?:Item|Block)\(\s*(?:BlockItemIds|ItemIds)\.'
+            r'([A-Z][A-Z0-9_]*)\b', items_src):
         if ref in id_of:
             items[const] = id_of[ref]
     return blocks, items
@@ -183,7 +205,7 @@ def load_rarity_colors(source: Path) -> Dict[str, int]:
 
     rgb_of = {}
     color_src = (source / 'network' / 'chat' / 'TextColor.java').read_text()
-    for fmt, rgb in re.findall(r'^\s*(\w+) = named\("\w+", (\d+)\);', color_src, re.M):
+    for fmt, rgb in re.findall(r'(\w+) = named\("\w+", (\d+)\);', color_src):
         rgb_of[fmt] = int(rgb)
 
     colors = {}
@@ -203,7 +225,9 @@ def load_rarities(source: Path, item_ids: set,
 
     current: Optional[str] = None
     for line in text.splitlines():
-        m = re.match(r'^\s{6}([A-Z][A-Z0-9_]*) = ', line)
+        m = re.match(r'^\s{6}([A-Z][A-Z0-9_]*) = ', line) or re.search(
+            r'public static final Item ([A-Z][A-Z0-9_]*) =', line
+        )
         if m:
             const = m.group(1)
             current = items_map.get(const, const.lower())
@@ -289,17 +313,52 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
         r'ResourceKey<CreativeModeTab> (\w+) = createKey\("(\w+)"\);', '\n'.join(lines)))
 
     header_re = re.compile(
-        r'Registry\.register\(registry, \(ResourceKey\)(\w+), '
+        r'Registry\.register\(registry, (?:\(ResourceKey\))?(\w+), '
         r'CreativeModeTab\.builder\(CreativeModeTab\.Row\.(TOP|BOTTOM), (\d+)\)'
         r'\.title\(Component\.translatable\("([\w.]+)"\)\)\.icon\(')
 
     tabs: List[Tab] = []
     current: Optional[Tab] = None
+    pending_potion_call = False
     pending: Optional[List[str]] = None
     pending_family: Optional[str] = None
+    pending_const: Optional[str] = None
+    register_stage = 0
 
     for raw in lines:
         line = raw.strip()
+
+        # 26.4's decompiled source puts the register call, the tab constant
+        # and the builder on separate lines.
+        if line == 'Registry.register(':
+            register_stage = 1
+            continue
+        if register_stage == 1:
+            register_stage = 2 if line == 'registry,' else 0
+            continue
+        if register_stage == 2:
+            register_stage = 0
+            pending_const = line.rstrip(',')
+            continue
+        m = re.match(r'Registry\.register\(registry, (?:\(ResourceKey\))?(\w+),', line)
+        if m:
+            pending_const = m.group(1)
+            continue
+        m = re.search(
+            r'CreativeModeTab\.builder\(CreativeModeTab\.Row\.(TOP|BOTTOM), (\d+)\)',
+            line,
+        )
+        if m and pending_const is not None:
+            const, row, column = pending_const, m.group(1), m.group(2)
+            pending_const = None
+            tab_id = key_of_const.get(const)
+            if tab_id is None:
+                warnings.append(f"unknown tab constant {const}")
+                current = None
+                continue
+            current = Tab(tab_id, '', '', row.lower(), int(column))
+            tabs.append(current)
+            continue
 
         m = header_re.search(line)
         if m:
@@ -316,9 +375,15 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
         if current is None:
             continue
 
+        if not current.title_key:
+            m = re.search(r'\.title\(Component\.translatable\("([\w.]+)"\)\)', line)
+            if m:
+                current.title_key = m.group(1)
+                continue
+
         if not current.icon:
-            m = re.search(r'return new ItemStack\((?:\(ItemLike\))?(Items|Blocks)\.([A-Z][A-Z0-9_]*)'
-                          r'(?:\.(\w+)\(\))?\);', line)
+            m = re.search(r'(?:return )?new ItemStack\((?:\(ItemLike\))?(Items|Blocks)\.([A-Z][A-Z0-9_]*)'
+                          r'(?:\.(\w+)\(\))?\)\)?', line)
             if m:
                 holder, const, accessor = m.groups()
                 if accessor and const in colors:
@@ -371,7 +436,7 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
                 pending = None
             continue
 
-        m = re.search(r'\.accept\(\(ItemLike\)Items\.([A-Z][A-Z0-9_]*)\.(waxed|weathering)\(\)\.(\w+)\(\)\)', line)
+        m = re.search(r'\.accept\((?:\(ItemLike\))?Items\.([A-Z][A-Z0-9_]*)\.(waxed|weathering)\(\)\.(\w+)\(\)\)', line)
         if m:
             const, part, state = m.groups()
             if const in copper and state in ('unaffected', 'exposed', 'weathered', 'oxidized'):
@@ -381,7 +446,7 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
                 warnings.append(f"unknown accessor {const}.{part}().{state}() in {current.id}")
             continue
 
-        m = re.search(r'\.accept\(\(ItemLike\)(?:Items|Blocks)\.([A-Z][A-Z0-9_]*)\.(\w+)\(\)\)', line)
+        m = re.search(r'\.accept\((?:\(ItemLike\))?(?:Items|Blocks)\.([A-Z][A-Z0-9_]*)\.(\w+)\(\)\)', line)
         if m:
             base, state = m.groups()
             if base in colors:
@@ -392,7 +457,7 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
                 current.add(WEATHER_PREFIX[state] + base.lower())
             continue
 
-        m = re.search(r'\.accept\(\(ItemLike\)(Items|Blocks)\.([A-Z][A-Z0-9_]*)\)', line)
+        m = re.search(r'\.accept\((?:\(ItemLike\))?(Items|Blocks)\.([A-Z][A-Z0-9_]*)\)', line)
         if m:
             current.add(resolve(*m.groups()))
             continue
@@ -404,6 +469,20 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
         m = re.search(r'\w+\.set\w+OnStack\(new ItemStack\((Items|Blocks)\.([A-Z][A-Z0-9_]*)\)', line)
         if m:
             current.add(resolve(*m.groups()))
+            continue
+
+        if pending_potion_call:
+            a = re.search(r'(Items|Blocks)\.([A-Z][A-Z0-9_]*)', line)
+            if a:
+                current.add(resolve(*a.groups()))
+                pending_potion_call = False
+                continue
+        if 'generatePotionEffectTypes(' in line:
+            a = re.search(r'(Items|Blocks)\.([A-Z][A-Z0-9_]*)', line)
+            if a:
+                current.add(resolve(*a.groups()))
+            else:
+                pending_potion_call = True
             continue
 
         m = re.match(r'(generate\w+)\(', line)
@@ -440,7 +519,7 @@ def generate_rust(defs: List[dict], tabs: List[Tab], titles: Dict[str, str],
     out.append("// @generated by tools/gen_items.py — do not edit\n")
     out.append("//\n")
     out.append("// Item metadata and creative-tab contents extracted from the vanilla\n")
-    out.append("// assets and Java source under reference/minecraft-26.3/.\n")
+    out.append("// assets and Java source under reference/minecraft-26.4/.\n")
     out.append("// Regenerate with `python3 tools/gen_items.py`.\n")
     out.append("#![allow(dead_code)]\n\n")
 
@@ -615,8 +694,8 @@ mod tests {
 CRATE_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_ROOT = Path(os.environ.get(
     'MINECRAFT_ASSETS',
-    CRATE_ROOT / 'reference' / 'minecraft-26.3' / 'assets' / 'minecraft'))
-SOURCE_ROOT = CRATE_ROOT / 'reference' / 'minecraft-26.3' / 'net' / 'minecraft'
+    CRATE_ROOT / 'reference' / 'minecraft-26.4' / 'assets' / 'minecraft'))
+SOURCE_ROOT = CRATE_ROOT / 'reference' / 'minecraft-26.4' / 'net' / 'minecraft'
 
 EXPECTED_UNCOVERED = {
     'air', 'barrier', 'chain_command_block', 'command_block', 'command_block_minecart',

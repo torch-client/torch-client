@@ -9,6 +9,7 @@ const fn v(name: &'static str, protocol: i32) -> ProtocolVersion {
 }
 
 pub(crate) const VERSIONS: &[ProtocolVersion] = &[
+    v("26.4", 778),
     v("26.3", 777),
     v("26.2", 776),
     v("26.1.2", 775),
@@ -19,9 +20,13 @@ pub(crate) const VERSIONS: &[ProtocolVersion] = &[
     v("1.21.9", 773),
 ];
 
-pub(crate) const NATIVE: ProtocolVersion = v("26.3", 777);
+pub(crate) const NATIVE: ProtocolVersion = v("26.4", 778);
 
-const TRANSLATED: &[i32] = &[776, 775, 774];
+// 26.4 replaced the RSA login handshake with X25519, so the old
+// packet-level hop alone cannot authenticate against a pre-26.4 server.
+// Keep the tables for the later dual-crypto follow-up, but only 26.4 is
+// joinable until the login translation lands.
+const TRANSLATED: &[i32] = &[];
 
 pub(crate) fn joinable(protocol: i32) -> bool {
     protocol == NATIVE.protocol || TRANSLATED.contains(&protocol)
@@ -62,10 +67,7 @@ mod tests {
         assert_eq!(picked[0], NATIVE);
         assert_eq!(picked.len(), 1 + TRANSLATED.len());
         assert!(picked.iter().all(|v| joinable(v.protocol)));
-        assert_eq!(picked[0].name, "26.3");
-        assert_eq!(picked[1].name, "26.2");
-        assert_eq!(picked[2].name, "26.1.2");
-        assert_eq!(picked[3].name, "1.21.11");
+        assert_eq!(picked[0].name, "26.4");
     }
 
     #[test]
@@ -85,6 +87,7 @@ mod tests {
 
     #[test]
     fn lookups() {
+        assert_eq!(ProtocolVersion::from_protocol(778).unwrap().name, "26.4");
         assert_eq!(ProtocolVersion::from_protocol(777).unwrap().name, "26.3");
         assert_eq!(ProtocolVersion::from_protocol(776).unwrap().name, "26.2");
         assert_eq!(ProtocolVersion::from_protocol(775).unwrap().name, "26.1.2");
@@ -98,10 +101,11 @@ mod tests {
     #[test]
     fn a_translated_version_is_joinable_and_an_unknown_one_is_not() {
         assert!(joinable(NATIVE.protocol));
-        assert!(joinable(777));
-        assert!(joinable(776));
-        assert!(joinable(775));
-        assert!(joinable(774));
+        assert!(joinable(778));
+        assert!(!joinable(777), "pre-26.4 needs the old RSA login");
+        assert!(!joinable(776));
+        assert!(!joinable(775));
+        assert!(!joinable(774));
         assert!(!joinable(773), "1.21.10 has no tables and no hop");
         assert!(!joinable(47));
     }

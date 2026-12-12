@@ -68,7 +68,7 @@ pub fn chunk_columns(
         .states
         .resize(sec_count * SECTION_CELLS, BlockState::AIR);
     scratch.biomes.clear();
-    scratch.biomes.resize(sec_count * 64, u8::MAX);
+    scratch.biomes.resize(sec_count * 4096, u8::MAX);
     for (i, section) in chunk.sections.iter().enumerate().take(sec_count) {
         if section.block_count > 0 {
             section
@@ -78,13 +78,13 @@ pub fn chunk_columns(
         if i < lowest_sec {
             continue;
         }
-        for cell in 0..64usize {
+        for cell in 0..4096usize {
             let biome = section.get_biome(ChunkSectionBiomePos {
-                x: (cell & 3) as u8,
-                y: (cell >> 4) as u8,
-                z: ((cell >> 2) & 3) as u8,
+                x: (cell & 15) as u8,
+                y: (cell >> 8) as u8,
+                z: ((cell >> 4) & 15) as u8,
             });
-            scratch.biomes[i * 64 + cell] = biomes
+            scratch.biomes[i * 4096 + cell] = biomes
                 .get(biome.protocol_id() as usize)
                 .copied()
                 .unwrap_or(u8::MAX);
@@ -129,7 +129,7 @@ pub fn chunk_columns(
     };
     let biome_at = |x: usize, y: i32, z: usize| -> u8 {
         let rel = (y.clamp(min_y, exclusive_max - 1) - min_y) as usize;
-        biome_cells[(rel >> 4) * 64 + ((rel & 15) >> 2) * 16 + (z >> 2) * 4 + (x >> 2)]
+        biome_cells[(rel >> 4) * 4096 + ((rel & 15) << 8 | z << 4 | x)]
     };
     let top_of_highest = min_y + (highest_sec as i32 + 1) * 16 - 1;
 

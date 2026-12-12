@@ -362,6 +362,8 @@ impl RawConnection {
         conn.network = Some(NetworkConnection {
             reader,
             enc_cipher: writer.enc_cipher,
+            pending_keys: None,
+            pending_compression: None,
             network_packet_writer_tx,
             writer_task,
         });
@@ -504,6 +506,8 @@ fn traced<P: ProtocolPacket>(
 pub struct NetworkConnection {
     reader: RawReadConnection,
     pub enc_cipher: Option<Aes128CfbEnc>,
+    pending_keys: Option<azalea_auth::key_exchange::KeyResponse>,
+    pending_compression: Option<u32>,
 
     pub writer_task: bevy_tasks::Task<()>,
     network_packet_writer_tx: mpsc::UnboundedSender<Box<[u8]>>,
@@ -561,6 +565,38 @@ impl NetworkConnection {
     pub fn set_compression_threshold(&mut self, threshold: Option<u32>) {
         trace!("Set compression threshold to {threshold:?}");
         self.reader.compression_threshold = threshold;
+    }
+    pub fn set_pending_compression(&mut self, threshold: Option<u32>) {
+        self.pending_compression = threshold;
+    }
+    pub fn set_pending_keys(&mut self, keys: azalea_auth::key_exchange::KeyResponse) {
+        self.pending_keys = Some(keys);
+    }
+    /// Applies the 26.4 connection options. Encryption needs the pending key
+    /// exchange; compression needs the threshold from `setup_compression`.
+    pub fn apply_connection_options(&mut self, options: u8) {
+        if options & 1 != 0 {
+            let Some(keys) = self.pending_keys.take() else {
+                error!("server asked for encryption before the key exchange finished");
+                return;
+            };
+            trace!("Enabled protocol encryption");
+            let (enc_cipher, dec_cipher) = azalea_crypto::create_cipher_pair(
+                &keys.inbound().key,
+                &keys.inbound().iv,
+                &keys.outbound().key,
+                &keys.outbound().iv,
+            );
+            self.reader.dec_cipher = Some(dec_cipher);
+            self.enc_cipher = Some(enc_cipher);
+        }
+        if options & 2 != 0 {
+            if let Some(threshold) = self.pending_compression.take() {
+                self.set_compression_threshold(Some(threshold));
+            } else {
+                error!("server asked for compression before its threshold arrived");
+            }
+        }
     }
     pub fn set_encryption_key(&mut self, key: [u8; 16]) {
         trace!("Enabled protocol encryption");

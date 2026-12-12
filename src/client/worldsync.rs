@@ -1380,7 +1380,7 @@ pub(crate) fn set_dimension(
     crate::renderer::dimension::set_current(Dimension::from_path(&path));
     crate::renderer::dimension::set_level(&common.dimension);
     crate::renderer::dimension::set_sea_level(common.sea_level);
-    crate::modules::seed_xray::spawned(common.seed);
+    crate::modules::seed_xray::spawned(0); // 26.4 no longer sends the seed
     crate::modules::sound_esp::spawned(&common.dimension.to_string());
     crate::modules::basefinder::spawned(&common.dimension.to_string());
     #[cfg(feature = "world_download")]

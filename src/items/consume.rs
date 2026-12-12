@@ -13,7 +13,7 @@ pub struct Consumption {
     pub drink: bool,
     pub particles: bool,
     #[cfg_attr(not(feature = "audio"), allow(dead_code))]
-    pub sound: Holder<SoundEvent, CustomSound>,
+    pub sound: Option<Holder<SoundEvent, CustomSound>>,
 }
 
 impl Consumption {
@@ -43,7 +43,7 @@ mod tests {
             ticks,
             drink: false,
             particles: true,
-            sound: Holder::Reference(SoundEvent::EntityGenericEat),
+            sound: Some(Holder::Reference(SoundEvent::EntityGenericEat)),
         }
     }
 

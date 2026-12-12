@@ -820,18 +820,20 @@ fn spawn_particles(
                 blasts += 1;
                 let Some(atlas) = atlas else { continue };
                 let c = explosion.center;
-                add_level_particle(
-                    &mut live.0,
-                    atlas,
-                    world,
-                    rng,
-                    status,
-                    &explosion.particle,
-                    SpawnGate::normal(&explosion.particle),
-                    DVec3::from_array(c),
-                    Vec3::X,
-                    eye,
-                );
+                if let Some(particle) = &explosion.particle {
+                    add_level_particle(
+                        &mut live.0,
+                        atlas,
+                        world,
+                        rng,
+                        status,
+                        particle,
+                        SpawnGate::normal(particle),
+                        DVec3::from_array(c),
+                        Vec3::X,
+                        eye,
+                    );
+                }
                 if !explosion.block_particles.is_empty() {
                     explosions.push(explosion);
                 }
@@ -2448,18 +2450,28 @@ fn emit_ambient(
         Ambient::BubbleColumn { drag } => {
             if drag {
                 ctx.emit(
-                    &P::CurrentDown,
+                    &P::CurrentDown(azalea::entity::particle::WaterCurrentDownParticle::default()),
                     rel(cell, [0.5, 0.8, 0.0]),
                     Vec3::ZERO,
                     true,
                 );
             } else {
                 let up = Vec3::new(0.0, 0.04, 0.0);
-                ctx.emit(&P::BubbleColumnUp, rel(cell, [0.5, 0.0, 0.5]), up, true);
+                ctx.emit(
+                    &P::BubbleColumnUp(azalea::entity::particle::BubbleColumnUpParticle::default()),
+                    rel(cell, [0.5, 0.0, 0.5]),
+                    up,
+                    true,
+                );
                 let x = ctx.f32();
                 let y = ctx.f32();
                 let z = ctx.f32();
-                ctx.emit(&P::BubbleColumnUp, rel(cell, [x, y, z]), up, true);
+                ctx.emit(
+                    &P::BubbleColumnUp(azalea::entity::particle::BubbleColumnUpParticle::default()),
+                    rel(cell, [x, y, z]),
+                    up,
+                    true,
+                );
             }
             if ctx.one_in(200) {
                 let event = if drag {
@@ -3172,6 +3184,7 @@ fn particle_name(particle: &azalea::entity::particle::Particle) -> &'static str 
         Particle::EntityEffect(_) => "entity_effect",
         Particle::ExplosionEmitter => "explosion_emitter",
         Particle::Explosion => "explosion",
+        Particle::Freezing => "freezing",
         Particle::Gust => "gust",
         Particle::SmallGust => "small_gust",
         Particle::GustEmitterLarge => "gust_emitter_large",
@@ -3205,7 +3218,6 @@ fn particle_name(particle: &azalea::entity::particle::Particle) -> &'static str 
         Particle::ResetMobGrowth => "reset_mob_growth",
         Particle::ItemSlime => "item_slime",
         Particle::ItemCobweb => "item_cobweb",
-        Particle::ItemSnowball => "item_snowball",
         Particle::LargeSmoke => "large_smoke",
         Particle::Lava => "lava",
         Particle::Mycelium => "mycelium",
@@ -3224,8 +3236,8 @@ fn particle_name(particle: &azalea::entity::particle::Particle) -> &'static str 
         Particle::Splash => "splash",
         Particle::Witch => "witch",
         Particle::BubblePop => "bubble_pop",
-        Particle::CurrentDown => "current_down",
-        Particle::BubbleColumnUp => "bubble_column_up",
+        Particle::CurrentDown(_) => "current_down",
+        Particle::BubbleColumnUp(_) => "bubble_column_up",
         Particle::Nautilus => "nautilus",
         Particle::Dolphin => "dolphin",
         Particle::CampfireCosySmoke => "campfire_cosy_smoke",
@@ -3570,7 +3582,6 @@ fn recipe(
             rng,
         ),
         P::ItemSlime => item_recipe(atlas, "slime_ball", None, rng),
-        P::ItemSnowball => item_recipe(atlas, "snowball", None, rng),
         P::ItemCobweb => item_recipe(atlas, "cobweb", None, rng),
 
         P::DrippingWater => drip_recipe(atlas, name, Drip::Water, DripStage::Hang, rng),
@@ -3674,6 +3685,17 @@ fn recipe(
             r.velocity = base_velocity(Vec3::ZERO, rng);
             r.gravity = 1.0;
             r.size /= 2.0;
+            Some(r)
+        }
+
+        P::Freezing => {
+            let mut r = base_recipe(Sprite::Animated(atlas.sheet_index(name)?), rng);
+            r.velocity = arg * 0.1;
+            r.gravity = 0.1;
+            r.friction = Vec3::splat(0.96);
+            r.size *= 0.75;
+            r.lifetime = short_lifetime(rng);
+            r.flags = 0;
             Some(r)
         }
 

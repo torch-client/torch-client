@@ -215,7 +215,7 @@ fn survives(
     let kind = state.as_block_kind();
     let id = kind.to_str();
     let below = || block_at(pos.down(1)).unwrap_or(BlockState::AIR);
-    if id.ends_with("amethyst_bud") || id.ends_with("amethyst_cluster") {
+    if id.ends_with("amethyst_bud") || id.ends_with("amethyst_cluster") || id == "ice_crystal" {
         let Some(facing) = Box::<dyn BlockTrait>::from(state)
             .get_property("facing")
             .and_then(direction_from_name)
@@ -586,6 +586,9 @@ fn state_for_placement(
                 block_at,
             );
         }
+        BlockKind::Icicle => {
+            return icicle_placement(placed, pitch, yaw, pos, replaced_state, block_at);
+        }
         BlockKind::BrownMushroomBlock | BlockKind::RedMushroomBlock | BlockKind::MushroomStem => {
             return huge_mushroom_placement(placed, block, pos, block_at);
         }
@@ -912,11 +915,20 @@ fn dripstone_placement_valid(
     tip: Direction,
     block_at: &dyn Fn(BlockPos) -> Option<BlockState>,
 ) -> bool {
+    dripstone_placement_valid_kind(pos, tip, BlockKind::PointedDripstone, block_at)
+}
+
+fn dripstone_placement_valid_kind(
+    pos: BlockPos,
+    tip: Direction,
+    kind: BlockKind,
+    block_at: &dyn Fn(BlockPos) -> Option<BlockState>,
+) -> bool {
     let behind_pos = pos + tip.opposite().normal();
     let Some(behind) = block_at(behind_pos) else {
         return false;
     };
-    is_face_sturdy(behind, tip) || is_dripstone_facing(behind, tip)
+    is_face_sturdy(behind, tip) || is_dripstone_facing_kind(behind, tip, kind)
 }
 
 fn dripstone_thickness(
@@ -953,15 +965,95 @@ fn dripstone_thickness(
 }
 
 fn is_dripstone_facing(state: BlockState, tip: Direction) -> bool {
-    state.as_block_kind() == BlockKind::PointedDripstone
+    is_dripstone_facing_kind(state, tip, BlockKind::PointedDripstone)
+}
+
+fn is_dripstone_facing_kind(state: BlockState, tip: Direction, kind: BlockKind) -> bool {
+    state.as_block_kind() == kind
         && Box::<dyn BlockTrait>::from(state).get_property("vertical_direction")
             == Some(direction_name(tip))
 }
 
 fn dripstone_thickness_of(state: BlockState) -> Option<&'static str> {
-    (state.as_block_kind() == BlockKind::PointedDripstone)
+    dripstone_thickness_of_kind(state, BlockKind::PointedDripstone)
+}
+
+fn dripstone_thickness_of_kind(state: BlockState, kind: BlockKind) -> Option<&'static str> {
+    (state.as_block_kind() == kind)
         .then(|| Box::<dyn BlockTrait>::from(state).get_property("thickness"))
         .flatten()
+}
+
+fn icicle_placement(
+    mut placed: Box<dyn BlockTrait>,
+    pitch: f32,
+    yaw: f32,
+    pos: BlockPos,
+    replaced_state: BlockState,
+    block_at: &dyn Fn(BlockPos) -> Option<BlockState>,
+) -> Option<BlockState> {
+    let looking = if look_vector(yaw, pitch).y > 0. {
+        Direction::Up
+    } else {
+        Direction::Down
+    };
+    let default_tip = looking.opposite();
+    let tip = if dripstone_placement_valid_kind(pos, default_tip, BlockKind::Icicle, block_at) {
+        default_tip
+    } else if dripstone_placement_valid_kind(
+        pos,
+        default_tip.opposite(),
+        BlockKind::Icicle,
+        block_at,
+    ) {
+        default_tip.opposite()
+    } else {
+        return None;
+    };
+    let thickness = icicle_thickness(pos, tip, block_at);
+    // attached: stalactite start (nothing but support above) or stalagmite
+    // start (nothing but support below) — IcicleBlock.getStateForPlacement.
+    let attached = match tip {
+        Direction::Down => {
+            block_at(pos.up(1)).is_some_and(|s| s.as_block_kind() != BlockKind::Icicle)
+        }
+        Direction::Up => {
+            block_at(pos.down(1)).is_some_and(|s| s.as_block_kind() != BlockKind::Icicle)
+        }
+        _ => false,
+    };
+    let _ = placed.set_property("vertical_direction", direction_name(tip));
+    let _ = placed.set_property("thickness", thickness);
+    let _ = placed.set_property("attached", bool_str(attached));
+    let _ = placed.set_property("waterlogged", bool_str(is_water_source(replaced_state)));
+    Some(placed.as_block_state())
+}
+
+fn icicle_thickness(
+    pos: BlockPos,
+    tip: Direction,
+    block_at: &dyn Fn(BlockPos) -> Option<BlockState>,
+) -> &'static str {
+    // IcicleBlock.shouldMergeTips() is false: opposing tips never merge.
+    let base = tip.opposite();
+    let in_front = block_at(pos + tip.normal()).unwrap_or(BlockState::AIR);
+    if is_dripstone_facing_kind(in_front, base, BlockKind::Icicle) {
+        return "tip";
+    }
+    if !is_dripstone_facing_kind(in_front, tip, BlockKind::Icicle) {
+        return "tip";
+    }
+    match dripstone_thickness_of_kind(in_front, BlockKind::Icicle) {
+        Some("tip") | Some("tip_merge") => "frustum",
+        _ => {
+            let behind = block_at(pos + base.normal()).unwrap_or(BlockState::AIR);
+            if is_dripstone_facing_kind(behind, tip, BlockKind::Icicle) {
+                "middle"
+            } else {
+                "base"
+            }
+        }
+    }
 }
 
 fn huge_mushroom_placement(
@@ -1325,6 +1417,7 @@ fn exceptional_facing(
         || id.ends_with("lightning_rod")
         || id.ends_with("amethyst_bud")
         || id.ends_with("amethyst_cluster")
+        || id == "ice_crystal"
     {
         return Some(hit.direction);
     }

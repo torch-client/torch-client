@@ -1,0 +1,7 @@
+{
+ "from": {"version": "26.3", "protocol": 777},
+ "to": {"version": "26.4", "protocol": 778},
+ "entity_types": {
+  "zombie_villager": [[19, 1]]
+ }
+}

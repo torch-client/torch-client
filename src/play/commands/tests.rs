@@ -1,5 +1,5 @@
 use azalea_protocol::packets::game::c_commands::{
-    BrigadierNodeStub, BrigadierNumber, BrigadierParser, BrigadierString, NodeType,
+    BrigadierNodeStub, BrigadierNumber, BrigadierParser, CustomSuggestion, NodeType,
 };
 
 use super::candidates::matches_sub_str;
@@ -46,10 +46,8 @@ fn ask_server_argument(name: &str, children: Vec<u32>) -> BrigadierNodeStub {
         redirect_node: None,
         node_type: NodeType::Argument {
             name: name.to_string(),
-            parser: BrigadierParser::String(BrigadierString::SingleWord),
-            suggestions_type: Some(azalea_registry::identifier::Identifier::new(
-                "minecraft:ask_server",
-            )),
+            parser: BrigadierParser::Word,
+            suggestions_type: Some(CustomSuggestion::AskServer),
         },
         is_restricted: false,
     }
@@ -384,8 +382,22 @@ fn teleport_tree() -> CommandTree {
         },
         literal("teleport", vec![2, 4, 5], false),
         argument("targets", entities, vec![3, 7], false),
-        argument("location", BrigadierParser::Vec3, vec![], true),
-        argument("location", BrigadierParser::Vec3, vec![], true),
+        argument(
+            "location",
+            BrigadierParser::Vec3 {
+                center_correct: true,
+            },
+            vec![],
+            true,
+        ),
+        argument(
+            "location",
+            BrigadierParser::Vec3 {
+                center_correct: true,
+            },
+            vec![],
+            true,
+        ),
         argument("destination", entity.clone(), vec![], true),
         literal("tp", vec![], false),
         argument("destination", entity, vec![], true),
@@ -585,12 +597,7 @@ fn usage_lines_come_from_the_node_under_the_cursor() {
 fn quoted_arguments_parse_as_one_token() {
     let input = chars("\"two words\" tail");
     let mut cursor = 0;
-    parse_argument(
-        &BrigadierParser::String(BrigadierString::QuotablePhrase),
-        &input,
-        &mut cursor,
-    )
-    .unwrap();
+    parse_argument(&BrigadierParser::QuotedString, &input, &mut cursor).unwrap();
     assert_eq!(cursor, 11);
 }
 
@@ -600,6 +607,67 @@ fn greedy_phrases_take_the_rest() {
     let mut cursor = 0;
     parse_argument(&BrigadierParser::Message, &input, &mut cursor).unwrap();
     assert_eq!(cursor, input.len());
+
+    let mut cursor = 0;
+    parse_argument(&BrigadierParser::GreedyString, &input, &mut cursor).unwrap();
+    assert_eq!(cursor, input.len());
+}
+
+#[test]
+fn time_bounds_are_enforced_in_ticks() {
+    let parser = BrigadierParser::Time(BrigadierNumber::new(Some(0), Some(200)));
+    for ok in ["100", "5s", "0.005d"] {
+        let mut cursor = 0;
+        assert!(
+            parse_argument(&parser, &chars(ok), &mut cursor).is_ok(),
+            "{ok}"
+        );
+        assert_eq!(cursor, ok.chars().count(), "{ok}");
+    }
+    let mut cursor = 0;
+    let err = parse_argument(&parser, &chars("20s"), &mut cursor).unwrap_err();
+    assert_eq!(err, "Time must not be more than 200: found 400");
+    let mut cursor = 0;
+    let err = parse_argument(&parser, &chars("-1"), &mut cursor).unwrap_err();
+    assert_eq!(err, "Time must not be less than 0: found -1");
+}
+
+#[test]
+fn literal_suggestions_come_from_the_packet() {
+    let stubs = vec![
+        BrigadierNodeStub {
+            is_executable: false,
+            children: vec![1],
+            redirect_node: None,
+            node_type: NodeType::Root,
+            is_restricted: false,
+        },
+        literal("pick", vec![2], false),
+        BrigadierNodeStub {
+            is_executable: true,
+            children: vec![],
+            redirect_node: None,
+            node_type: NodeType::Argument {
+                name: "color".to_string(),
+                parser: BrigadierParser::Word,
+                suggestions_type: Some(CustomSuggestion::Literal {
+                    values: vec!["red".to_string(), "blue".to_string()],
+                }),
+            },
+            is_restricted: false,
+        },
+    ];
+    let tree = CommandTree::from_stubs(&stubs, 0);
+    let info = update_command_info(
+        Some(&tree),
+        "/pick r",
+        7,
+        &Source::default(),
+        Options::CHAT,
+        None,
+    );
+    assert_eq!(texts(&info.suggestions), vec!["red".to_string()]);
+    assert_eq!(info.ask_server, None);
 }
 
 #[test]

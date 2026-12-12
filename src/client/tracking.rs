@@ -782,7 +782,7 @@ pub(crate) fn sync_entity(id: i32, path: &PositionPath, y_rot: f32, x_rot: f32) 
     if let Some(mover) = mover.as_deref_mut() {
         mover.codec.set_base(path.end_position());
     }
-    if driven || matches!(path, PositionPath::Stepped(steps) if steps.is_empty()) {
+    if driven || matches!(path, PositionPath::Stepped { steps, .. } if steps.is_empty()) {
         return;
     }
     apply_move(id, mover, &EntityMove::Sync { path, y_rot, x_rot });

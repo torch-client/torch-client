@@ -1,4 +1,4 @@
-use azalea_protocol::packets::game::c_commands::{BrigadierParser, BrigadierString};
+use azalea_protocol::packets::game::c_commands::BrigadierParser;
 
 use super::suggestion::Range;
 use super::tree::{CommandTree, NodeKind};
@@ -518,22 +518,47 @@ pub(super) fn parse_argument(
             let v: f64 = read_bounded(input, cursor, "double")?;
             check_range("Double", v, n.min, n.max).inspect_err(|_| *cursor = start)
         }
-        BrigadierParser::String(kind) => match kind {
-            BrigadierString::SingleWord => {
-                read_unquoted(input, cursor);
+        BrigadierParser::Word => {
+            read_unquoted(input, cursor);
+            Ok(())
+        }
+        BrigadierParser::QuotedString => read_quotable(input, cursor).map(|_| ()),
+        BrigadierParser::GreedyString => {
+            *cursor = input.len();
+            Ok(())
+        }
+        BrigadierParser::Time(bounds) => {
+            // Vanilla TimeArgument: a double with an optional unit suffix
+            // (d=24000, s=20, t=""/none=1 ticks), rounded, bounds-checked.
+            let value: f64 = read_bounded(input, cursor, "time")?;
+            let unit_start = *cursor;
+            let unit = read_unquoted(input, cursor);
+            let factor = match unit.as_str() {
+                "d" => 24000.0,
+                "s" => 20.0,
+                "" | "t" => 1.0,
+                other => {
+                    *cursor = unit_start;
+                    return Err(format!("Invalid time unit '{other}'"));
+                }
+            };
+            let ticks = (value * factor).round();
+            let min = bounds.min.unwrap_or(i32::MIN) as f64;
+            let max = bounds.max.unwrap_or(i32::MAX) as f64;
+            if ticks < min {
+                Err(format!("Time must not be less than {min}: found {ticks}"))
+            } else if ticks > max {
+                Err(format!("Time must not be more than {max}: found {ticks}"))
+            } else {
                 Ok(())
             }
-            BrigadierString::QuotablePhrase => read_quotable(input, cursor).map(|_| ()),
-            BrigadierString::GreedyPhrase => {
-                *cursor = input.len();
-                Ok(())
-            }
-        },
+            .inspect_err(|_| *cursor = start)
+        }
         BrigadierParser::Message => {
             *cursor = input.len();
             Ok(())
         }
-        BrigadierParser::FormattedText | BrigadierParser::Style | BrigadierParser::NbtTag => {
+        BrigadierParser::Component | BrigadierParser::Style | BrigadierParser::NbtTag => {
             match input.get(*cursor) {
                 Some('{') => read_balanced(input, cursor, '{', '}'),
                 Some('[') => read_balanced(input, cursor, '[', ']'),
@@ -551,9 +576,11 @@ pub(super) fn parse_argument(
             }
         }
         BrigadierParser::BlockPos => read_coordinates(input, cursor, 3, true, true),
-        BrigadierParser::Vec3 => read_coordinates(input, cursor, 3, false, true),
+        // center_correct only changes server-side interpretation (auto-centering
+        // on .5), never the typed syntax, so parsing ignores it.
+        BrigadierParser::Vec3 { .. } => read_coordinates(input, cursor, 3, false, true),
         BrigadierParser::ColumnPos => read_coordinates(input, cursor, 2, true, false),
-        BrigadierParser::Vec2 => read_coordinates(input, cursor, 2, false, false),
+        BrigadierParser::Vec2 { .. } => read_coordinates(input, cursor, 2, false, false),
         BrigadierParser::Rotation => read_coordinates(input, cursor, 2, false, false),
         BrigadierParser::BlockState
         | BrigadierParser::BlockPredicate

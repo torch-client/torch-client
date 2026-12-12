@@ -78,6 +78,7 @@ pub fn process_packet(ecs: &mut World, player: Entity, packet: &ClientboundGameP
             light_update,
             level_chunk_with_light,
             add_entity,
+            add_entity_motion,
             set_entity_data,
             update_attributes,
             set_entity_motion,
@@ -673,6 +674,37 @@ impl GamePacketHandler<'_> {
                 entity: self.player,
                 pos: ChunkPos::new(p.x, p.z),
             });
+        });
+    }
+
+    pub fn add_entity_motion(&mut self, p: &ClientboundAddEntityMotion) {
+        debug!("Got add entity motion packet {p:?}");
+
+        as_system::<(
+            Commands,
+            Query<(&EntityIdIndex, &WorldHolder)>,
+            EntityUpdateQuery,
+        )>(self.ecs, |(mut commands, query, entity_update_query)| {
+            let (entity_id_index, world_holder) = query.get(self.player).unwrap();
+
+            let Some(entity) = entity_id_index.get_by_minecraft_entity(p.entity_id) else {
+                debug!(
+                    "Got add entity motion packet for unknown entity id {}",
+                    p.entity_id
+                );
+                return;
+            };
+
+            let data = KnockbackData::Add(p.impulse.to_vec3());
+
+            if should_apply_entity_update(
+                &mut commands,
+                &mut world_holder.partial.write(),
+                entity,
+                entity_update_query,
+            ) {
+                commands.trigger(KnockbackEvent { entity, data });
+            }
         });
     }
 
@@ -1439,13 +1471,8 @@ impl GamePacketHandler<'_> {
     pub fn explode(&mut self, p: &ClientboundExplode) {
         debug!("Got explode packet {p:?}");
 
-        as_system::<Commands>(self.ecs, |mut knockback_events| {
-            if let Some(knockback) = p.player_knockback {
-                knockback_events.trigger(KnockbackEvent {
-                    entity: self.player,
-                    data: KnockbackData::Add(knockback),
-                });
-            }
+        as_system::<Commands>(self.ecs, |_commands| {
+            let _ = p;
         });
     }
 

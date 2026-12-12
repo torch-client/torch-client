@@ -569,7 +569,11 @@ mod tests {
             SectionPos::new(4, 5, 6),
             BlockState::try_from(BlockState::MAX_STATE).unwrap(),
         );
-        let biomes = PalettedContainer::new();
+        let mut biomes = PalettedContainer::new();
+        biomes.set(
+            SectionPos::new(15, 15, 15),
+            Biome::try_from(5_u32).unwrap(),
+        );
         let section = Section {
             block_count: 2,
             fluid_count: 0,
@@ -675,13 +679,26 @@ mod tests {
         let biome_of = |chunk: &Chunk, section: usize| {
             chunk.sections[section].biomes.get_at_index(0).protocol_id()
         };
+        let last_biome_of = |chunk: &Chunk, section: usize| {
+            chunk.sections[section].biomes.get_at_index(4095).protocol_id()
+        };
         let mut chunk = Chunk::default();
         let version = chunk.version();
-        let mut bytes = [0, 5].repeat(chunk.sections.len());
-        bytes.push(9);
+        // Indirect 1-bit palettes: [sent=1, palette len=2, entries 0 and 5]
+        // followed by 4096 cells at 1 bit (64 longs), with only cell 0
+        // selecting palette entry 1 (biome 5).
+        let mut bytes = Vec::new();
+        for _ in 0..chunk.sections.len() {
+            bytes.extend([1, 2, 0, 5]);
+            1_u64.azalea_write(&mut bytes).unwrap();
+            for _ in 1..64 {
+                0_u64.azalea_write(&mut bytes).unwrap();
+            }
+        }
 
         chunk.replace_biomes(&bytes, 65).unwrap();
         assert!((0..chunk.sections.len()).all(|i| biome_of(&chunk, i) == 5));
+        assert!((0..chunk.sections.len()).all(|i| last_biome_of(&chunk, i) == 0));
         assert_ne!(chunk.version(), version);
 
         let version = chunk.version();

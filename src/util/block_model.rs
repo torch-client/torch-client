@@ -46,6 +46,7 @@ const SKIP_SAME: &[&str] = &[
     "tinted_glass",
     "ice",
     "blue_ice",
+    "brittle_ice",
     "frosted_ice",
     "honey_block",
     "slime_block",
@@ -231,7 +232,13 @@ pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> Ren
 fn translucent_layer(name: &str) -> bool {
     matches!(
         name,
-        "ice" | "frosted_ice" | "slime_block" | "honey_block" | "tinted_glass" | "nether_portal"
+        "ice"
+            | "brittle_ice"
+            | "frosted_ice"
+            | "slime_block"
+            | "honey_block"
+            | "tinted_glass"
+            | "nether_portal"
     ) || name.ends_with("_stained_glass")
         || name.ends_with("_stained_glass_pane")
 }

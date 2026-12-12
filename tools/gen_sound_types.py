@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import json
 import re
 import sys
 from collections import Counter
@@ -9,33 +10,48 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 _ap = argparse.ArgumentParser(description="Generate src/blocks/sound_types.rs.")
-_ap.add_argument("--version", default="26.3",
-                 help="reference/minecraft-<version> tree to read (default 26.3)")
-MC = ROOT / "reference" / f"minecraft-{_ap.parse_args().version}" / "net/minecraft"
+_ap.add_argument("--version", default="26.4",
+                 help="reference/minecraft-<version> tree to read (default 26.4)")
+_args = _ap.parse_args()
+MC = ROOT / "reference" / f"minecraft-{_args.version}" / "net/minecraft"
+DATA = ROOT / "reference" / f"minecraft-{_args.version}" / "data/minecraft/block_sound_set"
 BLOCK = MC / "world/level/block"
 PROPERTIES = BLOCK / "state/properties"
+SOUNDS = BLOCK / "sounds"
 KINDS = ROOT / "vendor/azalea/azalea-registry/src/builtin.rs"
 OUT = ROOT / "src/blocks/sound_types.rs"
 
+# `BlockBehaviour.Properties.blockSoundSet` defaults to STONE in 26.4, so a
+# block with no `.sound(...)` (and no copying helper) sounds like stone.
 DEFAULT = "STONE"
+# Row 0: no set at all (`Properties.noSound()`, like `BlockSoundSet.EMPTY`).
+NONE = "NONE"
 COLORS = ("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
           "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black")
 WEATHER_PREFIXES = ("", "exposed_", "weathered_", "oxidized_", "waxed_", "waxed_exposed_",
                     "waxed_weathered_", "waxed_oxidized_")
+# Constructors that call `properties.sound(type.blockSoundSet())` (or the
+# hanging-sign variant) themselves, overriding the registration's properties:
+# the block's set and toggle events come from the BlockSetType/WoodType.
 SETTERS = {
-    "DoorBlock": ("BlockSetType", "sound", ("door_open", "door_close")),
-    "TrapDoorBlock": ("BlockSetType", "sound", ("trapdoor_open", "trapdoor_close")),
-    "ButtonBlock": ("BlockSetType", "sound", ("button_on", "button_off")),
-    "BasePressurePlateBlock": ("BlockSetType", "sound", ("plate_on", "plate_off")),
-    "FenceGateBlock": ("WoodType", "sound", ("gate_open", "gate_close")),
-    "StandingSignBlock": ("WoodType", "sound", None),
-    "WallSignBlock": ("WoodType", "sound", None),
-    "CeilingHangingSignBlock": ("WoodType", "hanging", None),
-    "WallHangingSignBlock": ("WoodType", "hanging", None),
+    "DoorBlock": ("BlockSetType", "blockSoundSet", ("door_open", "door_close")),
+    "TrapDoorBlock": ("BlockSetType", "blockSoundSet", ("trapdoor_open", "trapdoor_close")),
+    "ButtonBlock": ("BlockSetType", "blockSoundSet", ("button_on", "button_off")),
+    "BasePressurePlateBlock": ("BlockSetType", "blockSoundSet", ("plate_on", "plate_off")),
+    "FenceGateBlock": ("WoodType", "blockSoundSet", ("gate_open", "gate_close")),
+    "StandingSignBlock": ("WoodType", "blockSoundSet", None),
+    "WallSignBlock": ("WoodType", "blockSoundSet", None),
+    "CeilingHangingSignBlock": ("WoodType", "hangingSignSoundSet", None),
+    "WallHangingSignBlock": ("WoodType", "hangingSignSoundSet", None),
 }
-SET_FIELDS = ("sound", "door_close", "door_open", "trapdoor_close", "trapdoor_open",
+# Record components from the sound set on (`skip` leading non-sound components:
+# BlockSetType skips canOpenByHand/canOpenByWindCharge/
+# canButtonBeActivatedByArrows/pressurePlateSensitivity, WoodType name/setType).
+SET_FIELDS = ("blockSoundSet", "door_close", "door_open", "trapdoor_close", "trapdoor_open",
               "plate_off", "plate_on", "button_off", "button_on")
-WOOD_FIELDS = ("sound", "hanging", "gate_close", "gate_open")
+WOOD_FIELDS = ("blockSoundSet", "hangingSignSoundSet", "gate_close", "gate_open")
+# JSON field -> row position (break, step, place, hit, fall).
+SOUND_KEYS = ("break_sound", "step_sound", "place_sound", "hit_sound", "fall_sound")
 
 def die(message):
     sys.exit("gen_sound_types: " + message)
@@ -68,35 +84,74 @@ def args(text, open_paren):
             start = i + 1
     die("unclosed call: " + text[:80])
 
+def rust_float(value):
+    return repr(float(value))
+
 def sound_events():
     src = (MC / "sounds/SoundEvents.java").read_text()
-    return dict(re.findall(r"SoundEvent (\w+) = register\(\"([^\"]+)\"\)", src))
+    out = dict(re.findall(r"SoundEvent (\w+) = register\(\"([^\"]+)\"\)", src))
+    for name, path in re.findall(
+            r"Holder<SoundEvent> (\w+) = registerForHolder\(\"([^\"]+)\"\)", src):
+        if name in out and out[name] != path:
+            die("SoundEvents.%s registered twice with different paths" % name)
+        out[name] = path
+    return out
 
-def sound_types(events):
-    src = (BLOCK / "SoundType.java").read_text()
-    if "SoundEvent breakSound, final SoundEvent stepSound, final SoundEvent placeSound, " \
-       "final SoundEvent hitSound, final SoundEvent fallSound" not in src:
-        die("SoundType constructor order changed")
-    names = re.findall(r"public static final SoundType (\w+);", src)
+def sound_path(value, where):
+    # A string "minecraft:block.ice.break", or an object {"sound_id": "..."}
+    # (fire.json's break_sound). Absent is handled by the caller as "".
+    if isinstance(value, dict):
+        if set(value) - {"sound_id", "range"} or "sound_id" not in value:
+            die("%s: unexpected sound object %s" % (where, value))
+        value = value["sound_id"]
+    if not isinstance(value, str):
+        die("%s: unexpected sound value %r" % (where, value))
+    return value.split(":", 1)[-1]
+
+def block_sound_sets():
+    # `BlockSoundSets.java` constants -> registry ids, one row per set.
+    src = (SOUNDS / "BlockSoundSets.java").read_text()
+    constants = re.findall(
+        r"ResourceKey<BlockSoundSet> (\w+) = key\(\"([^\"]+)\"\)", src)
+    if not constants:
+        die("no BlockSoundSets constants found")
+    names = [name for name, _ in constants]
+    if len(names) != len(set(names)):
+        die("duplicate BlockSoundSets constants")
+    bootstrap = re.findall(r"context\.register\((\w+), new BlockSoundSet\(", src)
+    if sorted(bootstrap) != sorted(names):
+        die("BlockSoundSets bootstrap without a constant: %s"
+            % (set(bootstrap) ^ set(names)))
+    files = {p.stem: p for p in DATA.glob("*.json")}
+    if {ident for _, ident in constants} != set(files):
+        die("block_sound_set/*.json without a constant: %s"
+            % (sorted(set(files) ^ {i for _, i in constants})))
     rows = {}
-    for name, volume, pitch, rest in re.findall(
-            r"^\s+(\w+) = new SoundType\(([\d.]+)F, ([\d.]+)F, (.*)\);$", src, re.M):
-        keys = [a.removeprefix("SoundEvents.") for a in rest.split(", ")]
-        if len(keys) != 5 or any(k not in events for k in keys):
-            die("SoundType.%s names an event not in SoundEvents: %s" % (name, keys))
-        rows[name] = (volume, pitch, [events[k] for k in keys])
-    if sorted(rows) != sorted(names):
-        die("SoundType constants without a row: %s" % (set(names) ^ set(rows)))
-    return {n: rows[n] for n in names}
+    for name, ident in constants:
+        where = "minecraft:block_sound_set/" + ident
+        data = json.loads(files[ident].read_text())
+        unknown = set(data) - {"volume", "pitch"} - set(SOUND_KEYS)
+        if unknown:
+            die("%s: unknown keys %s" % (where, sorted(unknown)))
+        events = [sound_path(data[k], where + ":" + k) if k in data else ""
+                  for k in SOUND_KEYS]
+        rows[name] = (rust_float(data.get("volume", 1.0)),
+                      rust_float(data.get("pitch", 1.0)), events)
+    return rows
 
 def type_rows(cls, fields, skip):
     src = (PROPERTIES / (cls + ".java")).read_text()
-    this = src.index("this(name")
-    defaults = args(src, src.index("(", this))
+    # A delegating constructor (`this(name, ...)`) supplies the defaults for
+    # the short registrations; BlockSetType has none in 26.4.
+    at = src.find("this(name")
+    defaults = args(src, src.index("(", at)) if at >= 0 else None
     rows = {}
-    for m in re.finditer(r"^\s+(\w+) = register\(new %s\(" % cls, src, re.M):
-        given = args(src, src.index("(", m.end() - 1))
+    for m in re.finditer(r"(\w+) = new %s\(" % cls, src):
+        given = args(src, m.end() - 1)
         full = given if len(given) > 2 else defaults
+        if full is None or len(full) - skip != len(fields):
+            die("%s.%s: %d fields, expected %d"
+                % (cls, m.group(1), len(full) - skip if full else 0, len(fields)))
         rows[m.group(1)] = dict(zip(fields, full[skip:]))
     return rows
 
@@ -110,11 +165,12 @@ def blocks_type_tables(events):
     def clean(rows):
         out = {}
         for name, row in rows.items():
-            out[name] = {k: v.removeprefix("SoundType.") if k in ("sound", "hanging") else event(v)
+            out[name] = {k: v.removeprefix("BlockSoundSets.") if k in
+                         ("blockSoundSet", "hangingSignSoundSet") else event(v)
                          for k, v in row.items()}
         return out
 
-    sets = clean(type_rows("BlockSetType", SET_FIELDS, 5))
+    sets = clean(type_rows("BlockSetType", SET_FIELDS, 4))
     woods = clean(type_rows("WoodType", WOOD_FIELDS, 2))
     return {"BlockSetType": sets, "WoodType": woods}
 
@@ -140,18 +196,58 @@ def helpers(src):
             continue
         if "Copy(" in body:
             continue
-        sounds = re.findall(r"\.sound\((?:SoundType\.)?(\w+)\)", body)
+        sounds = re.findall(r"\.sound\(\s*(?:BlockSoundSets\.)?(\w+)\)", body)
         params = [p.split()[-1] for p in m.group(2).split(",") if p.strip()]
         if sounds and sounds[-1] in params:
             found[m.group(1)] = params.index(sounds[-1])
+        elif sounds:
+            found[m.group(1)] = sounds[-1]
+        elif ".noSound()" in body:
+            found[m.group(1)] = NONE
         else:
-            found[m.group(1)] = sounds[-1] if sounds else None
+            found[m.group(1)] = None
     return found
 
 def block_statements(src):
-    fields = re.findall(r"public static final Block (\w+ = .*);$", src, re.M)
-    static = src[src.index("   static {"):]
-    return fields + statements(static[static.index("{") + 1:])
+    # Every registration is a top-level field in 26.4 (the trailing static
+    # block only dumps state); scan to the `;` at depth 0, across lines.
+    out = []
+    for m in re.finditer(
+            r"public static final (?:Block|ColorCollection<Block>|"
+            r"WeatheringCopperCollection<Block>) (\w+) = ", src):
+        depth, in_str, in_char, esc = 0, False, False, False
+        for i in range(m.start(1), len(src)):
+            c = src[i]
+            if in_str or in_char:
+                if esc:
+                    esc = False
+                elif c == "\\":
+                    esc = True
+                elif in_str and c == '"':
+                    in_str = False
+                elif in_char and c == "'":
+                    in_char = False
+                continue
+            if c == '"':
+                in_str = True
+            elif c == "'":
+                in_char = True
+            elif c in "({":
+                depth += 1
+            elif c in ")}":
+                depth -= 1
+            elif c == ";" and depth == 0:
+                out.append(" ".join(src[m.start(1):i].split()))
+                break
+        else:
+            die("unterminated statement for " + m.group(1))
+    static_at = src.find("   static {")
+    if static_at >= 0:
+        static = src[static_at:]
+        for st in statements(static[static.index("{") + 1:]):
+            if re.match(r"\w+ = ", st):
+                out.append(" ".join(st.split()))
+    return out
 
 def resolve(src, types, tables):
     ids, colors, copper = {}, {}, {}
@@ -164,8 +260,8 @@ def resolve(src, types, tables):
             colors[holder + "." + const] = base
         for const, base in re.findall(r"\b([A-Z][A-Z0-9_]*) = createSimpleCopper\(\"(\w+)\"\)", ref):
             copper[holder + "." + const] = [base] * 4
-        special = re.search(r"COPPER_BLOCK_SPECIAL_NAMES = new WeatheringCopperCollection\.ByState"
-                            r"\(\"(\w+)\", \"(\w+)\", \"(\w+)\", \"(\w+)\"\)", ref)
+        special = re.search(r"COPPER_BLOCK_SPECIAL_NAMES = new WeatheringCopperCollection\.ByState<[^>]*>"
+                            r"\(\s*\"(\w+)\",\s*\"(\w+)\",\s*\"(\w+)\",\s*\"(\w+)\"", ref)
         if special:
             copper[holder + ".COPPER_BLOCK"] = list(special.groups())
     helper = helpers(src)
@@ -174,7 +270,7 @@ def resolve(src, types, tables):
 
     def add(const, name, value, how):
         if value not in types:
-            die("%s resolved to unknown SoundType.%s" % (name, value))
+            die("%s resolved to unknown BlockSoundSets.%s" % (name, value))
         if name in sound:
             die("registered twice: " + name)
         sound[name] = value
@@ -182,10 +278,10 @@ def resolve(src, types, tables):
         rule[how] += 1
 
     for st in block_statements(src):
-        zipped = re.match(r"(\w+) = ColorCollection\.zipMap\(ColorCollection\.VALUES, "
-                          r"((?:BlockIds|BlockItemIds)\.\w+), \(color, id\) -> \{\s*"
-                          r"return register(?:Legacy)?(?:Stair|Slab|Wall)\(id, "
-                          r"\(Block\)(\w+)\.pick\(color\)\);\s*\}\)$", st)
+        zipped = re.match(r"(\w+) = ColorCollection\.zipMap\(\s*ColorCollection\.VALUES, "
+                          r"((?:BlockIds|BlockItemIds)\.\w+), \(color, id\) -> "
+                          r"(?:\{\s*return\s*)?register(?:Legacy)?(?:Stair|Slab|Wall)\(\s*id, "
+                          r"(?:\(Block\))?(\w+)\.pick\(color\)\)", st)
         if zipped:
             const, ref, base = zipped.groups()
             if ref not in colors:
@@ -198,13 +294,13 @@ def resolve(src, types, tables):
             for name, source in zip(names, names_of[base]):
                 add(const, name, sound[source], "copy")
             continue
-        m = re.match(r"(\w+) = ([\w.]+)\((?:(?:BlockIds|BlockItemIds)\.\w+)", st)
+        m = re.match(r"(\w+) = ([\w.]+)\(\s*(?:(?:BlockIds|BlockItemIds)\.\w+)", st)
         if not m:
             if re.match(r"[A-Z_0-9]+ = ", st):
                 die("unparsed statement: " + st[:100])
             continue
         const = m.group(1)
-        ref = re.match(r"\w+ = [\w.]+\(((?:BlockIds|BlockItemIds)\.\w+)", st).group(1)
+        ref = re.match(r"\w+ = [\w.]+\(\s*((?:BlockIds|BlockItemIds)\.\w+)", st).group(1)
         if m.group(2) == "ColorCollection.registerBlocks":
             if ref not in colors:
                 die("no colour collection for " + ref)
@@ -238,12 +334,19 @@ def resolve(src, types, tables):
                     pairs[name] = (row[events[0]], row[events[1]])
             continue
 
-        direct = re.findall(r"\.sound\(SoundType\.(\w+)\)", st)
+        direct = [(x.start(), x.group(1)) for x in
+                  re.finditer(r"\.sound\(\s*BlockSoundSets\.(\w+)\)", st)]
+        silent = [x.start() for x in re.finditer(r"\.noSound\(\s*\)", st)]
         if st.count(".sound(") != len(direct):
             die("non-constant .sound in " + const)
-        if direct:
-            for name in names:
-                add(const, name, direct[-1], "direct")
+        if direct or silent:
+            # The last of `.sound(...)`/`.noSound()` wins, as in Properties.
+            if silent and (not direct or silent[-1] > direct[-1][0]):
+                for name in names:
+                    add(const, name, NONE, "noSound")
+            else:
+                for name in names:
+                    add(const, name, direct[-1][1], "direct")
             continue
 
         used = [h for h in helper if re.search(r"\b%s\(" % h, st)]
@@ -254,10 +357,10 @@ def resolve(src, types, tables):
             if isinstance(value, int):
                 call_at = re.search(r"\b%s\(" % used[0], st).end() - 1
                 arg = args(st, call_at)[value]
-                if not arg.startswith("SoundType."):
+                if not arg.startswith("BlockSoundSets."):
                     die("%s: helper argument %s" % (const, arg))
                 for name in names:
-                    add(const, name, arg.removeprefix("SoundType."), "helper argument")
+                    add(const, name, arg.removeprefix("BlockSoundSets."), "helper argument")
             elif value:
                 for name in names:
                     add(const, name, value, "helper constant")
@@ -266,12 +369,13 @@ def resolve(src, types, tables):
                     add(const, name, DEFAULT, "default")
             continue
 
-        copies = re.findall(r"Properties\.of(?:Full|Legacy)Copy\((?:\(BlockBehaviour\))?([\w.]+?)"
-                            r"(?:\.weathering\(\)\.pick\(\w+\))?\)", st)
-        stair = re.match(r"\w+ = register(?:Legacy)?(?:Stair|Slab|Wall)\([\w.]+, (\w+)\)", st)
-        if "Copy(" in st and len(copies) != 1:
+        copies = re.findall(r"Properties\.of(?:Full|Legacy)Copy\(\s*(?:\(BlockBehaviour\))?([\w.]+?)"
+                            r"(?:\.weathering\(\)\.pick\(\s*\w+\))?\)", st)
+        wall = re.search(r"wallVariant\(\s*(\w+)", st)
+        stair = re.match(r"\w+ = register(?:Legacy)?(?:Stair|Slab|Wall)\(\s*[\w.]+, (\w+)\)", st)
+        if ("Copy(" in st or wall or stair) and not (copies or wall or stair):
             die("unreadable copy in " + const)
-        source = copies[0] if copies else stair.group(1) if stair else None
+        source = copies[0] if copies else wall.group(1) if wall else stair.group(1) if stair else None
         if source:
             source = source.removeprefix("Blocks.")
             if source not in by_const:
@@ -283,9 +387,13 @@ def resolve(src, types, tables):
         for name in names:
             add(const, name, DEFAULT, "default")
 
-    sound["decorated_pot"] = "DECORATED_POT"
-    rule["default"] -= 1
-    rule["override"] += 1
+    # `DecoratedPotBlock.getSounds` overrides the (soundless) registration:
+    # cracked pots use their own set, handled in `of()` below.
+    if sound.get("decorated_pot") != "DECORATED_POT":
+        if sound.get("decorated_pot") == DEFAULT:
+            rule["default"] -= 1
+        rule["override"] += 1
+        sound["decorated_pot"] = "DECORATED_POT"
     return sound, pairs, rule, registered
 
 def block_kinds():
@@ -295,16 +403,20 @@ def block_kinds():
     return re.findall(r"^\s+(\w+) => \"([a-z0-9_]+)\",$", body, re.M)
 
 HEADER = '''\
-//! Generated by `tools/gen_sound_types.py` from SoundType.java, SoundEvents.java,
+//! Generated by `tools/gen_sound_types.py` from the 26.4 `block_sound_set`
+//! registry (`BlockSoundSets.java` and `data/minecraft/block_sound_set/*.json`),
 //! Blocks.java, BlockSetType.java and WoodType.java. Do not edit by hand.
 //!
-//! `BlockBehaviour.getSoundType` as a table, through `BlockState.as_block_kind`.
+//! `BlockState.getSounds` as a table, through `BlockState.as_block_kind`.
+//! Row 0 is the empty set (`noSound()`); an empty event string ("") means the
+//! set defines no such sound. Consumers must treat "" as silent.
 
 use azalea::block::BlockState;
 use azalea::block::properties::Cracked;
 use azalea_registry::builtin::BlockKind;
 
-/// `SoundType`, with the `sounds.json` event names.
+/// A `block_sound_set` row, with the sound event names without namespace.
+/// A field is "" when the set has no sound for it (or the block is silent).
 pub struct SoundType {
     pub volume: f32,
     pub pitch: f32,
@@ -323,10 +435,10 @@ pub struct BlockSetSounds {
     pub off: &'static str,
 }
 
-/// `BlockState.getSoundType`.
+/// `BlockState.getSounds`.
 pub fn of(state: BlockState) -> &'static SoundType {
     let kind = state.as_block_kind();
-    // `DecoratedPotBlock.getSoundType`, the only per-state override.
+    // `DecoratedPotBlock.getSounds`, the only per-state override.
     if kind == BlockKind::DecoratedPot && state.property::<Cracked>() == Some(true) {
         return &TYPES[DECORATED_POT_CRACKED];
     }
@@ -341,10 +453,11 @@ pub fn block_set(state: BlockState) -> Option<&'static BlockSetSounds> {
 '''
 
 def main():
+    sets = block_sound_sets()
     events = sound_events()
-    types = sound_types(events)
     tables = blocks_type_tables(events)
-    sound, pairs, rule, registered = resolve((BLOCK / "Blocks.java").read_text(), types, tables)
+    sound, pairs, rule, registered = resolve(
+        (BLOCK / "Blocks.java").read_text(), set(sets) | {NONE}, tables)
 
     kinds = block_kinds()
     names = [n for _, n in kinds]
@@ -354,11 +467,11 @@ def main():
     if len(names) != registered or len(names) != len(set(names)):
         die("%d kinds, %d registrations" % (len(names), registered))
 
-    order = list(types)
+    order = [NONE] + list(sets)
     if len(order) > 255:
-        die("SoundType index no longer fits u8")
-    sets = sorted(set(pairs.values()))
-    if len(sets) >= 255:
+        die("sound set index no longer fits u8")
+    sets_list = sorted(set(pairs.values()))
+    if len(sets_list) >= 255:
         die("set index no longer fits u8")
 
     lines = [HEADER]
@@ -370,7 +483,10 @@ def main():
 
     lines.append("#[rustfmt::skip]\nstatic TYPES: [SoundType; %d] = [\n" % len(order))
     for name in order:
-        volume, pitch, e = types[name]
+        if name == NONE:
+            volume, pitch, e = "1.0", "1.0", [""] * 5
+        else:
+            volume, pitch, e = sets[name]
         lines.append("    // %s\n" % name)
         lines.append('    SoundType { volume: %s, pitch: %s, break_event: "%s", step_event: "%s", '
                      'place_event: "%s", hit_event: "%s", fall_event: "%s" },\n'
@@ -383,14 +499,14 @@ def main():
         lines.append("    %d, // %s: %s\n" % (order.index(sound[name]), name, sound[name]))
     lines.append("];\n\n")
 
-    lines.append("#[rustfmt::skip]\nstatic SETS: [BlockSetSounds; %d] = [\n" % len(sets))
-    for on, off in sets:
+    lines.append("#[rustfmt::skip]\nstatic SETS: [BlockSetSounds; %d] = [\n" % len(sets_list))
+    for on, off in sets_list:
         lines.append('    BlockSetSounds { on: "%s", off: "%s" },\n' % (on, off))
     lines.append("];\n\n")
 
     lines.append("/// Index into [`SETS`], in `BlockKind` order.\n")
     lines.append("#[rustfmt::skip]\nstatic SET_BY_KIND: [u8; %d] = [\n" % len(kinds))
-    cells = [str(sets.index(pairs[n])) if n in pairs else "NONE" for _, n in kinds]
+    cells = [str(sets_list.index(pairs[n])) if n in pairs else "NONE" for _, n in kinds]
     for i in range(0, len(cells), 16):
         lines.append("    " + ", ".join(cells[i:i + 16]) + ",\n")
     lines.append("];\n\n")
@@ -407,13 +523,21 @@ mod tests {
         assert_eq!(block_set(door).unwrap().on, "block.cherry_wood_door.open");
         assert!(block_set(BlockState::from(BlockKind::Stone)).is_none());
     }
+
+    #[test]
+    fn absent_events_are_empty_and_ice_sets_are_distinct() {
+        assert_eq!(of(BlockState::from(BlockKind::Water)).break_event, "");
+        assert_eq!(of(BlockState::from(BlockKind::BrittleIce)).break_event, "block.brittle_ice.break");
+        assert_ne!(of(BlockState::from(BlockKind::Ice)).break_event,
+                   of(BlockState::from(BlockKind::BlueIce)).break_event);
+    }
 }
 ''')
     OUT.write_text("".join(lines))
 
     for how, count in rule.most_common():
         print("%-16s %d" % (how, count), file=sys.stderr)
-    print("%-16s %d, %d SoundTypes, %d event pairs on %d blocks"
-          % ("rows", len(kinds), len(order), len(sets), len(pairs)), file=sys.stderr)
+    print("%-16s %d, %d rows (%d sets + NONE), %d event pairs on %d blocks"
+          % ("rows", len(kinds), len(order), len(sets), len(sets_list), len(pairs)), file=sys.stderr)
 
 main()

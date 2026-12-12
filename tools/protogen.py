@@ -285,7 +285,7 @@ CLASS = re.compile(
 )
 PACKAGE = re.compile(r"^package\s+([\w.]+);", re.M)
 IMPORT = re.compile(r"^import\s+([\w.]+);", re.M)
-ENTITY_TYPE = re.compile(r"public static final EntityType<([\w.]+)>\s+(\w+);")
+ENTITY_TYPE = re.compile(r"public static final EntityType<([\w.]+)>\s+(\w+)\s*(?:;|=)")
 
 SERIALIZER_NAMES = {
     "INTEGER": "INT",

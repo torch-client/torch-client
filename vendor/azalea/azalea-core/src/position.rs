@@ -607,7 +607,7 @@ impl From<&ChunkBiomePos> for ChunkSectionBiomePos {
     fn from(pos: &ChunkBiomePos) -> Self {
         ChunkSectionBiomePos {
             x: pos.x,
-            y: (pos.y & 0b11) as u8,
+            y: (pos.y & 0xF) as u8,
             z: pos.z,
         }
     }
@@ -642,9 +642,9 @@ impl From<&ChunkBlockPos> for ChunkBiomePos {
     #[inline]
     fn from(pos: &ChunkBlockPos) -> Self {
         ChunkBiomePos {
-            x: pos.x >> 2,
-            y: pos.y >> 2,
-            z: pos.z >> 2,
+            x: pos.x,
+            y: pos.y,
+            z: pos.z,
         }
     }
 }
@@ -1053,5 +1053,30 @@ mod tests {
         let mut buf = Cursor::new(&buf[..]);
         let chunk_pos = ChunkPos::from(u64::azalea_read(&mut buf).unwrap());
         assert_eq!(chunk_pos, ChunkPos::new(2, -1));
+    }
+
+    #[test]
+    fn test_from_block_pos_to_chunk_biome_pos() {
+        // A biome cell is a single block in 26.4, so the in-chunk column
+        // coordinates pass through unchanged (no `>> 2` quart division).
+        let block_pos = BlockPos::new(5, 78, -2);
+        let chunk_biome_pos = ChunkBiomePos::from(&block_pos);
+        assert_eq!(
+            chunk_biome_pos,
+            ChunkBiomePos {
+                x: 5,
+                y: 78,
+                z: 14
+            }
+        );
+        assert_eq!(
+            ChunkSectionBiomePos::from(chunk_biome_pos),
+            ChunkSectionBiomePos::new(5, 14, 14)
+        );
+
+        // Negative Y wraps within the section like block positions do.
+        let neg = ChunkBiomePos::from(BlockPos::new(0, -1, 0));
+        assert_eq!(neg.y, -1);
+        assert_eq!(ChunkSectionBiomePos::from(neg).y, 15);
     }
 }

@@ -1,13 +1,17 @@
-use azalea_protocol::packets::game::c_commands::{BrigadierNodeStub, BrigadierParser, NodeType};
+use azalea_protocol::packets::game::c_commands::{
+    BrigadierNodeStub, BrigadierParser, CustomSuggestion, NodeType,
+};
 
 use super::parse::read_while;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Provider {
     Argument,
     AskServer,
     AvailableSounds,
     SummonableEntities,
+    PostEffects,
+    Literal(Vec<String>),
     #[cfg(feature = "click_gui")]
     FakePlayers,
 }
@@ -70,13 +74,15 @@ impl CommandTree {
                         parser: parser.clone(),
                         provider: match suggestions_type {
                             None => Provider::Argument,
-                            Some(id) => match (id.namespace(), id.path()) {
-                                ("minecraft", "available_sounds") => Provider::AvailableSounds,
-                                ("minecraft", "summonable_entities") => {
-                                    Provider::SummonableEntities
-                                }
-                                _ => Provider::AskServer,
-                            },
+                            Some(CustomSuggestion::AskServer) => Provider::AskServer,
+                            Some(CustomSuggestion::AvailableSounds) => Provider::AvailableSounds,
+                            Some(CustomSuggestion::SummonableEntities) => {
+                                Provider::SummonableEntities
+                            }
+                            Some(CustomSuggestion::PostEffects) => Provider::PostEffects,
+                            Some(CustomSuggestion::Literal { values }) => {
+                                Provider::Literal(values.clone())
+                            }
                         },
                     },
                 },

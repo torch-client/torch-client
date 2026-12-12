@@ -1,6 +1,4 @@
-use azalea_protocol::packets::game::c_commands::{
-    BrigadierNumber, BrigadierParser, BrigadierString,
-};
+use azalea_protocol::packets::game::c_commands::{BrigadierNumber, BrigadierParser};
 
 use super::args::{Arg, ArgKind};
 use super::builtin::{Shape, norm};
@@ -112,11 +110,11 @@ impl B {
 }
 
 fn word() -> BrigadierParser {
-    BrigadierParser::String(BrigadierString::SingleWord)
+    BrigadierParser::Word
 }
 
 fn greedy() -> BrigadierParser {
-    BrigadierParser::String(BrigadierString::GreedyPhrase)
+    BrigadierParser::GreedyString
 }
 
 fn value_nodes(b: &mut B, kind: Kind) -> Vec<usize> {
@@ -375,7 +373,7 @@ fn arg_chain(b: &mut B, args: &[Arg]) -> (bool, Vec<usize>) {
     for (i, a) in args.iter().enumerate().rev() {
         let done = args.get(i + 1).is_none_or(|n| n.optional);
         let parser = match a.kind {
-            ArgKind::Word => BrigadierParser::String(BrigadierString::QuotablePhrase),
+            ArgKind::Word => BrigadierParser::QuotedString,
             ArgKind::String => greedy(),
             ArgKind::Int => BrigadierParser::Integer(BrigadierNumber::new(None, None)),
             ArgKind::Number => BrigadierParser::Double(BrigadierNumber::new(None, None)),

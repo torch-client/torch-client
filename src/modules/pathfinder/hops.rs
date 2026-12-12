@@ -191,7 +191,7 @@ mod tests {
         let ground = 0.6 * 0.91;
         let carried = ground * accel / (1.0 - ground);
         let launch = carried + accel + 0.2;
-        assert!((launch - 0.4806).abs() < 1e-3, "{launch}");
+        assert!((launch - 0.4806f64).abs() < 1e-3, "{launch}");
 
         let (mut y, mut vy, mut ticks) = (0.0f64, 0.42f64, 0);
         loop {

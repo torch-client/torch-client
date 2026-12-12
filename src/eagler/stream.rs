@@ -416,6 +416,7 @@ impl Bridge {
             let packet = azalea_protocol::packets::Packet::into_variant(ClientboundLoginFinished {
                 game_profile: self.profile.clone(),
                 session_id: uuid::Uuid::nil(),
+                options: 0,
             });
             let raw = azalea_protocol::write::serialize_packet(&packet)
                 .map_err(|e| io::Error::other(format!("eagler: {e}")))?;

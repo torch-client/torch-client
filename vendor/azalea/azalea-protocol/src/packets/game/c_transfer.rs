@@ -6,4 +6,5 @@ pub struct ClientboundTransfer {
     pub host: String,
     #[var]
     pub port: u32,
+    pub properties: Vec<(String, String)>,
 }

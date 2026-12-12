@@ -73,7 +73,7 @@ pub(crate) fn handle_packet(
         info.online_mode = Some(p.online_mode);
         info.reduced_debug_info = Some(p.reduced_debug_info);
         info.dimension = Some(p.common.dimension.to_string());
-        info.hashed_seed = Some(p.common.seed);
+        info.hashed_seed = None; // 26.4 spawn info no longer carries the seed
         info.flat = Some(p.common.is_flat);
         s.session.health_epoch = s.session.health_epoch.wrapping_add(1);
         s.session.last_set_health = None;
@@ -97,7 +97,7 @@ pub(crate) fn handle_packet(
             .last_death
             .clone_from(&p.common.last_death_location);
         s.session.server_info.dimension = Some(p.common.dimension.to_string());
-        s.session.server_info.hashed_seed = Some(p.common.seed);
+        s.session.server_info.hashed_seed = None;
         s.session.server_info.flat = Some(p.common.is_flat);
         s.session.health_epoch = s.session.health_epoch.wrapping_add(1);
         s.session.death_cause = None;
@@ -935,6 +935,9 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
         }
         ClientboundGamePacket::SetEntityMotion(p) => {
             record_velocity(p.id.0, p.delta.to_vec3());
+        }
+        ClientboundGamePacket::AddEntityMotion(p) => {
+            record_velocity(p.entity_id.0, p.impulse.to_vec3());
         }
         ClientboundGamePacket::MoveMinecartAlongTrack(p) => {
             if crate::client::tracking::minecart_improvements() {

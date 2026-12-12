@@ -3016,8 +3016,8 @@ mod tests {
 
     #[test]
     fn max_framerate_label_matches_vanilla() {
-        assert_eq!(max_framerate_label(10), "Max Framerate: 10 fps");
-        assert_eq!(max_framerate_label(144), "Max Framerate: 144 fps");
+        assert_eq!(max_framerate_label(10), "Max Framerate: 10 FPS");
+        assert_eq!(max_framerate_label(144), "Max Framerate: 144 FPS");
         assert_eq!(max_framerate_label(260), "Max Framerate: Unlimited");
     }
 

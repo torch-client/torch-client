@@ -64,7 +64,10 @@ pub fn write_move_entity_packet(
 #[derive(Clone, Debug, PartialEq)]
 pub enum VecDelta {
     Linear(PositionDelta8),
-    Stepped(Vec<DeltaStep>),
+    Stepped {
+        start_immediately: bool,
+        steps: Vec<DeltaStep>,
+    },
 }
 #[derive(AzBuf, Clone, Debug, PartialEq)]
 pub struct DeltaStep {
@@ -81,11 +84,15 @@ impl VecDelta {
             return Ok(Self::Linear(PositionDelta8::azalea_read(buf)?));
         }
 
+        let start_immediately = bool::azalea_read(buf)?;
         let mut steps = Vec::new();
         for _ in 0..step_count {
             steps.push(DeltaStep::azalea_read(buf)?);
         }
-        Ok(Self::Stepped(steps))
+        Ok(Self::Stepped {
+            start_immediately,
+            steps,
+        })
     }
     pub fn write_and_get_steps(&self, buf: &mut impl Write) -> io::Result<i32> {
         match self {
@@ -93,7 +100,11 @@ impl VecDelta {
                 v.azalea_write(buf)?;
                 Ok(0)
             }
-            VecDelta::Stepped(steps) => {
+            VecDelta::Stepped {
+                start_immediately,
+                steps,
+            } => {
+                start_immediately.azalea_write(buf)?;
                 for s in steps {
                     s.azalea_write(buf)?;
                 }
@@ -105,7 +116,10 @@ impl VecDelta {
     pub fn decode(&self, codec: &VecDeltaCodec) -> PositionPath {
         match self {
             VecDelta::Linear(p) => PositionPath::Linear(codec.decode(p)),
-            VecDelta::Stepped(steps) => {
+            VecDelta::Stepped {
+                start_immediately,
+                steps,
+            } => {
                 if steps.is_empty() {
                     return PositionPath::Linear(codec.base());
                 }
@@ -120,7 +134,10 @@ impl VecDelta {
                     });
                     codec.set_base(pos);
                 }
-                PositionPath::Stepped(position_steps)
+                PositionPath::Stepped {
+                    steps: position_steps,
+                    start_immediately: *start_immediately,
+                }
             }
         }
     }

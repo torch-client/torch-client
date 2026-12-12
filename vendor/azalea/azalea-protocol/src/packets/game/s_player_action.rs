@@ -20,8 +20,9 @@ pub enum Action {
     DropAllItems = 4,
     DropItem = 5,
     ReleaseUseItem = 6,
-    SwapItemWithOffhand = 7,
-    Stab = 8,
+    CancelUseItem = 7,
+    SwapItemWithOffhand = 8,
+    Stab = 9,
 }
 
 #[cfg(test)]
@@ -34,7 +35,7 @@ mod tests {
 
     #[test]
     fn test_read_write_stab_and_change_direction() {
-        for (ordinal, action) in [(1u8, Action::ChangeDestroyDirection), (8, Action::Stab)] {
+        for (ordinal, action) in [(1u8, Action::ChangeDestroyDirection), (9, Action::Stab)] {
             let contents = [ordinal, 0, 0, 0, 0x40, 0, 0, 0x30, 0x02, 1, 5];
             let mut buf = Cursor::new(contents.as_slice());
             let packet = ServerboundPlayerAction::azalea_read(&mut buf).unwrap();

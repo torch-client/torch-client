@@ -195,6 +195,14 @@ impl Remap {
         static FROM_777_TO_775: OnceLock<Remap> = OnceLock::new();
         static FROM_774_TO_777: OnceLock<Remap> = OnceLock::new();
         static FROM_777_TO_774: OnceLock<Remap> = OnceLock::new();
+        static FROM_774_TO_778: OnceLock<Remap> = OnceLock::new();
+        static FROM_775_TO_778: OnceLock<Remap> = OnceLock::new();
+        static FROM_776_TO_778: OnceLock<Remap> = OnceLock::new();
+        static FROM_777_TO_778: OnceLock<Remap> = OnceLock::new();
+        static FROM_778_TO_774: OnceLock<Remap> = OnceLock::new();
+        static FROM_778_TO_775: OnceLock<Remap> = OnceLock::new();
+        static FROM_778_TO_776: OnceLock<Remap> = OnceLock::new();
+        static FROM_778_TO_777: OnceLock<Remap> = OnceLock::new();
         let adjacent = |from, to| Remap::between(from, to).expect("an embedded pair");
         match (from, to) {
             (774, 775) => Some(&pair_774_775().0),
@@ -203,6 +211,8 @@ impl Remap {
             (776, 775) => Some(&pair_775_776().1),
             (776, 777) => Some(&pair_776_777().0),
             (777, 776) => Some(&pair_776_777().1),
+            (777, 778) => Some(&pair_777_778().0),
+            (778, 777) => Some(&pair_777_778().1),
             (774, 776) => Some(
                 FROM_774.get_or_init(|| Remap::compose(adjacent(774, 775), adjacent(775, 776))),
             ),
@@ -224,6 +234,30 @@ impl Remap {
             (777, 774) => Some(
                 FROM_777_TO_774
                     .get_or_init(|| Remap::compose(adjacent(777, 776), adjacent(776, 774))),
+            ),
+            (776, 778) => Some(
+                FROM_776_TO_778
+                    .get_or_init(|| Remap::compose(adjacent(776, 777), adjacent(777, 778))),
+            ),
+            (778, 776) => Some(
+                FROM_778_TO_776
+                    .get_or_init(|| Remap::compose(adjacent(778, 777), adjacent(777, 776))),
+            ),
+            (775, 778) => Some(
+                FROM_775_TO_778
+                    .get_or_init(|| Remap::compose(adjacent(775, 777), adjacent(777, 778))),
+            ),
+            (778, 775) => Some(
+                FROM_778_TO_775
+                    .get_or_init(|| Remap::compose(adjacent(778, 777), adjacent(777, 775))),
+            ),
+            (774, 778) => Some(
+                FROM_774_TO_778
+                    .get_or_init(|| Remap::compose(adjacent(774, 777), adjacent(777, 778))),
+            ),
+            (778, 774) => Some(
+                FROM_778_TO_774
+                    .get_or_init(|| Remap::compose(adjacent(778, 777), adjacent(777, 774))),
             ),
             _ => None,
         }
@@ -338,6 +372,14 @@ fn pair_776_777() -> &'static (Remap, Remap) {
     })
 }
 
+fn pair_777_778() -> &'static (Remap, Remap) {
+    static PAIR: OnceLock<(Remap, Remap)> = OnceLock::new();
+    PAIR.get_or_init(|| {
+        Remap::parse(include_str!("data/remap-777-778.json"))
+            .unwrap_or_else(|e| panic!("embedded 777 -> 778 remap: {e}"))
+    })
+}
+
 fn pair_775_776() -> &'static (Remap, Remap) {
     static PAIR: OnceLock<(Remap, Remap)> = OnceLock::new();
     PAIR.get_or_init(|| {
@@ -427,25 +469,32 @@ mod tests {
         use azalea_registry::Registry as _;
         use azalea_registry::builtin::BlockKind;
 
+        // The blocks 775 added over 774, located in 775's own id space via
+        // the composed remap from the native registry.
+        let to_775 = pair(778, 775);
         let inserted = [
-            BlockKind::GoldenDandelion.to_u32() as i32,
-            BlockKind::PottedGoldenDandelion.to_u32() as i32,
+            to_775
+                .map(IdSpace::Block, BlockKind::GoldenDandelion.to_u32() as i32)
+                .expect("golden dandelion exists in 775"),
+            to_775
+                .map(
+                    IdSpace::Block,
+                    BlockKind::PottedGoldenDandelion.to_u32() as i32,
+                )
+                .expect("potted golden dandelion exists in 775"),
         ];
-        assert_eq!(
-            inserted,
-            [158, 424],
-            "a version moved a block this remap pins"
-        );
 
+        assert_eq!(inserted, [158, 424], "775 inserted them here");
         let forward = pair(774, 775);
         let back = pair(775, 774);
-        for id in inserted {
-            assert_eq!(back.map(IdSpace::Block, id), None);
+        for &id in &inserted {
+            assert_eq!(back.map(IdSpace::Block, id), None, "{id} is 775-only");
         }
         for (wire, native) in [(157, 157), (158, 159), (422, 423), (423, 425)] {
             assert_eq!(forward.map(IdSpace::Block, wire), Some(native));
             assert_eq!(back.map(IdSpace::Block, native), Some(wire));
         }
+        assert_eq!(back.map(IdSpace::Block, inserted[0] + 1), Some(inserted[0]));
         let last = count(back, IdSpace::Block) - 1;
         assert_eq!(
             back.map(IdSpace::Block, last),
@@ -464,9 +513,18 @@ mod tests {
         use azalea_registry::Registry as _;
         use azalea_registry::builtin::BlockKind;
 
-        let tuff = BlockKind::ChiseledTuffBricks.to_u32() as i32;
-        let sulfur = BlockKind::Sulfur.to_u32() as i32;
-        assert_eq!((tuff, sulfur), (997, 998));
+        // Locate the two blocks in 776's id space via the composed remap.
+        let to_776 = pair(778, 776);
+        let tuff = to_776
+            .map(
+                IdSpace::Block,
+                BlockKind::ChiseledTuffBricks.to_u32() as i32,
+            )
+            .expect("chiseled tuff bricks exists in 776");
+        let sulfur = to_776
+            .map(IdSpace::Block, BlockKind::Sulfur.to_u32() as i32)
+            .expect("sulfur exists in 776");
+        assert_eq!(sulfur, tuff + 1, "sulfur follows chiseled tuff bricks");
 
         let forward = pair(775, 776);
         let back = pair(776, 775);
@@ -481,10 +539,7 @@ mod tests {
             Some(1025),
             "775's calcite lands past the 27 blocks inserted after it"
         );
-        let last = (0u32..)
-            .take_while(|id| BlockKind::is_valid_id(*id))
-            .last()
-            .expect("the block registry is not empty") as i32;
+        let last = count(pair(776, 775), IdSpace::Block) - 1;
         assert_eq!(last, 1195, "26.2 has 1196 blocks");
         assert_eq!(
             back.map(IdSpace::Block, last),
@@ -508,6 +563,14 @@ mod tests {
             (777, 775),
             (774, 777),
             (777, 774),
+            (777, 778),
+            (778, 777),
+            (776, 778),
+            (778, 776),
+            (775, 778),
+            (778, 775),
+            (774, 778),
+            (778, 774),
         ] {
             let r = pair(from, to);
             assert_eq!((r.from().protocol, r.to().protocol), (from, to));

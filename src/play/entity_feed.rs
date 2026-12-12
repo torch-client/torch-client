@@ -71,6 +71,7 @@ pub(crate) fn is_living(kind: azalea_registry::builtin::EntityKind) -> bool {
             | EntityKind::SpectralArrow
             | EntityKind::Trident
             | EntityKind::Snowball
+            | EntityKind::IceBall
             | EntityKind::Egg
             | EntityKind::EnderPearl
             | EntityKind::ExperienceBottle

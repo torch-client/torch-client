@@ -128,6 +128,14 @@ pub fn baby_drowned_outer_layer() -> LayerDef {
     baby_zombie_layer_grow(Grow::all(humanoid::OVERLAY_SCALE))
 }
 
+pub fn frostbite_outer_layer() -> LayerDef {
+    LayerDef::create(
+        humanoid::create_mesh(Grow::all(humanoid::OVERLAY_SCALE), 0.0),
+        64,
+        64,
+    )
+}
+
 pub fn drowned_arm_poses(st: &EntityState) -> ArmPoses {
     let mut poses = humanoid::mob_arm_poses(st);
     if st.extras.aggressive && st.extras.main_hand.id == "trident" {

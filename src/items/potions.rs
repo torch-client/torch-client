@@ -141,6 +141,8 @@ pub static POTIONS: &[Potion] = &[
     p("weaving", "weaving", &[e("weaving", 3600, 0)]),
     p("oozing", "oozing", &[e("oozing", 3600, 0)]),
     p("infested", "infested", &[e("infested", 3600, 0)]),
+    p("freezing", "freezing", &[e("freezing", 900, 0)]),
+    p("long_freezing", "freezing", &[e("freezing", 1800, 0)]),
 ];
 
 pub const POTION_ITEMS: [&str; 4] = [
@@ -281,7 +283,7 @@ mod tests {
 
     #[test]
     fn registry_matches_vanilla() {
-        assert_eq!(POTIONS.len(), 46);
+        assert_eq!(POTIONS.len(), 48);
         assert!(POTIONS.iter().all(|p| !p.id.is_empty()));
         let ids: std::collections::HashSet<&str> = POTIONS.iter().map(|p| p.id).collect();
         assert_eq!(ids.len(), POTIONS.len(), "duplicate potion id");

@@ -115,6 +115,7 @@ pub(crate) fn sound_source(
         K::Zombie
         | K::Husk
         | K::Drowned
+        | K::Frostbite
         | K::Giant
         | K::ZombieVillager
         | K::Skeleton

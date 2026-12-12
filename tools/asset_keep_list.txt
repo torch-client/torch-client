@@ -30,10 +30,12 @@ data/minecraft/tags/enchantment/
 data/minecraft/tags/painting_variant/
 
 data/minecraft/banner_pattern/
+data/minecraft/block_sound_set/
 data/minecraft/cat_variant/
 data/minecraft/chicken_variant/
 data/minecraft/cow_variant/
 data/minecraft/decorated_pot_pattern/
+data/minecraft/dispense_behavior/
 data/minecraft/frog_variant/
 data/minecraft/painting_variant/
 data/minecraft/pig_variant/

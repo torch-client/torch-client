@@ -10,6 +10,7 @@ use crate::entities::{CameraView, ItemLift, RenderSpec, RootPose, no_inner};
 const THROWN: &[EntityKind] = &[
     EntityKind::Egg,
     EntityKind::Snowball,
+    EntityKind::IceBall,
     EntityKind::EnderPearl,
     EntityKind::ExperienceBottle,
     EntityKind::SplashPotion,
@@ -153,6 +154,7 @@ fn thrown_item(st: &EntityState) -> TexturePath {
     match st.kind {
         EntityKind::Egg => "egg",
         EntityKind::Snowball => "snowball",
+        EntityKind::IceBall => "ice_ball",
         EntityKind::EnderPearl => "ender_pearl",
         EntityKind::ExperienceBottle => "experience_bottle",
         EntityKind::SplashPotion => "splash_potion",

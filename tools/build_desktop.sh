@@ -72,7 +72,10 @@ cp "$BUILT" "$STAGE/$EXE"
 echo "==> $STRIP"
 "$STRIP" "$STAGE/$EXE"
 files=("$EXE")
-if [ "$SINGLEPLAYER" = 1 ]; then
+# SteelMC has no 26.4 branch yet; the bundled world library stays opt-in
+# (WITH_TORCH_WORLD=1) until it does. Without it the client builds fine and
+# singleplayer reports the library missing at runtime.
+if [ "$SINGLEPLAYER" = 1 ] && [ -n "${WITH_TORCH_WORLD:-}" ]; then
   . tools/torch_world.sh
   build_torch_world "$TARGET" "$TW_FILE"
   cp "$TW_LIB" "$STAGE/$TW_FILE"

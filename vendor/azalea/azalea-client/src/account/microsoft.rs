@@ -126,6 +126,22 @@ impl AccountTrait for MicrosoftAccount {
             .await
         })
     }
+    fn join_with_server_id_hash<'a>(
+        &'a self,
+        server_id_hash: &'a str,
+        proxy: Option<azalea_auth::HttpProxy>,
+    ) -> BoxFuture<'a, Result<(), ClientSessionServerError>> {
+        Box::pin(async move {
+            let access_token = self.access_token.lock().clone();
+            sessionserver::join_with_server_id_hash_proxy(
+                &access_token,
+                &self.uuid(),
+                server_id_hash,
+                proxy,
+            )
+            .await
+        })
+    }
 }
 
 azalea_auth::redacted_debug!(MicrosoftWithAccessTokenAccount { msa, username, uuid, certs ; access_token });
@@ -220,6 +236,22 @@ impl AccountTrait for MicrosoftWithAccessTokenAccount {
                 server_id,
                 proxy,
             })
+            .await
+        })
+    }
+    fn join_with_server_id_hash<'a>(
+        &'a self,
+        server_id_hash: &'a str,
+        proxy: Option<azalea_auth::HttpProxy>,
+    ) -> BoxFuture<'a, Result<(), ClientSessionServerError>> {
+        Box::pin(async move {
+            let access_token = self.access_token.lock().clone();
+            sessionserver::join_with_server_id_hash_proxy(
+                &access_token,
+                &self.uuid(),
+                server_id_hash,
+                proxy,
+            )
             .await
         })
     }

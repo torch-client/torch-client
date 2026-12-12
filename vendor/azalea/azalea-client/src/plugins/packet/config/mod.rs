@@ -66,6 +66,7 @@ pub fn process_packet(ecs: &mut World, player: Entity, packet: &ClientboundConfi
             show_dialog,
             code_of_conduct,
             post_effects,
+            commands,
         ]
     );
 }
@@ -75,6 +76,10 @@ pub struct ConfigPacketHandler<'a> {
     pub player: Entity,
 }
 impl ConfigPacketHandler<'_> {
+    pub fn commands(&mut self, p: &ClientboundCommands) {
+        debug!("Got configuration commands packet with {} nodes", p.entries.len());
+    }
+
     pub fn registry_data(&mut self, p: &ClientboundRegistryData) {
         as_system::<Query<&WorldHolder>>(self.ecs, |mut query| {
             let world_holder = query.get_mut(self.player).unwrap();

@@ -9,9 +9,9 @@ use crate::{
     EnchantmentMenuLocation, FurnaceMenuLocation, Generic3x3MenuLocation, Generic9x1MenuLocation,
     Generic9x2MenuLocation, Generic9x3MenuLocation, Generic9x4MenuLocation, Generic9x5MenuLocation,
     Generic9x6MenuLocation, GrindstoneMenuLocation, HopperMenuLocation, ItemStack, ItemStackData,
-    LecternMenuLocation, LoomMenuLocation, Menu, MenuLocation, MerchantMenuLocation, Player,
-    PlayerMenuLocation, ShulkerBoxMenuLocation, SmithingMenuLocation, SmokerMenuLocation,
-    StonecutterMenuLocation, item::MaxStackSizeExt,
+    JukeboxMenuLocation, LecternMenuLocation, LoomMenuLocation, Menu, MenuLocation,
+    MerchantMenuLocation, Player, PlayerMenuLocation, ShulkerBoxMenuLocation, SmithingMenuLocation,
+    SmokerMenuLocation, StonecutterMenuLocation, item::MaxStackSizeExt,
 };
 
 #[derive(Clone, Debug)]
@@ -341,6 +341,14 @@ impl Menu {
                 }
                 Generic9x6MenuLocation::Player => {
                     self.try_move_item_to_slots(slot_index, Menu::GENERIC9X6_CONTENTS_SLOTS);
+                }
+            },
+            MenuLocation::Jukebox(l) => match l {
+                JukeboxMenuLocation::Contents => {
+                    self.quick_move_to_player_reversed(slot_index);
+                }
+                JukeboxMenuLocation::Player => {
+                    self.try_move_item_to_slots(slot_index, Menu::JUKEBOX_CONTENTS_SLOTS);
                 }
             },
             MenuLocation::Generic3x3(l) => match l {

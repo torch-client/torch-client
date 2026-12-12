@@ -1701,7 +1701,7 @@ pub(crate) mod tests {
 
     fn ask_server_tree() -> crate::play::commands::CommandTree {
         use azalea_protocol::packets::game::c_commands::{
-            BrigadierNodeStub, BrigadierParser, BrigadierString, NodeType,
+            BrigadierNodeStub, BrigadierParser, NodeType,
         };
         let stubs = vec![
             BrigadierNodeStub {
@@ -1726,10 +1726,10 @@ pub(crate) mod tests {
                 redirect_node: None,
                 node_type: NodeType::Argument {
                     name: "team".to_string(),
-                    parser: BrigadierParser::String(BrigadierString::SingleWord),
-                    suggestions_type: Some(azalea_registry::identifier::Identifier::new(
-                        "minecraft:ask_server",
-                    )),
+                    parser: BrigadierParser::Word,
+                    suggestions_type: Some(
+                        azalea_protocol::packets::game::c_commands::CustomSuggestion::AskServer,
+                    ),
                 },
                 is_restricted: false,
             },

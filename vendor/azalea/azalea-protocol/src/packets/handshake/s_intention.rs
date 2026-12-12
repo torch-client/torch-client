@@ -9,6 +9,7 @@ use crate::packets::ClientIntention;
 pub struct ServerboundIntention {
     #[var]
     pub protocol_version: i32,
+    #[limit(1024)]
     pub hostname: String,
     pub port: u16,
     pub intention: ClientIntention,

@@ -1,5 +1,5 @@
 use azalea_block::BlockState;
-use azalea_core::position::ChunkSectionBlockPos;
+use azalea_core::position::{ChunkSectionBiomePos, ChunkSectionBlockPos};
 
 use super::*;
 
@@ -155,4 +155,82 @@ fn test_coords_from_index() {
             }
         }
     }
+}
+
+#[test]
+fn test_biome_palette_is_16_cubed_with_linear_up_to_8_bits() {
+    use azalea_registry::data::Biome;
+
+    assert_eq!(<Biome as PalletedContainerKind>::size_bits(), 4);
+    assert_eq!(<Biome as PalletedContainerKind>::size(), 4096);
+    assert_eq!(
+        <Biome as PalletedContainerKind>::bits_per_entry_to_palette_kind(0),
+        PaletteKind::SingleValue
+    );
+    assert_eq!(
+        <Biome as PalletedContainerKind>::bits_per_entry_to_palette_kind(1),
+        PaletteKind::Linear
+    );
+    assert_eq!(
+        <Biome as PalletedContainerKind>::bits_per_entry_to_palette_kind(8),
+        PaletteKind::Linear
+    );
+    assert_eq!(
+        <Biome as PalletedContainerKind>::bits_per_entry_to_palette_kind(9),
+        PaletteKind::Global
+    );
+}
+
+#[test]
+fn test_biome_coords_from_index() {
+    use azalea_registry::data::Biome;
+
+    let palette_container = PalettedContainer::<Biome>::new();
+
+    for x in 0..16u8 {
+        for y in 0..16u8 {
+            for z in 0..16u8 {
+                assert_eq!(
+                    palette_container.pos_from_index(
+                        palette_container.index_from_pos(ChunkSectionBiomePos::new(x, y, z))
+                    ),
+                    ChunkSectionBiomePos::new(x, y, z)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_read_biome_container_at_four_bits_is_linear_4096() {
+    use std::io::Cursor;
+
+    use azalea_buf::{AzBuf, AzBufVar};
+    use azalea_registry::data::Biome;
+
+    // Sent at 4 bits, which is an indirect (linear) palette in 26.4, not
+    // global as it was when biome sections held only 64 cells. At 4 bits a
+    // 16x16x16 section packs 16 cells per long, i.e. 256 longs.
+    let mut bytes = Vec::new();
+    4_u8.azalea_write(&mut bytes).unwrap();
+    vec![0_u32, 5].azalea_write_var(&mut bytes).unwrap();
+    1_u64.azalea_write(&mut bytes).unwrap();
+    for _ in 1..256 {
+        0_u64.azalea_write(&mut bytes).unwrap();
+    }
+
+    let mut cursor = Cursor::new(bytes.as_slice());
+    let container = PalettedContainer::<Biome>::read(&mut cursor).unwrap();
+
+    assert_eq!(cursor.position(), bytes.len() as u64);
+    assert_eq!(container.bits_per_entry, 4);
+    assert_eq!(
+        PaletteKind::from(&container.palette),
+        PaletteKind::Linear
+    );
+    assert_eq!(
+        container.get_at_index(0),
+        Biome::try_from(5_u32).unwrap()
+    );
+    assert_eq!(container.get_at_index(4095), Biome::default());
 }

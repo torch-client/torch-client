@@ -12,6 +12,7 @@ pub mod sessionserver;
 pub use auth::*;
 
 pub mod game_profile;
+pub mod key_exchange;
 pub mod redact;
 
 #[cfg(all(feature = "online-mode", not(target_arch = "wasm32")))]

@@ -23,6 +23,7 @@ declare_state_packets!(ConfigPacket,
         clear_dialog,
         show_dialog,
         code_of_conduct,
+        commands,
     ],
     Serverbound => [
         client_information,

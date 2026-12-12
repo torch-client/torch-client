@@ -1613,6 +1613,7 @@ mod tests {
     #[test]
     fn enchantments_raise_the_rarity() {
         use azalea_inventory::components as comp;
+        use azalea_registry::DataRegistry as _;
         use azalea_registry::builtin::ItemKind;
 
         let enchanted = azalea_inventory::ItemStack::new(ItemKind::Stick, 1).with_component(

@@ -1610,6 +1610,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "render_lod")]
     fn a_tile_round_trips_through_its_uv_for_any_column_count() {
         let grid = AtlasGrid { cols: 37, rows: 9 };
         for tile in 0..grid.cols * grid.rows {

@@ -1380,7 +1380,7 @@ pub(crate) fn set_dimension(
     crate::renderer::dimension::set_current(Dimension::from_path(&path));
     crate::renderer::dimension::set_level(&common.dimension);
     crate::renderer::dimension::set_sea_level(common.sea_level);
-    let seed = if crate::protocol::session() < 778 {
+    let seed = if crate::protocol::session() < azalea_protocol::packets::PROTOCOL_26_4 {
         crate::protocol::hop::wire_seed().unwrap_or(0)
     } else {
         0

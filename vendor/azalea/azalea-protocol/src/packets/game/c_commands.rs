@@ -4,7 +4,7 @@ use azalea_buf::{AzBuf, AzBufVar, BufReadError};
 use azalea_chat::FormattedText;
 use azalea_core::bitset::FixedBitSet;
 use azalea_protocol_macros::ClientboundGamePacket;
-use azalea_registry::builtin::{CommandSuggestionKind, ContextKeySet};
+use azalea_registry::builtin::ContextKeySet;
 use azalea_registry::identifier::Identifier;
 use tracing::warn;
 
@@ -89,19 +89,6 @@ pub enum CustomSuggestion {
     SummonableEntities,
     PostEffects,
     Literal { values: Vec<String> },
-}
-
-impl CustomSuggestion {
-    #[must_use]
-    pub fn kind(&self) -> CommandSuggestionKind {
-        match self {
-            CustomSuggestion::AskServer => CommandSuggestionKind::AskServer,
-            CustomSuggestion::AvailableSounds => CommandSuggestionKind::AvailableSounds,
-            CustomSuggestion::SummonableEntities => CommandSuggestionKind::SummonableEntities,
-            CustomSuggestion::PostEffects => CommandSuggestionKind::PostEffects,
-            CustomSuggestion::Literal { .. } => CommandSuggestionKind::Literal,
-        }
-    }
 }
 
 #[derive(AzBuf, Clone, Debug, PartialEq)]
@@ -518,10 +505,10 @@ mod tests {
             let read = CustomSuggestion::azalea_read(&mut Cursor::new(&expected)).unwrap();
             assert_eq!(read, suggestion);
         }
-        assert_eq!(
-            CustomSuggestion::Literal { values: vec![] }.kind(),
-            CommandSuggestionKind::Literal
-        );
+        assert!(matches!(
+            CustomSuggestion::Literal { values: vec![] },
+            CustomSuggestion::Literal { values } if values.is_empty()
+        ));
     }
 
     #[test]

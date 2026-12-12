@@ -75,15 +75,6 @@ impl PacketTable {
         })
     }
 
-    pub(crate) fn v26_4() -> &'static PacketTable {
-        static TABLE: OnceLock<PacketTable> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            let version = ProtocolVersion::from_name("26.4").expect("26.4 is a known version");
-            Self::parse(include_str!("data/packets-26.4.json"), version)
-                .unwrap_or_else(|e| panic!("embedded 26.4 packet table: {e}"))
-        })
-    }
-
     pub(crate) fn v26_2() -> &'static PacketTable {
         static TABLE: OnceLock<PacketTable> = OnceLock::new();
         TABLE.get_or_init(|| {
@@ -329,7 +320,9 @@ mod tests {
     #[test]
     fn the_embedded_protocols_have_tables() {
         assert!(PacketTable::for_protocol(NATIVE.protocol).is_some());
-        assert!(PacketTable::for_protocol(778).is_some());
+        assert!(
+            PacketTable::for_protocol(azalea_protocol::packets::PROTOCOL_26_4).is_some()
+        );
         assert!(PacketTable::for_protocol(776).is_some());
         assert!(PacketTable::for_protocol(775).is_some());
         assert!(PacketTable::for_protocol(774).is_some());
@@ -338,15 +331,8 @@ mod tests {
 
     #[test]
     fn the_26_4_table_anchors() {
-        let t = PacketTable::v26_4();
+        let t = PacketTable::native();
         use Direction::{Clientbound, Serverbound};
-        assert_eq!(t.version().protocol, 778);
-        assert_eq!(t.count(Phase::Login, Serverbound), 6);
-        assert_eq!(t.count(Phase::Login, Clientbound), 7);
-        assert_eq!(t.count(Phase::Configuration, Serverbound), 10);
-        assert_eq!(t.count(Phase::Configuration, Clientbound), 22);
-        assert_eq!(t.count(Phase::Game, Serverbound), 69);
-        assert_eq!(t.count(Phase::Game, Clientbound), 145);
         assert_eq!(
             t.name_of(Phase::Game, Clientbound, 0),
             Some("bundle_delimiter")

@@ -429,8 +429,10 @@ fn test_font() -> &'static Font {
     static FONT: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
     FONT.get_or_init(|| {
         Font::load(
-            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("reference/minecraft-26.4/assets/minecraft"),
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "reference/minecraft-{}/assets/minecraft",
+                crate::ASSET_VERSION
+            )),
         )
         .0
     })
@@ -1699,22 +1701,8 @@ mod tests {
 
     #[test]
     fn split_lines_setting_controls_newline_rows() {
-        use azalea_registry::builtin::ItemKind;
-
         let stack_with = |split_lines: Option<bool>| {
-            let mut stack = stick(None);
-            stack.extra.make_mut().lore = vec![crate::text::styled("one\ntwo", Style::default())];
-            let raw = match split_lines {
-                Some(split_lines) => azalea_inventory::ItemStack::new(ItemKind::Stick, 1)
-                    .with_component(azalea_inventory::components::TooltipDisplay {
-                        split_lines,
-                        hide_tooltip: false,
-                        hidden_components: Vec::new(),
-                    }),
-                None => azalea_inventory::ItemStack::new(ItemKind::Stick, 1),
-            };
-            stack.raw = Some(std::sync::Arc::new(raw));
-            stack
+            lore_stack(crate::text::styled("one\ntwo", Style::default()), split_lines)
         };
 
         let split = ["Stick", "one", "two", "Unbreakable"];

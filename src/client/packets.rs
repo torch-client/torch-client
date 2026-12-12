@@ -34,7 +34,7 @@ thread_local! {
 }
 
 fn wire_hashed_seed() -> Option<i64> {
-    (crate::protocol::session() < 778)
+    (crate::protocol::session() < azalea_protocol::packets::PROTOCOL_26_4)
         .then(crate::protocol::hop::wire_seed)
         .flatten()
 }

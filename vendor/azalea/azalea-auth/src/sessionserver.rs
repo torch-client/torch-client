@@ -64,17 +64,22 @@ pub struct SessionServerJoinOpts<'a> {
     pub proxy: Option<crate::HttpProxy>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn reqwest_client() -> &'static reqwest::Client {
+    static REQWEST_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        crate::http_client()
+            .unwrap_or_else(|| reqwest::ClientBuilder::new().no_proxy().build().unwrap())
+    });
+
+    &REQWEST_CLIENT
+}
+
 pub async fn join(opts: SessionServerJoinOpts<'_>) -> Result<(), ClientSessionServerError> {
     #[cfg(not(target_arch = "wasm32"))]
     let client = if let Some(proxy) = opts.proxy {
         reqwest::ClientBuilder::new().proxy(proxy).build()?
     } else {
-        static REQWEST_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-            crate::http_client()
-                .unwrap_or_else(|| reqwest::ClientBuilder::new().no_proxy().build().unwrap())
-        });
-
-        REQWEST_CLIENT.clone()
+        (*reqwest_client()).clone()
     };
     #[cfg(target_arch = "wasm32")]
     let client = match opts.proxy {
@@ -101,12 +106,7 @@ pub async fn join_with_server_id_hash_proxy(
     let client = if let Some(proxy) = proxy {
         reqwest::ClientBuilder::new().proxy(proxy).build()?
     } else {
-        static REQWEST_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-            crate::http_client()
-                .unwrap_or_else(|| reqwest::ClientBuilder::new().no_proxy().build().unwrap())
-        });
-
-        REQWEST_CLIENT.clone()
+        (*reqwest_client()).clone()
     };
     #[cfg(target_arch = "wasm32")]
     let client = match proxy {

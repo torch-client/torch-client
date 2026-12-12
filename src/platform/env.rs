@@ -12,7 +12,7 @@ const ALL: &[Var] = &[
         default: if cfg!(feature = "asset_download") {
             "the downloaded asset set"
         } else {
-            "reference/minecraft-26.4/assets/minecraft in the checkout"
+            "reference/minecraft-<version>/assets/minecraft in the checkout"
         },
         enabled: true,
     },
@@ -22,7 +22,7 @@ const ALL: &[Var] = &[
         default: if cfg!(feature = "asset_download") {
             "the downloaded asset set"
         } else {
-            "reference/minecraft-26.4/data/minecraft in the checkout"
+            "reference/minecraft-<version>/data/minecraft in the checkout"
         },
         enabled: true,
     },

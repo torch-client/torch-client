@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use azalea_protocol::packets::PROTOCOL_26_4;
 use azalea_protocol::packets::ConnectionProtocol;
 
 use azalea_buf::AzBuf;
@@ -1582,10 +1583,10 @@ fn particle(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>, probe: &mut Vec<u8>) -
     write_varint(out, native);
 
     match ParticleKind::from_u32(u32::try_from(native).ok()?)? {
-        ParticleKind::CurrentDown if ids.wire < 778 => {
+        ParticleKind::CurrentDown if ids.wire < PROTOCOL_26_4 => {
             out.extend_from_slice(&0.5f32.to_be_bytes());
         }
-        ParticleKind::BubbleColumnUp if ids.wire < 778 => {
+        ParticleKind::BubbleColumnUp if ids.wire < PROTOCOL_26_4 => {
             out.extend_from_slice(&0.0f32.to_be_bytes());
         }
         ParticleKind::Block
@@ -3262,7 +3263,7 @@ fn sections(ids: &Ids, blob: &[u8]) -> Result<Vec<u8>, Failure> {
                 at: r.pos(),
             });
         }
-        let biome_size = if ids.wire < 778 {
+        let biome_size = if ids.wire < PROTOCOL_26_4 {
             SECTION_BIOMES
         } else {
             SECTION_BIOMES_778
@@ -3624,7 +3625,7 @@ fn entity_position_sync_778(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     }
     let rotation = r.take(8)?;
     out.extend_from_slice(rotation);
-    out.extend_from_slice(&rotation[..4]);
+    out.extend_from_slice(&0f32.to_be_bytes());
     out.push(r.u8()?);
     (r.remaining() == 0).then(|| out.into_boxed_slice())
 }
@@ -3778,7 +3779,7 @@ fn spawn_info_778(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
     write_varint(out, r.varint()?);
     identifier(r, out)?;
     let seed = r.take(8)?;
-    if ids.wire < 778 {
+    if ids.wire < PROTOCOL_26_4 {
         WIRE_SEED.store(i64::from_be_bytes(seed.try_into().ok()?), Ordering::Relaxed);
     }
     out.push(r.u8()?);
@@ -7922,7 +7923,7 @@ mod tests {
     }
 
     #[test]
-    fn entity_position_sync_inserts_y_rot_head_field() {
+    fn entity_position_sync_zeroes_the_head_field_on_old_wires() {
         let mut rotation = 1.5f32.to_be_bytes().to_vec();
         rotation.extend_from_slice(&(-2f32).to_be_bytes());
         let mut linear = vec![0x2A, 0];
@@ -7932,12 +7933,12 @@ mod tests {
         let mut want = vec![0x2A, 0];
         want.extend_from_slice(&[1; 24]);
         want.extend_from_slice(&rotation);
-        want.extend_from_slice(&1.5f32.to_be_bytes());
+        want.extend_from_slice(&0f32.to_be_bytes());
         want.push(1);
         assert_eq!(
             &*entity_position_sync_778(ids777(), &linear).unwrap(),
             &want[..],
-            "inserted head field repeats yRot"
+            "inserted head field is zeroed"
         );
 
         let mut stepped = vec![0x2A, 1, 2];
@@ -7954,12 +7955,12 @@ mod tests {
         want.push(4);
         want.push(0);
         want.extend_from_slice(&rotation);
-        want.extend_from_slice(&1.5f32.to_be_bytes());
+        want.extend_from_slice(&0f32.to_be_bytes());
         want.push(0);
         assert_eq!(
             &*entity_position_sync_778(ids777(), &stepped).unwrap(),
             &want[..],
-            "inserted head field repeats yRot"
+            "inserted head field is zeroed"
         );
     }
 

@@ -98,7 +98,8 @@ fn pack_root() -> PathBuf {
     }
     #[cfg(not(feature = "asset_download"))]
     {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/minecraft-26.4")
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("reference/minecraft-{ASSET_VERSION}"))
     }
 }
 

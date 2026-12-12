@@ -36,12 +36,12 @@ Torch for Android is available on F-Droid. (GitHub updates faster than F-Droid.)
 <details>
 <summary><strong>iOS user instructions</strong></summary>
 
-How to install TorchClient on iOS:
-1. Open Safari and go to [TorchClient](https://torchclient.com/playmobile) (this won't work inside in-app browsers like Discord or Reddit).
+How to install Torch Client on iOS:
+1. Open Safari and go to [Torch Client](https://torchclient.com/playmobile) (this won't work inside in-app browsers like Discord or Reddit).
 2. Tap the Share icon (the square with an arrow pointing up) at the bottom of the screen.
 3. Scroll down and tap Add to Home Screen.
 4. Tap Add in the top-right corner.
-5. Launch TorchClient from your Home Screen to play in fullscreen.
+5. Launch Torch Client from your Home Screen to play in fullscreen.
 
 </details>
 
@@ -73,9 +73,9 @@ Go to:
 </details>
 
 <details>
-<summary>Why can't I use the click GUI?</summary>
+<summary>Why can't I use the ClickGUI?</summary>
 
-Make sure you downloaded a release with `clickgui` in the file name. Builds without it do not include the click GUI.
+Make sure you downloaded a release with `clickgui` in the file name. Builds without it do not include the ClickGUI.
 
 </details>
 
@@ -92,7 +92,7 @@ Go into `Options -> Manage Storage -> Reinstall Missing Assets` or import assets
 
 <details>
 <summary>How to use Litematica?</summary>
-Clickgui -> mods at the top<br>
+ClickGUI -> mods at the top<br>
 Press explore mods<br>
 Install "litematica"<br>
 Go to "Modules"<br>

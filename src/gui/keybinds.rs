@@ -396,7 +396,7 @@ pub static BINDS: LazyLock<Vec<BindDef>> = LazyLock::new(|| {
     #[cfg(target_arch = "wasm32")]
     binds.push(BindDef { action: Action::WebConsole, id: "key.client.webConsole", name: "Web Console", category: CLIENT, default: Bound::Key(KeyCode::KeyL) });
     #[cfg(feature = "click_gui")]
-    binds.push(BindDef { action: Action::ClickGui, id: "key.client.clickGui", name: "Click GUI", category: CLIENT, default: Bound::Key(KeyCode::ShiftRight) });
+    binds.push(BindDef { action: Action::ClickGui, id: "key.client.clickGui", name: "Click GUI", category: CLIENT, default: Bound::Unbound });
     #[cfg(feature = "hud_editor")]
     binds.push(BindDef { action: Action::HudEditor, id: "key.client.hudEditor", name: "Edit HUD", category: CLIENT, default: Bound::Unbound });
     binds

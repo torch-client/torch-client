@@ -55,7 +55,7 @@ tools/build_web.sh --features webgpu
 | `webgpu` | off | Browser build only. Uses WebGPU instead of WebGL2, with no fallback. |
 | `mobile_ui` | off | On-screen touch controls. The Android build turns this on itself. |
 | `gamepad` | off | Gamepad controls, with a Gamepad Settings screen under Controls. In the Android preset. Android only for now: on desktop and in the browser it compiles but reads no gamepad. |
-| `click_gui` | off | A Right Shift menu with a switch and settings for every module. |
+| `click_gui` | off | A GUI menu (bindable in Controls, unbound by default) with a switch and settings for every module. |
 | `lua_mods` | off | Modules written in Luau, loaded from a `mods/` folder and switched from the click GUI, with a Mods tab to reload them. Not on Android. Turns on `click_gui`. |
 | `hud_editor` | on | A screen for dragging, scaling and hiding HUD elements, saved to `hud.json`. |
 | `tutorial` | on | Adds an introductory tutorial. |

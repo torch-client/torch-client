@@ -30,6 +30,7 @@ desktop = [
     "audio",
     "shader_support",
     "native_shaders",
+    "animated_textures",
 ]
 desktop_clickgui = [
     "world_download",

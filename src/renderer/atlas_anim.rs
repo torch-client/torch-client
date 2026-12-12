@@ -407,7 +407,10 @@ impl AtlasAnimator {
             return;
         }
         self.view = Some(view);
-        let size = (gpu.size.width, gpu.size.height);
+        let size = (
+            gpu.texture_descriptor.size.width,
+            gpu.texture_descriptor.size.height,
+        );
         {
             let mut pending = PENDING.lock();
             match pending.as_ref() {

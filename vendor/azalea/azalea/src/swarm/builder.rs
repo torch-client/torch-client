@@ -239,6 +239,7 @@ where
             ResolvedAddr {
                 server: server_addr,
                 redirected_from: None,
+                intent_query: Vec::new(),
                 socket: socket_addr,
             }
         } else {

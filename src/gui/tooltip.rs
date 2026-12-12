@@ -24,11 +24,6 @@ const MARGIN: f32 = 9.0;
 const ROW_HEIGHT: f32 = 10.0;
 const TITLE_GAP: f32 = 2.0;
 
-/// Vanilla 26.4 tooltip text width: `Tooltip.MAX_WIDTH = 170`
-/// (`client/gui/components/Tooltip.java:22`), passed as the literal
-/// `170` to `font.split(message, 170)` in `splitTooltip`
-/// (Tooltip.java:142-144). It is a fixed text width, not derived from
-/// the screen size; the draw side only measures the widest split row.
 const TOOLTIP_MAX_WIDTH: f32 = 170.0;
 
 const GRAY: u32 = crate::text::GRAY;
@@ -452,7 +447,7 @@ fn build_lines_with(
     creative: bool,
     opts: &Opts,
     font: &Font,
-) -> (Vec<Vec<Span>>, Option<Preview>) {
+) -> (Vec<Vec<Span>>, Option<Preview>, usize) {
     use azalea_inventory::components as comp;
 
     let registries = tips::registries();
@@ -488,7 +483,7 @@ fn build_lines_with(
     };
 
     if !creative && data.is_some_and(tips::hides_tooltip) {
-        return (Vec::new(), None);
+        return (Vec::new(), None, 0);
     }
 
     let mut out: Vec<Vec<Span>> = Vec::new();
@@ -623,37 +618,31 @@ fn build_lines_with(
         }
     }
 
-    // 26.4 `TooltipDisplay::split_lines` (default true, and also the
-    // behaviour when the component is absent): vanilla `Tooltip` then
-    // runs the title and the (newline-joined) messages through
-    // `font.split(.., 170)` (Tooltip.java:116-123,142-144), so embedded
-    // newlines become rows AND long lines word-wrap at the fixed
-    // TOOLTIP_MAX_WIDTH — at the last space before the limit,
-    // hard-breaking longer words, with no continuation indent. The
-    // split happens before the draw side measures the widest row
-    // (GuiGraphicsExtractor.java:1301-1311), so wrapping here, where
-    // the font is threaded in from `with_lines`, uses the final width;
-    // `place_lines` later only measures the already-split rows.
-    // `Font::wrap` breaks at '\n' too, subsuming the old newline-only
-    // pass, and carries each char's style across a break. With
-    // `split_lines=false` lines stay verbatim: no splitting, no wrap.
     let split = data.is_none_or(|d| {
         crate::items::component::<comp::TooltipDisplay>(d).is_none_or(|display| display.split_lines)
     });
-    let out = if split {
-        out.into_iter()
-            .flat_map(|line| font.wrap(&line, TOOLTIP_MAX_WIDTH))
-            .collect()
+    let (out, title_rows) = if split {
+        let mut split_out: Vec<Vec<Span>> = Vec::new();
+        let mut title_rows = 0;
+        for (i, line) in out.into_iter().enumerate() {
+            let wrapped = font.wrap(&line, TOOLTIP_MAX_WIDTH);
+            if i == 0 {
+                title_rows = wrapped.len();
+            }
+            split_out.extend(wrapped);
+        }
+        (split_out, title_rows)
     } else {
-        out
+        let title_rows = usize::from(!out.is_empty());
+        (out, title_rows)
     };
 
-    (out, preview)
+    (out, preview, title_rows)
 }
 
-fn box_height(rows: usize) -> f32 {
-    let start = if rows == 1 { -TITLE_GAP } else { 0.0 };
-    start + ROW_HEIGHT * rows as f32
+fn box_height(rows: usize, title_rows: usize) -> f32 {
+    let has_gap = title_rows > 0 && title_rows < rows;
+    ROW_HEIGHT * rows as f32 - if has_gap { 0.0 } else { TITLE_GAP }
 }
 
 fn position(mx: f32, my: f32, vw: f32, vh: f32, w: f32, h: f32) -> (f32, f32) {
@@ -710,6 +699,7 @@ struct LineCache {
     opts: Opts,
     map: Option<crate::gui::map_view::MapMeta>,
     lines: Vec<Vec<Span>>,
+    title_rows: usize,
     bundle: BundleText,
     food: Option<(usize, FoodRows)>,
     preview: Option<Preview>,
@@ -890,7 +880,7 @@ impl<'a> BundleImage<'a> {
         let center = x + (w / 2.0).floor() - 12.0;
         let mx = center - (p.atlas.font.width(name).ceil() / 2.0).floor();
         let (vw, vh) = self.screen;
-        place_lines(p, &self.text.selected_name, None, None, |bw, bh| {
+        place_lines(p, &self.text.selected_name, 1, None, None, |bw, bh| {
             position(mx, y - 15.0, vw, vh, bw, bh)
         });
     }
@@ -947,6 +937,21 @@ pub fn draw(
     advanced: bool,
     creative: bool,
 ) {
+    draw_with_extra(p, stack, None, mx, my, vw, vh, advanced, creative);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_with_extra(
+    p: &mut Painter,
+    stack: &SlotStack,
+    extra: Option<String>,
+    mx: f32,
+    my: f32,
+    vw: f32,
+    vh: f32,
+    advanced: bool,
+    creative: bool,
+) {
     let atlas = p.atlas;
     with_lines(
         stack,
@@ -954,9 +959,11 @@ pub fn draw(
         creative,
         true,
         &atlas.font,
-        |lines, bundle, food, preview| {
+        |lines, title_rows, bundle, food, preview| {
             let image = Image::of(stack, bundle, preview, vw, vh);
-            place_lines(p, lines, image, food, |w, h| position(mx, my, vw, vh, w, h));
+            place_item_lines(p, lines, title_rows, extra, image, food, |w, h| {
+                position(mx, my, vw, vh, w, h)
+            });
         },
     );
 }
@@ -979,14 +986,15 @@ pub(crate) fn draw_with_line(
         false,
         false,
         &atlas.font,
-        |lines, _, food, _| {
-            let mut all = lines.to_vec();
-            all.extend(extra.map(|text| plain(text, WHITE)));
-            place_lines(p, &all, None, food, |w, h| position(mx, my, vw, vh, w, h));
+        |lines, title_rows, _, food, _| {
+            place_item_lines(p, lines, title_rows, extra, None, food, |w, h| {
+                position(mx, my, vw, vh, w, h)
+            });
         },
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_over_slot(
     p: &mut Painter,
     stack: &SlotStack,
@@ -995,6 +1003,7 @@ pub fn draw_over_slot(
     vh: f32,
     advanced: bool,
     creative: bool,
+    extra: Option<String>,
 ) {
     let atlas = p.atlas;
     with_lines(
@@ -1003,13 +1012,33 @@ pub fn draw_over_slot(
         creative,
         true,
         &atlas.font,
-        |lines, bundle, food, preview| {
+        |lines, title_rows, bundle, food, preview| {
             let image = Image::of(stack, bundle, preview, vw, vh);
-            place_lines(p, lines, image, food, |w, h| {
+            place_item_lines(p, lines, title_rows, extra, image, food, |w, h| {
                 position_over_slot(slot.0, slot.1, vw, vh, w, h)
             })
         },
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn place_item_lines(
+    p: &mut Painter,
+    lines: &[Vec<Span>],
+    title_rows: usize,
+    extra: Option<String>,
+    image: Option<Image<'_>>,
+    food: Option<(usize, &FoodRows)>,
+    place: impl FnOnce(f32, f32) -> (f32, f32),
+) {
+    match extra {
+        Some(text) => {
+            let mut all = lines.to_vec();
+            all.push(plain(text, WHITE));
+            place_lines(p, &all, title_rows, image, food, place);
+        }
+        None => place_lines(p, lines, title_rows, image, food, place),
+    }
 }
 
 fn with_lines(
@@ -1018,7 +1047,7 @@ fn with_lines(
     creative: bool,
     images: bool,
     font: &Font,
-    draw: impl FnOnce(&[Vec<Span>], &BundleText, Option<(usize, &FoodRows)>, Option<&Preview>),
+    draw: impl FnOnce(&[Vec<Span>], usize, &BundleText, Option<(usize, &FoodRows)>, Option<&Preview>),
 ) {
     if stack.is_empty() {
         return;
@@ -1044,7 +1073,8 @@ fn with_lines(
                 && c.stack == *stack
         });
         if !hit {
-            let (mut lines, preview) = build_lines_with(stack, advanced, creative, &opts, font);
+            let (mut lines, preview, title_rows) =
+                build_lines_with(stack, advanced, creative, &opts, font);
             let food = (opts.food && !lines.is_empty())
                 .then(|| FoodRows::of(stack, font))
                 .flatten()
@@ -1063,6 +1093,7 @@ fn with_lines(
                 opts,
                 map,
                 lines,
+                title_rows,
                 bundle: BundleText::new(stack, font),
                 food,
                 preview,
@@ -1071,6 +1102,7 @@ fn with_lines(
         if let Some(c) = cache.as_ref() {
             draw(
                 &c.lines,
+                c.title_rows,
                 &c.bundle,
                 c.food.as_ref().map(|(at, rows)| (*at, rows)),
                 c.preview.as_ref(),
@@ -1080,7 +1112,9 @@ fn with_lines(
 }
 
 pub(crate) fn draw_lines(p: &mut Painter, lines: &[Vec<Span>], mx: f32, my: f32, vw: f32, vh: f32) {
-    place_lines(p, lines, None, None, |w, h| position(mx, my, vw, vh, w, h));
+    place_lines(p, lines, 1, None, None, |w, h| {
+        position(mx, my, vw, vh, w, h)
+    });
 }
 
 enum Image<'a> {
@@ -1127,6 +1161,7 @@ impl<'a> Image<'a> {
 fn place_lines(
     p: &mut Painter,
     lines: &[Vec<Span>],
+    title_rows: usize,
     image: Option<Image<'_>>,
     food: Option<(usize, &FoodRows)>,
     place: impl FnOnce(f32, f32) -> (f32, f32),
@@ -1143,7 +1178,7 @@ fn place_lines(
     let image_height = image.as_ref().map(Image::height);
     let h = match image_height {
         Some(height) => ROW_HEIGHT * lines.len() as f32 + height,
-        None => box_height(lines.len()),
+        None => box_height(lines.len(), title_rows),
     };
     let (x, y) = place(w, h);
 
@@ -1152,6 +1187,7 @@ fn place_lines(
     p.sprite("tooltip/background", bx, by, bw, bh);
     p.sprite("tooltip/frame", bx, by, bw, bh);
 
+    let last_title = title_rows.checked_sub(1);
     let mut row_y = y;
     let mut food_y = None;
     for (i, line) in lines.iter().enumerate() {
@@ -1159,13 +1195,18 @@ fn place_lines(
             food_y = Some(row_y);
         }
         p.text(line, x, row_y, true);
-        row_y += ROW_HEIGHT + if i == 0 { TITLE_GAP } else { 0.0 };
-        if i == 0 {
+        row_y += ROW_HEIGHT
+            + if Some(i) == last_title {
+                TITLE_GAP
+            } else {
+                0.0
+            };
+        if Some(i) == last_title {
             row_y += image_height.unwrap_or(0.0);
         }
     }
     if let Some(image) = image {
-        image.draw(p, x, y + ROW_HEIGHT + TITLE_GAP, w);
+        image.draw(p, x, y + title_rows as f32 * ROW_HEIGHT + TITLE_GAP, w);
     }
     if let (Some((_, rows)), Some(food_y)) = (food, food_y) {
         rows.draw(p, x, food_y);
@@ -1349,8 +1390,6 @@ mod tests {
         ] {
             assert_eq!(lines_text(&potion_stack(item, potion), false)[0], name);
         }
-        // 188 text-widths wide, so vanilla's 170 split (Tooltip.java:118)
-        // wraps the title itself onto a second row.
         let stack = potion_stack("lingering_potion", Some("strong_turtle_master"));
         let lines = lines_text(&stack, false);
         assert_eq!(lines[0], "Lingering Potion of the Turtle");
@@ -1700,9 +1739,6 @@ mod tests {
     const LONG_LORE: &str =
         "The quick brown fox jumps over the lazy dog and then keeps running far away from home";
 
-    /// A stick whose only lore line is `lore`, with tooltip-display
-    /// splitting forced on (`Some(true)`), off (`Some(false)`) or left
-    /// at the component-absent default (`None`).
     fn lore_stack(lore: Vec<Span>, split_lines: Option<bool>) -> SlotStack {
         let mut stack = stick(None);
         stack.extra.make_mut().lore = vec![lore];
@@ -1722,8 +1758,6 @@ mod tests {
 
     #[test]
     fn long_lore_wraps_at_the_vanilla_tooltip_width() {
-        // `Font::wrap` at the fixed width 170 (Tooltip.java:142-144):
-        // breaks at spaces, trims the break space, no continuation indent.
         let want = [
             "The quick brown fox jumps over",
             "the lazy dog and then keeps",
@@ -1769,8 +1803,6 @@ mod tests {
                 "Unbreakable".to_string(),
             ]
         );
-        // The unwrapped row really is over the vanilla width, so the
-        // single row is the opt-out at work, not a short line.
         assert!(test_font().width_str(LONG_LORE) > TOOLTIP_MAX_WIDTH);
     }
 
@@ -1791,8 +1823,6 @@ mod tests {
             },
         ));
         let mut stack = lore_stack(lore, Some(true));
-        // A second lore line: one word longer than the whole width, so
-        // it hard-breaks inside a single span (28 a's = 168 <= 170).
         stack.extra.make_mut().lore.push(crate::text::styled(
             &"a".repeat(70),
             Style {
@@ -1815,10 +1845,6 @@ mod tests {
                 "Unbreakable".to_string(),
             ]
         );
-        // The first row is the red span; the second row starts with the
-        // red span's last word, then turns blue; later rows are blue
-        // (plus lore's forced italic), and the hard-broken word keeps
-        // its style on every fragment.
         let colors = |row: &[Span]| row.iter().map(|s| s.style.color).collect::<Vec<_>>();
         assert!(
             colors(&lines[1]).iter().all(|&c| c == RED),
@@ -1889,9 +1915,26 @@ mod tests {
 
     #[test]
     fn heights_match_vanilla() {
-        assert_eq!(box_height(1), 8.0);
-        assert_eq!(box_height(2), 20.0);
-        assert_eq!(box_height(5), 50.0);
+        assert_eq!(box_height(1, 1), 8.0);
+        assert_eq!(box_height(2, 1), 20.0);
+        assert_eq!(box_height(5, 1), 50.0);
+        assert_eq!(box_height(2, 2), 18.0);
+        assert_eq!(box_height(3, 2), 30.0);
+        assert_eq!(box_height(3, 0), 28.0);
+    }
+
+    #[test]
+    fn title_rows_count_the_wrapped_title() {
+        let wrapped = potion_stack("lingering_potion", Some("strong_turtle_master"));
+        let (_, _, title_rows) = build_lines_with(&wrapped, false, false, &Opts::OFF, test_font());
+        assert_eq!(title_rows, 2);
+        let plain = SlotStack {
+            item: "stone",
+            count: 1,
+            ..Default::default()
+        };
+        let (_, _, title_rows) = build_lines_with(&plain, false, false, &Opts::OFF, test_font());
+        assert_eq!(title_rows, 1);
     }
 
     #[test]

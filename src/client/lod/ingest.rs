@@ -1,7 +1,8 @@
 use azalea::block::BlockState;
-use azalea_core::position::ChunkSectionBiomePos;
 use azalea_registry::DataRegistry;
+use azalea_registry::data::Biome;
 use azalea_world::Chunk;
+use azalea_world::palette::Palette;
 
 use super::blocks::{BlockTable, FULLY_OPAQUE};
 use super::point;
@@ -13,6 +14,7 @@ const SECTION_CELLS: usize = 4096;
 pub struct Scratch {
     states: Vec<BlockState>,
     biomes: Vec<u8>,
+    biome_values: Vec<Biome>,
 }
 
 pub enum LightFrom<'a> {
@@ -69,6 +71,8 @@ pub fn chunk_columns(
         .resize(sec_count * SECTION_CELLS, BlockState::AIR);
     scratch.biomes.clear();
     scratch.biomes.resize(sec_count * 4096, u8::MAX);
+    scratch.biome_values.clear();
+    scratch.biome_values.resize(4096, Biome::default());
     for (i, section) in chunk.sections.iter().enumerate().take(sec_count) {
         if section.block_count > 0 {
             section
@@ -78,16 +82,22 @@ pub fn chunk_columns(
         if i < lowest_sec {
             continue;
         }
-        for cell in 0..4096usize {
-            let biome = section.get_biome(ChunkSectionBiomePos {
-                x: (cell & 15) as u8,
-                y: (cell >> 8) as u8,
-                z: ((cell >> 4) & 15) as u8,
-            });
-            scratch.biomes[i * 4096 + cell] = biomes
+        if let Palette::SingleValue(biome) = &section.biomes.palette {
+            let colour = biomes
                 .get(biome.protocol_id() as usize)
                 .copied()
                 .unwrap_or(u8::MAX);
+            scratch.biomes[i * 4096..(i + 1) * 4096].fill(colour);
+        } else {
+            section
+                .biomes
+                .unpack_into(&mut scratch.biome_values[..4096]);
+            for (cell, biome) in scratch.biome_values[..4096].iter().enumerate() {
+                scratch.biomes[i * 4096 + cell] = biomes
+                    .get(biome.protocol_id() as usize)
+                    .copied()
+                    .unwrap_or(u8::MAX);
+            }
         }
     }
     let states = &scratch.states;

@@ -143,7 +143,7 @@ fn register_frostbite(registry: &mut Registry) {
         &[EntityKind::Frostbite],
         RenderSpec::new(
             "frostbite",
-            zombie::zombie_layer,
+            zombie::drowned_layer,
             frostbite_texture,
             zombie::setup_anim,
         ),

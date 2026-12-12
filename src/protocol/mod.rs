@@ -125,11 +125,8 @@ pub(crate) fn set_session(protocol: Option<i32>) {
         .unwrap_or(version::NATIVE.protocol);
     SESSION.store(protocol, Ordering::Relaxed);
     azalea::join::HANDSHAKE_PROTOCOL.store(protocol, Ordering::Relaxed);
-    // Pre-26.4 servers use the RSA login handshake; azalea parses and
-    // answers login packets accordingly. The azalea join plugin re-syncs
-    // this from HANDSHAKE_PROTOCOL, but set it here too for paths that
-    // bypass it (eagler tunnels).
-    azalea_protocol::packets::RSA_LOGIN.store(protocol < 778, Ordering::Relaxed);
+    azalea_protocol::packets::RSA_LOGIN
+        .store(protocol < azalea_protocol::packets::PROTOCOL_26_4, Ordering::Relaxed);
     if protocol != version::NATIVE.protocol {
         let name = version::ProtocolVersion::from_protocol(protocol)
             .map(|v| v.name)

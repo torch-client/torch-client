@@ -26,10 +26,10 @@ Optional features are listed under [Feature system](#feature-system). If your ch
 `tools/protogen.py`, `gen_items.py` and friends read a local, gitignored `reference/minecraft-<version>/` tree (decompiled sources, assets, datapack and server reports). Build or refresh one with:
 
 ```sh
-tools/build_reference.sh 26.4   # needs Java 25, python3, unzip, curl
+tools/build_reference.sh 26.4   # needs Java 25, python3, unzip, curl, and a Vineflower jar via VINEFLOWER_JAR
 ```
 
-Downloads are SHA-1-verified against Mojang's manifest. The tree is never committed.
+Mojang artifacts are SHA-1-verified against Mojang's manifest. The decompiler (Vineflower) jar is user-supplied and not verified. The tree is never committed.
 
 ## Pull requests
 

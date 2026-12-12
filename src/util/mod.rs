@@ -55,7 +55,6 @@ pub(crate) fn session_protocol() -> i32 {
 }
 
 pub(crate) fn wire_before_26_3() -> bool {
-    // 26.3 is a fixed floor, not whatever the native version happens to be.
     session_protocol() < 777
 }
 

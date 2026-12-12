@@ -1,8 +1,3 @@
-//! The Minecraft 26.4 login key exchange.
-//!
-//! 26.3 and older used an RSA encrypted shared secret. 26.4 uses an ephemeral
-//! X25519 key agreement, HKDF-SHA256 and per-direction AES-128-CFB8 keys and
-//! IVs. This module implements the client side of that exchange.
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
@@ -10,18 +5,14 @@ use rand::{TryRng, rngs::SysRng};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
-/// X.509 `SubjectPublicKeyInfo` prefix of an X25519 key (OID 1.3.101.110).
 const X25519_SPKI_PREFIX: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
 ];
 
-/// Length of an X25519 public key in its X.509 form.
 pub const PUBLIC_KEY_LEN: usize = 44;
 
-/// Length of the HMAC-SHA256 integrity signature.
 pub const SIGNATURE_LEN: usize = 32;
 
-/// The fixed part of the HKDF salt (`SessionKeyExchange.SALT`).
 const HKDF_SALT: [u8; 24] = {
     let a = 3_195_254_534_265_565_831_i64.to_be_bytes();
     let b = 8_302_438_179_253_405_948_i64.to_be_bytes();
@@ -39,7 +30,6 @@ const HKDF_SALT: [u8; 24] = {
 
 const SEPARATOR: u8 = b'+';
 
-/// The server's `key` packet, as needed by the exchange.
 #[derive(Clone, Copy, Debug)]
 pub struct ServerKey<'a> {
     pub salt: i64,
@@ -48,7 +38,6 @@ pub struct ServerKey<'a> {
     pub should_authenticate: bool,
 }
 
-/// One AES-128-CFB8 key and IV.
 #[derive(Clone, PartialEq, Eq)]
 pub struct StreamKey {
     pub key: [u8; 16],
@@ -61,7 +50,15 @@ impl std::fmt::Debug for StreamKey {
     }
 }
 
-/// A client X25519 key pair.
+impl Drop for StreamKey {
+    fn drop(&mut self) {
+        for byte in self.key.iter_mut().chain(self.iv.iter_mut()) {
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[derive(Clone)]
 pub struct ClientKeyPair {
     secret: StaticSecret,
@@ -69,7 +66,6 @@ pub struct ClientKeyPair {
 }
 
 impl ClientKeyPair {
-    /// A fresh key pair from the operating system's CSPRNG.
     pub fn generate() -> Self {
         let mut bytes = [0u8; 32];
         SysRng
@@ -78,14 +74,12 @@ impl ClientKeyPair {
         Self::from_secret_bytes(bytes)
     }
 
-    /// A key pair from fixed secret scalar bytes.
-    pub fn from_secret_bytes(bytes: [u8; 32]) -> Self {
+    pub(crate) fn from_secret_bytes(bytes: [u8; 32]) -> Self {
         let secret = StaticSecret::from(bytes);
         let public = PublicKey::from(&secret);
         Self { secret, public }
     }
 
-    /// The public key in its X.509 wire form.
     pub fn public_key_der(&self) -> [u8; PUBLIC_KEY_LEN] {
         spki(self.public.as_bytes())
     }
@@ -97,8 +91,6 @@ impl std::fmt::Debug for ClientKeyPair {
     }
 }
 
-/// What the client answers the server's `key` packet with, and the keys of
-/// the encrypted connection.
 #[derive(Clone)]
 pub struct KeyResponse {
     client_key: [u8; PUBLIC_KEY_LEN],
@@ -110,41 +102,32 @@ pub struct KeyResponse {
 
 impl std::fmt::Debug for KeyResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KeyResponse")
-            .field("join_digest", &self.join_digest)
-            .finish_non_exhaustive()
+        f.debug_struct("KeyResponse").finish_non_exhaustive()
     }
 }
 
 impl KeyResponse {
-    /// The client's X.509 public key for the serverbound `key` packet.
     pub fn client_key(&self) -> &[u8; PUBLIC_KEY_LEN] {
         &self.client_key
     }
 
-    /// The integrity signature for the serverbound `key` packet.
     pub fn signature(&self) -> &[u8; SIGNATURE_LEN] {
         &self.signature
     }
 
-    /// The `serverId` for the session server's join call when online mode is
-    /// requested.
     pub fn join_digest(&self) -> &str {
         &self.join_digest
     }
 
-    /// The key and IV that decrypt what the server sends.
     pub fn inbound(&self) -> &StreamKey {
         &self.inbound
     }
 
-    /// The key and IV that encrypt what the client sends.
     pub fn outbound(&self) -> &StreamKey {
         &self.outbound
     }
 }
 
-/// Answers the server's `key` packet with a fresh key pair.
 pub fn respond_to_key_packet(
     server: &ServerKey<'_>,
     player_name: &str,
@@ -153,7 +136,6 @@ pub fn respond_to_key_packet(
     respond_with_key_pair(server, player_name, protocol, &ClientKeyPair::generate())
 }
 
-/// Answers the server's `key` packet with a given client key pair.
 pub fn respond_with_key_pair(
     server: &ServerKey<'_>,
     player_name: &str,
@@ -251,8 +233,6 @@ fn parse_spki(der: &[u8]) -> Result<[u8; 32], KeyExchangeError> {
         .expect("32 bytes"))
 }
 
-/// `java.util.Random(Arrays.hashCode(signature))`, 16 + 16 bytes of
-/// `nextBytes`.
 fn stream_ivs(signature: &[u8; SIGNATURE_LEN]) -> ([u8; 16], [u8; 16]) {
     let hash = signature.iter().fold(1i32, |h, &b| {
         h.wrapping_mul(31).wrapping_add(i32::from(b as i8))
@@ -265,7 +245,6 @@ fn stream_ivs(signature: &[u8; SIGNATURE_LEN]) -> ([u8; 16], [u8; 16]) {
     (a, b)
 }
 
-/// `java.util.Random`: the 48-bit linear congruential generator.
 struct JavaRandom(u64);
 
 impl JavaRandom {
@@ -292,7 +271,6 @@ impl JavaRandom {
     }
 }
 
-/// Upper-case base32hex (RFC 4648 section 7) without padding.
 fn base32hex(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
     let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
@@ -333,8 +311,6 @@ mod tests {
         std::array::from_fn(|i| start.wrapping_add((i as u8).wrapping_mul(7)))
     }
 
-    /// Known answers from the vanilla 26.4 classes, same fixed scalars as the
-    /// Ghast project uses.
     #[test]
     fn matches_vanilla_26_4() {
         struct Case {
@@ -403,6 +379,41 @@ mod tests {
             assert_eq!(r.inbound().iv.to_vec(), hex(c.iv_s2c));
             assert_eq!(r.outbound().iv.to_vec(), hex(c.iv_c2s));
             assert_eq!(r.client_key(), &client.public_key_der());
+        }
+    }
+
+    #[test]
+    fn key_response_debug_redacts_the_join_digest() {
+        let server_pub = hex(
+            "302a300506032b656e032100c8feca81be196cdf2cadeabf13c4903d7632dce4955aa68b6e5d9adef54e2616",
+        );
+        let client = ClientKeyPair::from_secret_bytes(scalar(100));
+        let server = ServerKey {
+            salt: 42,
+            server_id: "server",
+            server_key: &server_pub,
+            should_authenticate: true,
+        };
+        let r = respond_with_key_pair(&server, "Steve", 778, &client).unwrap();
+        let debug = format!("{r:?}");
+        assert!(
+            !debug.contains(r.join_digest()),
+            "Debug must not print the join digest: {debug}"
+        );
+    }
+
+    #[test]
+    fn stream_key_drop_zeroizes() {
+        let mut key = std::mem::ManuallyDrop::new(StreamKey {
+            key: [0xAB; 16],
+            iv: [0xCD; 16],
+        });
+        let key_ptr = key.key.as_mut_ptr();
+        let iv_ptr = key.iv.as_mut_ptr();
+        unsafe { std::mem::ManuallyDrop::drop(&mut key) };
+        unsafe {
+            assert_eq!(std::slice::from_raw_parts(key_ptr, 16), &[0u8; 16]);
+            assert_eq!(std::slice::from_raw_parts(iv_ptr, 16), &[0u8; 16]);
         }
     }
 

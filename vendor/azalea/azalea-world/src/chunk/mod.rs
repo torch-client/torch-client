@@ -684,9 +684,6 @@ mod tests {
         };
         let mut chunk = Chunk::default();
         let version = chunk.version();
-        // Indirect 1-bit palettes: [sent=1, palette len=2, entries 0 and 5]
-        // followed by 4096 cells at 1 bit (64 longs), with only cell 0
-        // selecting palette entry 1 (biome 5).
         let mut bytes = Vec::new();
         for _ in 0..chunk.sections.len() {
             bytes.extend([1, 2, 0, 5]);

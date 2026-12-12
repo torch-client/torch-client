@@ -22,9 +22,6 @@ pub(crate) const VERSIONS: &[ProtocolVersion] = &[
 
 pub(crate) const NATIVE: ProtocolVersion = v("26.4", 778);
 
-// Pre-26.4 protocols need the RSA login path in azalea (see
-// azalea_protocol::packets::RSA_LOGIN); the hop rewrites their packets
-// to native 26.4 shapes after the handshake.
 const TRANSLATED: &[i32] = &[777, 776, 775, 774];
 
 pub(crate) fn joinable(protocol: i32) -> bool {

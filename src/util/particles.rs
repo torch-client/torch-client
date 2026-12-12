@@ -3690,12 +3690,21 @@ fn recipe(
 
         P::Freezing => {
             let mut r = base_recipe(Sprite::Animated(atlas.sheet_index(name)?), rng);
-            r.velocity = arg * 0.1;
-            r.gravity = 0.1;
-            r.friction = Vec3::splat(0.96);
-            r.size *= 0.75;
-            r.lifetime = short_lifetime(rng);
-            r.flags = 0;
+            r.velocity = Vec3::new(
+                (rng.next_f32() * 2.0 - 1.0) * 0.01,
+                (rng.next_f32() * 2.0 - 1.0) * 0.01 * 0.25,
+                (rng.next_f32() * 2.0 - 1.0) * 0.01,
+            );
+            r.gravity = 0.125;
+            r.friction = Vec3::ONE;
+            r.size *= 0.809_999_94;
+            let base_lifetime = (32.0 / (rng.next_f32() * 0.8 + 0.2)) as u32;
+            r.lifetime = (base_lifetime as f32 * 0.9).max(10.0) as u32;
+            let rot_speed = (rng.next_f32() - 0.5) * 0.1;
+            r.roll_speed = rot_speed;
+            r.roll = rot_speed * 5.0;
+            r.flags = PHYSICS;
+            r.behavior = Some(&FREEZING);
             Some(r)
         }
 
@@ -3731,6 +3740,21 @@ fn noxious_gas_tick(p: &mut Particle, ctx: &mut TickCtx<'_>) {
     if age > fade_from {
         p.tint[3] = (lifetime - (age - fade_from)) / lifetime;
     }
+}
+
+static FREEZING: Behavior = Behavior {
+    tick: Some(freezing_tick),
+    ..Behavior::NONE
+};
+
+fn freezing_tick(p: &mut Particle, ctx: &mut TickCtx<'_>) {
+    p.roll += std::f32::consts::PI * p.roll_speed * 2.0 * (-(p.age as f32) / 8.0).exp();
+    if p.on_ground && p.data[0] == 0.0 {
+        p.lifetime = p.age + 20;
+        p.data[0] = 1.0;
+    }
+    ctx.move_by(p, p.velocity);
+    p.velocity.y = (p.velocity.y - 0.003).max(-0.14);
 }
 
 fn terrain_recipe(

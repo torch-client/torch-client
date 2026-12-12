@@ -132,8 +132,6 @@ def load_constant_ids(source: Path) -> Tuple[Dict[str, str], Dict[str, str]]:
         if block_const in blocks:
             items[const] = blocks[block_const]
 
-    # Field-declaration layout (decompiled sources): map the const name to
-    # the referenced BlockItemIds/ItemIds constant, and literal register ids.
     for const, ref in re.findall(
             r'public static final Item ([A-Z][A-Z0-9_]*) = register(?:Item|Block)\(\s*(?:ItemIds|BlockItemIds)\.([A-Z][A-Z0-9_]*)',
             items_src):
@@ -188,8 +186,8 @@ def load_collections(source: Path) -> Tuple[Dict[str, str], Dict[str, List[str]]
             colors[const] = base
         for const, base in re.findall(r'\b([A-Z][A-Z0-9_]*) = createSimpleCopper\("(\w+)"\)', text):
             copper[const] = [base] * 4
-        m = re.search(r'COPPER_BLOCK_SPECIAL_NAMES = new WeatheringCopperCollection\.ByState'
-                      r'\("(\w+)", "(\w+)", "(\w+)", "(\w+)"\)', text)
+        m = re.search(r'COPPER_BLOCK_SPECIAL_NAMES = new WeatheringCopperCollection\.ByState<>\s*'
+                      r'\(\s*"(\w+)",\s*"(\w+)",\s*"(\w+)",\s*"(\w+)"\s*\)', text)
         if m:
             copper['COPPER_BLOCK'] = list(m.groups())
     return colors, copper
@@ -328,8 +326,6 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
     for raw in lines:
         line = raw.strip()
 
-        # 26.4's decompiled source puts the register call, the tab constant
-        # and the builder on separate lines.
         if line == 'Registry.register(':
             register_stage = 1
             continue
@@ -477,12 +473,20 @@ def parse_creative_tabs(source: Path, item_ids: set, blocks_map: Dict[str, str],
                 current.add(resolve(*a.groups()))
                 pending_potion_call = False
                 continue
-        if 'generatePotionEffectTypes(' in line:
+        if 'generatePotionEffectTypes(' in line or 'generateInstrumentTypes(' in line:
             a = re.search(r'(Items|Blocks)\.([A-Z][A-Z0-9_]*)', line)
             if a:
                 current.add(resolve(*a.groups()))
             else:
                 pending_potion_call = True
+            continue
+
+        m = re.search(r'copperBlockFamilies\(family -> family\.(weathering|waxed)\(\)\.forEach', line)
+        if m:
+            for const in families:
+                if const in copper:
+                    for i in copper_ids(const, m.group(1)):
+                        current.add(i)
             continue
 
         m = re.match(r'(generate\w+)\(', line)
@@ -530,7 +534,6 @@ def generate_rust(defs: List[dict], tabs: List[Tab], titles: Dict[str, str],
     out.append("}\n\n")
 
     out.append("impl Rarity {\n")
-    out.append("    /// 0xRRGGBB, from the ChatFormatting each rarity names.\n")
     out.append("    pub fn color(self) -> u32 {\n")
     out.append("        match self {\n")
     for r in RARITIES:
@@ -540,19 +543,14 @@ def generate_rust(defs: List[dict], tabs: List[Tab], titles: Dict[str, str],
     out.append("}\n\n")
 
     out.append("pub struct ItemDef {\n")
-    out.append("    /// Registry id without namespace, e.g. \"diamond_sword\".\n")
     out.append("    pub id: &'static str,\n")
-    out.append("    /// Localised display name from en_us.json, e.g. \"Diamond Sword\".\n")
     out.append("    pub name: &'static str,\n")
     out.append("    pub max_stack: u8,\n")
-    out.append("    /// 0 = not damageable.\n")
     out.append("    pub max_damage: u16,\n")
     out.append("    pub rarity: Rarity,\n")
-    out.append("    /// True if the item places a block (has a matching blockstate).\n")
     out.append("    pub is_block: bool,\n")
     out.append("}\n\n")
 
-    out.append("/// Sorted by `id`.\n")
     out.append("#[rustfmt::skip]\n")
     out.append("pub static ITEMS: &[ItemDef] = &[\n")
     for d in defs:
@@ -577,16 +575,11 @@ def generate_rust(defs: List[dict], tabs: List[Tab], titles: Dict[str, str],
     out.append("}\n\n")
 
     out.append("pub struct CreativeTab {\n")
-    out.append("    /// e.g. \"building_blocks\"\n")
     out.append("    pub id: &'static str,\n")
-    out.append("    /// Localised tab title from en_us.json, e.g. \"Building Blocks\".\n")
     out.append("    pub title: &'static str,\n")
-    out.append("    /// Item id of the tab icon.\n")
     out.append("    pub icon: &'static str,\n")
     out.append("    pub row: TabRow,\n")
-    out.append("    /// 0-based column within the row.\n")
     out.append("    pub column: u8,\n")
-    out.append("    /// Item ids in vanilla creative order.\n")
     out.append("    pub items: &'static [&'static str],\n")
     out.append("}\n\n")
 
@@ -604,8 +597,6 @@ def generate_rust(defs: List[dict], tabs: List[Tab], titles: Dict[str, str],
             out.append(line + "\n")
         out.append("];\n\n")
 
-    out.append("/// In vanilla display order. Does NOT include the special `hotbar`,\n")
-    out.append("/// `inventory`, `search` or `op_blocks` tabs; the screen adds those itself.\n")
     out.append("pub static CREATIVE_TABS: &[CreativeTab] = &[\n")
     for tab in tabs:
         out.append("    CreativeTab {\n")
@@ -647,8 +638,6 @@ mod tests {
         assert_eq!(stone.max_damage, 0);
         assert!(stone.is_block);
 
-        // Vanilla 26.1.1 gives plain golden apples Common rarity; only the
-        // enchanted variant carries `.rarity(Rarity.RARE)` in Items.java.
         assert_eq!(item("golden_apple").unwrap().rarity, Rarity::Common);
         assert_eq!(item("enchanted_golden_apple").unwrap().rarity, Rarity::Rare);
         assert_eq!(item("totem_of_undying").unwrap().rarity, Rarity::Uncommon);
@@ -679,6 +668,8 @@ mod tests {
             &building.items[..4],
             &["oak_log", "oak_wood", "stripped_oak_log", "stripped_oak_wood"]
         );
+        assert!(TAB_BUILDING_BLOCKS.contains(&"copper_block"));
+        assert!(TAB_TOOLS_AND_UTILITIES.contains(&"goat_horn"));
 
         for tab in CREATIVE_TABS {
             assert!(item(tab.icon).is_some(), "bad icon {}", tab.icon);

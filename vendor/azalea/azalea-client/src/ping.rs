@@ -47,7 +47,7 @@ pub async fn ping_server(
         let address = address.resolve().await?;
         let conn = Connection::new(&address.socket).await?;
         ping_server_with_hostname(
-            address.handshake_hostname(),
+            address.handshake_hostname_for(PROTOCOL_VERSION),
             address.server.port,
             conn,
         )
@@ -71,7 +71,7 @@ pub async fn ping_server_with_proxy(
         let address = address.resolve().await?;
         let conn = Connection::new_with_proxy(&address.socket, proxy).await?;
         ping_server_with_hostname(
-            address.handshake_hostname(),
+            address.handshake_hostname_for(PROTOCOL_VERSION),
             address.server.port,
             conn,
         )
@@ -83,9 +83,6 @@ pub async fn ping_server_with_connection(
     address: ServerAddr,
     conn: Connection<ClientboundHandshakePacket, ServerboundHandshakePacket>,
 ) -> Result<ClientboundStatusResponse, PingError> {
-    // A bare `ServerAddr` carries no SRV redirect, so its host is sent as-is.
-    // `ping_server`/`ping_server_with_proxy` use `ping_server_with_hostname`
-    // directly with the resolved address's handshake hostname instead.
     ping_server_with_hostname(address.host, address.port, conn).await
 }
 

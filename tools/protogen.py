@@ -193,9 +193,10 @@ def serializer_ids(source):
         raise Fail(f"no registerSerializer calls in {source / SERIALIZERS}")
     return {name: i for i, name in enumerate(names)}
 
-def runs(source, target, what):
+def runs(source, target, what, allow_collision=False):
     by_id = {}
-    for name, id in source.items():
+    items = source.items() if isinstance(source, dict) else source
+    for name, id in items:
         if id in by_id:
             raise Fail(f"{what}: id {id} is claimed by two entries")
         by_id[id] = name
@@ -209,9 +210,9 @@ def runs(source, target, what):
             raise Fail(f"{what}: the source version has a hole at id {id}")
         landing = target.get(name)
         if landing is not None:
-            if landing in taken:
+            if landing in taken and not allow_collision:
                 raise Fail(f"{what}: ids {taken[landing]} and {id} both land on {landing}")
-            taken[landing] = id
+            taken.setdefault(landing, id)
         offset = None if landing is None else landing - id
         if (offset,) != previous:
             out.append([id, offset])
@@ -235,6 +236,56 @@ def version_meta(source, version):
         raise Fail(f"{source}/version.json is {info.get('id')!r}, asked for {version!r}")
     return {"version": version, "protocol": info["protocol_version"]}
 
+def block_state_defaults(source):
+    out = {}
+    for block, info in reports(source, "blocks").items():
+        for state in info["states"]:
+            if state.get("default"):
+                out[block] = dict(state.get("properties", {}))
+    return out
+
+def subset_block_states(old_ids, new_ids, new_defaults):
+    """Match block states whose property set changed between versions.
+
+    Forward: an old state matches new states of the same block that agree
+    on every old property and use the default for every extra property
+    (e.g. 26.3 jukebox has_record -> 26.4 has_record + playlist_mode=false).
+    Back: a new state matches old states whose properties are a subset.
+    Returns (forward_pairs, back_pairs) as (name_key, id) lists keyed by
+    the other version's state keys.
+    """
+    fwd = []
+    for (block, props), oid in old_ids.items():
+        key = (block, props)
+        if key in new_ids:
+            fwd.append((key, oid))
+            continue
+        old_props = dict(props)
+        cands = []
+        for (nblock, nprops), nid in new_ids.items():
+            if nblock != block:
+                continue
+            nd = dict(nprops)
+            if not all(nd.get(k) == v for k, v in old_props.items()):
+                continue
+            if all(nd[k] == new_defaults[block].get(k) for k in nd if k not in old_props):
+                cands.append((nblock, nprops))
+        fwd.append((cands[0], oid) if len(cands) == 1 else (key, oid))
+
+    back = []
+    for (block, props), nid in new_ids.items():
+        key = (block, props)
+        if key in old_ids:
+            back.append((key, nid))
+            continue
+        nd = dict(props)
+        cands = [
+            k for k in old_ids
+            if k[0] == block and all(nd.get(kk) == vv for kk, vv in dict(k[1]).items())
+        ]
+        back.append((cands[0], nid) if len(cands) == 1 else (key, nid))
+    return fwd, back
+
 def generate_remap(old_source, old_version, new_source, new_version, out):
     old_meta = version_meta(old_source, old_version)
     new_meta = version_meta(new_source, new_version)
@@ -253,8 +304,15 @@ def generate_remap(old_source, old_version, new_source, new_version, out):
             old_ids = renamed(name, old_ids, new_ids)
         else:
             old_ids, new_ids = reader(old_source), reader(new_source)
-        forward = runs(old_ids, new_ids, name)
-        back = runs(new_ids, old_ids, f"{name} (reversed)")
+        if name == "block_state":
+            fwd_src, back_src = subset_block_states(
+                old_ids, new_ids, block_state_defaults(new_source)
+            )
+            forward = runs(fwd_src, new_ids, name)
+            back = runs(back_src, old_ids, f"{name} (reversed)", allow_collision=True)
+        else:
+            forward = runs(old_ids, new_ids, name)
+            back = runs(new_ids, old_ids, f"{name} (reversed)")
         table["forward"][name] = {"count": len(old_ids), "runs": forward}
         table["back"][name] = {"count": len(new_ids), "runs": back}
         if forward == [[0, 0]] and len(old_ids) == len(new_ids):

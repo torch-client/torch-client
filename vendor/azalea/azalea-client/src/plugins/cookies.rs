@@ -46,6 +46,7 @@ pub struct TransferEvent {
     pub entity: Entity,
     pub host: String,
     pub port: u32,
+    pub properties: Vec<(String, String)>,
 }
 
 #[derive(EntityEvent)]

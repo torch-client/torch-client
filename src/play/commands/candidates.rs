@@ -171,8 +171,6 @@ fn argument_candidates(
                 suggest(lower, players.chain(SELECTORS))
             }
         }
-        // center_correct changes only how the server interprets the
-        // coordinates, not how they are typed or completed.
         BrigadierParser::Vec3 { .. } | BrigadierParser::BlockPos => {
             suggest(lower, coordinate_candidates(parser, remaining, 3))
         }

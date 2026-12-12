@@ -6593,7 +6593,7 @@ dependencies = [
 
 [[package]]
 name = "torch-client"
-version = "0.1.16"
+version = "0.1.15"
 dependencies = [
  "alsa",
  "arboard",

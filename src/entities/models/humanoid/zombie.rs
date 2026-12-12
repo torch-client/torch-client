@@ -129,11 +129,7 @@ pub fn baby_drowned_outer_layer() -> LayerDef {
 }
 
 pub fn frostbite_outer_layer() -> LayerDef {
-    LayerDef::create(
-        humanoid::create_mesh(Grow::all(humanoid::OVERLAY_SCALE), 0.0),
-        64,
-        64,
-    )
+    drowned_layer_grow(Grow::all(humanoid::OVERLAY_SCALE))
 }
 
 pub fn drowned_arm_poses(st: &EntityState) -> ArmPoses {

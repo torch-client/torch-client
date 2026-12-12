@@ -6,37 +6,39 @@
 # decompiled net/minecraft sources, and the server's --reports output.
 # Nothing from Mojang is committed; everything is downloaded at runtime.
 #
-# Usage: tools/build_reference.sh <version> [<version>...]   e.g. 26.4 26.3
+# Usage: tools/build_reference.sh [--vf-jar <path>] <version> [<version>...]   e.g. 26.4 26.3
 # Env:   TORCH_REF_WORK  scratch dir for jars/decompiler (default /tmp/torch-reference)
 #        TORCH_REF_FORCE=1  rebuild even if the tree already exists
-#        VF_JAR          path to a Vineflower jar (default: downloaded 1.12.0)
+#        VINEFLOWER_JAR  path to a Vineflower jar (required unless --vf-jar is given)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${TORCH_REF_WORK:-/tmp/torch-reference}"
-VF_VERSION="1.12.0"
-VF_JAR="${VF_JAR:-$WORK/vineflower-$VF_VERSION.jar}"
+VF_JAR="${VINEFLOWER_JAR:-${VF_JAR:-}}"
 MANIFEST_URL="https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
-mkdir -p "$WORK"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --vf-jar)
+      [ "$#" -ge 2 ] || { echo "error: --vf-jar requires a path" >&2; exit 1; }
+      VF_JAR="$2"
+      shift 2
+      ;;
+    --vf-jar=*) VF_JAR="${1#--vf-jar=}"; shift ;;
+    *) break ;;
+  esac
+done
+
 if [ ! -f "$VF_JAR" ]; then
-  echo "==> downloading Vineflower $VF_VERSION"
-  curl -fL --retry 5 -o "$VF_JAR" \
-    "https://github.com/Vineflower/vineflower/releases/download/$VF_VERSION/vineflower-$VF_VERSION.jar"
+  echo "error: Vineflower jar not found (VINEFLOWER_JAR='${VF_JAR:-}'): set VINEFLOWER_JAR or pass --vf-jar <path>" >&2
+  echo "get a Vineflower jar from https://github.com/Vineflower/vineflower/releases" >&2
+  exit 1
 fi
 
-# Print "<client_url> <client_sha1> <server_url> <server_sha1>" for a version id.
+mkdir -p "$WORK"
+
 resolve() {
-  python3 - "$MANIFEST_URL" "$1" <<'PY'
-import json, sys, urllib.request
-manifest = json.load(urllib.request.urlopen(sys.argv[1]))
-entry = next((v for v in manifest["versions"] if v["id"] == sys.argv[2]), None)
-if entry is None:
-    sys.exit(f"version {sys.argv[2]} not in Mojang manifest")
-data = json.load(urllib.request.urlopen(entry["url"]))
-c, s = data["downloads"]["client"], data["downloads"]["server"]
-print(c["url"], c["sha1"], s["url"], s["sha1"], data["id"])
-PY
+  python3 "$ROOT/tools/mc_assets.py" resolve "$1" "$MANIFEST_URL"
 }
 
 fetch() { # url dest sha1

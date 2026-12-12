@@ -80,20 +80,27 @@ impl LoginPacketHandler<'_> {
             p.game_profile
         );
 
-        as_system::<(Commands, Query<&mut RawConnection>)>(
+        as_system::<(Commands, Query<&mut RawConnection>, MessageWriter<DisconnectEvent>)>(
             self.ecs,
-            |(mut commands, mut query)| {
+            |(mut commands, mut query, mut disconnect_events)| {
                 let mut conn = query
                     .get_mut(self.player)
                     .expect("RawConnection component should be present when receiving packets");
-                // The acknowledgement must go out before compression is
-                // enabled, and `Commands::trigger` is deferred, so write it
-                // directly instead of through SendLoginPacketEvent.
                 if let Err(e) = conn.write(ServerboundLoginAcknowledged) {
                     error!("Error sending login acknowledged packet: {e:?}");
                 }
-                if let Some(net_conn) = conn.net_conn() {
-                    net_conn.apply_connection_options(p.options);
+                if let Some(net_conn) = conn.net_conn()
+                    && net_conn.apply_connection_options(p.options).is_err()
+                {
+                    error!("server asked for encryption without a completed key exchange");
+                    disconnect_events.write(DisconnectEvent {
+                        entity: self.player,
+                        reason: Some(
+                            "server asked for encryption before the key exchange finished"
+                                .into(),
+                        ),
+                    });
+                    return;
                 }
 
                 commands
@@ -115,7 +122,6 @@ impl LoginPacketHandler<'_> {
                 .expect("RawConnection component should be present when receiving packets");
             if let Some(net_conn) = &mut conn.net_conn() {
                 if RSA_LOGIN.load(Ordering::Relaxed) {
-                    // Pre-26.4 servers turn compression on immediately.
                     net_conn.set_compression_threshold(Some(p.compression_threshold as u32));
                 } else {
                     net_conn.set_pending_compression(Some(p.compression_threshold as u32));
@@ -126,21 +132,26 @@ impl LoginPacketHandler<'_> {
     pub fn apply_options(&mut self, p: &ClientboundApplyOptions) {
         debug!("Got connection options {p:?}");
 
-        as_system::<(Commands, Query<&mut RawConnection>)>(
+        as_system::<(Query<&mut RawConnection>, MessageWriter<DisconnectEvent>)>(
             self.ecs,
-            |(commands, mut query)| {
-                let _ = &commands;
+            |(mut query, mut disconnect_events)| {
                 let mut conn = query
                     .get_mut(self.player)
                     .expect("RawConnection component should be present when receiving packets");
-                // The acknowledgement itself is not encrypted, and
-                // `Commands::trigger` is deferred, so write it directly
-                // before enabling encryption/compression.
                 if let Err(e) = conn.write(ServerboundOptionsApplied) {
                     error!("Error sending options applied packet: {e:?}");
                 }
-                if let Some(net_conn) = conn.net_conn() {
-                    net_conn.apply_connection_options(p.options.options);
+                if let Some(net_conn) = conn.net_conn()
+                    && net_conn.apply_connection_options(p.options).is_err()
+                {
+                    error!("server asked for encryption without a completed key exchange");
+                    disconnect_events.write(DisconnectEvent {
+                        entity: self.player,
+                        reason: Some(
+                            "server asked for encryption before the key exchange finished"
+                                .into(),
+                        ),
+                    });
                 }
             },
         );

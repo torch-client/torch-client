@@ -10,7 +10,6 @@ use crate::packets::RSA_LOGIN;
 pub struct ServerboundKey {
     pub client_key: Vec<u8>,
     pub signature: [u8; 32],
-    /// RSA-mode encrypted challenge; empty in X25519 mode.
     pub encrypted_challenge: Vec<u8>,
 }
 
@@ -61,14 +60,14 @@ mod tests {
             .unwrap_or_else(|err| err.into_inner());
         let _reset = ResetFlag;
 
-        let mut x25519_wire: Vec<u8> = vec![2, 10, 11]; // client_key
-        x25519_wire.extend_from_slice(&[7; 32]); // signature, no length prefix
+        let mut x25519_wire: Vec<u8> = vec![2, 10, 11];
+        x25519_wire.extend_from_slice(&[7; 32]);
         let x25519_packet = ServerboundKey {
             client_key: vec![10, 11],
             signature: [7; 32],
             encrypted_challenge: Vec::new(),
         };
-        let rsa_wire: Vec<u8> = vec![2, 10, 11, 3, 12, 13, 14]; // client_key, encrypted_challenge
+        let rsa_wire: Vec<u8> = vec![2, 10, 11, 3, 12, 13, 14];
         let rsa_packet = ServerboundKey {
             client_key: vec![10, 11],
             signature: [0; 32],

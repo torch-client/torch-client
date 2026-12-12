@@ -656,6 +656,16 @@ fn calculate_absolute(
     (pos, y_rot, x_rot)
 }
 
+fn starts_immediately(path: &PositionPath) -> bool {
+    matches!(
+        path,
+        PositionPath::Stepped {
+            start_immediately: true,
+            ..
+        }
+    )
+}
+
 impl EntityMove<'_> {
     fn apply(&self, pose: Pose<'_>) {
         use crate::util::interp::{Target, set_x_rot, set_y_rot};
@@ -668,6 +678,9 @@ impl EntityMove<'_> {
         } = pose;
         match *self {
             EntityMove::Move { path, rotation } => {
+                if path.is_some_and(starts_immediately) {
+                    interp.cancel();
+                }
                 interp.interpolate_to(Target { pos, y_rot, x_rot }, path, rotation)
             }
             EntityMove::Sync {
@@ -677,6 +690,9 @@ impl EntityMove<'_> {
             } => {
                 let end = path.end_position();
                 let end = [end.x, end.y, end.z];
+                if starts_immediately(path) {
+                    interp.cancel();
+                }
                 if distance_sqr(*pos, end) > MAX_INTERPOLATION_DISTANCE_SQR {
                     *pos = end;
                     set_y_rot(y_rot, new_y);

@@ -366,6 +366,7 @@ fn on_transfer(
                 s.transfer = Some(Box::new(crate::session::Transfer {
                     host,
                     port,
+                    properties: event.properties.clone(),
                     cookies: Default::default(),
                     server_packs,
                     pack_address,
@@ -548,7 +549,7 @@ fn start(
                 port: t.port,
             };
             (
-                Some((server, t.cookies)),
+                Some((server, t.cookies, t.properties)),
                 Some((t.server_packs, t.pack_address)),
             )
         }
@@ -698,7 +699,7 @@ fn start(
             let account = Account::offline(&username());
             #[cfg(feature = "multiversion")]
             if local {
-                crate::protocol::set_session(None);
+                crate::protocol::set_session(Some(777));
             } else if dial.is_none() {
                 crate::protocol::detect(&address).await;
             }
@@ -740,8 +741,8 @@ fn start(
             #[cfg(not(any(feature = "eagler", target_arch = "wasm32")))]
             let bridged: Option<azalea_protocol::address::ResolvedAddr> = None;
 
-            let result = if let Some((server, cookies)) = dial {
-                let resolved = match azalea_protocol::address::ResolvedAddr::new(server).await {
+            let result = if let Some((server, cookies, properties)) = dial {
+                let mut resolved = match azalea_protocol::address::ResolvedAddr::new(server).await {
                     Ok(resolved) => resolved,
                     Err(e) => {
                         log_warn!("net", "could not resolve {address}: {e}");
@@ -759,6 +760,7 @@ fn start(
                         return;
                     }
                 };
+                resolved.intent_query = properties;
                 let cookies = azalea::cookies::ServerCookies { map: cookies };
                 if !arm_connection(generation, Some(cookies), false) {
                     return;
@@ -774,6 +776,7 @@ fn start(
                         port: 0,
                     },
                     redirected_from: None,
+                    intent_query: Vec::new(),
                     socket: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
                 };
                 run_client(account, &resolved, generation, false, true).await

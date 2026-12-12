@@ -33,6 +33,12 @@ thread_local! {
     > = const { std::cell::Cell::new(None) };
 }
 
+fn wire_hashed_seed() -> Option<i64> {
+    (crate::protocol::session() < 778)
+        .then(crate::protocol::hop::wire_seed)
+        .flatten()
+}
+
 pub(crate) fn handle_packet(
     world: &WorldHolder,
     shared: &SharedMutex,
@@ -73,7 +79,7 @@ pub(crate) fn handle_packet(
         info.online_mode = Some(p.online_mode);
         info.reduced_debug_info = Some(p.reduced_debug_info);
         info.dimension = Some(p.common.dimension.to_string());
-        info.hashed_seed = None; // 26.4 spawn info no longer carries the seed
+        info.hashed_seed = wire_hashed_seed();
         info.flat = Some(p.common.is_flat);
         s.session.health_epoch = s.session.health_epoch.wrapping_add(1);
         s.session.last_set_health = None;
@@ -97,7 +103,7 @@ pub(crate) fn handle_packet(
             .last_death
             .clone_from(&p.common.last_death_location);
         s.session.server_info.dimension = Some(p.common.dimension.to_string());
-        s.session.server_info.hashed_seed = None;
+        s.session.server_info.hashed_seed = wire_hashed_seed();
         s.session.server_info.flat = Some(p.common.is_flat);
         s.session.health_epoch = s.session.health_epoch.wrapping_add(1);
         s.session.death_cause = None;

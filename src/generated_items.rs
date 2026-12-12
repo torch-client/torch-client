@@ -14,7 +14,6 @@ pub enum Rarity {
 }
 
 impl Rarity {
-    /// 0xRRGGBB, from the ChatFormatting each rarity names.
     pub fn color(self) -> u32 {
         match self {
             Rarity::Common => 0xFFFFFF,
@@ -26,19 +25,14 @@ impl Rarity {
 }
 
 pub struct ItemDef {
-    /// Registry id without namespace, e.g. "diamond_sword".
     pub id: &'static str,
-    /// Localised display name from en_us.json, e.g. "Diamond Sword".
     pub name: &'static str,
     pub max_stack: u8,
-    /// 0 = not damageable.
     pub max_damage: u16,
     pub rarity: Rarity,
-    /// True if the item places a block (has a matching blockstate).
     pub is_block: bool,
 }
 
-/// Sorted by `id`.
 #[rustfmt::skip]
 pub static ITEMS: &[ItemDef] = &[
     ItemDef { id: "abandoned_camp_map", name: "Abandoned Camp Map", max_stack: 64, max_damage: 0, rarity: Rarity::Common, is_block: false },
@@ -1743,16 +1737,11 @@ pub enum TabRow {
 }
 
 pub struct CreativeTab {
-    /// e.g. "building_blocks"
     pub id: &'static str,
-    /// Localised tab title from en_us.json, e.g. "Building Blocks".
     pub title: &'static str,
-    /// Item id of the tab icon.
     pub icon: &'static str,
     pub row: TabRow,
-    /// 0-based column within the row.
     pub column: u8,
-    /// Item ids in vanilla creative order.
     pub items: &'static [&'static str],
 }
 
@@ -1834,7 +1823,29 @@ static TAB_BUILDING_BLOCKS: &[&str] = &[
     "emerald_block", "lapis_block", "amethyst_block", "redstone_block", "quartz_block", "quartz_stairs", "quartz_slab",
     "chiseled_quartz_block", "quartz_bricks", "quartz_pillar", "smooth_quartz", "smooth_quartz_stairs",
     "smooth_quartz_slab", "iron_block", "iron_bars", "iron_door", "iron_trapdoor", "heavy_weighted_pressure_plate",
-    "iron_chain", "gold_block", "light_weighted_pressure_plate", "diamond_block", "netherite_block",
+    "iron_chain", "gold_block", "light_weighted_pressure_plate", "diamond_block", "netherite_block", "copper_block",
+    "exposed_copper", "weathered_copper", "oxidized_copper", "chiseled_copper", "exposed_chiseled_copper",
+    "weathered_chiseled_copper", "oxidized_chiseled_copper", "copper_grate", "exposed_copper_grate",
+    "weathered_copper_grate", "oxidized_copper_grate", "cut_copper", "exposed_cut_copper", "weathered_cut_copper",
+    "oxidized_cut_copper", "cut_copper_stairs", "exposed_cut_copper_stairs", "weathered_cut_copper_stairs",
+    "oxidized_cut_copper_stairs", "cut_copper_slab", "exposed_cut_copper_slab", "weathered_cut_copper_slab",
+    "oxidized_cut_copper_slab", "copper_bars", "exposed_copper_bars", "weathered_copper_bars", "oxidized_copper_bars",
+    "copper_door", "exposed_copper_door", "weathered_copper_door", "oxidized_copper_door", "copper_trapdoor",
+    "exposed_copper_trapdoor", "weathered_copper_trapdoor", "oxidized_copper_trapdoor", "copper_bulb",
+    "exposed_copper_bulb", "weathered_copper_bulb", "oxidized_copper_bulb", "copper_chain", "exposed_copper_chain",
+    "weathered_copper_chain", "oxidized_copper_chain", "waxed_copper_block", "waxed_exposed_copper",
+    "waxed_weathered_copper", "waxed_oxidized_copper", "waxed_chiseled_copper", "waxed_exposed_chiseled_copper",
+    "waxed_weathered_chiseled_copper", "waxed_oxidized_chiseled_copper", "waxed_copper_grate",
+    "waxed_exposed_copper_grate", "waxed_weathered_copper_grate", "waxed_oxidized_copper_grate", "waxed_cut_copper",
+    "waxed_exposed_cut_copper", "waxed_weathered_cut_copper", "waxed_oxidized_cut_copper", "waxed_cut_copper_stairs",
+    "waxed_exposed_cut_copper_stairs", "waxed_weathered_cut_copper_stairs", "waxed_oxidized_cut_copper_stairs",
+    "waxed_cut_copper_slab", "waxed_exposed_cut_copper_slab", "waxed_weathered_cut_copper_slab",
+    "waxed_oxidized_cut_copper_slab", "waxed_copper_bars", "waxed_exposed_copper_bars", "waxed_weathered_copper_bars",
+    "waxed_oxidized_copper_bars", "waxed_copper_door", "waxed_exposed_copper_door", "waxed_weathered_copper_door",
+    "waxed_oxidized_copper_door", "waxed_copper_trapdoor", "waxed_exposed_copper_trapdoor",
+    "waxed_weathered_copper_trapdoor", "waxed_oxidized_copper_trapdoor", "waxed_copper_bulb",
+    "waxed_exposed_copper_bulb", "waxed_weathered_copper_bulb", "waxed_oxidized_copper_bulb", "waxed_copper_chain",
+    "waxed_exposed_copper_chain", "waxed_weathered_copper_chain", "waxed_oxidized_copper_chain",
 ];
 
 #[rustfmt::skip]
@@ -2018,7 +2029,7 @@ static TAB_TOOLS_AND_UTILITIES: &[&str] = &[
     "jungle_chest_boat", "acacia_boat", "acacia_chest_boat", "dark_oak_boat", "dark_oak_chest_boat", "mangrove_boat",
     "mangrove_chest_boat", "cherry_boat", "cherry_chest_boat", "pale_oak_boat", "pale_oak_chest_boat", "poplar_boat",
     "poplar_chest_boat", "bamboo_raft", "bamboo_chest_raft", "rail", "powered_rail", "detector_rail", "activator_rail",
-    "minecart", "hopper_minecart", "chest_minecart", "furnace_minecart", "tnt_minecart", "music_disc_13",
+    "minecart", "hopper_minecart", "chest_minecart", "furnace_minecart", "tnt_minecart", "goat_horn", "music_disc_13",
     "music_disc_cat", "music_disc_blocks", "music_disc_chirp", "music_disc_far", "music_disc_mall",
     "music_disc_mellohi", "music_disc_stal", "music_disc_strad", "music_disc_ward", "music_disc_11",
     "music_disc_creator_music_box", "music_disc_wait", "music_disc_creator", "music_disc_precipice",
@@ -2110,8 +2121,6 @@ static TAB_SPAWN_EGGS: &[&str] = &[
     "endermite_spawn_egg", "shulker_spawn_egg",
 ];
 
-/// In vanilla display order. Does NOT include the special `hotbar`,
-/// `inventory`, `search` or `op_blocks` tabs; the screen adds those itself.
 pub static CREATIVE_TABS: &[CreativeTab] = &[
     CreativeTab {
         id: "building_blocks",
@@ -2220,8 +2229,6 @@ mod tests {
         assert_eq!(stone.max_damage, 0);
         assert!(stone.is_block);
 
-        // Vanilla 26.1.1 gives plain golden apples Common rarity; only the
-        // enchanted variant carries `.rarity(Rarity.RARE)` in Items.java.
         assert_eq!(item("golden_apple").unwrap().rarity, Rarity::Common);
         assert_eq!(item("enchanted_golden_apple").unwrap().rarity, Rarity::Rare);
         assert_eq!(item("totem_of_undying").unwrap().rarity, Rarity::Uncommon);
@@ -2250,13 +2257,10 @@ mod tests {
         assert_eq!(building.column, 0);
         assert_eq!(
             &building.items[..4],
-            &[
-                "oak_log",
-                "oak_wood",
-                "stripped_oak_log",
-                "stripped_oak_wood"
-            ]
+            &["oak_log", "oak_wood", "stripped_oak_log", "stripped_oak_wood"]
         );
+        assert!(TAB_BUILDING_BLOCKS.contains(&"copper_block"));
+        assert!(TAB_TOOLS_AND_UTILITIES.contains(&"goat_horn"));
 
         for tab in CREATIVE_TABS {
             assert!(item(tab.icon).is_some(), "bad icon {}", tab.icon);

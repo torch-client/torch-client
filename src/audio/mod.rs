@@ -592,10 +592,6 @@ fn submit(
     at: Option<[f64; 3]>,
     roll: &mut impl FnMut(u32) -> u32,
 ) {
-    // 26.4 block sound sets use "" for absent events (no intentionally_empty).
-    if event.is_empty() {
-        return;
-    }
     let Some(defs) = defs() else {
         return;
     };

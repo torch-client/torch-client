@@ -791,8 +791,8 @@ fn tick_sounds(
                             (pos.z + z).floor() as i32,
                         );
                         if let Some(state) = level.get_block_state(below).filter(|s| !invisible(*s))
+                            && let Some(hit) = sound_types::of(state).hit_event
                         {
-                            let hit = sound_types::of(state).hit_event;
                             audio::play_at(hit, SoundCategory::Neutral, at, 0.5, 0.5);
                         }
                     }

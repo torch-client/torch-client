@@ -91,8 +91,6 @@ pub async fn join(opts: SessionServerJoinOpts<'_>) -> Result<(), ClientSessionSe
     join_with_server_id_hash(&client, opts.access_token, opts.uuid, &server_hash).await
 }
 
-/// Joins the session server with a hash that was already computed by the
-/// caller (26.4's HMAC-based authentication digest).
 pub async fn join_with_server_id_hash_proxy(
     access_token: &str,
     uuid: &Uuid,
@@ -103,8 +101,12 @@ pub async fn join_with_server_id_hash_proxy(
     let client = if let Some(proxy) = proxy {
         reqwest::ClientBuilder::new().proxy(proxy).build()?
     } else {
-        crate::http_client()
-            .unwrap_or_else(|| reqwest::ClientBuilder::new().no_proxy().build().unwrap())
+        static REQWEST_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+            crate::http_client()
+                .unwrap_or_else(|| reqwest::ClientBuilder::new().no_proxy().build().unwrap())
+        });
+
+        REQWEST_CLIENT.clone()
     };
     #[cfg(target_arch = "wasm32")]
     let client = match proxy {

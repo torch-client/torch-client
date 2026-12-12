@@ -1955,6 +1955,7 @@ impl GamePacketHandler<'_> {
                 entity: self.player,
                 host: p.host.clone(),
                 port: p.port,
+                properties: p.properties.clone(),
             });
         });
     }

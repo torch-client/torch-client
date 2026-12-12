@@ -129,8 +129,6 @@ pub(crate) fn quart_biome(
 pub(crate) fn quart_biome_id(chunk: &azalea_world::Chunk, min_y: i32, q: [i32; 3]) -> Option<u32> {
     use azalea_registry::DataRegistry;
 
-    // The q grid is still quart-spaced for callers; sample the corner block
-    // of each 4x4x4 cell, which in 26.4 is one biome cell per block.
     let section = chunk.sections.get(((q[1] * 4 - min_y) >> 4) as usize)?;
     let biome = section.get_biome(ChunkSectionBiomePos {
         x: ((q[0] & 3) * 4) as u8,

@@ -1055,24 +1055,13 @@ pub struct Consumable {
     pub consume_seconds: f32,
     #[serde(skip_serializing_if = "is_default")]
     pub animation: ItemUseAnimation,
-    #[serde(skip_serializing_if = "is_default_eat_sound")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sound: Option<azalea_registry::Holder<SoundEvent, CustomSound>>,
     #[serde(skip_serializing_if = "is_default")]
     pub has_consume_particles: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub on_consume_effects: Vec<ConsumeEffect>,
 }
-fn is_default_eat_sound(sound: &Option<azalea_registry::Holder<SoundEvent, CustomSound>>) -> bool {
-    // 26.4's codec has no default for `sound` (absent decodes to empty),
-    // while the builder defaults to the generic eat sound. Both forms are
-    // omitted from the serialized representation.
-    sound.is_none()
-        || matches!(
-            sound,
-            Some(azalea_registry::Holder::Reference(SoundEvent::EntityGenericEat))
-        )
-}
-
 impl Consumable {
     pub const fn new() -> Self {
         Self {
@@ -1169,7 +1158,7 @@ pub struct DamageResistant {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Equippable {
     pub slot: EquipmentSlot,
-    #[serde(skip_serializing_if = "is_default_equip_sound")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub equip_sound: Option<azalea_registry::Holder<SoundEvent, CustomSound>>,
     #[serde(skip_serializing_if = "is_default")]
     pub asset_id: Option<Identifier>,
@@ -1187,26 +1176,8 @@ pub struct Equippable {
     pub equip_on_interact: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub can_be_sheared: bool,
-    #[serde(skip_serializing_if = "is_default_shearing_sound")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub shearing_sound: Option<azalea_registry::Holder<SoundEvent, CustomSound>>,
-}
-fn is_default_equip_sound(sound: &Option<azalea_registry::Holder<SoundEvent, CustomSound>>) -> bool {
-    // As with `Consumable::sound`: 26.4's codec defaults to absent, while the
-    // builder defaults to the generic equip sound. Omit both forms.
-    sound.is_none()
-        || matches!(
-            sound,
-            Some(azalea_registry::Holder::Reference(SoundEvent::ItemArmorEquipGeneric))
-        )
-}
-fn is_default_shearing_sound(
-    sound: &Option<azalea_registry::Holder<SoundEvent, CustomSound>>,
-) -> bool {
-    sound.is_none()
-        || matches!(
-            sound,
-            Some(azalea_registry::Holder::Reference(SoundEvent::ItemShearsSnip))
-        )
 }
 
 impl AzBuf for Equippable {
@@ -1768,30 +1739,10 @@ impl Default for TooltipDisplay {
     }
 }
 
-/// The 26.4 `dispense_behavior` component. Vanilla stores a holder of a list of
-/// behaviors; the client only needs the holder id for now. Inline behaviors are
-/// rare (custom items) and are rejected rather than silently corrupting the
-/// rest of the component stream.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct DispenseBehavior {
-    pub holder: u32,
-}
-
-impl AzBuf for DispenseBehavior {
-    fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
-        let id = u32::azalea_read_var(buf)?;
-        if id == 0 {
-            return Err(BufReadError::from(
-                BufReadErrorRepr::UnexpectedEnumVariant { id: 0 },
-            ));
-        }
-        Ok(Self { holder: id - 1 })
-    }
-
-    fn azalea_write(&self, buf: &mut impl std::io::Write) -> io::Result<()> {
-        (self.holder + 1).azalea_write_var(buf)
-    }
+    pub value: NbtCompound,
 }
 
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]

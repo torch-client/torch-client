@@ -2814,17 +2814,19 @@ fn predict_use(
                 let at = crate::util::block_centre([pos.x, pos.y, pos.z]).to_array();
                 let event =
                     if state.as_block_kind() == azalea_registry::builtin::BlockKind::PowderSnow {
-                        "item.bucket.empty_powder_snow"
+                        Some("item.bucket.empty_powder_snow")
                     } else {
                         group.place_event
                     };
-                crate::audio::play_at(
-                    event,
-                    crate::audio::SoundCategory::Blocks,
-                    at,
-                    (group.volume + 1.0) / 2.0,
-                    group.pitch * 0.8,
-                );
+                if let Some(event) = event {
+                    crate::audio::play_at(
+                        event,
+                        crate::audio::SoundCategory::Blocks,
+                        at,
+                        (group.volume + 1.0) / 2.0,
+                        group.pitch * 0.8,
+                    );
+                }
             }
         }
     }

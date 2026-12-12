@@ -24,10 +24,6 @@ pub struct BrigadierNodeStub {
     pub is_restricted: bool,
 }
 
-/// Vanilla `MinMaxBounds.Bounds` stream codec
-/// (`MinMaxBounds.Bounds.createStreamCodec`): one flags byte (bit 0 = min
-/// present, bit 1 = max present), then the min and/or max in that order.
-/// Used by the float/double/integer/long and (since 26.4) time arguments.
 #[derive(Clone, Debug, Eq)]
 pub struct BrigadierNumber<T> {
     pub min: Option<T>,
@@ -86,12 +82,6 @@ impl<T: AzBuf> AzBuf for BrigadierNumber<T> {
     }
 }
 
-/// Vanilla `SerializableCustomSuggestion`, dispatched by the
-/// `command_suggestion_type` registry (`ByteBufCodecs.registry(...).dispatch(...)`):
-/// a plain VarInt kind id (no holder `+1`, no direct payload), then the
-/// kind payload. Only `literal` carries one: a list of strings.
-/// Ids: ask_server=0, available_sounds=1, summonable_entities=2,
-/// post_effects=3, literal=4 — the declaration order below.
 #[derive(AzBuf, Clone, Debug, PartialEq)]
 pub enum CustomSuggestion {
     AskServer,
@@ -114,26 +104,6 @@ impl CustomSuggestion {
     }
 }
 
-/// One argument type, dispatched by the `command_argument_type` registry
-/// (`SerializableArgumentTypes.STREAM_CODEC` =
-/// `ByteBufCodecs.registry(COMMAND_ARGUMENT_TYPE).dispatch(...)`): a plain
-/// VarInt kind id in bootstrap order (angle=0 … word=62, matching
-/// `azalea_registry::builtin::CommandArgumentKind`), then the kind payload.
-///
-/// Payloads, per kind, from the vanilla stream codecs:
-/// - unit (no payload): most kinds, incl. word/quoted_string/greedy_string
-///   (26.4 splits the old single `string` kind into these three);
-/// - `BrigadierNumber` bounds (see [`BrigadierNumber`]): float, double,
-///   integer, long, time;
-/// - one bool byte: score_holder (`multiple`), vec2/vec3 (`center_correct`);
-/// - one flags byte: entity (bit 0 = single_result, bit 1 = players_only);
-/// - `pattern` string + optional component (`error_message`): pattern;
-/// - registry identifier string (`ResourceKey.REGISTRY_STREAM_CODEC`):
-///   resource, resource_or_tag, resource_selector;
-/// - one VarInt context-key-set id (`LootContextParamSets.STREAM_CODEC`, a
-///   plain registry VarInt, *not* holder `+1`): the six validatable kinds
-///   context_float_provider, context_int_provider, loot_modifier,
-///   loot_predicate, loot_table, slot_source.
 #[derive(AzBuf, Clone, Debug, PartialEq)]
 pub enum BrigadierParser {
     Angle,
@@ -232,10 +202,6 @@ impl AzBuf for EntityParser {
 
 impl AzBuf for BrigadierNodeStub {
     fn azalea_read(buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
-        // Vanilla `Entry.write`/`readNode`: one flags byte, then the
-        // VarInt children array, then the VarInt redirect if flagged,
-        // then the stub. Bits: 0-1 type, 4 executable, 8 redirect,
-        // 16 custom suggestions, 32 restricted.
         let flags = u8::azalea_read(buf)?;
         if flags & 0xC0 != 0 {
             warn!(
@@ -399,7 +365,6 @@ mod tests {
 
     #[test]
     fn test_brigadier_node_stub_literal() {
-        // flags: literal(1) | executable(4) | restricted(32)
         round_trip(
             BrigadierNodeStub {
                 is_executable: true,
@@ -416,8 +381,6 @@ mod tests {
 
     #[test]
     fn test_brigadier_node_stub_argument_with_literal_suggestion() {
-        // flags: argument(2) | redirect(8) | custom suggestions(16);
-        // word=62, literal suggestion=4 followed by a string list.
         round_trip(
             BrigadierNodeStub {
                 is_executable: false,
@@ -441,7 +404,6 @@ mod tests {
 
     #[test]
     fn test_brigadier_node_stub_argument_vec3() {
-        // flags: argument(2) | executable(4); vec3=61 + centerCorrect bool.
         round_trip(
             BrigadierNodeStub {
                 is_executable: true,
@@ -462,7 +424,6 @@ mod tests {
 
     #[test]
     fn test_parser_wire_bytes() {
-        // (parser, hand-built bytes from the vanilla stream codecs)
         let cases: Vec<(BrigadierParser, Vec<u8>)> = vec![
             (BrigadierParser::Angle, vec![0]),
             (BrigadierParser::ResourceLocation, vec![44]),
@@ -492,7 +453,6 @@ mod tests {
                 BrigadierParser::Integer(BrigadierNumber::new(Some(0), Some(10))),
                 vec![24, 3, 0, 0, 0, 0, 0, 0, 0, 10],
             ),
-            // time is a full Bounds<Int> in 26.4, not just a min
             (
                 BrigadierParser::Time(BrigadierNumber::new(Some(0), None)),
                 vec![58, 1, 0, 0, 0, 0],
@@ -501,8 +461,6 @@ mod tests {
                 BrigadierParser::Time(BrigadierNumber::new(Some(20), Some(100))),
                 vec![58, 3, 0, 0, 0, 20, 0, 0, 0, 100],
             ),
-            // validatable kinds carry one context-key-set VarInt
-            // (command_predicate is context key set id 3)
             (
                 BrigadierParser::LootTable {
                     context_key_set: ContextKeySet::CommandPredicate,
@@ -568,8 +526,6 @@ mod tests {
 
     #[test]
     fn test_read_write_26_4_parser_ids() {
-        // The last bootstrap ids: time=58, uuid=59, vec2=60, vec3=61, word=62.
-        // (time carries its bounds byte; vec2/vec3 their centerCorrect byte.)
         let contents = [58u8, 0, 59, 60, 0, 61, 0, 62];
         let expected = [
             BrigadierParser::Time(BrigadierNumber::new(None, None)),
@@ -590,7 +546,6 @@ mod tests {
             read.azalea_write(&mut out).unwrap();
         }
         assert_eq!(buf.position(), contents.len() as u64);
-        // vec2/vec3 each gain a centerCorrect byte the old format lacked.
         assert_eq!(out, [58, 0, 59, 60, 0, 61, 0, 62]);
     }
 }

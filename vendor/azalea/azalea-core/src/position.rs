@@ -1057,8 +1057,6 @@ mod tests {
 
     #[test]
     fn test_from_block_pos_to_chunk_biome_pos() {
-        // A biome cell is a single block in 26.4, so the in-chunk column
-        // coordinates pass through unchanged (no `>> 2` quart division).
         let block_pos = BlockPos::new(5, 78, -2);
         let chunk_biome_pos = ChunkBiomePos::from(&block_pos);
         assert_eq!(
@@ -1074,7 +1072,6 @@ mod tests {
             ChunkSectionBiomePos::new(5, 14, 14)
         );
 
-        // Negative Y wraps within the section like block positions do.
         let neg = ChunkBiomePos::from(BlockPos::new(0, -1, 0));
         assert_eq!(neg.y, -1);
         assert_eq!(ChunkSectionBiomePos::from(neg).y, 15);

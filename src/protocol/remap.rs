@@ -469,8 +469,6 @@ mod tests {
         use azalea_registry::Registry as _;
         use azalea_registry::builtin::BlockKind;
 
-        // The blocks 775 added over 774, located in 775's own id space via
-        // the composed remap from the native registry.
         let to_775 = pair(778, 775);
         let inserted = [
             to_775
@@ -513,7 +511,6 @@ mod tests {
         use azalea_registry::Registry as _;
         use azalea_registry::builtin::BlockKind;
 
-        // Locate the two blocks in 776's id space via the composed remap.
         let to_776 = pair(778, 776);
         let tuff = to_776
             .map(
@@ -729,6 +726,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_777_block_state_has_a_778_target() {
+        let r = pair(777, 778);
+        let n = count(r, IdSpace::BlockState);
+        assert_eq!(n, 35723);
+        for id in 0..n {
+            assert!(
+                r.map(IdSpace::BlockState, id).is_some(),
+                "777 block state {id} has no 778 target"
+            );
+        }
+        assert_eq!(r.map(IdSpace::BlockState, 8633), Some(9045));
+        assert_eq!(r.map(IdSpace::BlockState, 8634), Some(9047));
+        let back = pair(778, 777);
+        assert_eq!(back.map(IdSpace::BlockState, 9044), Some(8633));
+        assert_eq!(back.map(IdSpace::BlockState, 9047), Some(8634));
     }
 
     #[test]

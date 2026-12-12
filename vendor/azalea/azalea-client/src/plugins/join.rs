@@ -6,7 +6,7 @@ use azalea_protocol::{
     common::client_information::ClientInformation,
     connect::{Connection, ConnectionError, Proxy},
     packets::{
-        ClientIntention, ConnectionProtocol, PROTOCOL_VERSION,
+        ClientIntention, ConnectionProtocol, PROTOCOL_26_4, PROTOCOL_VERSION,
         handshake::ServerboundIntention,
         login::{ClientboundLoginPacket, ServerboundHello, ServerboundLoginPacket},
     },
@@ -158,15 +158,14 @@ async fn create_conn_and_send_intention_packet(
         Connection::new(&opts.address.socket).await?
     };
 
+    let handshake_protocol = HANDSHAKE_PROTOCOL.load(atomic::Ordering::Relaxed);
     azalea_protocol::packets::RSA_LOGIN.store(
-        HANDSHAKE_PROTOCOL.load(atomic::Ordering::Relaxed) < 778,
+        handshake_protocol < PROTOCOL_26_4,
         atomic::Ordering::Relaxed,
     );
     conn.write(ServerboundIntention {
-        protocol_version: HANDSHAKE_PROTOCOL.load(atomic::Ordering::Relaxed),
-        // 26.4: carries `?_o=<original host>:<port>` after an SRV redirect;
-        // `server.port` is the resolved port in that case.
-        hostname: opts.address.handshake_hostname(),
+        protocol_version: handshake_protocol,
+        hostname: opts.address.handshake_hostname_for(handshake_protocol),
         port: opts.address.server.port,
         intention,
     })

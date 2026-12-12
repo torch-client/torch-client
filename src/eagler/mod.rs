@@ -156,15 +156,16 @@ pub(crate) async fn tunnel_status(
     };
     let tunnel = open_tunnel(&target).await?;
     let connection = stream::raw_connection(tunnel.socket, tunnel.wisp);
-    let ping_addr = match &tunnel.redirected_from {
-        Some(original) => ServerAddr {
-            host: format!(
-                "{}?_o={}:{}",
-                tunnel.server.host, original.host, original.port
-            ),
-            port: tunnel.server.port,
-        },
-        None => tunnel.server.clone(),
+    let port = tunnel.server.port;
+    let resolved = ResolvedAddr {
+        server: tunnel.server,
+        redirected_from: tunnel.redirected_from,
+        intent_query: Vec::new(),
+        socket: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+    };
+    let ping_addr = ServerAddr {
+        host: resolved.handshake_hostname_for(azalea_protocol::packets::PROTOCOL_VERSION),
+        port,
     };
     azalea::ping::ping_server_with_connection(ping_addr, connection)
         .await
@@ -316,6 +317,7 @@ pub(crate) async fn prepare(address: &str, username: &str) -> eyre::Result<Optio
         return Ok(Some(ResolvedAddr {
             server: tunnel.server,
             redirected_from: tunnel.redirected_from,
+            intent_query: Vec::new(),
             socket: SocketAddr::from((Ipv4Addr::LOCALHOST, target.port)),
         }));
     }
@@ -349,6 +351,7 @@ pub(crate) async fn prepare(address: &str, username: &str) -> eyre::Result<Optio
             port: target.port,
         },
         redirected_from: None,
+        intent_query: Vec::new(),
         socket: SocketAddr::from((Ipv4Addr::LOCALHOST, target.port)),
     }))
 }

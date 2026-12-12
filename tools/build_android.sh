@@ -122,7 +122,7 @@ cargo -Z trim-paths rustc \
 SO="target/$TARGET/$PROFILE/$LIB"
 [ -f "$SO" ] || { echo "cargo produced no $SO" >&2; exit 1; }
 
-if [ "$SINGLEPLAYER" = 1 ] && [ -n "${WITH_TORCH_WORLD:-}" ]; then
+if [ "$SINGLEPLAYER" = 1 ]; then
   . tools/torch_world.sh
   build_torch_world "$TARGET" libtorch_world.so ${cargo_extra[@]+"${cargo_extra[@]}"}
   TW_SO="$TW_LIB"
@@ -133,7 +133,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/lib/$ABI" "$STAGE/assets" dist
 
 cp "$SO" "$STAGE/lib/$ABI/$LIB"
-[ "$SINGLEPLAYER" = 1 ] && [ -n "${WITH_TORCH_WORLD:-}" ] && cp "$TW_SO" "$STAGE/lib/$ABI/libtorch_world.so"
+[ "$SINGLEPLAYER" = 1 ] && cp "$TW_SO" "$STAGE/lib/$ABI/libtorch_world.so"
 
 if "$TOOLS/llvm-readelf" -d "$STAGE/lib/$ABI"/*.so | grep -q "libc++_shared.so"; then
   echo "==> libc++_shared.so (the library links it)"

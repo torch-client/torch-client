@@ -587,7 +587,15 @@ fn state_for_placement(
             );
         }
         BlockKind::Icicle => {
-            return icicle_placement(placed, pitch, yaw, pos, replaced_state, block_at);
+            return icicle_placement(
+                placed,
+                pitch,
+                yaw,
+                pos,
+                replaced_state,
+                secondary_use,
+                block_at,
+            );
         }
         BlockKind::BrownMushroomBlock | BlockKind::RedMushroomBlock | BlockKind::MushroomStem => {
             return huge_mushroom_placement(placed, block, pos, block_at);
@@ -990,6 +998,7 @@ fn icicle_placement(
     yaw: f32,
     pos: BlockPos,
     replaced_state: BlockState,
+    secondary_use: bool,
     block_at: &dyn Fn(BlockPos) -> Option<BlockState>,
 ) -> Option<BlockState> {
     let looking = if look_vector(yaw, pitch).y > 0. {
@@ -1010,9 +1019,7 @@ fn icicle_placement(
     } else {
         return None;
     };
-    let thickness = icicle_thickness(pos, tip, block_at);
-    // attached: stalactite start (nothing but support above) or stalagmite
-    // start (nothing but support below) — IcicleBlock.getStateForPlacement.
+    let thickness = icicle_thickness(pos, tip, !secondary_use, block_at);
     let attached = match tip {
         Direction::Down => {
             block_at(pos.up(1)).is_some_and(|s| s.as_block_kind() != BlockKind::Icicle)
@@ -1032,13 +1039,18 @@ fn icicle_placement(
 fn icicle_thickness(
     pos: BlockPos,
     tip: Direction,
+    merge_opposing_tips: bool,
     block_at: &dyn Fn(BlockPos) -> Option<BlockState>,
 ) -> &'static str {
-    // IcicleBlock.shouldMergeTips() is false: opposing tips never merge.
     let base = tip.opposite();
     let in_front = block_at(pos + tip.normal()).unwrap_or(BlockState::AIR);
     if is_dripstone_facing_kind(in_front, base, BlockKind::Icicle) {
-        return "tip";
+        let in_front_thickness = dripstone_thickness_of_kind(in_front, BlockKind::Icicle);
+        return if !merge_opposing_tips && in_front_thickness != Some("tip_merge") {
+            "tip"
+        } else {
+            "tip_merge"
+        };
     }
     if !is_dripstone_facing_kind(in_front, tip, BlockKind::Icicle) {
         return "tip";

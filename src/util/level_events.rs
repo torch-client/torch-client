@@ -63,8 +63,11 @@ const SOUNDS: &[(u32, &str, Bus, f32, Pitch)] = &[
     (1050, "block.crafter.fail", Bus::Blocks, 1.0, Pitch::Fixed(1.0)),
     (1052, "block.sulfur_spike.land", Bus::Blocks, 2.0, Pitch::Slight),
     (1053, "entity.splash_potion.break", Bus::Neutral, 1.0, Pitch::Slight),
-    (1055, "block.icicle.land", Bus::Blocks, 2.0, Pitch::Slight),
     (1054, "entity.splash_potion.break", Bus::Neutral, 1.0, Pitch::Slight),
+    (1055, "block.icicle.land", Bus::Blocks, 2.0, Pitch::Slight),
+    (1056, "entity.zombie.converted_to_frostbite", Bus::Hostile, 2.0, Pitch::Slight),
+    (1057, "entity.frostbite.converted_to_zombie", Bus::Hostile, 2.0, Pitch::Slight),
+    (1058, "entity.drowned.converted_to_zombie", Bus::Hostile, 2.0, Pitch::Wobble),
 ];
 
 fn unpack_difference(pos: [i32; 3], packed: u32, rx: i32, ry: i32, rz: i32) -> [i32; 3] {
@@ -273,13 +276,15 @@ fn effects(event: &LevelEventEmit, ctx: &mut Emitter) {
             #[cfg(feature = "audio")]
             if event.id == 2020 {
                 let group = crate::blocks::sound_types::of(state);
-                sound(
-                    cell,
-                    group.hit_event,
-                    Bus::Blocks,
-                    (group.volume + 1.0) / 8.0,
-                    group.pitch * 0.5,
-                );
+                if let Some(hit) = group.hit_event {
+                    sound(
+                        cell,
+                        hit,
+                        Bus::Blocks,
+                        (group.volume + 1.0) / 8.0,
+                        group.pitch * 0.5,
+                    );
+                }
             }
             const FACES: [[f32; 3]; 6] = [
                 [0.0, -1.0, 0.0],
@@ -817,14 +822,10 @@ fn break_sound(cell: [i32; 3], state: azalea::block::BlockState) {
     #[cfg(feature = "audio")]
     if !state.is_air() {
         let group = crate::blocks::sound_types::of(state);
-        let volume = (group.volume + 1.0) / 2.0;
-        sound(
-            cell,
-            group.break_event,
-            Bus::Blocks,
-            volume,
-            group.pitch * 0.8,
-        );
+        if let Some(break_event) = group.break_event {
+            let volume = (group.volume + 1.0) / 2.0;
+            sound(cell, break_event, Bus::Blocks, volume, group.pitch * 0.8);
+        }
     }
 }
 

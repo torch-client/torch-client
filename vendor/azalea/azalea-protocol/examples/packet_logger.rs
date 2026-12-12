@@ -29,7 +29,6 @@ use azalea_protocol::{
     resolver::resolve_address,
 };
 use futures::FutureExt;
-use parking_lot::Mutex;
 use tokio::{
     fs::File,
     io::AsyncWriteExt,
@@ -212,8 +211,6 @@ async fn proxy_conn(
 
         match packet {
             ClientboundLoginPacket::Key(p) => {
-                // 26.4 login uses X25519 key agreement; this example does not
-                // implement the exchange, so close the proxied login here.
                 error!("Got key exchange request {p:?}; not implemented in this example");
                 return Err(
                     "key exchange (ClientboundKey) is not implemented in this example".into(),
@@ -380,10 +377,8 @@ async fn proxy_conn(
 #[derive(Debug)]
 enum Account {
     Microsoft {
-        cache_key: String,
         username: String,
         uuid: Uuid,
-        access_token: Mutex<String>,
     },
     Offline {
         username: String,
@@ -409,35 +404,14 @@ impl Account {
         .await?;
 
         Ok(Self::Microsoft {
-            cache_key: cache_key.to_owned(),
             username: auth_result.profile.name,
             uuid: auth_result.profile.id,
-            access_token: Mutex::new(auth_result.access_token),
         })
     }
     fn offline(username: &str) -> Self {
         Self::Offline {
             username: username.to_owned(),
         }
-    }
-
-    // Retained for a future X25519 login implementation; the key exchange
-    // handler above currently aborts instead of authenticating.
-    #[allow(dead_code)]
-    async fn refresh(&self) -> Result<(), azalea_auth::AuthError> {
-        match self {
-            Account::Microsoft {
-                cache_key,
-                access_token,
-                ..
-            } => {
-                let acc = Account::microsoft(cache_key).await?;
-                *access_token.lock() = acc.access_token().unwrap();
-            }
-            Account::Offline { .. } => {}
-        }
-
-        Ok(())
     }
 
     fn username(&self) -> &str {
@@ -450,13 +424,6 @@ impl Account {
         match self {
             Account::Microsoft { uuid, .. } => *uuid,
             Account::Offline { username } => azalea_crypto::offline::generate_uuid(username),
-        }
-    }
-    #[allow(dead_code)]
-    fn access_token(&self) -> Option<String> {
-        match self {
-            Account::Microsoft { access_token, .. } => Some(access_token.lock().to_owned()),
-            Account::Offline { .. } => None,
         }
     }
 }

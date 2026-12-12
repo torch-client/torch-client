@@ -16,6 +16,15 @@ def fetch_json(url: str) -> dict:
     with urllib.request.urlopen(url) as r:
         return json.loads(r.read())
 
+def resolve_downloads(version_id: str, manifest_url: str = VERSION_MANIFEST) -> tuple[str, str, str, str, str]:
+    manifest = fetch_json(manifest_url)
+    entry = next((v for v in manifest["versions"] if v["id"] == version_id), None)
+    if entry is None:
+        sys.exit(f"version {version_id} not in Mojang manifest")
+    data = fetch_json(entry["url"])
+    c, s = data["downloads"]["client"], data["downloads"]["server"]
+    return c["url"], c["sha1"], s["url"], s["sha1"], data["id"]
+
 def download_file(url: str, dest: Path, expected_hash: str) -> tuple[str, bool]:
     if dest.exists():
         data = dest.read_bytes()
@@ -99,8 +108,17 @@ def main(version_id: str, output_dir: str = "minecraft_assets", workers: int = 1
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python mc_assets.py <version_id> [output_dir] [workers]")
+        print("       python mc_assets.py resolve <version_id> [manifest_url]")
         print("Example: python mc_assets.py 26.2")
         sys.exit(1)
+
+    if sys.argv[1] == "resolve":
+        if len(sys.argv) < 3:
+            print("Usage: python mc_assets.py resolve <version_id> [manifest_url]")
+            sys.exit(1)
+        manifest_url = sys.argv[3] if len(sys.argv) > 3 else VERSION_MANIFEST
+        print(" ".join(resolve_downloads(sys.argv[2], manifest_url)))
+        sys.exit(0)
 
     version = sys.argv[1]
     out = sys.argv[2] if len(sys.argv) > 2 else "minecraft_assets"

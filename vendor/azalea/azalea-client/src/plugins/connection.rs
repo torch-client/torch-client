@@ -572,13 +572,16 @@ impl NetworkConnection {
     pub fn set_pending_keys(&mut self, keys: azalea_auth::key_exchange::KeyResponse) {
         self.pending_keys = Some(keys);
     }
-    /// Applies the 26.4 connection options. Encryption needs the pending key
-    /// exchange; compression needs the threshold from `setup_compression`.
-    pub fn apply_connection_options(&mut self, options: u8) {
-        if options & 1 != 0 {
+    pub fn apply_connection_options(
+        &mut self,
+        options: azalea_protocol::packets::login::c_apply_options::ConnectionOptions,
+    ) -> Result<(), ()> {
+        const ENCRYPTION: u8 = 1;
+        const COMPRESSION: u8 = 2;
+        if options.options & ENCRYPTION != 0 {
             let Some(keys) = self.pending_keys.take() else {
                 error!("server asked for encryption before the key exchange finished");
-                return;
+                return Err(());
             };
             trace!("Enabled protocol encryption");
             let (enc_cipher, dec_cipher) = azalea_crypto::create_cipher_pair(
@@ -590,13 +593,14 @@ impl NetworkConnection {
             self.reader.dec_cipher = Some(dec_cipher);
             self.enc_cipher = Some(enc_cipher);
         }
-        if options & 2 != 0 {
+        if options.options & COMPRESSION != 0 {
             if let Some(threshold) = self.pending_compression.take() {
                 self.set_compression_threshold(Some(threshold));
             } else {
                 error!("server asked for compression before its threshold arrived");
             }
         }
+        Ok(())
     }
     pub fn set_encryption_key(&mut self, key: [u8; 16]) {
         trace!("Enabled protocol encryption");

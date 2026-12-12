@@ -12,12 +12,10 @@ use azalea_buf::{AzBuf, AzBufVar, BufReadError, BufReadErrorRepr};
 
 use crate::read::ReadPacketError;
 
-pub const PROTOCOL_VERSION: i32 = 778;
+pub const PROTOCOL_26_4: i32 = 778;
+pub const PROTOCOL_VERSION: i32 = PROTOCOL_26_4;
 pub const VERSION_NAME: &str = "26.4";
 
-/// Whether login uses the pre-26.4 RSA key exchange instead of the 26.4
-/// X25519 exchange. Set by clients whose session protocol is < 778 before
-/// connecting; defaults to `false` (X25519).
 pub static RSA_LOGIN: std::sync::atomic::AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

@@ -71,9 +71,7 @@ if python3 tools/artifact_name.py has microsoft_web "$@" \
   RING_CC=1
 fi
 WORLD=0
-# SteelMC has no 26.4 branch yet; bundle the world wasm only on request
-# (WITH_TORCH_WORLD=1). See tools/build_desktop.sh.
-if python3 tools/artifact_name.py has singleplayer "$@" && [ -n "${WITH_TORCH_WORLD:-}" ]; then
+if python3 tools/artifact_name.py has singleplayer "$@"; then
   WORLD=1
 fi
 WORLD_CC=

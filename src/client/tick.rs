@@ -51,8 +51,6 @@ struct TickSnapshot {
     container_id: i32,
     container_kind: ContainerKind,
     container_title: std::sync::Arc<[crate::text::Span]>,
-    /// For a jukebox menu, which of the 27 container slots carry a disc
-    /// (`JukeboxPlayable`); `None` for every other menu.
     jukebox_discs: Option<[bool; 27]>,
     hotbar_sel: u8,
     health: f32,
@@ -91,11 +89,6 @@ fn is_jukebox_disc(stack: &ItemStack) -> bool {
     })
 }
 
-/// Vanilla `JukeboxMenu.getPlayingNextPos`: `current` is container data[0],
-/// the slot currently playing (`-1` when nothing is playing). The scan
-/// starts at `current + 1`, wraps over all 27 container slots (so the
-/// current slot itself is the last candidate), and returns the first disc;
-/// no disc anywhere means no next slot.
 fn jukebox_playing_next(discs: &[bool; 27], current: i32) -> Option<usize> {
     let start = (current + 1).rem_euclid(discs.len() as i32) as usize;
     (0..discs.len())
@@ -229,14 +222,15 @@ fn read_tick_snapshot(
             .menu()
             .map(|menu| {
                 let lectern = matches!(menu, azalea_inventory::Menu::Lectern { .. });
+                let slots = menu.slots();
                 if matches!(menu, azalea_inventory::Menu::Jukebox { .. }) {
                     let mut discs = [false; 27];
-                    for (i, s) in menu.slots().iter().take(27).enumerate() {
+                    for (i, s) in slots.iter().take(27).enumerate() {
                         discs[i] = is_jukebox_disc(s);
                     }
                     jukebox_discs = Some(discs);
                 }
-                menu.slots()
+                slots
                     .iter()
                     .enumerate()
                     .map(|(i, s)| {
@@ -1159,21 +1153,17 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         if container_id != s.session.container_id {
             s.session.container_data = Default::default();
             s.session.merchant_hint = -1;
+            s.session.jukebox_next = None;
         }
         s.session.container_id = container_id;
         s.session.container_kind = container_kind;
-        if let Some(discs) = &jukebox_discs
-            && !click_in_flight
-        {
-            // A jukebox menu only uses container data[0] (the playing slot,
-            // `-1` for none). Publish vanilla's playing-next slot in the
-            // otherwise spare data[1], encoded as slot + 1 (0 = no next
-            // disc), so the GUI snapshot — which already carries
-            // container_data alongside menu_slots — can show the
-            // "Playing Next" tooltip line without new plumbing.
-            let current = i32::from(s.session.container_data[0]);
-            s.session.container_data[1] =
-                jukebox_playing_next(discs, current).map_or(0, |i| i as i16 + 1);
+        match &jukebox_discs {
+            Some(discs) if !click_in_flight => {
+                let current = i32::from(s.session.container_data[0]);
+                s.session.jukebox_next = jukebox_playing_next(discs, current);
+            }
+            Some(_) => {}
+            None => s.session.jukebox_next = None,
         }
         if let Some(horse) = s.session.horse.take() {
             if !horse.slots.is_empty() {

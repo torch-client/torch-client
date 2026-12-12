@@ -44,6 +44,24 @@ impl MicrosoftAccountOpts {
     }
 }
 
+fn join_with_server_id_hash<'a>(
+    access_token: &Mutex<String>,
+    uuid: Uuid,
+    server_id_hash: &'a str,
+    proxy: Option<azalea_auth::HttpProxy>,
+) -> BoxFuture<'a, Result<(), ClientSessionServerError>> {
+    let access_token = access_token.lock().clone();
+    Box::pin(async move {
+        sessionserver::join_with_server_id_hash_proxy(
+            &access_token,
+            &uuid,
+            server_id_hash,
+            proxy,
+        )
+        .await
+    })
+}
+
 fn default_account_opts(client_id: Option<&str>, scope: Option<&str>) -> MicrosoftAccountOpts {
     MicrosoftAccountOpts {
         check_ownership: false,
@@ -131,16 +149,7 @@ impl AccountTrait for MicrosoftAccount {
         server_id_hash: &'a str,
         proxy: Option<azalea_auth::HttpProxy>,
     ) -> BoxFuture<'a, Result<(), ClientSessionServerError>> {
-        Box::pin(async move {
-            let access_token = self.access_token.lock().clone();
-            sessionserver::join_with_server_id_hash_proxy(
-                &access_token,
-                &self.uuid(),
-                server_id_hash,
-                proxy,
-            )
-            .await
-        })
+        join_with_server_id_hash(&self.access_token, self.uuid, server_id_hash, proxy)
     }
 }
 
@@ -244,16 +253,7 @@ impl AccountTrait for MicrosoftWithAccessTokenAccount {
         server_id_hash: &'a str,
         proxy: Option<azalea_auth::HttpProxy>,
     ) -> BoxFuture<'a, Result<(), ClientSessionServerError>> {
-        Box::pin(async move {
-            let access_token = self.access_token.lock().clone();
-            sessionserver::join_with_server_id_hash_proxy(
-                &access_token,
-                &self.uuid(),
-                server_id_hash,
-                proxy,
-            )
-            .await
-        })
+        join_with_server_id_hash(&self.access_token, self.uuid, server_id_hash, proxy)
     }
 }
 

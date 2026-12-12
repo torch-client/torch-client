@@ -208,9 +208,6 @@ fn test_read_biome_container_at_four_bits_is_linear_4096() {
     use azalea_buf::{AzBuf, AzBufVar};
     use azalea_registry::data::Biome;
 
-    // Sent at 4 bits, which is an indirect (linear) palette in 26.4, not
-    // global as it was when biome sections held only 64 cells. At 4 bits a
-    // 16x16x16 section packs 16 cells per long, i.e. 256 longs.
     let mut bytes = Vec::new();
     4_u8.azalea_write(&mut bytes).unwrap();
     vec![0_u32, 5].azalea_write_var(&mut bytes).unwrap();

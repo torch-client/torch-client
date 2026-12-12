@@ -288,7 +288,17 @@ impl Interpolation {
         let (y_rot, x_rot) = rotation.unwrap_or((current.y_rot, current.x_rot));
         let end = path.end_position();
         let end = [end.x, end.y, end.z];
-        if !self.has_active_interpolation() || !self.data.is(end, y_rot, x_rot) {
+        let start_immediately = matches!(
+            path,
+            PositionPath::Stepped {
+                start_immediately: true,
+                ..
+            }
+        ) && matches!(self.kind, Kind::Stepped(_));
+        if start_immediately
+            || !self.has_active_interpolation()
+            || !self.data.is(end, y_rot, x_rot)
+        {
             self.start_interpolating(&entity, path, end, y_rot, x_rot);
             self.last = entity.stored();
         }
@@ -302,13 +312,21 @@ impl Interpolation {
         y_rot: f32,
         x_rot: f32,
     ) {
-        let active = self.has_active_interpolation();
         let steps = self.steps;
         let previous = self.data;
         match &mut self.kind {
             Kind::Linear { remaining_steps } => *remaining_steps = steps,
             Kind::Stepped(s) => {
-                if !active {
+                if matches!(
+                    path,
+                    PositionPath::Stepped {
+                        start_immediately: true,
+                        ..
+                    }
+                ) {
+                    s.reset();
+                }
+                if s.queue.is_empty() {
                     s.last_step = entity.stored();
                     s.current_step_ticks = 1.0;
                 }
@@ -523,6 +541,69 @@ mod tests {
         assert_eq!(entity.pos, [1.0, 0.0, 0.0]);
         tick(&mut interp, &mut entity);
         assert_eq!(entity.pos, [1.0, 2.0, 0.0]);
+    }
+
+    fn stepped_path(end_x: f64, start_immediately: bool) -> PositionPath {
+        PositionPath::Stepped {
+            steps: vec![PositionStep {
+                pos: Vec3::new(end_x, 0.0, 0.0),
+                tick_offset: 1,
+            }],
+            start_immediately,
+        }
+    }
+
+    #[test]
+    fn a_start_immediately_path_discards_the_running_steps() {
+        let mut entity = Entity::new();
+        let mut interp = Interpolation::stepped(2);
+        let running = PositionPath::Stepped {
+            steps: vec![
+                PositionStep {
+                    pos: Vec3::new(2.0, 0.0, 0.0),
+                    tick_offset: 2,
+                },
+                PositionStep {
+                    pos: Vec3::new(4.0, 0.0, 0.0),
+                    tick_offset: 2,
+                },
+            ],
+            start_immediately: false,
+        };
+        interp.interpolate_to(entity.target(), Some(&running), Some((0.0, 0.0)));
+        tick(&mut interp, &mut entity);
+        assert_eq!(entity.pos, [1.0, 0.0, 0.0]);
+        let immediate = stepped_path(3.0, true);
+        interp.interpolate_to(entity.target(), Some(&immediate), Some((0.0, 0.0)));
+        tick(&mut interp, &mut entity);
+        assert_eq!(entity.pos, [3.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_stepped_path_without_start_immediately_waits_its_turn() {
+        let mut entity = Entity::new();
+        let mut interp = Interpolation::stepped(2);
+        let running = PositionPath::Stepped {
+            steps: vec![
+                PositionStep {
+                    pos: Vec3::new(2.0, 0.0, 0.0),
+                    tick_offset: 2,
+                },
+                PositionStep {
+                    pos: Vec3::new(4.0, 0.0, 0.0),
+                    tick_offset: 2,
+                },
+            ],
+            start_immediately: false,
+        };
+        interp.interpolate_to(entity.target(), Some(&running), Some((0.0, 0.0)));
+        tick(&mut interp, &mut entity);
+        assert_eq!(entity.pos, [1.0, 0.0, 0.0]);
+        let queued = stepped_path(3.0, false);
+        interp.interpolate_to(entity.target(), Some(&queued), Some((0.0, 0.0)));
+        tick(&mut interp, &mut entity);
+        assert_eq!(entity.pos, [2.5, 0.0, 0.0]);
+        assert_eq!(interp.target(), Some(([3.0, 0.0, 0.0], 0.0, 0.0)));
     }
 
     #[test]

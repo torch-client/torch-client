@@ -528,8 +528,6 @@ pub(super) fn parse_argument(
             Ok(())
         }
         BrigadierParser::Time(bounds) => {
-            // Vanilla TimeArgument: a double with an optional unit suffix
-            // (d=24000, s=20, t=""/none=1 ticks), rounded, bounds-checked.
             let value: f64 = read_bounded(input, cursor, "time")?;
             let unit_start = *cursor;
             let unit = read_unquoted(input, cursor);
@@ -537,18 +535,22 @@ pub(super) fn parse_argument(
                 "d" => 24000.0,
                 "s" => 20.0,
                 "" | "t" => 1.0,
-                other => {
+                _ => {
                     *cursor = unit_start;
-                    return Err(format!("Invalid time unit '{other}'"));
+                    return Err("argument.time.invalid_unit".to_string());
                 }
             };
             let ticks = (value * factor).round();
             let min = bounds.min.unwrap_or(i32::MIN) as f64;
             let max = bounds.max.unwrap_or(i32::MAX) as f64;
             if ticks < min {
-                Err(format!("Time must not be less than {min}: found {ticks}"))
+                Err(format!(
+                    "argument.time.tick_count_too_low: {min}: found {ticks}"
+                ))
             } else if ticks > max {
-                Err(format!("Time must not be more than {max}: found {ticks}"))
+                Err(format!(
+                    "argument.time.tick_count_too_high: {max}: found {ticks}"
+                ))
             } else {
                 Ok(())
             }
@@ -576,8 +578,6 @@ pub(super) fn parse_argument(
             }
         }
         BrigadierParser::BlockPos => read_coordinates(input, cursor, 3, true, true),
-        // center_correct only changes server-side interpretation (auto-centering
-        // on .5), never the typed syntax, so parsing ignores it.
         BrigadierParser::Vec3 { .. } => read_coordinates(input, cursor, 3, false, true),
         BrigadierParser::ColumnPos => read_coordinates(input, cursor, 2, true, false),
         BrigadierParser::Vec2 { .. } => read_coordinates(input, cursor, 2, false, false),

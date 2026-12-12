@@ -21,18 +21,12 @@ SOUNDS = BLOCK / "sounds"
 KINDS = ROOT / "vendor/azalea/azalea-registry/src/builtin.rs"
 OUT = ROOT / "src/blocks/sound_types.rs"
 
-# `BlockBehaviour.Properties.blockSoundSet` defaults to STONE in 26.4, so a
-# block with no `.sound(...)` (and no copying helper) sounds like stone.
 DEFAULT = "STONE"
-# Row 0: no set at all (`Properties.noSound()`, like `BlockSoundSet.EMPTY`).
 NONE = "NONE"
 COLORS = ("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
           "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black")
 WEATHER_PREFIXES = ("", "exposed_", "weathered_", "oxidized_", "waxed_", "waxed_exposed_",
                     "waxed_weathered_", "waxed_oxidized_")
-# Constructors that call `properties.sound(type.blockSoundSet())` (or the
-# hanging-sign variant) themselves, overriding the registration's properties:
-# the block's set and toggle events come from the BlockSetType/WoodType.
 SETTERS = {
     "DoorBlock": ("BlockSetType", "blockSoundSet", ("door_open", "door_close")),
     "TrapDoorBlock": ("BlockSetType", "blockSoundSet", ("trapdoor_open", "trapdoor_close")),
@@ -44,13 +38,9 @@ SETTERS = {
     "CeilingHangingSignBlock": ("WoodType", "hangingSignSoundSet", None),
     "WallHangingSignBlock": ("WoodType", "hangingSignSoundSet", None),
 }
-# Record components from the sound set on (`skip` leading non-sound components:
-# BlockSetType skips canOpenByHand/canOpenByWindCharge/
-# canButtonBeActivatedByArrows/pressurePlateSensitivity, WoodType name/setType).
 SET_FIELDS = ("blockSoundSet", "door_close", "door_open", "trapdoor_close", "trapdoor_open",
               "plate_off", "plate_on", "button_off", "button_on")
 WOOD_FIELDS = ("blockSoundSet", "hangingSignSoundSet", "gate_close", "gate_open")
-# JSON field -> row position (break, step, place, hit, fall).
 SOUND_KEYS = ("break_sound", "step_sound", "place_sound", "hit_sound", "fall_sound")
 
 def die(message):
@@ -98,8 +88,6 @@ def sound_events():
     return out
 
 def sound_path(value, where):
-    # A string "minecraft:block.ice.break", or an object {"sound_id": "..."}
-    # (fire.json's break_sound). Absent is handled by the caller as "".
     if isinstance(value, dict):
         if set(value) - {"sound_id", "range"} or "sound_id" not in value:
             die("%s: unexpected sound object %s" % (where, value))
@@ -109,7 +97,6 @@ def sound_path(value, where):
     return value.split(":", 1)[-1]
 
 def block_sound_sets():
-    # `BlockSoundSets.java` constants -> registry ids, one row per set.
     src = (SOUNDS / "BlockSoundSets.java").read_text()
     constants = re.findall(
         r"ResourceKey<BlockSoundSet> (\w+) = key\(\"([^\"]+)\"\)", src)
@@ -133,7 +120,7 @@ def block_sound_sets():
         unknown = set(data) - {"volume", "pitch"} - set(SOUND_KEYS)
         if unknown:
             die("%s: unknown keys %s" % (where, sorted(unknown)))
-        events = [sound_path(data[k], where + ":" + k) if k in data else ""
+        events = [sound_path(data[k], where + ":" + k) if k in data else None
                   for k in SOUND_KEYS]
         rows[name] = (rust_float(data.get("volume", 1.0)),
                       rust_float(data.get("pitch", 1.0)), events)
@@ -141,8 +128,6 @@ def block_sound_sets():
 
 def type_rows(cls, fields, skip):
     src = (PROPERTIES / (cls + ".java")).read_text()
-    # A delegating constructor (`this(name, ...)`) supplies the defaults for
-    # the short registrations; BlockSetType has none in 26.4.
     at = src.find("this(name")
     defaults = args(src, src.index("(", at)) if at >= 0 else None
     rows = {}
@@ -209,8 +194,6 @@ def helpers(src):
     return found
 
 def block_statements(src):
-    # Every registration is a top-level field in 26.4 (the trailing static
-    # block only dumps state); scan to the `;` at depth 0, across lines.
     out = []
     for m in re.finditer(
             r"public static final (?:Block|ColorCollection<Block>|"
@@ -340,7 +323,6 @@ def resolve(src, types, tables):
         if st.count(".sound(") != len(direct):
             die("non-constant .sound in " + const)
         if direct or silent:
-            # The last of `.sound(...)`/`.noSound()` wins, as in Properties.
             if silent and (not direct or silent[-1] > direct[-1][0]):
                 for name in names:
                     add(const, name, NONE, "noSound")
@@ -387,8 +369,6 @@ def resolve(src, types, tables):
         for name in names:
             add(const, name, DEFAULT, "default")
 
-    # `DecoratedPotBlock.getSounds` overrides the (soundless) registration:
-    # cracked pots use their own set, handled in `of()` below.
     if sound.get("decorated_pot") != "DECORATED_POT":
         if sound.get("decorated_pot") == DEFAULT:
             rule["default"] -= 1
@@ -408,44 +388,36 @@ HEADER = '''\
 //! Blocks.java, BlockSetType.java and WoodType.java. Do not edit by hand.
 //!
 //! `BlockState.getSounds` as a table, through `BlockState.as_block_kind`.
-//! Row 0 is the empty set (`noSound()`); an empty event string ("") means the
-//! set defines no such sound. Consumers must treat "" as silent.
+//! Row 0 is the empty set (`noSound()`); a `None` event means the set
+//! defines no such sound. Consumers must treat `None` as silent.
 
 use azalea::block::BlockState;
 use azalea::block::properties::Cracked;
 use azalea_registry::builtin::BlockKind;
 
-/// A `block_sound_set` row, with the sound event names without namespace.
-/// A field is "" when the set has no sound for it (or the block is silent).
 pub struct SoundType {
     pub volume: f32,
     pub pitch: f32,
-    pub break_event: &'static str,
-    pub step_event: &'static str,
-    pub place_event: &'static str,
-    pub hit_event: &'static str,
-    pub fall_event: &'static str,
+    pub break_event: Option<&'static str>,
+    pub step_event: Option<&'static str>,
+    pub place_event: Option<&'static str>,
+    pub hit_event: Option<&'static str>,
+    pub fall_event: Option<&'static str>,
 }
 
-/// The two events of a door, trapdoor or fence gate (`on` opens, `off` closes),
-/// a button or a pressure plate (click on, click off). From `BlockSetType`, and
-/// from `WoodType` for a fence gate.
 pub struct BlockSetSounds {
     pub on: &'static str,
     pub off: &'static str,
 }
 
-/// `BlockState.getSounds`.
 pub fn of(state: BlockState) -> &'static SoundType {
     let kind = state.as_block_kind();
-    // `DecoratedPotBlock.getSounds`, the only per-state override.
     if kind == BlockKind::DecoratedPot && state.property::<Cracked>() == Some(true) {
         return &TYPES[DECORATED_POT_CRACKED];
     }
     &TYPES[BY_KIND[kind as usize] as usize]
 }
 
-/// The toggle events of `state`, or `None` for a block without any.
 pub fn block_set(state: BlockState) -> Option<&'static BlockSetSounds> {
     SETS.get(SET_BY_KIND[state.as_block_kind() as usize] as usize)
 }
@@ -476,24 +448,26 @@ def main():
 
     lines = [HEADER]
     lines.append("const DECORATED_POT_CRACKED: usize = %d;\n" % order.index("DECORATED_POT_CRACKED"))
-    lines.append("/// A row of [`SET_BY_KIND`] for a block outside [`SETS`].\nconst NONE: u8 = 255;\n\n")
+    lines.append("const NONE: u8 = 255;\n\n")
     lines.append(
         "const _: () = assert!(BlockKind::is_valid_id(%d) && !BlockKind::is_valid_id(%d));\n\n"
         % (len(kinds) - 1, len(kinds)))
 
+    def rust_event(event):
+        return 'Some("%s")' % event if event is not None else "None"
+
     lines.append("#[rustfmt::skip]\nstatic TYPES: [SoundType; %d] = [\n" % len(order))
     for name in order:
         if name == NONE:
-            volume, pitch, e = "1.0", "1.0", [""] * 5
+            volume, pitch, e = "1.0", "1.0", [None] * 5
         else:
             volume, pitch, e = sets[name]
         lines.append("    // %s\n" % name)
-        lines.append('    SoundType { volume: %s, pitch: %s, break_event: "%s", step_event: "%s", '
-                     'place_event: "%s", hit_event: "%s", fall_event: "%s" },\n'
-                     % (volume, pitch, *e))
+        lines.append('    SoundType { volume: %s, pitch: %s, break_event: %s, step_event: %s, '
+                     'place_event: %s, hit_event: %s, fall_event: %s },\n'
+                     % (volume, pitch, *[rust_event(x) for x in e]))
     lines.append("];\n\n")
 
-    lines.append("/// Index into [`TYPES`], in `BlockKind` order.\n")
     lines.append("#[rustfmt::skip]\nstatic BY_KIND: [u8; %d] = [\n" % len(kinds))
     for _, name in kinds:
         lines.append("    %d, // %s: %s\n" % (order.index(sound[name]), name, sound[name]))
@@ -504,7 +478,6 @@ def main():
         lines.append('    BlockSetSounds { on: "%s", off: "%s" },\n' % (on, off))
     lines.append("];\n\n")
 
-    lines.append("/// Index into [`SETS`], in `BlockKind` order.\n")
     lines.append("#[rustfmt::skip]\nstatic SET_BY_KIND: [u8; %d] = [\n" % len(kinds))
     cells = [str(sets_list.index(pairs[n])) if n in pairs else "NONE" for _, n in kinds]
     for i in range(0, len(cells), 16):
@@ -519,15 +492,15 @@ mod tests {
     #[test]
     fn a_door_sounds_like_its_block_set() {
         let door = BlockState::from(BlockKind::CherryDoor);
-        assert_eq!(of(door).break_event, "block.cherry_wood.break");
+        assert_eq!(of(door).break_event, Some("block.cherry_wood.break"));
         assert_eq!(block_set(door).unwrap().on, "block.cherry_wood_door.open");
         assert!(block_set(BlockState::from(BlockKind::Stone)).is_none());
     }
 
     #[test]
-    fn absent_events_are_empty_and_ice_sets_are_distinct() {
-        assert_eq!(of(BlockState::from(BlockKind::Water)).break_event, "");
-        assert_eq!(of(BlockState::from(BlockKind::BrittleIce)).break_event, "block.brittle_ice.break");
+    fn absent_events_are_none_and_ice_sets_are_distinct() {
+        assert_eq!(of(BlockState::from(BlockKind::Water)).break_event, None);
+        assert_eq!(of(BlockState::from(BlockKind::BrittleIce)).break_event, Some("block.brittle_ice.break"));
         assert_ne!(of(BlockState::from(BlockKind::Ice)).break_event,
                    of(BlockState::from(BlockKind::BlueIce)).break_event);
     }

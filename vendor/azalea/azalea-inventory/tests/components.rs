@@ -226,12 +226,15 @@ fn test_equippable_reads_slot_ids_and_inline_sounds() {
     assert_eq!(e.slot, EquipmentSlot::Feet);
     assert_eq!(
         e.equip_sound,
-        Holder::Direct(CustomSound {
+        Some(Holder::Direct(CustomSound {
             sound_id: "custom:clank".into(),
             range: None,
-        })
+        }))
     );
-    assert_eq!(e.shearing_sound, Holder::Reference(SoundEvent::ItemShearsSnip));
+    assert_eq!(
+        e.shearing_sound,
+        Some(Holder::Reference(SoundEvent::ItemShearsSnip))
+    );
 
     let mut back = Vec::new();
     e.azalea_write(&mut back).unwrap();

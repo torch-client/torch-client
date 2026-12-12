@@ -40,6 +40,7 @@ pub struct SessionState {
     pub container_kind: ContainerKind,
     pub container_title: std::sync::Arc<[crate::text::Span]>,
     pub container_data: ContainerData,
+    pub jukebox_next: Option<usize>,
     pub enchant_clues: [Option<Box<str>>; 3],
     pub merchant: Option<std::sync::Arc<MerchantOffers>>,
     pub merchant_hint: i32,

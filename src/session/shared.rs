@@ -12,6 +12,7 @@ pub static SESSION_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 pub struct Transfer {
     pub host: String,
     pub port: u16,
+    pub properties: Vec<(String, String)>,
     pub cookies: std::collections::HashMap<azalea_registry::identifier::Identifier, Vec<u8>>,
     pub server_packs: crate::client::server_packs::ServerPacks,
     pub pack_address: Option<String>,

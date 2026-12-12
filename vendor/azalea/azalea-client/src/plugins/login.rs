@@ -73,11 +73,7 @@ pub fn poll_auth_task(
                     }
                     if let Some(net_conn) = raw_conn.net_conn() {
                         match keys {
-                            // RSA servers expect encryption immediately
-                            // after the key packet.
                             LoginKeys::Rsa(secret) => net_conn.set_encryption_key(secret),
-                            // X25519 encryption is only enabled when the
-                            // server sends apply_options/login_finished.
                             LoginKeys::X25519(keys) => net_conn.set_pending_keys(keys),
                         }
                     }
@@ -90,11 +86,8 @@ pub fn poll_auth_task(
     }
 }
 
-/// The keys negotiated with the server, in whichever login mode is active.
 pub enum LoginKeys {
-    /// Pre-26.4 RSA: the shared secret, used as both AES key and IV.
     Rsa([u8; 16]),
-    /// 26.4 X25519: held pending until the server applies its options.
     X25519(KeyResponse),
 }
 
@@ -113,6 +106,59 @@ pub enum AuthWithAccountError {
     #[cfg(feature = "online-mode")]
     #[error("Couldn't refresh access token: {0}")]
     Auth(#[from] azalea_auth::AuthError),
+}
+
+#[cfg(feature = "online-mode")]
+enum SessionJoin<'a> {
+    Rsa {
+        public_key: &'a [u8],
+        private_key: &'a [u8; 16],
+        server_id: &'a str,
+    },
+    ByServerIdHash { server_id_hash: &'a str },
+}
+
+#[cfg(feature = "online-mode")]
+async fn join_with_retries(
+    account: &Account,
+    proxy: Option<azalea_auth::HttpProxy>,
+    call: SessionJoin<'_>,
+) -> Result<(), AuthWithAccountError> {
+    let mut attempts: usize = 1;
+    loop {
+        let result = match &call {
+            SessionJoin::Rsa {
+                public_key,
+                private_key,
+                server_id,
+            } => {
+                crate::compat(account.join(*public_key, *private_key, *server_id, proxy.clone()))
+                    .await
+            }
+            SessionJoin::ByServerIdHash { server_id_hash } => {
+                crate::compat(account.join_with_server_id_hash(*server_id_hash, proxy.clone()))
+                    .await
+            }
+        };
+        match result {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                if attempts >= 2 {
+                    return Err(err.into());
+                }
+                if matches!(
+                    err,
+                    ClientSessionServerError::InvalidSession
+                        | ClientSessionServerError::ForbiddenOperation
+                ) {
+                    crate::compat(account.refresh()).await?;
+                } else {
+                    return Err(err.into());
+                }
+                attempts += 1;
+            }
+        }
+    }
 }
 
 pub async fn auth_with_account(
@@ -139,8 +185,6 @@ pub async fn auth_with_account(
                 return Ok((key_packet, LoginKeys::Rsa(secret)));
             };
 
-            let mut attempts: usize = 1;
-
             #[cfg(not(target_arch = "wasm32"))]
             let proxy = proxy.map(Proxy::into);
             #[cfg(target_arch = "wasm32")]
@@ -149,30 +193,16 @@ pub async fn auth_with_account(
                 None
             };
 
-            while let Err(err) = {
-                let proxy = proxy.clone();
-
-                crate::compat(async {
-                    account
-                        .join(&packet.server_key, &secret, &packet.server_id, proxy)
-                        .await
-                })
-                .await
-            } {
-                if attempts >= 2 {
-                    return Err(err.into());
-                }
-                if matches!(
-                    err,
-                    ClientSessionServerError::InvalidSession
-                        | ClientSessionServerError::ForbiddenOperation
-                ) {
-                    crate::compat(account.refresh()).await?;
-                } else {
-                    return Err(err.into());
-                }
-                attempts += 1;
-            }
+            join_with_retries(
+                &account,
+                proxy,
+                SessionJoin::Rsa {
+                    public_key: &packet.server_key,
+                    private_key: &secret,
+                    server_id: &packet.server_id,
+                },
+            )
+            .await?;
         }
 
         return Ok((key_packet, LoginKeys::Rsa(secret)));
@@ -203,8 +233,6 @@ pub async fn auth_with_account(
             return Ok((key_packet, LoginKeys::X25519(keys)));
         };
 
-        let mut attempts: usize = 1;
-
         #[cfg(not(target_arch = "wasm32"))]
         let proxy = proxy.map(Proxy::into);
         #[cfg(target_arch = "wasm32")]
@@ -213,26 +241,14 @@ pub async fn auth_with_account(
             None
         };
 
-        while let Err(err) = {
-            let proxy = proxy.clone();
-
-            crate::compat(async { account.join_with_server_id_hash(keys.join_digest(), proxy).await })
-                .await
-        } {
-            if attempts >= 2 {
-                return Err(err.into());
-            }
-            if matches!(
-                err,
-                ClientSessionServerError::InvalidSession
-                    | ClientSessionServerError::ForbiddenOperation
-            ) {
-                crate::compat(account.refresh()).await?;
-            } else {
-                return Err(err.into());
-            }
-            attempts += 1;
-        }
+        join_with_retries(
+            &account,
+            proxy,
+            SessionJoin::ByServerIdHash {
+                server_id_hash: keys.join_digest(),
+            },
+        )
+        .await?;
     }
 
     Ok((key_packet, LoginKeys::X25519(keys)))

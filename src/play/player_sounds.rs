@@ -261,7 +261,9 @@ fn steps_on(me: &Me, stride: Vec3, state: BlockState) -> bool {
 
 fn step_sound(me: &Me, state: BlockState, volume: f32, pitch: f32) {
     let group = sound_types::of(state);
-    me.play(group.step_event, group.volume * volume, group.pitch * pitch);
+    if let Some(event) = group.step_event {
+        me.play(event, group.volume * volume, group.pitch * pitch);
+    }
 }
 
 fn walking_step(
@@ -387,12 +389,16 @@ fn land(world: &World, me: &Me, ground: &Ground, distance: f64) {
         let state = state_at(world, below);
         if !state_is_air(state) {
             let group = sound_types::of(state);
-            me.play(group.fall_event, group.volume * 0.5, group.pitch * 0.75);
+            if let Some(event) = group.fall_event {
+                me.play(event, group.volume * 0.5, group.pitch * 0.75);
+            }
         }
     }
     if kind == BlockKind::HoneyBlock {
         let group = sound_types::of(ground.effect.1);
-        me.play(group.fall_event, group.volume * 0.5, group.pitch * 0.75);
+        if let Some(event) = group.fall_event {
+            me.play(event, group.volume * 0.5, group.pitch * 0.75);
+        }
     }
 }
 
@@ -441,12 +447,9 @@ fn honey_slide(world: &World, me: &Me) -> bool {
 pub(crate) fn mine_hit(pos: BlockPos, target: BlockState) {
     if !state_is_air(target) {
         let group = sound_types::of(target);
-        play_block(
-            group.hit_event,
-            pos,
-            (group.volume + 1.0) / 8.0,
-            group.pitch * 0.5,
-        );
+        if let Some(event) = group.hit_event {
+            play_block(event, pos, (group.volume + 1.0) / 8.0, group.pitch * 0.5);
+        }
     }
 }
 

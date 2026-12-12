@@ -3,50 +3,41 @@
 //! Blocks.java, BlockSetType.java and WoodType.java. Do not edit by hand.
 //!
 //! `BlockState.getSounds` as a table, through `BlockState.as_block_kind`.
-//! Row 0 is the empty set (`noSound()`); an empty event string ("") means the
-//! set defines no such sound. Consumers must treat "" as silent.
+//! Row 0 is the empty set (`noSound()`); a `None` event means the set
+//! defines no such sound. Consumers must treat `None` as silent.
 
 use azalea::block::BlockState;
 use azalea::block::properties::Cracked;
 use azalea_registry::builtin::BlockKind;
 
-/// A `block_sound_set` row, with the sound event names without namespace.
-/// A field is "" when the set has no sound for it (or the block is silent).
 pub struct SoundType {
     pub volume: f32,
     pub pitch: f32,
-    pub break_event: &'static str,
-    pub step_event: &'static str,
-    pub place_event: &'static str,
-    pub hit_event: &'static str,
-    pub fall_event: &'static str,
+    pub break_event: Option<&'static str>,
+    pub step_event: Option<&'static str>,
+    pub place_event: Option<&'static str>,
+    pub hit_event: Option<&'static str>,
+    pub fall_event: Option<&'static str>,
 }
 
-/// The two events of a door, trapdoor or fence gate (`on` opens, `off` closes),
-/// a button or a pressure plate (click on, click off). From `BlockSetType`, and
-/// from `WoodType` for a fence gate.
 pub struct BlockSetSounds {
     pub on: &'static str,
     pub off: &'static str,
 }
 
-/// `BlockState.getSounds`.
 pub fn of(state: BlockState) -> &'static SoundType {
     let kind = state.as_block_kind();
-    // `DecoratedPotBlock.getSounds`, the only per-state override.
     if kind == BlockKind::DecoratedPot && state.property::<Cracked>() == Some(true) {
         return &TYPES[DECORATED_POT_CRACKED];
     }
     &TYPES[BY_KIND[kind as usize] as usize]
 }
 
-/// The toggle events of `state`, or `None` for a block without any.
 pub fn block_set(state: BlockState) -> Option<&'static BlockSetSounds> {
     SETS.get(SET_BY_KIND[state.as_block_kind() as usize] as usize)
 }
 
 const DECORATED_POT_CRACKED: usize = 110;
-/// A row of [`SET_BY_KIND`] for a block outside [`SETS`].
 const NONE: u8 = 255;
 
 const _: () = assert!(BlockKind::is_valid_id(1310) && !BlockKind::is_valid_id(1311));
@@ -54,286 +45,285 @@ const _: () = assert!(BlockKind::is_valid_id(1310) && !BlockKind::is_valid_id(13
 #[rustfmt::skip]
 static TYPES: [SoundType; 139] = [
     // NONE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "", step_event: "", place_event: "", hit_event: "", fall_event: "" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: None, step_event: None, place_event: None, hit_event: None, fall_event: None },
     // WOOD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.wood.break", step_event: "block.wood.step", place_event: "block.wood.place", hit_event: "block.wood.hit", fall_event: "block.wood.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.wood.break"), step_event: Some("block.wood.step"), place_event: Some("block.wood.place"), hit_event: Some("block.wood.hit"), fall_event: Some("block.wood.fall") },
     // GRAVEL
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.gravel.break", step_event: "block.gravel.step", place_event: "block.gravel.place", hit_event: "block.gravel.hit", fall_event: "block.gravel.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.gravel.break"), step_event: Some("block.gravel.step"), place_event: Some("block.gravel.place"), hit_event: Some("block.gravel.hit"), fall_event: Some("block.gravel.fall") },
     // GRASS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.grass.break", step_event: "block.grass.step", place_event: "block.grass.place", hit_event: "block.grass.hit", fall_event: "block.grass.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.grass.break"), step_event: Some("block.grass.step"), place_event: Some("block.grass.place"), hit_event: Some("block.grass.hit"), fall_event: Some("block.grass.fall") },
     // LILY_PAD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.big_dripleaf.break", step_event: "block.big_dripleaf.step", place_event: "block.lily_pad.place", hit_event: "block.big_dripleaf.hit", fall_event: "block.big_dripleaf.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.big_dripleaf.break"), step_event: Some("block.big_dripleaf.step"), place_event: Some("block.lily_pad.place"), hit_event: Some("block.big_dripleaf.hit"), fall_event: Some("block.big_dripleaf.fall") },
     // STONE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.stone.break", step_event: "block.stone.step", place_event: "block.stone.place", hit_event: "block.stone.hit", fall_event: "block.stone.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.stone.break"), step_event: Some("block.stone.step"), place_event: Some("block.stone.place"), hit_event: Some("block.stone.hit"), fall_event: Some("block.stone.fall") },
     // METAL
-    SoundType { volume: 1.0, pitch: 1.5, break_event: "block.metal.break", step_event: "block.metal.step", place_event: "block.metal.place", hit_event: "block.metal.hit", fall_event: "block.metal.fall" },
+    SoundType { volume: 1.0, pitch: 1.5, break_event: Some("block.metal.break"), step_event: Some("block.metal.step"), place_event: Some("block.metal.place"), hit_event: Some("block.metal.hit"), fall_event: Some("block.metal.fall") },
     // GLASS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.glass.break", step_event: "block.glass.step", place_event: "block.glass.place", hit_event: "block.glass.hit", fall_event: "block.glass.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.glass.break"), step_event: Some("block.glass.step"), place_event: Some("block.glass.place"), hit_event: Some("block.glass.hit"), fall_event: Some("block.glass.fall") },
     // WOOL
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.wool.break", step_event: "block.wool.step", place_event: "block.wool.place", hit_event: "block.wool.hit", fall_event: "block.wool.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.wool.break"), step_event: Some("block.wool.step"), place_event: Some("block.wool.place"), hit_event: Some("block.wool.hit"), fall_event: Some("block.wool.fall") },
     // FIRE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.fire.extinguish", step_event: "block.wool.step", place_event: "block.wool.place", hit_event: "block.wool.hit", fall_event: "block.wool.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.fire.extinguish"), step_event: Some("block.wool.step"), place_event: Some("block.wool.place"), hit_event: Some("block.wool.hit"), fall_event: Some("block.wool.fall") },
     // SAND
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sand.break", step_event: "block.sand.step", place_event: "block.sand.place", hit_event: "block.sand.hit", fall_event: "block.sand.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sand.break"), step_event: Some("block.sand.step"), place_event: Some("block.sand.place"), hit_event: Some("block.sand.hit"), fall_event: Some("block.sand.fall") },
     // SNOW
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.snow.break", step_event: "block.snow.step", place_event: "block.snow.place", hit_event: "block.snow.hit", fall_event: "block.snow.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.snow.break"), step_event: Some("block.snow.step"), place_event: Some("block.snow.place"), hit_event: Some("block.snow.hit"), fall_event: Some("block.snow.fall") },
     // POWDER_SNOW
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.powder_snow.break", step_event: "block.powder_snow.step", place_event: "block.powder_snow.place", hit_event: "block.powder_snow.hit", fall_event: "block.powder_snow.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.powder_snow.break"), step_event: Some("block.powder_snow.step"), place_event: Some("block.powder_snow.place"), hit_event: Some("block.powder_snow.hit"), fall_event: Some("block.powder_snow.fall") },
     // LADDER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.ladder.break", step_event: "block.ladder.step", place_event: "block.ladder.place", hit_event: "block.ladder.hit", fall_event: "block.ladder.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.ladder.break"), step_event: Some("block.ladder.step"), place_event: Some("block.ladder.place"), hit_event: Some("block.ladder.hit"), fall_event: Some("block.ladder.fall") },
     // ANVIL
-    SoundType { volume: 0.3, pitch: 1.0, break_event: "block.anvil.break", step_event: "block.anvil.step", place_event: "block.anvil.place", hit_event: "block.anvil.hit", fall_event: "block.anvil.fall" },
+    SoundType { volume: 0.3, pitch: 1.0, break_event: Some("block.anvil.break"), step_event: Some("block.anvil.step"), place_event: Some("block.anvil.place"), hit_event: Some("block.anvil.hit"), fall_event: Some("block.anvil.fall") },
     // SLIME_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.slime_block.break", step_event: "block.slime_block.step", place_event: "block.slime_block.place", hit_event: "block.slime_block.hit", fall_event: "block.slime_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.slime_block.break"), step_event: Some("block.slime_block.step"), place_event: Some("block.slime_block.place"), hit_event: Some("block.slime_block.hit"), fall_event: Some("block.slime_block.fall") },
     // HONEY_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.honey_block.break", step_event: "block.honey_block.step", place_event: "block.honey_block.place", hit_event: "block.honey_block.hit", fall_event: "block.honey_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.honey_block.break"), step_event: Some("block.honey_block.step"), place_event: Some("block.honey_block.place"), hit_event: Some("block.honey_block.hit"), fall_event: Some("block.honey_block.fall") },
     // WET_GRASS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.wet_grass.break", step_event: "block.wet_grass.step", place_event: "block.wet_grass.place", hit_event: "block.wet_grass.hit", fall_event: "block.wet_grass.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.wet_grass.break"), step_event: Some("block.wet_grass.step"), place_event: Some("block.wet_grass.place"), hit_event: Some("block.wet_grass.hit"), fall_event: Some("block.wet_grass.fall") },
     // CORAL_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.coral_block.break", step_event: "block.coral_block.step", place_event: "block.coral_block.place", hit_event: "block.coral_block.hit", fall_event: "block.coral_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.coral_block.break"), step_event: Some("block.coral_block.step"), place_event: Some("block.coral_block.place"), hit_event: Some("block.coral_block.hit"), fall_event: Some("block.coral_block.fall") },
     // BAMBOO
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.bamboo.break", step_event: "block.bamboo.step", place_event: "block.bamboo.place", hit_event: "block.bamboo.hit", fall_event: "block.bamboo.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.bamboo.break"), step_event: Some("block.bamboo.step"), place_event: Some("block.bamboo.place"), hit_event: Some("block.bamboo.hit"), fall_event: Some("block.bamboo.fall") },
     // BAMBOO_SAPLING
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.bamboo_sapling.break", step_event: "block.bamboo.step", place_event: "block.bamboo_sapling.place", hit_event: "block.bamboo_sapling.hit", fall_event: "block.bamboo.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.bamboo_sapling.break"), step_event: Some("block.bamboo.step"), place_event: Some("block.bamboo_sapling.place"), hit_event: Some("block.bamboo_sapling.hit"), fall_event: Some("block.bamboo.fall") },
     // SCAFFOLDING
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.scaffolding.break", step_event: "block.scaffolding.step", place_event: "block.scaffolding.place", hit_event: "block.scaffolding.hit", fall_event: "block.scaffolding.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.scaffolding.break"), step_event: Some("block.scaffolding.step"), place_event: Some("block.scaffolding.place"), hit_event: Some("block.scaffolding.hit"), fall_event: Some("block.scaffolding.fall") },
     // SWEET_BERRY_BUSH
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sweet_berry_bush.break", step_event: "block.grass.step", place_event: "block.sweet_berry_bush.place", hit_event: "block.grass.hit", fall_event: "block.grass.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sweet_berry_bush.break"), step_event: Some("block.grass.step"), place_event: Some("block.sweet_berry_bush.place"), hit_event: Some("block.grass.hit"), fall_event: Some("block.grass.fall") },
     // CROP
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.crop.break", step_event: "block.grass.step", place_event: "item.crop.plant", hit_event: "block.grass.hit", fall_event: "block.grass.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.crop.break"), step_event: Some("block.grass.step"), place_event: Some("item.crop.plant"), hit_event: Some("block.grass.hit"), fall_event: Some("block.grass.fall") },
     // HARD_CROP
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.wood.break", step_event: "block.wood.step", place_event: "item.crop.plant", hit_event: "block.wood.hit", fall_event: "block.wood.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.wood.break"), step_event: Some("block.wood.step"), place_event: Some("item.crop.plant"), hit_event: Some("block.wood.hit"), fall_event: Some("block.wood.fall") },
     // VINE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.vine.break", step_event: "block.vine.step", place_event: "block.vine.place", hit_event: "block.vine.hit", fall_event: "block.vine.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.vine.break"), step_event: Some("block.vine.step"), place_event: Some("block.vine.place"), hit_event: Some("block.vine.hit"), fall_event: Some("block.vine.fall") },
     // NETHER_WART
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nether_wart.break", step_event: "block.stone.step", place_event: "item.nether_wart.plant", hit_event: "block.stone.hit", fall_event: "block.stone.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nether_wart.break"), step_event: Some("block.stone.step"), place_event: Some("item.nether_wart.plant"), hit_event: Some("block.stone.hit"), fall_event: Some("block.stone.fall") },
     // LANTERN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.lantern.break", step_event: "block.lantern.step", place_event: "block.lantern.place", hit_event: "block.lantern.hit", fall_event: "block.lantern.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.lantern.break"), step_event: Some("block.lantern.step"), place_event: Some("block.lantern.place"), hit_event: Some("block.lantern.hit"), fall_event: Some("block.lantern.fall") },
     // STEM
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.stem.break", step_event: "block.stem.step", place_event: "block.stem.place", hit_event: "block.stem.hit", fall_event: "block.stem.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.stem.break"), step_event: Some("block.stem.step"), place_event: Some("block.stem.place"), hit_event: Some("block.stem.hit"), fall_event: Some("block.stem.fall") },
     // NYLIUM
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nylium.break", step_event: "block.nylium.step", place_event: "block.nylium.place", hit_event: "block.nylium.hit", fall_event: "block.nylium.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nylium.break"), step_event: Some("block.nylium.step"), place_event: Some("block.nylium.place"), hit_event: Some("block.nylium.hit"), fall_event: Some("block.nylium.fall") },
     // FUNGUS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.fungus.break", step_event: "block.fungus.step", place_event: "block.fungus.place", hit_event: "block.fungus.hit", fall_event: "block.fungus.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.fungus.break"), step_event: Some("block.fungus.step"), place_event: Some("block.fungus.place"), hit_event: Some("block.fungus.hit"), fall_event: Some("block.fungus.fall") },
     // ROOTS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.roots.break", step_event: "block.roots.step", place_event: "block.roots.place", hit_event: "block.roots.hit", fall_event: "block.roots.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.roots.break"), step_event: Some("block.roots.step"), place_event: Some("block.roots.place"), hit_event: Some("block.roots.hit"), fall_event: Some("block.roots.fall") },
     // SHROOMLIGHT
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.shroomlight.break", step_event: "block.shroomlight.step", place_event: "block.shroomlight.place", hit_event: "block.shroomlight.hit", fall_event: "block.shroomlight.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.shroomlight.break"), step_event: Some("block.shroomlight.step"), place_event: Some("block.shroomlight.place"), hit_event: Some("block.shroomlight.hit"), fall_event: Some("block.shroomlight.fall") },
     // WEEPING_VINES
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.weeping_vines.break", step_event: "block.weeping_vines.step", place_event: "block.weeping_vines.place", hit_event: "block.weeping_vines.hit", fall_event: "block.weeping_vines.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.weeping_vines.break"), step_event: Some("block.weeping_vines.step"), place_event: Some("block.weeping_vines.place"), hit_event: Some("block.weeping_vines.hit"), fall_event: Some("block.weeping_vines.fall") },
     // SOUL_SAND
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.soul_sand.break", step_event: "block.soul_sand.step", place_event: "block.soul_sand.place", hit_event: "block.soul_sand.hit", fall_event: "block.soul_sand.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.soul_sand.break"), step_event: Some("block.soul_sand.step"), place_event: Some("block.soul_sand.place"), hit_event: Some("block.soul_sand.hit"), fall_event: Some("block.soul_sand.fall") },
     // SOUL_SOIL
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.soul_soil.break", step_event: "block.soul_soil.step", place_event: "block.soul_soil.place", hit_event: "block.soul_soil.hit", fall_event: "block.soul_soil.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.soul_soil.break"), step_event: Some("block.soul_soil.step"), place_event: Some("block.soul_soil.place"), hit_event: Some("block.soul_soil.hit"), fall_event: Some("block.soul_soil.fall") },
     // BASALT
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.basalt.break", step_event: "block.basalt.step", place_event: "block.basalt.place", hit_event: "block.basalt.hit", fall_event: "block.basalt.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.basalt.break"), step_event: Some("block.basalt.step"), place_event: Some("block.basalt.place"), hit_event: Some("block.basalt.hit"), fall_event: Some("block.basalt.fall") },
     // WART_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.wart_block.break", step_event: "block.wart_block.step", place_event: "block.wart_block.place", hit_event: "block.wart_block.hit", fall_event: "block.wart_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.wart_block.break"), step_event: Some("block.wart_block.step"), place_event: Some("block.wart_block.place"), hit_event: Some("block.wart_block.hit"), fall_event: Some("block.wart_block.fall") },
     // NETHERRACK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.netherrack.break", step_event: "block.netherrack.step", place_event: "block.netherrack.place", hit_event: "block.netherrack.hit", fall_event: "block.netherrack.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.netherrack.break"), step_event: Some("block.netherrack.step"), place_event: Some("block.netherrack.place"), hit_event: Some("block.netherrack.hit"), fall_event: Some("block.netherrack.fall") },
     // NETHER_BRICKS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nether_bricks.break", step_event: "block.nether_bricks.step", place_event: "block.nether_bricks.place", hit_event: "block.nether_bricks.hit", fall_event: "block.nether_bricks.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nether_bricks.break"), step_event: Some("block.nether_bricks.step"), place_event: Some("block.nether_bricks.place"), hit_event: Some("block.nether_bricks.hit"), fall_event: Some("block.nether_bricks.fall") },
     // NETHER_SPROUTS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nether_sprouts.break", step_event: "block.nether_sprouts.step", place_event: "block.nether_sprouts.place", hit_event: "block.nether_sprouts.hit", fall_event: "block.nether_sprouts.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nether_sprouts.break"), step_event: Some("block.nether_sprouts.step"), place_event: Some("block.nether_sprouts.place"), hit_event: Some("block.nether_sprouts.hit"), fall_event: Some("block.nether_sprouts.fall") },
     // NETHER_ORE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nether_ore.break", step_event: "block.nether_ore.step", place_event: "block.nether_ore.place", hit_event: "block.nether_ore.hit", fall_event: "block.nether_ore.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nether_ore.break"), step_event: Some("block.nether_ore.step"), place_event: Some("block.nether_ore.place"), hit_event: Some("block.nether_ore.hit"), fall_event: Some("block.nether_ore.fall") },
     // BONE_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.bone_block.break", step_event: "block.bone_block.step", place_event: "block.bone_block.place", hit_event: "block.bone_block.hit", fall_event: "block.bone_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.bone_block.break"), step_event: Some("block.bone_block.step"), place_event: Some("block.bone_block.place"), hit_event: Some("block.bone_block.hit"), fall_event: Some("block.bone_block.fall") },
     // NETHERITE_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.netherite_block.break", step_event: "block.netherite_block.step", place_event: "block.netherite_block.place", hit_event: "block.netherite_block.hit", fall_event: "block.netherite_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.netherite_block.break"), step_event: Some("block.netherite_block.step"), place_event: Some("block.netherite_block.place"), hit_event: Some("block.netherite_block.hit"), fall_event: Some("block.netherite_block.fall") },
     // ANCIENT_DEBRIS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.ancient_debris.break", step_event: "block.ancient_debris.step", place_event: "block.ancient_debris.place", hit_event: "block.ancient_debris.hit", fall_event: "block.ancient_debris.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.ancient_debris.break"), step_event: Some("block.ancient_debris.step"), place_event: Some("block.ancient_debris.place"), hit_event: Some("block.ancient_debris.hit"), fall_event: Some("block.ancient_debris.fall") },
     // LODESTONE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.lodestone.break", step_event: "block.lodestone.step", place_event: "block.lodestone.place", hit_event: "block.lodestone.hit", fall_event: "block.lodestone.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.lodestone.break"), step_event: Some("block.lodestone.step"), place_event: Some("block.lodestone.place"), hit_event: Some("block.lodestone.hit"), fall_event: Some("block.lodestone.fall") },
     // CHAIN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.chain.break", step_event: "block.chain.step", place_event: "block.chain.place", hit_event: "block.chain.hit", fall_event: "block.chain.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.chain.break"), step_event: Some("block.chain.step"), place_event: Some("block.chain.place"), hit_event: Some("block.chain.hit"), fall_event: Some("block.chain.fall") },
     // NETHER_GOLD_ORE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nether_gold_ore.break", step_event: "block.nether_gold_ore.step", place_event: "block.nether_gold_ore.place", hit_event: "block.nether_gold_ore.hit", fall_event: "block.nether_gold_ore.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nether_gold_ore.break"), step_event: Some("block.nether_gold_ore.step"), place_event: Some("block.nether_gold_ore.place"), hit_event: Some("block.nether_gold_ore.hit"), fall_event: Some("block.nether_gold_ore.fall") },
     // GILDED_BLACKSTONE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.gilded_blackstone.break", step_event: "block.gilded_blackstone.step", place_event: "block.gilded_blackstone.place", hit_event: "block.gilded_blackstone.hit", fall_event: "block.gilded_blackstone.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.gilded_blackstone.break"), step_event: Some("block.gilded_blackstone.step"), place_event: Some("block.gilded_blackstone.place"), hit_event: Some("block.gilded_blackstone.hit"), fall_event: Some("block.gilded_blackstone.fall") },
     // CANDLE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.candle.break", step_event: "block.candle.step", place_event: "block.candle.place", hit_event: "block.candle.hit", fall_event: "block.candle.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.candle.break"), step_event: Some("block.candle.step"), place_event: Some("block.candle.place"), hit_event: Some("block.candle.hit"), fall_event: Some("block.candle.fall") },
     // AMETHYST_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.amethyst_block.break", step_event: "block.amethyst_block.step", place_event: "block.amethyst_block.place", hit_event: "block.amethyst_block.hit", fall_event: "block.amethyst_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.amethyst_block.break"), step_event: Some("block.amethyst_block.step"), place_event: Some("block.amethyst_block.place"), hit_event: Some("block.amethyst_block.hit"), fall_event: Some("block.amethyst_block.fall") },
     // AMETHYST_CLUSTER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.amethyst_cluster.break", step_event: "block.amethyst_cluster.step", place_event: "block.amethyst_cluster.place", hit_event: "block.amethyst_cluster.hit", fall_event: "block.amethyst_cluster.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.amethyst_cluster.break"), step_event: Some("block.amethyst_cluster.step"), place_event: Some("block.amethyst_cluster.place"), hit_event: Some("block.amethyst_cluster.hit"), fall_event: Some("block.amethyst_cluster.fall") },
     // SMALL_AMETHYST_BUD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.small_amethyst_bud.break", step_event: "block.amethyst_cluster.step", place_event: "block.small_amethyst_bud.place", hit_event: "block.amethyst_cluster.hit", fall_event: "block.amethyst_cluster.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.small_amethyst_bud.break"), step_event: Some("block.amethyst_cluster.step"), place_event: Some("block.small_amethyst_bud.place"), hit_event: Some("block.amethyst_cluster.hit"), fall_event: Some("block.amethyst_cluster.fall") },
     // MEDIUM_AMETHYST_BUD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.medium_amethyst_bud.break", step_event: "block.amethyst_cluster.step", place_event: "block.medium_amethyst_bud.place", hit_event: "block.amethyst_cluster.hit", fall_event: "block.amethyst_cluster.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.medium_amethyst_bud.break"), step_event: Some("block.amethyst_cluster.step"), place_event: Some("block.medium_amethyst_bud.place"), hit_event: Some("block.amethyst_cluster.hit"), fall_event: Some("block.amethyst_cluster.fall") },
     // LARGE_AMETHYST_BUD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.large_amethyst_bud.break", step_event: "block.amethyst_cluster.step", place_event: "block.large_amethyst_bud.place", hit_event: "block.amethyst_cluster.hit", fall_event: "block.amethyst_cluster.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.large_amethyst_bud.break"), step_event: Some("block.amethyst_cluster.step"), place_event: Some("block.large_amethyst_bud.place"), hit_event: Some("block.amethyst_cluster.hit"), fall_event: Some("block.amethyst_cluster.fall") },
     // TUFF
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.tuff.break", step_event: "block.tuff.step", place_event: "block.tuff.place", hit_event: "block.tuff.hit", fall_event: "block.tuff.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.tuff.break"), step_event: Some("block.tuff.step"), place_event: Some("block.tuff.place"), hit_event: Some("block.tuff.hit"), fall_event: Some("block.tuff.fall") },
     // TUFF_BRICKS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.tuff_bricks.break", step_event: "block.tuff_bricks.step", place_event: "block.tuff_bricks.place", hit_event: "block.tuff_bricks.hit", fall_event: "block.tuff_bricks.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.tuff_bricks.break"), step_event: Some("block.tuff_bricks.step"), place_event: Some("block.tuff_bricks.place"), hit_event: Some("block.tuff_bricks.hit"), fall_event: Some("block.tuff_bricks.fall") },
     // POLISHED_TUFF
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.polished_tuff.break", step_event: "block.polished_tuff.step", place_event: "block.polished_tuff.place", hit_event: "block.polished_tuff.hit", fall_event: "block.polished_tuff.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.polished_tuff.break"), step_event: Some("block.polished_tuff.step"), place_event: Some("block.polished_tuff.place"), hit_event: Some("block.polished_tuff.hit"), fall_event: Some("block.polished_tuff.fall") },
     // CALCITE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.calcite.break", step_event: "block.calcite.step", place_event: "block.calcite.place", hit_event: "block.calcite.hit", fall_event: "block.calcite.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.calcite.break"), step_event: Some("block.calcite.step"), place_event: Some("block.calcite.place"), hit_event: Some("block.calcite.hit"), fall_event: Some("block.calcite.fall") },
     // DRIPSTONE_BLOCK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.dripstone_block.break", step_event: "block.dripstone_block.step", place_event: "block.dripstone_block.place", hit_event: "block.dripstone_block.hit", fall_event: "block.dripstone_block.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.dripstone_block.break"), step_event: Some("block.dripstone_block.step"), place_event: Some("block.dripstone_block.place"), hit_event: Some("block.dripstone_block.hit"), fall_event: Some("block.dripstone_block.fall") },
     // POINTED_DRIPSTONE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.pointed_dripstone.break", step_event: "block.pointed_dripstone.step", place_event: "block.pointed_dripstone.place", hit_event: "block.pointed_dripstone.hit", fall_event: "block.pointed_dripstone.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.pointed_dripstone.break"), step_event: Some("block.pointed_dripstone.step"), place_event: Some("block.pointed_dripstone.place"), hit_event: Some("block.pointed_dripstone.hit"), fall_event: Some("block.pointed_dripstone.fall") },
     // COPPER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.copper.break", step_event: "block.copper.step", place_event: "block.copper.place", hit_event: "block.copper.hit", fall_event: "block.copper.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.copper.break"), step_event: Some("block.copper.step"), place_event: Some("block.copper.place"), hit_event: Some("block.copper.hit"), fall_event: Some("block.copper.fall") },
     // COPPER_BULB
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.copper_bulb.break", step_event: "block.copper_bulb.step", place_event: "block.copper_bulb.place", hit_event: "block.copper_bulb.hit", fall_event: "block.copper_bulb.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.copper_bulb.break"), step_event: Some("block.copper_bulb.step"), place_event: Some("block.copper_bulb.place"), hit_event: Some("block.copper_bulb.hit"), fall_event: Some("block.copper_bulb.fall") },
     // COPPER_GRATE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.copper_grate.break", step_event: "block.copper_grate.step", place_event: "block.copper_grate.place", hit_event: "block.copper_grate.hit", fall_event: "block.copper_grate.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.copper_grate.break"), step_event: Some("block.copper_grate.step"), place_event: Some("block.copper_grate.place"), hit_event: Some("block.copper_grate.hit"), fall_event: Some("block.copper_grate.fall") },
     // COPPER_GOLEM_STATUE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.copper_golem_statue.break", step_event: "block.copper_golem_statue.step", place_event: "block.copper_golem_statue.place", hit_event: "block.copper_golem_statue.hit", fall_event: "block.copper_golem_statue.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.copper_golem_statue.break"), step_event: Some("block.copper_golem_statue.step"), place_event: Some("block.copper_golem_statue.place"), hit_event: Some("block.copper_golem_statue.hit"), fall_event: Some("block.copper_golem_statue.fall") },
     // CAVE_VINES
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cave_vines.break", step_event: "block.cave_vines.step", place_event: "block.cave_vines.place", hit_event: "block.cave_vines.hit", fall_event: "block.cave_vines.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cave_vines.break"), step_event: Some("block.cave_vines.step"), place_event: Some("block.cave_vines.place"), hit_event: Some("block.cave_vines.hit"), fall_event: Some("block.cave_vines.fall") },
     // SPORE_BLOSSOM
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.spore_blossom.break", step_event: "block.spore_blossom.step", place_event: "block.spore_blossom.place", hit_event: "block.spore_blossom.hit", fall_event: "block.spore_blossom.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.spore_blossom.break"), step_event: Some("block.spore_blossom.step"), place_event: Some("block.spore_blossom.place"), hit_event: Some("block.spore_blossom.hit"), fall_event: Some("block.spore_blossom.fall") },
     // CACTUS_FLOWER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cactus_flower.break", step_event: "", place_event: "block.cactus_flower.place", hit_event: "", fall_event: "" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cactus_flower.break"), step_event: None, place_event: Some("block.cactus_flower.place"), hit_event: None, fall_event: None },
     // AZALEA
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.azalea.break", step_event: "block.azalea.step", place_event: "block.azalea.place", hit_event: "block.azalea.hit", fall_event: "block.azalea.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.azalea.break"), step_event: Some("block.azalea.step"), place_event: Some("block.azalea.place"), hit_event: Some("block.azalea.hit"), fall_event: Some("block.azalea.fall") },
     // FLOWERING_AZALEA
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.flowering_azalea.break", step_event: "block.flowering_azalea.step", place_event: "block.flowering_azalea.place", hit_event: "block.flowering_azalea.hit", fall_event: "block.flowering_azalea.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.flowering_azalea.break"), step_event: Some("block.flowering_azalea.step"), place_event: Some("block.flowering_azalea.place"), hit_event: Some("block.flowering_azalea.hit"), fall_event: Some("block.flowering_azalea.fall") },
     // MOSS_CARPET
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.moss_carpet.break", step_event: "block.moss_carpet.step", place_event: "block.moss_carpet.place", hit_event: "block.moss_carpet.hit", fall_event: "block.moss_carpet.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.moss_carpet.break"), step_event: Some("block.moss_carpet.step"), place_event: Some("block.moss_carpet.place"), hit_event: Some("block.moss_carpet.hit"), fall_event: Some("block.moss_carpet.fall") },
     // PINK_PETALS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.pink_petals.break", step_event: "block.pink_petals.step", place_event: "block.pink_petals.place", hit_event: "block.pink_petals.hit", fall_event: "block.pink_petals.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.pink_petals.break"), step_event: Some("block.pink_petals.step"), place_event: Some("block.pink_petals.place"), hit_event: Some("block.pink_petals.hit"), fall_event: Some("block.pink_petals.fall") },
     // LEAF_LITTER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.leaf_litter.break", step_event: "block.leaf_litter.step", place_event: "block.leaf_litter.place", hit_event: "block.leaf_litter.hit", fall_event: "block.leaf_litter.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.leaf_litter.break"), step_event: Some("block.leaf_litter.step"), place_event: Some("block.leaf_litter.place"), hit_event: Some("block.leaf_litter.hit"), fall_event: Some("block.leaf_litter.fall") },
     // MOSS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.moss.break", step_event: "block.moss.step", place_event: "block.moss.place", hit_event: "block.moss.hit", fall_event: "block.moss.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.moss.break"), step_event: Some("block.moss.step"), place_event: Some("block.moss.place"), hit_event: Some("block.moss.hit"), fall_event: Some("block.moss.fall") },
     // BIG_DRIPLEAF
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.big_dripleaf.break", step_event: "block.big_dripleaf.step", place_event: "block.big_dripleaf.place", hit_event: "block.big_dripleaf.hit", fall_event: "block.big_dripleaf.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.big_dripleaf.break"), step_event: Some("block.big_dripleaf.step"), place_event: Some("block.big_dripleaf.place"), hit_event: Some("block.big_dripleaf.hit"), fall_event: Some("block.big_dripleaf.fall") },
     // SMALL_DRIPLEAF
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.small_dripleaf.break", step_event: "block.small_dripleaf.step", place_event: "block.small_dripleaf.place", hit_event: "block.small_dripleaf.hit", fall_event: "block.small_dripleaf.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.small_dripleaf.break"), step_event: Some("block.small_dripleaf.step"), place_event: Some("block.small_dripleaf.place"), hit_event: Some("block.small_dripleaf.hit"), fall_event: Some("block.small_dripleaf.fall") },
     // ROOTED_DIRT
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.rooted_dirt.break", step_event: "block.rooted_dirt.step", place_event: "block.rooted_dirt.place", hit_event: "block.rooted_dirt.hit", fall_event: "block.rooted_dirt.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.rooted_dirt.break"), step_event: Some("block.rooted_dirt.step"), place_event: Some("block.rooted_dirt.place"), hit_event: Some("block.rooted_dirt.hit"), fall_event: Some("block.rooted_dirt.fall") },
     // HANGING_ROOTS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.hanging_roots.break", step_event: "block.hanging_roots.step", place_event: "block.hanging_roots.place", hit_event: "block.hanging_roots.hit", fall_event: "block.hanging_roots.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.hanging_roots.break"), step_event: Some("block.hanging_roots.step"), place_event: Some("block.hanging_roots.place"), hit_event: Some("block.hanging_roots.hit"), fall_event: Some("block.hanging_roots.fall") },
     // AZALEA_LEAVES
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.azalea_leaves.break", step_event: "block.azalea_leaves.step", place_event: "block.azalea_leaves.place", hit_event: "block.azalea_leaves.hit", fall_event: "block.azalea_leaves.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.azalea_leaves.break"), step_event: Some("block.azalea_leaves.step"), place_event: Some("block.azalea_leaves.place"), hit_event: Some("block.azalea_leaves.hit"), fall_event: Some("block.azalea_leaves.fall") },
     // SCULK_SENSOR
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sculk_sensor.break", step_event: "block.sculk_sensor.step", place_event: "block.sculk_sensor.place", hit_event: "block.sculk_sensor.hit", fall_event: "block.sculk_sensor.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sculk_sensor.break"), step_event: Some("block.sculk_sensor.step"), place_event: Some("block.sculk_sensor.place"), hit_event: Some("block.sculk_sensor.hit"), fall_event: Some("block.sculk_sensor.fall") },
     // SCULK_CATALYST
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sculk_catalyst.break", step_event: "block.sculk_catalyst.step", place_event: "block.sculk_catalyst.place", hit_event: "block.sculk_catalyst.hit", fall_event: "block.sculk_catalyst.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sculk_catalyst.break"), step_event: Some("block.sculk_catalyst.step"), place_event: Some("block.sculk_catalyst.place"), hit_event: Some("block.sculk_catalyst.hit"), fall_event: Some("block.sculk_catalyst.fall") },
     // SCULK
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sculk.break", step_event: "block.sculk.step", place_event: "block.sculk.place", hit_event: "block.sculk.hit", fall_event: "block.sculk.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sculk.break"), step_event: Some("block.sculk.step"), place_event: Some("block.sculk.place"), hit_event: Some("block.sculk.hit"), fall_event: Some("block.sculk.fall") },
     // SCULK_VEIN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sculk_vein.break", step_event: "block.sculk_vein.step", place_event: "block.sculk_vein.place", hit_event: "block.sculk_vein.hit", fall_event: "block.sculk_vein.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sculk_vein.break"), step_event: Some("block.sculk_vein.step"), place_event: Some("block.sculk_vein.place"), hit_event: Some("block.sculk_vein.hit"), fall_event: Some("block.sculk_vein.fall") },
     // SCULK_SHRIEKER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sculk_shrieker.break", step_event: "block.sculk_shrieker.step", place_event: "block.sculk_shrieker.place", hit_event: "block.sculk_shrieker.hit", fall_event: "block.sculk_shrieker.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sculk_shrieker.break"), step_event: Some("block.sculk_shrieker.step"), place_event: Some("block.sculk_shrieker.place"), hit_event: Some("block.sculk_shrieker.hit"), fall_event: Some("block.sculk_shrieker.fall") },
     // GLOW_LICHEN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.grass.break", step_event: "block.vine.step", place_event: "block.grass.place", hit_event: "block.grass.hit", fall_event: "block.grass.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.grass.break"), step_event: Some("block.vine.step"), place_event: Some("block.grass.place"), hit_event: Some("block.grass.hit"), fall_event: Some("block.grass.fall") },
     // DEEPSLATE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.deepslate.break", step_event: "block.deepslate.step", place_event: "block.deepslate.place", hit_event: "block.deepslate.hit", fall_event: "block.deepslate.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.deepslate.break"), step_event: Some("block.deepslate.step"), place_event: Some("block.deepslate.place"), hit_event: Some("block.deepslate.hit"), fall_event: Some("block.deepslate.fall") },
     // DEEPSLATE_BRICKS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.deepslate_bricks.break", step_event: "block.deepslate_bricks.step", place_event: "block.deepslate_bricks.place", hit_event: "block.deepslate_bricks.hit", fall_event: "block.deepslate_bricks.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.deepslate_bricks.break"), step_event: Some("block.deepslate_bricks.step"), place_event: Some("block.deepslate_bricks.place"), hit_event: Some("block.deepslate_bricks.hit"), fall_event: Some("block.deepslate_bricks.fall") },
     // DEEPSLATE_TILES
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.deepslate_tiles.break", step_event: "block.deepslate_tiles.step", place_event: "block.deepslate_tiles.place", hit_event: "block.deepslate_tiles.hit", fall_event: "block.deepslate_tiles.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.deepslate_tiles.break"), step_event: Some("block.deepslate_tiles.step"), place_event: Some("block.deepslate_tiles.place"), hit_event: Some("block.deepslate_tiles.hit"), fall_event: Some("block.deepslate_tiles.fall") },
     // POLISHED_DEEPSLATE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.polished_deepslate.break", step_event: "block.polished_deepslate.step", place_event: "block.polished_deepslate.place", hit_event: "block.polished_deepslate.hit", fall_event: "block.polished_deepslate.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.polished_deepslate.break"), step_event: Some("block.polished_deepslate.step"), place_event: Some("block.polished_deepslate.place"), hit_event: Some("block.polished_deepslate.hit"), fall_event: Some("block.polished_deepslate.fall") },
     // FROGLIGHT
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.froglight.break", step_event: "block.froglight.step", place_event: "block.froglight.place", hit_event: "block.froglight.hit", fall_event: "block.froglight.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.froglight.break"), step_event: Some("block.froglight.step"), place_event: Some("block.froglight.place"), hit_event: Some("block.froglight.hit"), fall_event: Some("block.froglight.fall") },
     // FROGSPAWN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.frogspawn.break", step_event: "block.frogspawn.step", place_event: "block.frogspawn.place", hit_event: "block.frogspawn.hit", fall_event: "block.frogspawn.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.frogspawn.break"), step_event: Some("block.frogspawn.step"), place_event: Some("block.frogspawn.place"), hit_event: Some("block.frogspawn.hit"), fall_event: Some("block.frogspawn.fall") },
     // MANGROVE_ROOTS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.mangrove_roots.break", step_event: "block.mangrove_roots.step", place_event: "block.mangrove_roots.place", hit_event: "block.mangrove_roots.hit", fall_event: "block.mangrove_roots.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.mangrove_roots.break"), step_event: Some("block.mangrove_roots.step"), place_event: Some("block.mangrove_roots.place"), hit_event: Some("block.mangrove_roots.hit"), fall_event: Some("block.mangrove_roots.fall") },
     // MUDDY_MANGROVE_ROOTS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.muddy_mangrove_roots.break", step_event: "block.muddy_mangrove_roots.step", place_event: "block.muddy_mangrove_roots.place", hit_event: "block.muddy_mangrove_roots.hit", fall_event: "block.muddy_mangrove_roots.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.muddy_mangrove_roots.break"), step_event: Some("block.muddy_mangrove_roots.step"), place_event: Some("block.muddy_mangrove_roots.place"), hit_event: Some("block.muddy_mangrove_roots.hit"), fall_event: Some("block.muddy_mangrove_roots.fall") },
     // MUD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.mud.break", step_event: "block.mud.step", place_event: "block.mud.place", hit_event: "block.mud.hit", fall_event: "block.mud.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.mud.break"), step_event: Some("block.mud.step"), place_event: Some("block.mud.place"), hit_event: Some("block.mud.hit"), fall_event: Some("block.mud.fall") },
     // MUD_BRICKS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.mud_bricks.break", step_event: "block.mud_bricks.step", place_event: "block.mud_bricks.place", hit_event: "block.mud_bricks.hit", fall_event: "block.mud_bricks.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.mud_bricks.break"), step_event: Some("block.mud_bricks.step"), place_event: Some("block.mud_bricks.place"), hit_event: Some("block.mud_bricks.hit"), fall_event: Some("block.mud_bricks.fall") },
     // PACKED_MUD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.packed_mud.break", step_event: "block.packed_mud.step", place_event: "block.packed_mud.place", hit_event: "block.packed_mud.hit", fall_event: "block.packed_mud.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.packed_mud.break"), step_event: Some("block.packed_mud.step"), place_event: Some("block.packed_mud.place"), hit_event: Some("block.packed_mud.hit"), fall_event: Some("block.packed_mud.fall") },
     // HANGING_SIGN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.hanging_sign.break", step_event: "block.hanging_sign.step", place_event: "block.hanging_sign.place", hit_event: "block.hanging_sign.hit", fall_event: "block.hanging_sign.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.hanging_sign.break"), step_event: Some("block.hanging_sign.step"), place_event: Some("block.hanging_sign.place"), hit_event: Some("block.hanging_sign.hit"), fall_event: Some("block.hanging_sign.fall") },
     // NETHER_WOOD_HANGING_SIGN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nether_wood_hanging_sign.break", step_event: "block.nether_wood_hanging_sign.step", place_event: "block.nether_wood_hanging_sign.place", hit_event: "block.nether_wood_hanging_sign.hit", fall_event: "block.nether_wood_hanging_sign.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nether_wood_hanging_sign.break"), step_event: Some("block.nether_wood_hanging_sign.step"), place_event: Some("block.nether_wood_hanging_sign.place"), hit_event: Some("block.nether_wood_hanging_sign.hit"), fall_event: Some("block.nether_wood_hanging_sign.fall") },
     // BAMBOO_WOOD_HANGING_SIGN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.bamboo_wood_hanging_sign.break", step_event: "block.bamboo_wood_hanging_sign.step", place_event: "block.bamboo_wood_hanging_sign.place", hit_event: "block.bamboo_wood_hanging_sign.hit", fall_event: "block.bamboo_wood_hanging_sign.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.bamboo_wood_hanging_sign.break"), step_event: Some("block.bamboo_wood_hanging_sign.step"), place_event: Some("block.bamboo_wood_hanging_sign.place"), hit_event: Some("block.bamboo_wood_hanging_sign.hit"), fall_event: Some("block.bamboo_wood_hanging_sign.fall") },
     // BAMBOO_WOOD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.bamboo_wood.break", step_event: "block.bamboo_wood.step", place_event: "block.bamboo_wood.place", hit_event: "block.bamboo_wood.hit", fall_event: "block.bamboo_wood.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.bamboo_wood.break"), step_event: Some("block.bamboo_wood.step"), place_event: Some("block.bamboo_wood.place"), hit_event: Some("block.bamboo_wood.hit"), fall_event: Some("block.bamboo_wood.fall") },
     // NETHER_WOOD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.nether_wood.break", step_event: "block.nether_wood.step", place_event: "block.nether_wood.place", hit_event: "block.nether_wood.hit", fall_event: "block.nether_wood.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.nether_wood.break"), step_event: Some("block.nether_wood.step"), place_event: Some("block.nether_wood.place"), hit_event: Some("block.nether_wood.hit"), fall_event: Some("block.nether_wood.fall") },
     // CHERRY_WOOD
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cherry_wood.break", step_event: "block.cherry_wood.step", place_event: "block.cherry_wood.place", hit_event: "block.cherry_wood.hit", fall_event: "block.cherry_wood.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cherry_wood.break"), step_event: Some("block.cherry_wood.step"), place_event: Some("block.cherry_wood.place"), hit_event: Some("block.cherry_wood.hit"), fall_event: Some("block.cherry_wood.fall") },
     // CHERRY_SAPLING
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cherry_sapling.break", step_event: "block.cherry_sapling.step", place_event: "block.cherry_sapling.place", hit_event: "block.cherry_sapling.hit", fall_event: "block.cherry_sapling.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cherry_sapling.break"), step_event: Some("block.cherry_sapling.step"), place_event: Some("block.cherry_sapling.place"), hit_event: Some("block.cherry_sapling.hit"), fall_event: Some("block.cherry_sapling.fall") },
     // CHERRY_LEAVES
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cherry_leaves.break", step_event: "block.cherry_leaves.step", place_event: "block.cherry_leaves.place", hit_event: "block.cherry_leaves.hit", fall_event: "block.cherry_leaves.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cherry_leaves.break"), step_event: Some("block.cherry_leaves.step"), place_event: Some("block.cherry_leaves.place"), hit_event: Some("block.cherry_leaves.hit"), fall_event: Some("block.cherry_leaves.fall") },
     // CHERRY_WOOD_HANGING_SIGN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cherry_wood_hanging_sign.break", step_event: "block.cherry_wood_hanging_sign.step", place_event: "block.cherry_wood_hanging_sign.place", hit_event: "block.cherry_wood_hanging_sign.hit", fall_event: "block.cherry_wood_hanging_sign.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cherry_wood_hanging_sign.break"), step_event: Some("block.cherry_wood_hanging_sign.step"), place_event: Some("block.cherry_wood_hanging_sign.place"), hit_event: Some("block.cherry_wood_hanging_sign.hit"), fall_event: Some("block.cherry_wood_hanging_sign.fall") },
     // CHISELED_BOOKSHELF
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.chiseled_bookshelf.break", step_event: "block.chiseled_bookshelf.step", place_event: "block.chiseled_bookshelf.place", hit_event: "block.chiseled_bookshelf.hit", fall_event: "block.chiseled_bookshelf.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.chiseled_bookshelf.break"), step_event: Some("block.chiseled_bookshelf.step"), place_event: Some("block.chiseled_bookshelf.place"), hit_event: Some("block.chiseled_bookshelf.hit"), fall_event: Some("block.chiseled_bookshelf.fall") },
     // SHELF
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.shelf.break", step_event: "block.shelf.step", place_event: "block.shelf.place", hit_event: "block.shelf.hit", fall_event: "block.shelf.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.shelf.break"), step_event: Some("block.shelf.step"), place_event: Some("block.shelf.place"), hit_event: Some("block.shelf.hit"), fall_event: Some("block.shelf.fall") },
     // SUSPICIOUS_SAND
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.suspicious_sand.break", step_event: "block.suspicious_sand.step", place_event: "block.suspicious_sand.place", hit_event: "block.suspicious_sand.hit", fall_event: "block.suspicious_sand.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.suspicious_sand.break"), step_event: Some("block.suspicious_sand.step"), place_event: Some("block.suspicious_sand.place"), hit_event: Some("block.suspicious_sand.hit"), fall_event: Some("block.suspicious_sand.fall") },
     // SUSPICIOUS_GRAVEL
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.suspicious_gravel.break", step_event: "block.suspicious_gravel.step", place_event: "block.suspicious_gravel.place", hit_event: "block.suspicious_gravel.hit", fall_event: "block.suspicious_gravel.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.suspicious_gravel.break"), step_event: Some("block.suspicious_gravel.step"), place_event: Some("block.suspicious_gravel.place"), hit_event: Some("block.suspicious_gravel.hit"), fall_event: Some("block.suspicious_gravel.fall") },
     // DECORATED_POT
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.decorated_pot.break", step_event: "block.decorated_pot.step", place_event: "block.decorated_pot.place", hit_event: "block.decorated_pot.hit", fall_event: "block.decorated_pot.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.decorated_pot.break"), step_event: Some("block.decorated_pot.step"), place_event: Some("block.decorated_pot.place"), hit_event: Some("block.decorated_pot.hit"), fall_event: Some("block.decorated_pot.fall") },
     // DECORATED_POT_CRACKED
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.decorated_pot.shatter", step_event: "block.decorated_pot.step", place_event: "block.decorated_pot.place", hit_event: "block.decorated_pot.hit", fall_event: "block.decorated_pot.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.decorated_pot.shatter"), step_event: Some("block.decorated_pot.step"), place_event: Some("block.decorated_pot.place"), hit_event: Some("block.decorated_pot.hit"), fall_event: Some("block.decorated_pot.fall") },
     // TRIAL_SPAWNER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.trial_spawner.break", step_event: "block.trial_spawner.step", place_event: "block.trial_spawner.place", hit_event: "block.trial_spawner.hit", fall_event: "block.trial_spawner.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.trial_spawner.break"), step_event: Some("block.trial_spawner.step"), place_event: Some("block.trial_spawner.place"), hit_event: Some("block.trial_spawner.hit"), fall_event: Some("block.trial_spawner.fall") },
     // SPONGE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sponge.break", step_event: "block.sponge.step", place_event: "block.sponge.place", hit_event: "block.sponge.hit", fall_event: "block.sponge.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sponge.break"), step_event: Some("block.sponge.step"), place_event: Some("block.sponge.place"), hit_event: Some("block.sponge.hit"), fall_event: Some("block.sponge.fall") },
     // WET_SPONGE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.wet_sponge.break", step_event: "block.wet_sponge.step", place_event: "block.wet_sponge.place", hit_event: "block.wet_sponge.hit", fall_event: "block.wet_sponge.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.wet_sponge.break"), step_event: Some("block.wet_sponge.step"), place_event: Some("block.wet_sponge.place"), hit_event: Some("block.wet_sponge.hit"), fall_event: Some("block.wet_sponge.fall") },
     // VAULT
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.vault.break", step_event: "block.vault.step", place_event: "block.vault.place", hit_event: "block.vault.hit", fall_event: "block.vault.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.vault.break"), step_event: Some("block.vault.step"), place_event: Some("block.vault.place"), hit_event: Some("block.vault.hit"), fall_event: Some("block.vault.fall") },
     // CREAKING_HEART
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.creaking_heart.break", step_event: "block.creaking_heart.step", place_event: "block.creaking_heart.place", hit_event: "block.creaking_heart.hit", fall_event: "block.creaking_heart.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.creaking_heart.break"), step_event: Some("block.creaking_heart.step"), place_event: Some("block.creaking_heart.place"), hit_event: Some("block.creaking_heart.hit"), fall_event: Some("block.creaking_heart.fall") },
     // HEAVY_CORE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.heavy_core.break", step_event: "block.heavy_core.step", place_event: "block.heavy_core.place", hit_event: "block.heavy_core.hit", fall_event: "block.heavy_core.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.heavy_core.break"), step_event: Some("block.heavy_core.step"), place_event: Some("block.heavy_core.place"), hit_event: Some("block.heavy_core.hit"), fall_event: Some("block.heavy_core.fall") },
     // COBWEB
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cobweb.break", step_event: "block.cobweb.step", place_event: "block.cobweb.place", hit_event: "block.cobweb.hit", fall_event: "block.cobweb.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cobweb.break"), step_event: Some("block.cobweb.step"), place_event: Some("block.cobweb.place"), hit_event: Some("block.cobweb.hit"), fall_event: Some("block.cobweb.fall") },
     // SPAWNER
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.spawner.break", step_event: "block.spawner.step", place_event: "block.spawner.place", hit_event: "block.spawner.hit", fall_event: "block.spawner.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.spawner.break"), step_event: Some("block.spawner.step"), place_event: Some("block.spawner.place"), hit_event: Some("block.spawner.hit"), fall_event: Some("block.spawner.fall") },
     // RESIN
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.resin.break", step_event: "block.resin.step", place_event: "block.resin.place", hit_event: "", fall_event: "block.resin.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.resin.break"), step_event: Some("block.resin.step"), place_event: Some("block.resin.place"), hit_event: None, fall_event: Some("block.resin.fall") },
     // RESIN_BRICKS
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.resin_bricks.break", step_event: "block.resin_bricks.step", place_event: "block.resin_bricks.place", hit_event: "block.resin_bricks.hit", fall_event: "block.resin_bricks.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.resin_bricks.break"), step_event: Some("block.resin_bricks.step"), place_event: Some("block.resin_bricks.place"), hit_event: Some("block.resin_bricks.hit"), fall_event: Some("block.resin_bricks.fall") },
     // IRON
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.iron.break", step_event: "block.iron.step", place_event: "block.iron.place", hit_event: "block.iron.hit", fall_event: "block.iron.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.iron.break"), step_event: Some("block.iron.step"), place_event: Some("block.iron.place"), hit_event: Some("block.iron.hit"), fall_event: Some("block.iron.fall") },
     // DRIED_GHAST
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.dried_ghast.break", step_event: "block.dried_ghast.step", place_event: "", hit_event: "", fall_event: "block.dried_ghast.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.dried_ghast.break"), step_event: Some("block.dried_ghast.step"), place_event: None, hit_event: None, fall_event: Some("block.dried_ghast.fall") },
     // SULFUR
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sulfur.break", step_event: "block.sulfur.step", place_event: "block.sulfur.place", hit_event: "block.sulfur.hit", fall_event: "block.sulfur.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sulfur.break"), step_event: Some("block.sulfur.step"), place_event: Some("block.sulfur.place"), hit_event: Some("block.sulfur.hit"), fall_event: Some("block.sulfur.fall") },
     // POTENT_SULFUR
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.potent_sulfur.break", step_event: "block.potent_sulfur.step", place_event: "block.potent_sulfur.place", hit_event: "block.potent_sulfur.hit", fall_event: "block.potent_sulfur.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.potent_sulfur.break"), step_event: Some("block.potent_sulfur.step"), place_event: Some("block.potent_sulfur.place"), hit_event: Some("block.potent_sulfur.hit"), fall_event: Some("block.potent_sulfur.fall") },
     // SULFUR_SPIKE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.sulfur_spike.break", step_event: "block.sulfur_spike.step", place_event: "block.sulfur_spike.place", hit_event: "block.sulfur_spike.hit", fall_event: "block.sulfur_spike.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.sulfur_spike.break"), step_event: Some("block.sulfur_spike.step"), place_event: Some("block.sulfur_spike.place"), hit_event: Some("block.sulfur_spike.hit"), fall_event: Some("block.sulfur_spike.fall") },
     // CINNABAR
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.cinnabar.break", step_event: "block.cinnabar.step", place_event: "block.cinnabar.place", hit_event: "block.cinnabar.hit", fall_event: "block.cinnabar.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.cinnabar.break"), step_event: Some("block.cinnabar.step"), place_event: Some("block.cinnabar.place"), hit_event: Some("block.cinnabar.hit"), fall_event: Some("block.cinnabar.fall") },
     // SHELF_MUSHROOM
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.shelf_mushroom.break", step_event: "block.shelf_mushroom.step", place_event: "block.shelf_mushroom.place", hit_event: "", fall_event: "block.shelf_mushroom.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.shelf_mushroom.break"), step_event: Some("block.shelf_mushroom.step"), place_event: Some("block.shelf_mushroom.place"), hit_event: None, fall_event: Some("block.shelf_mushroom.fall") },
     // POPLAR_LEAVES
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.poplar_leaves.break", step_event: "block.poplar_leaves.step", place_event: "block.poplar_leaves.place", hit_event: "block.poplar_leaves.hit", fall_event: "block.poplar_leaves.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.poplar_leaves.break"), step_event: Some("block.poplar_leaves.step"), place_event: Some("block.poplar_leaves.place"), hit_event: Some("block.poplar_leaves.hit"), fall_event: Some("block.poplar_leaves.fall") },
     // STRAW_BED
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.straw_bed.break", step_event: "block.straw_bed.step", place_event: "block.straw_bed.place", hit_event: "block.straw_bed.hit", fall_event: "block.straw_bed.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.straw_bed.break"), step_event: Some("block.straw_bed.step"), place_event: Some("block.straw_bed.place"), hit_event: Some("block.straw_bed.hit"), fall_event: Some("block.straw_bed.fall") },
     // RED_SHRUB
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.red_shrub.break", step_event: "", place_event: "block.red_shrub.place", hit_event: "", fall_event: "" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.red_shrub.break"), step_event: None, place_event: Some("block.red_shrub.place"), hit_event: None, fall_event: None },
     // ICE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.ice.break", step_event: "block.ice.step", place_event: "block.ice.place", hit_event: "block.ice.hit", fall_event: "block.ice.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.ice.break"), step_event: Some("block.ice.step"), place_event: Some("block.ice.place"), hit_event: Some("block.ice.hit"), fall_event: Some("block.ice.fall") },
     // BLUE_ICE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.blue_ice.break", step_event: "block.blue_ice.step", place_event: "block.blue_ice.place", hit_event: "block.blue_ice.hit", fall_event: "block.blue_ice.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.blue_ice.break"), step_event: Some("block.blue_ice.step"), place_event: Some("block.blue_ice.place"), hit_event: Some("block.blue_ice.hit"), fall_event: Some("block.blue_ice.fall") },
     // BRITTLE_ICE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.brittle_ice.break", step_event: "block.brittle_ice.step", place_event: "block.brittle_ice.place", hit_event: "block.brittle_ice.hit", fall_event: "block.brittle_ice.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.brittle_ice.break"), step_event: Some("block.brittle_ice.step"), place_event: Some("block.brittle_ice.place"), hit_event: Some("block.brittle_ice.hit"), fall_event: Some("block.brittle_ice.fall") },
     // FROSTED_ICE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.frosted_ice.break", step_event: "block.frosted_ice.step", place_event: "block.frosted_ice.place", hit_event: "block.frosted_ice.hit", fall_event: "block.frosted_ice.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.frosted_ice.break"), step_event: Some("block.frosted_ice.step"), place_event: Some("block.frosted_ice.place"), hit_event: Some("block.frosted_ice.hit"), fall_event: Some("block.frosted_ice.fall") },
     // PACKED_ICE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.packed_ice.break", step_event: "block.packed_ice.step", place_event: "block.packed_ice.place", hit_event: "block.packed_ice.hit", fall_event: "block.packed_ice.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.packed_ice.break"), step_event: Some("block.packed_ice.step"), place_event: Some("block.packed_ice.place"), hit_event: Some("block.packed_ice.hit"), fall_event: Some("block.packed_ice.fall") },
     // ICE_CRYSTAL
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.ice_crystal.break", step_event: "block.ice_crystal.step", place_event: "block.ice_crystal.place", hit_event: "block.ice_crystal.hit", fall_event: "block.ice_crystal.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.ice_crystal.break"), step_event: Some("block.ice_crystal.step"), place_event: Some("block.ice_crystal.place"), hit_event: Some("block.ice_crystal.hit"), fall_event: Some("block.ice_crystal.fall") },
     // ICICLE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.icicle.break", step_event: "block.icicle.step", place_event: "block.icicle.place", hit_event: "block.icicle.hit", fall_event: "block.icicle.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.icicle.break"), step_event: Some("block.icicle.step"), place_event: Some("block.icicle.place"), hit_event: Some("block.icicle.hit"), fall_event: Some("block.icicle.fall") },
     // CHISELED_SOULSHALE
-    SoundType { volume: 1.0, pitch: 1.0, break_event: "block.chiseled_soulshale.break", step_event: "block.chiseled_soulshale.step", place_event: "block.chiseled_soulshale.place", hit_event: "block.chiseled_soulshale.hit", fall_event: "block.chiseled_soulshale.fall" },
+    SoundType { volume: 1.0, pitch: 1.0, break_event: Some("block.chiseled_soulshale.break"), step_event: Some("block.chiseled_soulshale.step"), place_event: Some("block.chiseled_soulshale.place"), hit_event: Some("block.chiseled_soulshale.hit"), fall_event: Some("block.chiseled_soulshale.fall") },
 ];
 
-/// Index into [`TYPES`], in `BlockKind` order.
 #[rustfmt::skip]
 static BY_KIND: [u8; 1311] = [
     5, // air: STONE
@@ -1680,7 +1670,6 @@ static SETS: [BlockSetSounds; 27] = [
     BlockSetSounds { on: "block.wooden_trapdoor.open", off: "block.wooden_trapdoor.close" },
 ];
 
-/// Index into [`SETS`], in `BlockKind` order.
 #[rustfmt::skip]
 static SET_BY_KIND: [u8; 1311] = [
     NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
@@ -1774,21 +1763,16 @@ mod tests {
     #[test]
     fn a_door_sounds_like_its_block_set() {
         let door = BlockState::from(BlockKind::CherryDoor);
-        assert_eq!(of(door).break_event, "block.cherry_wood.break");
+        assert_eq!(of(door).break_event, Some("block.cherry_wood.break"));
         assert_eq!(block_set(door).unwrap().on, "block.cherry_wood_door.open");
         assert!(block_set(BlockState::from(BlockKind::Stone)).is_none());
     }
 
     #[test]
-    fn absent_events_are_empty_and_ice_sets_are_distinct() {
-        assert_eq!(of(BlockState::from(BlockKind::Water)).break_event, "");
-        assert_eq!(
-            of(BlockState::from(BlockKind::BrittleIce)).break_event,
-            "block.brittle_ice.break"
-        );
-        assert_ne!(
-            of(BlockState::from(BlockKind::Ice)).break_event,
-            of(BlockState::from(BlockKind::BlueIce)).break_event
-        );
+    fn absent_events_are_none_and_ice_sets_are_distinct() {
+        assert_eq!(of(BlockState::from(BlockKind::Water)).break_event, None);
+        assert_eq!(of(BlockState::from(BlockKind::BrittleIce)).break_event, Some("block.brittle_ice.break"));
+        assert_ne!(of(BlockState::from(BlockKind::Ice)).break_event,
+                   of(BlockState::from(BlockKind::BlueIce)).break_event);
     }
 }

@@ -33,9 +33,6 @@ pub async fn resolve_address(address: &ServerAddr) -> Result<SocketAddr, Resolve
     Ok(resolve_address_with_redirect(address).await?.0)
 }
 
-/// Resolve `address` to a socket address, also returning the effective
-/// server and, if an SRV lookup redirected the connection to a different
-/// domain, the original address (`Some(..)`); `None` for direct connections.
 #[cfg(not(feature = "dns"))]
 pub async fn resolve_address_with_redirect(
     address: &ServerAddr,
@@ -72,20 +69,16 @@ pub async fn resolve_address(address: &ServerAddr) -> Result<SocketAddr, Resolve
     Ok(resolve_address_with_redirect(address).await?.0)
 }
 
-/// Resolve `address` to a socket address, also returning the effective
-/// server and, if an SRV lookup redirected the connection to a different
-/// domain, the original address (`Some(..)`); `None` for direct connections.
 #[cfg(feature = "dns")]
 pub async fn resolve_address_with_redirect(
     address: &ServerAddr,
 ) -> Result<(SocketAddr, ServerAddr, Option<ServerAddr>), ResolveError> {
     let (server, redirected_from) = match resolve_srv_redirect(address).await {
-        Ok(redirect_target) if redirect_target.host != address.host => {
+        Ok(redirect_target)
+            if redirect_target.host != address.host || redirect_target.port != address.port =>
+        {
             (redirect_target, Some(address.clone()))
         }
-        // SRV target with the same domain (different port only), or no SRV
-        // record at all: connect to the resolved/direct address with no
-        // `_o` origin to report in the handshake hostname.
         Ok(redirect_target) => (redirect_target, None),
         Err(_) => (address.clone(), None),
     };
@@ -130,8 +123,6 @@ pub async fn resolve_srv_redirect(address: &ServerAddr) -> Result<ServerAddr, Re
         ));
     };
 
-    // `to_ascii` keeps the root dot of the FQDN target; drop it so the
-    // host is usable as-is in a handshake hostname.
     let mut host = srv.target.to_ascii();
     if host.ends_with('.') {
         host.pop();

@@ -73,9 +73,6 @@ def id_tables():
 def main():
     src = (BLOCK / "Blocks.java").read_text()
     helper = helpers(src)
-    # 26.4 declares blocks as `public static final` fields (older trees used
-    # assignments in a static block). statements() can glue a field onto the
-    # preceding method text, so search the chunk instead of matching it.
     body = src[src.index("{", src.index("class Blocks")) + 1:]
     ids, colors, copper = id_tables()
     names_of, reaction, ref_names = {}, {}, {}
@@ -104,9 +101,6 @@ def main():
         elif copy:
             r = reaction.get(copy.group(1), "Normal")
         elif wall:
-            # 26.4's wallVariant is ofFullCopy(standingBlock), which copies
-            # pushReaction; 26.3 built fresh Properties and repeated an
-            # explicit .pushReaction(...) at each call site instead.
             r = reaction.get(wall.group(1), "Normal")
         elif stair:
             r = reaction.get(stair.group(1), "Normal")
@@ -115,9 +109,6 @@ def main():
         reaction[const] = r
 
     bet = (BLOCK / "entity/BlockEntityTypes.java").read_text()
-    # BlockEntityTypes registers valid blocks as Blocks.<field> in 26.4 (via
-    # .asList()/Util helpers for collections); also accept the id hubs
-    # BlockIds./BlockItemIds., whose constants map through ref_names.
     entity = set()
     for holder, c in re.findall(r"\b(Blocks|BlockIds|BlockItemIds)\.(\w+)", bet):
         names = names_of.get(c) if holder == "Blocks" else ref_names.get(holder + "." + c)

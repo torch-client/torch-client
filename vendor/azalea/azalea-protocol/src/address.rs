@@ -108,13 +108,10 @@ impl serde::Serialize for ServerAddr {
 
 #[derive(Clone, Debug)]
 pub struct ResolvedAddr {
-    /// Effective server to connect to: the SRV redirect target when an SRV
-    /// lookup redirected the connection, otherwise the address as given.
     pub server: ServerAddr,
     pub socket: SocketAddr,
-    /// Original address the user asked for, if an SRV lookup redirected the
-    /// connection to a different domain. `None` for direct connections.
     pub redirected_from: Option<ServerAddr>,
+    pub intent_query: Vec<(String, String)>,
 }
 
 impl ResolvedAddr {
@@ -125,24 +122,61 @@ impl ResolvedAddr {
             server,
             socket,
             redirected_from,
+            intent_query: Vec::new(),
         })
     }
 
-    /// Hostname to put in the handshake (intention) packet.
-    ///
-    /// Since 26.4, when an SRV redirect was followed the resolved domain is
-    /// the primary host and the original `host:port` is carried as the `_o`
-    /// property: `<resolved>?_o=<original host>:<original port>`. The
-    /// intention packet's port field is separate and is [`Self::server`]'s
-    /// (resolved) port. Without a redirect this is just the host.
     pub fn handshake_hostname(&self) -> String {
-        match &self.redirected_from {
-            Some(original) => {
-                format!("{}?_o={}:{}", self.server.host, original.host, original.port)
+        let mut host = self.server.host.clone();
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        if let Some(original) = &self.redirected_from {
+            pairs.push((
+                "_o".to_string(),
+                format!("{}:{}", original.host, original.port),
+            ));
+        }
+        pairs.extend(self.intent_query.iter().cloned());
+        if !pairs.is_empty() {
+            host.push('?');
+            for (i, (k, v)) in pairs.iter().enumerate() {
+                if i > 0 {
+                    host.push('&');
+                }
+                host.push_str(&escape_query(k));
+                if !v.is_empty() {
+                    host.push('=');
+                    host.push_str(&escape_query(v));
+                }
             }
-            None => self.server.host.clone(),
+        }
+        host
+    }
+
+    pub fn handshake_hostname_for(&self, protocol: i32) -> String {
+        if protocol < crate::packets::PROTOCOL_26_4 {
+            return self.server.host.clone();
+        }
+        let full = self.handshake_hostname();
+        if full.chars().count() <= 255 {
+            full
+        } else {
+            self.server.host.clone()
         }
     }
+}
+
+fn escape_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'*' | b'_' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -156,6 +190,7 @@ mod tests {
             server,
             socket: SocketAddr::from((Ipv4Addr::LOCALHOST, 25565)),
             redirected_from,
+            intent_query: Vec::new(),
         }
     }
 
@@ -185,7 +220,64 @@ mod tests {
         );
         assert_eq!(
             addr.handshake_hostname(),
-            "mc.example.net?_o=play.example.com:25565"
+            "mc.example.net?_o=play.example.com%3A25565"
         );
+    }
+
+    #[test]
+    fn handshake_hostname_for_gates_the_origin_below_26_4() {
+        let addr = resolved(
+            ServerAddr {
+                host: "mc.example.net".to_owned(),
+                port: 25577,
+            },
+            Some(ServerAddr {
+                host: "play.example.com".to_owned(),
+                port: 25565,
+            }),
+        );
+        assert_eq!(
+            addr.handshake_hostname_for(crate::packets::PROTOCOL_26_4),
+            "mc.example.net?_o=play.example.com%3A25565"
+        );
+        assert_eq!(
+            addr.handshake_hostname_for(crate::packets::PROTOCOL_26_4 - 1),
+            "mc.example.net"
+        );
+    }
+
+    #[test]
+    fn handshake_hostname_for_drops_the_origin_past_255_chars() {
+        let addr = resolved(
+            ServerAddr {
+                host: "a".repeat(250),
+                port: 25577,
+            },
+            Some(ServerAddr {
+                host: "b".repeat(10),
+                port: 25565,
+            }),
+        );
+        assert_eq!(
+            addr.handshake_hostname_for(crate::packets::PROTOCOL_26_4),
+            "a".repeat(250)
+        );
+    }
+
+    #[test]
+    fn handshake_hostname_for_keeps_the_origin_at_exactly_255_chars() {
+        let addr = resolved(
+            ServerAddr {
+                host: "mc.example.net".to_owned(),
+                port: 25577,
+            },
+            Some(ServerAddr {
+                host: "c".repeat(229),
+                port: 25565,
+            }),
+        );
+        let hostname = addr.handshake_hostname_for(crate::packets::PROTOCOL_26_4);
+        assert_eq!(hostname.chars().count(), 255);
+        assert!(hostname.contains("?_o="));
     }
 }

@@ -626,10 +626,13 @@ fn time_bounds_are_enforced_in_ticks() {
     }
     let mut cursor = 0;
     let err = parse_argument(&parser, &chars("20s"), &mut cursor).unwrap_err();
-    assert_eq!(err, "Time must not be more than 200: found 400");
+    assert_eq!(err, "argument.time.tick_count_too_high: 200: found 400");
     let mut cursor = 0;
     let err = parse_argument(&parser, &chars("-1"), &mut cursor).unwrap_err();
-    assert_eq!(err, "Time must not be less than 0: found -1");
+    assert_eq!(err, "argument.time.tick_count_too_low: 0: found -1");
+    let mut cursor = 0;
+    let err = parse_argument(&parser, &chars("5x"), &mut cursor).unwrap_err();
+    assert_eq!(err, "argument.time.invalid_unit");
 }
 
 #[test]

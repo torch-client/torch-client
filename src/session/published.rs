@@ -277,6 +277,7 @@ pub struct StackExtra {
     pub book: Option<Box<Book>>,
     pub banner_layers: Option<Box<[crate::blockentities::banner::BannerLayer]>>,
     pub painting_variant: Option<Box<str>>,
+    pub instrument: Option<Box<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -319,6 +320,7 @@ static NO_EXTRA: StackExtra = StackExtra {
     book: None,
     banner_layers: None,
     painting_variant: None,
+    instrument: None,
 };
 
 #[derive(Clone, Debug, Default)]

@@ -87,6 +87,8 @@ pub(super) enum Synthetic {
     Banner(u8, Mat4),
     Shield(Mat4),
     Rigid(fn() -> geom::LayerDef, String, Mat4),
+    DecoratedPot(Mat4),
+    CopperGolemStatue(fn() -> geom::LayerDef, String, Mat4),
     Cube(Option<String>),
 }
 
@@ -225,6 +227,27 @@ pub(super) fn collect_parts(
                         format!("entity/shulker/{}", texture),
                         local,
                     )
+                }
+                "decorated_pot" => Synthetic::DecoratedPot(local),
+                "copper_golem_statue" => {
+                    let pose = inner
+                        .and_then(|m| m.get("pose"))
+                        .and_then(Json::as_str)
+                        .unwrap_or("standing");
+                    let layer = match pose {
+                        "sitting" => models::copper_golem_sitting,
+                        "running" => models::copper_golem_running,
+                        "star" => models::copper_golem_star,
+                        _ => crate::entities::models::monsters::copper_golem::layer,
+                    };
+                    let texture = inner
+                        .and_then(|m| m.get("texture"))
+                        .and_then(Json::as_str)
+                        .map(strip_namespace)
+                        .unwrap_or("textures/entity/copper_golem/copper_golem.png");
+                    let texture = texture.strip_prefix("textures/").unwrap_or(texture);
+                    let texture = texture.strip_suffix(".png").unwrap_or(texture);
+                    Synthetic::CopperGolemStatue(layer, texture.to_string(), local)
                 }
                 _ => Synthetic::Cube(None),
             };
@@ -592,6 +615,39 @@ pub(super) fn rigid_quads(
     }
 }
 
+pub(super) fn decorated_pot_quads(assets: &Assets, local: Mat4, out: &mut Vec<Quad>) {
+    if let Some(tex) = assets.texture("entity/decorated_pot/decorated_pot_base") {
+        baked_quads(&geom::bake(&models::decorated_pot_base()), local, &tex, out);
+    }
+    if let Some(tex) = assets.texture("entity/decorated_pot/decorated_pot_side") {
+        for side in 0..4 {
+            baked_quads(
+                &geom::bake(&models::decorated_pot_side(side)),
+                local,
+                &tex,
+                out,
+            );
+        }
+    }
+}
+
+pub(super) fn copper_golem_statue_quads(
+    assets: &Assets,
+    layer: fn() -> geom::LayerDef,
+    texture: &str,
+    local: Mat4,
+    out: &mut Vec<Quad>,
+) {
+    if let Some(tex) = assets.texture(texture) {
+        let baked = geom::bake(&layer());
+        let mut states = baked.rest_pose();
+        let root = &mut states[baked.id("root")];
+        root.y = 0.0;
+        root.z_rot = std::f32::consts::PI;
+        posed_quads(&baked, &states, local, &tex, out);
+    }
+}
+
 fn mask_pairs(layers: &[BannerLayer]) -> impl Iterator<Item = (&str, u8)> {
     layers.iter().map(|layer| (&*layer.asset, layer.color))
 }
@@ -836,6 +892,20 @@ fn bake_one(
             Some(Synthetic::Rigid(layer, texture, local)) => {
                 let before = quads.len();
                 rigid_quads(assets, *layer, texture, *local, &mut quads);
+                if quads.len() > before {
+                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
+                }
+            }
+            Some(Synthetic::DecoratedPot(local)) => {
+                let before = quads.len();
+                decorated_pot_quads(assets, *local, &mut quads);
+                if quads.len() > before {
+                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
+                }
+            }
+            Some(Synthetic::CopperGolemStatue(layer, texture, local)) => {
+                let before = quads.len();
+                copper_golem_statue_quads(assets, *layer, texture, *local, &mut quads);
                 if quads.len() > before {
                     transform.get_or_insert(model.gui.unwrap_or(block_gui));
                 }
@@ -1144,6 +1214,91 @@ mod tests {
                 matches!(synthetic, Some(Synthetic::Banner(dye, _)) if *dye == index as u8),
                 "{name}_banner resolved to {synthetic:?}",
             );
+        }
+    }
+
+    #[test]
+    fn decorated_pot_and_copper_golem_statue_resolve_to_specials() {
+        let assets = Path::new(ASSETS);
+        if !assets.exists() {
+            eprintln!("assets missing, skipping");
+            return;
+        }
+        let cache = Assets::new(assets);
+        let pot_root = cache
+            .json("items/decorated_pot.json")
+            .and_then(|doc| doc.get("model").cloned())
+            .expect("items/decorated_pot.json");
+        let pot_parts = parts_of(
+            &cache,
+            &pot_root,
+            "gui",
+            &ItemUse::NONE,
+            &ItemWorld::default(),
+        );
+        let pot = pot_parts.first();
+        assert_eq!(pot.map(|p| p.model.as_str()), Some("item/decorated_pot"));
+        let pot_synthetic = pot.and_then(|p| p.synthetic.as_ref());
+        assert!(
+            matches!(pot_synthetic, Some(Synthetic::DecoratedPot(_))),
+            "decorated_pot resolved to {pot_synthetic:?}",
+        );
+        assert!(
+            !matches!(pot_synthetic, Some(Synthetic::Cube(_))),
+            "decorated_pot resolved to {pot_synthetic:?}",
+        );
+        let mut quads = Vec::new();
+        decorated_pot_quads(&cache, Mat4::IDENTITY, &mut quads);
+        assert!(!quads.is_empty(), "decorated_pot produced no quads");
+        for id in [
+            "copper_golem_statue",
+            "exposed_copper_golem_statue",
+            "weathered_copper_golem_statue",
+            "oxidized_copper_golem_statue",
+            "waxed_copper_golem_statue",
+            "waxed_exposed_copper_golem_statue",
+            "waxed_weathered_copper_golem_statue",
+            "waxed_oxidized_copper_golem_statue",
+        ] {
+            let root = cache
+                .json(&format!("items/{id}.json"))
+                .and_then(|doc| doc.get("model").cloned())
+                .unwrap_or_else(|| panic!("no items/{id}.json"));
+            let parts = parts_of(&cache, &root, "gui", &ItemUse::NONE, &ItemWorld::default());
+            let part = parts.first().unwrap_or_else(|| panic!("{id} has no parts"));
+            assert_eq!(part.model, "item/template_copper_golem_statue", "{id}");
+            let Some(Synthetic::CopperGolemStatue(layer, texture, local)) = part.synthetic.as_ref()
+            else {
+                panic!("{id} resolved to {:?}", part.synthetic);
+            };
+            assert!(
+                !matches!(part.synthetic.as_ref(), Some(Synthetic::Cube(_))),
+                "{id} resolved to a cube",
+            );
+            let suffix = ["oxidized", "weathered", "exposed"]
+                .into_iter()
+                .find(|state| id.contains(state))
+                .unwrap_or("");
+            let expected = if suffix.is_empty() {
+                "entity/copper_golem/copper_golem".to_string()
+            } else {
+                format!("entity/copper_golem/copper_golem_{suffix}")
+            };
+            assert_eq!(texture, &expected, "{id}");
+            assert!(cache.texture(texture).is_some(), "{id} texture {texture}");
+            let raised = local.transform_point3(Vec3::new(0.0, 1.5, 0.0));
+            assert!(
+                raised.abs_diff_eq(Vec3::new(0.5, 0.0, 0.5), 1e-6),
+                "{id} transformation dropped: {raised:?}",
+            );
+            let shifted = local.transform_point3(Vec3::new(1.0, 0.0, 0.0));
+            assert!(
+                shifted.abs_diff_eq(Vec3::new(1.5, 1.5, 0.5), 1e-6),
+                "{id} transformation dropped: {shifted:?}",
+            );
+            let mut quads = Vec::new();
+            copper_golem_statue_quads(&cache, *layer, texture, *local, &mut quads);
+            assert!(!quads.is_empty(), "{id} produced no quads");
         }
     }
 

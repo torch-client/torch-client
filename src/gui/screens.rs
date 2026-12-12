@@ -1051,6 +1051,7 @@ fn local_stack(stack: &SlotStack) -> SlotStack {
             stew_effects: stack.extra.stew_effects.clone(),
             ominous_amplifier: stack.extra.ominous_amplifier,
             painting_variant: stack.extra.painting_variant.clone(),
+            instrument: stack.extra.instrument.clone(),
             ..Default::default()
         }
         .into(),

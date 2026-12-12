@@ -16,7 +16,7 @@
   "singleplayer.install.kept": "It is downloaded once and kept.",
   "singleplayer.install.looking_up": "Looking up the release",
   "singleplayer.install.title": "One-time installation",
-  "singleplayer.library_missing": "The singleplayer library was not found next to the game.",
+  "singleplayer.library_missing": "The singleplayer library (libtorch_world.so / torch_world.dll) was not found next to the game. Source builds: tools/build_desktop.sh bundles it alongside the executable.",
   "singleplayer.size.measuring": "Measuring the world...",
   "singleplayer.size.tip": "World size: %s MB",
   "singleplayer.unsupported": "Not supported in singleplayer yet.",

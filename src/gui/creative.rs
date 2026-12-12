@@ -259,6 +259,9 @@ pub enum ListItem {
         state: u8,
     },
     Painting(&'static str),
+    Instrument {
+        instrument: &'static str,
+    },
     Saved {
         row: u8,
         slot: u8,
@@ -276,6 +279,7 @@ impl ListItem {
             ListItem::OminousBottle { .. } => "ominous_bottle",
             ListItem::BlockState { item, .. } => item,
             ListItem::Painting(_) => "painting",
+            ListItem::Instrument { .. } => "goat_horn",
             ListItem::Saved { .. } => "air",
             ListItem::SavedHint(_) => "paper",
         }
@@ -291,6 +295,13 @@ impl ListItem {
     fn painting_variant(&self) -> Option<&'static str> {
         match self {
             ListItem::Painting(variant) => Some(*variant),
+            _ => None,
+        }
+    }
+
+    fn instrument(&self) -> Option<&'static str> {
+        match self {
+            ListItem::Instrument { instrument } => Some(*instrument),
             _ => None,
         }
     }
@@ -378,6 +389,17 @@ const STEWS: [(&str, i32); 10] = [
     ("wither", 140),
 ];
 
+const GOAT_HORN_INSTRUMENTS: [&str; 8] = [
+    "ponder_goat_horn",
+    "sing_goat_horn",
+    "seek_goat_horn",
+    "feel_goat_horn",
+    "admire_goat_horn",
+    "call_goat_horn",
+    "yearn_goat_horn",
+    "dream_goat_horn",
+];
+
 fn expand(id: &'static str) -> Vec<ListItem> {
     if id == "enchanted_book" {
         enchanted_books(false)
@@ -391,6 +413,11 @@ fn expand(id: &'static str) -> Vec<ListItem> {
     } else if id == "ominous_bottle" {
         (0..=4)
             .map(|amplifier| ListItem::OminousBottle { amplifier })
+            .collect()
+    } else if id == "goat_horn" {
+        GOAT_HORN_INSTRUMENTS
+            .iter()
+            .map(|&instrument| ListItem::Instrument { instrument })
             .collect()
     } else {
         vec![ListItem::Plain(id)]
@@ -509,6 +536,14 @@ fn search_filter(query: &str, op_items: bool) -> Vec<ListItem> {
                 name.to_lowercase().contains(&q) || item.contains(&q) || potion.contains(&q)
             }
             ListItem::Painting(variant) => "painting".contains(&q) || variant.contains(&q),
+            ListItem::Instrument { instrument } => {
+                let key = format!("instrument.minecraft.{instrument}");
+                let name = crate::gui::tooltip::translate(&key, &[]);
+                name.to_lowercase().contains(&q)
+                    || instrument.contains(&q)
+                    || "goat horn".contains(&q)
+                    || "goat_horn".contains(&q)
+            }
             ListItem::Saved { .. } | ListItem::SavedHint(_) => false,
         })
         .cloned()
@@ -622,6 +657,7 @@ fn list_stack(it: &ListItem, count: u8) -> SlotStack {
             stew_effects: it.stew_effects(),
             ominous_amplifier: it.ominous_amplifier(),
             painting_variant: it.painting_variant().map(Box::from),
+            instrument: it.instrument().map(Box::from),
             ..Default::default()
         }
         .into(),
@@ -1218,6 +1254,7 @@ fn same_item(cursor: &SlotStack, it: &ListItem) -> bool {
         && cursor.extra.ominous_amplifier == it.ominous_amplifier()
         && cursor.block_state == it.block_state()
         && cursor.extra.painting_variant.as_deref() == it.painting_variant()
+        && cursor.extra.instrument.as_deref() == it.instrument()
 }
 
 fn list_click(it: &ListItem, ctx: &ScreenCtx, cursor: &mut SlotStack, out: &mut Vec<InvAction>) {

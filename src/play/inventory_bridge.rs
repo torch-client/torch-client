@@ -126,6 +126,7 @@ pub(crate) fn slot_stack(
             banner_layers: banner_layers(data, registries),
             book: book(data).map(Box::new),
             painting_variant: painting_variant(data, registries),
+            instrument: instrument_name(data, registries),
         }
         .into(),
         unbreakable: data.get_component::<comp::Unbreakable>().is_some(),
@@ -304,6 +305,29 @@ fn painting_variant(
         azalea_registry::Holder::Direct(d) => {
             crate::util::variants::painting_from_direct(d).map(Box::from)
         }
+    }
+}
+
+fn instrument_name(
+    data: &azalea_inventory::ItemStackData,
+    registries: Option<&azalea_core::registry_holder::RegistryHolder>,
+) -> Option<Box<str>> {
+    use azalea_core::data_registry::DataRegistryWithKey;
+    use azalea_inventory::components as comp;
+
+    let component = data.get_component::<comp::Instrument>()?;
+    match &component.value {
+        azalea_registry::Holder::Reference(instrument) => {
+            let registries = registries?;
+            let ident =
+                azalea_registry::DataRegistryKey::into_ident(instrument.key_owned(registries)?);
+            Some(Box::<str>::from(if ident.namespace() == "minecraft" {
+                ident.path().to_owned()
+            } else {
+                ident.to_string()
+            }))
+        }
+        azalea_registry::Holder::Direct(_) => None,
     }
 }
 
@@ -609,6 +633,11 @@ pub(crate) fn creative_stack(
     {
         out = out.with_component(azalea_inventory::components::PaintingVariant { variant });
     }
+    if let Some(name) = &stack.extra.instrument
+        && let Some(instrument) = registries.and_then(|r| instrument_id(r, name))
+    {
+        out = out.with_component(azalea_inventory::components::Instrument { value: instrument });
+    }
     out
 }
 
@@ -646,6 +675,29 @@ fn painting_variant_id(
     let index = registries.extra.get(&*KEY)?.map.get_index_of(&id)?;
     Some(azalea_registry::Holder::Reference(
         azalea_registry::data::PaintingVariant::new_raw(index as u32),
+    ))
+}
+
+fn instrument_id(
+    registries: &azalea_core::registry_holder::RegistryHolder,
+    name: &str,
+) -> Option<
+    azalea_registry::Holder<
+        azalea_registry::data::Instrument,
+        azalea_inventory::components::InstrumentData,
+    >,
+> {
+    use azalea_registry::DataRegistry;
+    use azalea_registry::identifier::Identifier;
+
+    static KEY: std::sync::LazyLock<Identifier> =
+        std::sync::LazyLock::new(|| Identifier::from("instrument"));
+    let map = &registries.extra.get(&*KEY)?.map;
+    let index = map
+        .get_index_of(&Identifier::new(name))
+        .or_else(|| map.get_index_of(&Identifier::new(format!("{name}_goat_horn"))))?;
+    Some(azalea_registry::Holder::Reference(
+        azalea_registry::data::Instrument::new_raw(index as u32),
     ))
 }
 

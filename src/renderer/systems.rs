@@ -2132,6 +2132,13 @@ pub(super) fn enter_screen(
     if state.screen == crate::gui::Screen::LuaList && next != state.screen {
         state.lua_list.close();
     }
+    if state.screen == crate::gui::Screen::Multiplayer && next != state.screen {
+        crate::gui::lan::stop();
+        state.menu.clear_lan();
+    }
+    if next == crate::gui::Screen::Multiplayer && state.screen != next {
+        crate::gui::lan::start();
+    }
     let stats_opened = next == crate::gui::Screen::Statistics && state.screen != next;
     state.screen = next;
     let open = next.is_open();

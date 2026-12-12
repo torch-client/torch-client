@@ -1,4 +1,5 @@
 use crate::gui::focus;
+use crate::gui::lan;
 use crate::gui::options::{self, SCROLLBAR_GAP};
 use crate::gui::painter::Painter;
 use crate::gui::ping::{self, PingState};
@@ -81,6 +82,7 @@ const NAME_MAX_LEN: usize = 32;
 
 pub struct MenuState {
     pub servers: Vec<ServerEntry>,
+    lan: Vec<ServerEntry>,
     loaded: bool,
     pub selected: Option<usize>,
     pub scroll: f32,
@@ -104,6 +106,7 @@ impl Default for MenuState {
     fn default() -> MenuState {
         MenuState {
             servers: Vec::new(),
+            lan: Vec::new(),
             loaded: false,
             selected: None,
             scroll: 0.0,
@@ -136,6 +139,46 @@ impl MenuState {
 
     pub fn save(&self) {
         serverlist::save(&self.servers);
+    }
+
+    fn refresh_lan(&mut self) {
+        let next: Vec<ServerEntry> = lan::snapshot()
+            .into_iter()
+            .filter(|found| !self.servers.iter().any(|e| e.address == found.address))
+            .map(|found| ServerEntry {
+                name: found.motd,
+                address: found.address,
+                resource_packs: PackPolicy::default(),
+            })
+            .collect();
+        for old in &self.lan {
+            if !next.iter().any(|e| e.address == old.address) {
+                ping::forget(&old.address);
+            }
+        }
+        self.lan = next;
+    }
+
+    pub fn clear_lan(&mut self) {
+        for entry in &self.lan {
+            ping::forget(&entry.address);
+        }
+        self.lan.clear();
+    }
+
+    fn total_rows(&self) -> usize {
+        self.servers.len() + self.lan.len()
+    }
+
+    fn row_entry(&self, index: usize) -> Option<&ServerEntry> {
+        if let Some(entry) = self.servers.get(index) {
+            return Some(entry);
+        }
+        self.lan.get(index - self.servers.len())
+    }
+
+    fn is_saved_row(&self, index: usize) -> bool {
+        index < self.servers.len()
     }
 
     fn begin_add(&mut self) {
@@ -290,10 +333,13 @@ pub(in crate::gui) fn arrow_select(
 
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     state.menu.ensure_loaded();
+    lan::start();
+    state.menu.refresh_lan();
     menu::background(p, ctx.vw, ctx.vh);
 
     if state.menu.confirm_delete.is_some() {
         draw_delete_confirm(p, state, ctx);
+        stop_if_leaving(state);
         return;
     }
 
@@ -317,6 +363,14 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     if !dropped {
         handle_list_keys(state, ctx, list_focused);
+    }
+    stop_if_leaving(state);
+}
+
+fn stop_if_leaving(state: &mut GuiState) {
+    if state.nav.is_some() || state.connect.is_some() {
+        lan::stop();
+        state.menu.clear_lan();
     }
 }
 
@@ -526,14 +580,16 @@ fn draw_rows(
         connect,
         ..
     } = state;
-    clamp_list_scroll(&mut st.scroll, st.servers.len(), lh);
+    let total = st.total_rows();
+    let saved = st.servers.len();
+    clamp_list_scroll(&mut st.scroll, total, lh);
 
     let mut click_join: Option<usize> = None;
     let mut swap: Option<(usize, i32)> = None;
 
-    let list_focused = focus::next(!locked && !st.servers.is_empty());
+    let list_focused = focus::next(!locked && total > 0);
     let guard = p.push_clip(lx, ly, lw, lh);
-    for i in 0..st.servers.len() {
+    for i in 0..total {
         let (rx, ry) = row_rect(ctx.vw, ly, st.scroll, i);
         if ry + ROW_H < ly || ry > ly + lh {
             continue;
@@ -547,13 +603,23 @@ fn draw_rows(
 
         let (cx, cy) = (rx + CONTENT_PAD, ry + CONTENT_PAD);
         let cw = ROW_W - 2.0 * CONTENT_PAD;
-        if let Some(tip) = draw_row_content(p, &st.servers[i], cx, cy, cw, cursor) {
+        let Some(entry) = st.row_entry(i) else {
+            continue;
+        };
+        if let Some(tip) = draw_row_content(p, entry, cx, cy, cw, cursor) {
             tooltip = Some(tip);
         }
 
         if hovered {
-            let action = icon_action(ctx, cx, cy);
-            draw_icon_overlay(p, cx, cy, action, i, st.servers.len());
+            let is_lan = !st.is_saved_row(i);
+            let raw_action = icon_action(ctx, cx, cy);
+            let action = if is_lan && raw_action != Some(IconAction::Join) {
+                None
+            } else {
+                raw_action
+            };
+            let count = if is_lan { total } else { saved };
+            draw_icon_overlay(p, cx, cy, action, i, count);
             if ctx.input.left_click
                 && let Some(action) = action
             {
@@ -580,7 +646,7 @@ fn draw_rows(
         st.save();
     }
     if let Some(i) = click_join
-        && let Some(entry) = st.servers.get(i)
+        && let Some(entry) = st.row_entry(i)
     {
         *connect = Some(entry.address.clone());
         *nav = Some(Screen::None);
@@ -754,7 +820,7 @@ fn draw_icon_overlay(
 }
 
 fn draw_scrollbar(p: &mut Painter, st: &mut MenuState, ctx: &ScreenCtx, list_h: f32, locked: bool) {
-    let content_h = list_content_height(st.servers.len());
+    let content_h = list_content_height(st.total_rows());
     list_scrollbar(
         p,
         ctx,
@@ -815,11 +881,10 @@ fn draw_footer(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: b
     let top = ctx.vh - FOOTER_H + ((FOOTER_H - 2.0 * WIDGET_HEIGHT - BUTTON_GAP) / 2.0).floor();
     let bottom = top + WIDGET_HEIGHT + BUTTON_GAP;
 
-    let selected = state
-        .menu
-        .selected
-        .filter(|i| *i < state.menu.servers.len());
+    let selected = state.menu.selected.filter(|i| *i < state.menu.total_rows());
     let has_selection = selected.is_some();
+    let saved_selected = selected.filter(|i| state.menu.is_saved_row(*i));
+    let has_saved_selection = saved_selected.is_some();
 
     let [join, direct, add] = footer_row(
         p,
@@ -840,19 +905,21 @@ fn draw_footer(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: b
         LOWER_ROW_BUTTON_W,
         bottom,
         [
-            (tr::edit(), has_selection),
-            (tr::delete(), has_selection),
+            (tr::edit(), has_saved_selection),
+            (tr::delete(), has_saved_selection),
             (tr::refresh(), true),
             (tr::back(), true),
         ],
     );
 
     let add = add || (!locked && ctx.input.select_all);
-    let edit = edit || (!locked && has_selection && ctx.input.edit_shortcut);
+    let edit = edit || (!locked && has_saved_selection && ctx.input.edit_shortcut);
 
     if join && let Some(i) = selected {
-        state.connect = Some(state.menu.servers[i].address.clone());
-        state.nav = Some(Screen::None);
+        if let Some(address) = state.menu.row_entry(i).map(|e| e.address.clone()) {
+            state.connect = Some(address);
+            state.nav = Some(Screen::None);
+        }
     }
     if direct {
         state.menu.direct.focus();
@@ -862,11 +929,11 @@ fn draw_footer(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: b
         state.menu.begin_add();
         state.nav = Some(Screen::ManageServer);
     }
-    if edit && let Some(i) = selected {
+    if edit && let Some(i) = saved_selected {
         state.menu.begin_edit(i);
         state.nav = Some(Screen::ManageServer);
     }
-    if delete && let Some(i) = selected {
+    if delete && let Some(i) = saved_selected {
         state.menu.confirm_delete_text = crate::gui::tooltip::translate(
             "selectServer.deleteWarning",
             &[serverlist::display_name(&state.menu.servers[i]).to_string()],
@@ -890,7 +957,7 @@ fn handle_list_keys(state: &mut GuiState, ctx: &ScreenCtx, list_focused: bool) {
     if !list_focused {
         return;
     }
-    let count = state.menu.servers.len();
+    let count = state.menu.total_rows();
     arrow_select(
         &mut state.menu.selected,
         count,
@@ -899,9 +966,9 @@ fn handle_list_keys(state: &mut GuiState, ctx: &ScreenCtx, list_focused: bool) {
     );
     if input.select
         && let Some(i) = state.menu.selected
-        && let Some(entry) = state.menu.servers.get(i)
+        && let Some(address) = state.menu.row_entry(i).map(|e| e.address.clone())
     {
-        state.connect = Some(entry.address.clone());
+        state.connect = Some(address);
         state.nav = Some(Screen::None);
     }
 }
@@ -1152,6 +1219,28 @@ mod tests {
         st.scroll = 10_000.0;
         clamp_list_scroll(&mut st.scroll, st.servers.len(), 200.0);
         assert_eq!(st.scroll, 164.0);
+    }
+
+    #[test]
+    fn lan_rows_follow_the_saved_rows() {
+        let mut st = MenuState::default();
+        st.loaded = true;
+        st.servers = vec![ServerEntry {
+            name: "saved".into(),
+            address: "saved.example.com".into(),
+            ..Default::default()
+        }];
+        st.lan = vec![ServerEntry {
+            name: "world".into(),
+            address: "192.168.1.5:25565".into(),
+            ..Default::default()
+        }];
+        assert_eq!(st.total_rows(), 2);
+        assert_eq!(st.row_entry(0).unwrap().name, "saved");
+        assert_eq!(st.row_entry(1).unwrap().address, "192.168.1.5:25565");
+        assert!(st.row_entry(2).is_none());
+        assert!(st.is_saved_row(0));
+        assert!(!st.is_saved_row(1));
     }
 
     #[test]

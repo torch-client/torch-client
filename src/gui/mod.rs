@@ -45,6 +45,7 @@ pub mod hud;
 pub mod hud_editor;
 pub mod hud_layout;
 pub mod keybinds;
+pub mod lan;
 #[cfg(feature = "asset_download")]
 pub mod language;
 pub mod level_loading;

@@ -13,7 +13,7 @@ use crate::client::tick::{held_item_patterned, item_id};
 use crate::client::tracking::{
     GAME_TIME, LOCAL_ANIM_ID, LOCAL_VEHICLE_ID, add_entity_data, anim_states, apply_map_patch,
     entity_anims, equipment, head_yaws, mark_meta_dirty, meta_index_18, on_grounds, on_living_anim,
-    overworld_clock, passengers, record_velocity,
+    overworld_clock, passengers, record_velocity, record_velocity_add,
 };
 use crate::client::{viewwindow, worldsync};
 use crate::entities::feed::EntityAnim;
@@ -943,7 +943,7 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
             record_velocity(p.id.0, p.delta.to_vec3());
         }
         ClientboundGamePacket::AddEntityMotion(p) => {
-            record_velocity(p.entity_id.0, p.impulse.to_vec3());
+            record_velocity_add(p.entity_id.0, p.impulse.to_vec3());
         }
         ClientboundGamePacket::MoveMinecartAlongTrack(p) => {
             if crate::client::tracking::minecart_improvements() {
@@ -1029,6 +1029,9 @@ fn entity_state(shared: &SharedMutex, packet: &ClientboundGamePacket) {
         }
         ClientboundGamePacket::EntityPositionSync(p) => {
             on_grounds().lock().unwrap().insert(p.id.0, p.on_ground);
+            if crate::protocol::session() >= azalea_protocol::packets::PROTOCOL_26_4 {
+                head_yaws().lock().unwrap().insert(p.id.0, p.y_head_rot);
+            }
             crate::client::tracking::sync_entity(
                 p.id.0,
                 &p.position,
@@ -1534,6 +1537,12 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
                         .to_vec(),
                 }),
             );
+            if crate::protocol::session() < azalea_protocol::packets::PROTOCOL_26_4
+                && let Some(knockback) = crate::protocol::hop::take_explosion_knockback()
+                && knockback.iter().any(|component| *component != 0.0)
+            {
+                s.session.pending_knockback = Some(knockback);
+            }
         }
         ClientboundGamePacket::LevelEvent(p) if matches!(p.event_type, 1010 | 1011) => {
             jukebox_event(

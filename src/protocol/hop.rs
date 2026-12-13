@@ -2873,7 +2873,23 @@ fn explode_778(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut out = Vec::with_capacity(body.len() + 2);
     out.extend_from_slice(r.take(3 * 8 + 4 + 4)?);
     if r.u8()? != 0 {
-        r.take(3 * 8)?;
+        let knockback = r.take(3 * 8)?;
+        let mut stash = None;
+        if ids.wire < PROTOCOL_26_4 {
+            let mut components = [0.0; 3];
+            for index in 0..3 {
+                components[index] =
+                    f64::from_be_bytes(knockback[index * 8..(index + 1) * 8].try_into().ok()?);
+            }
+            stash = Some(components);
+        }
+        *EXPLOSION_KNOCKBACK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = stash;
+    } else {
+        *EXPLOSION_KNOCKBACK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     let silent = ids.wire == 777 && body.last() == Some(&0);
@@ -3725,6 +3741,16 @@ fn respawn(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     with_previous_game_type(body, at)
 }
 
+pub(crate) static EXPLOSION_KNOCKBACK: std::sync::Mutex<Option<[f64; 3]>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn take_explosion_knockback() -> Option<[f64; 3]> {
+    EXPLOSION_KNOCKBACK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
 pub(crate) static WIRE_SEED: AtomicI64 = AtomicI64::new(0);
 
 pub(crate) fn wire_seed() -> Option<i64> {
@@ -4532,6 +4558,8 @@ mod tests {
     static NAME_TAG_HINT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     static WIRE_SEED_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    static EXPLOSION_KNOCKBACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn with_a_stand() -> Translator {
         use azalea::connection::PacketTranslator as _;
@@ -6279,6 +6307,10 @@ mod tests {
 
     #[test]
     fn explode_778_moves_its_particle_its_sound_and_every_weighted_one() {
+        let _knockback = EXPLOSION_KNOCKBACK_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _ = take_explosion_knockback();
         let sound_native = ids()
             .to_native
             .map(IdSpace::SoundEvent, SOUND_774)
@@ -6302,7 +6334,9 @@ mod tests {
             body.extend_from_slice(&5i32.to_be_bytes());
             body.push(u8::from(knockback));
             if knockback {
-                body.extend_from_slice(&[0xAA; 3 * 8]);
+                for component in [1.5f64, -2.5, 3.25] {
+                    body.extend_from_slice(&component.to_be_bytes());
+                }
             }
             write_varint(&mut body, wire_particle);
             write_varint(&mut body, wire_state);
@@ -6329,7 +6363,20 @@ mod tests {
         assert_eq!(r.take(8), Some(&[0u8; 8][..]));
         assert_eq!(r.varint(), Some(4));
         assert_eq!(r.remaining(), 0, "knockback and playSound are gone");
+        assert_eq!(
+            take_explosion_knockback(),
+            Some([1.5, -2.5, 3.25]),
+            "the stripped knockback is stashed"
+        );
+        assert_eq!(
+            take_explosion_knockback(),
+            None,
+            "taking the knockback empties the stash"
+        );
 
+        *EXPLOSION_KNOCKBACK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some([9.0, 9.0, 9.0]);
         let body = body_with(1120, false, true);
         let out = explode_778(ids777(), &body).expect("intentionally_empty");
         let mut r = Reader::new(&out);
@@ -6340,6 +6387,11 @@ mod tests {
         assert_eq!(r.u8(), Some(0), "intentionally_empty becomes absent");
         assert_eq!(r.count(), Some(1), "the weighted list still follows");
         assert_eq!(r.remaining(), 1 + 8 + 1);
+        assert_eq!(
+            take_explosion_knockback(),
+            None,
+            "a flagless explosion clears the stash"
+        );
 
         let body = body_with(wire_sound + 1, true, false);
         let out = explode_778(ids777(), &body).expect("a silent explosion");
@@ -6354,6 +6406,11 @@ mod tests {
         assert_eq!(r.take(8), Some(&[0u8; 8][..]));
         assert_eq!(r.varint(), Some(4));
         assert_eq!(r.remaining(), 0);
+        assert_eq!(
+            take_explosion_knockback(),
+            Some([1.5, -2.5, 3.25]),
+            "a silent explosion still stashes its knockback"
+        );
 
         let mut body = Vec::new();
         body.extend_from_slice(&[0u8; 3 * 8]);
@@ -6385,6 +6442,9 @@ mod tests {
 
     #[test]
     fn explode_778_rewrites_a_775_wire_through_the_hop() {
+        let _knockback = EXPLOSION_KNOCKBACK_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let wire_id = PacketTable::v26_1_1()
             .id(Phase::Game, Direction::Clientbound, "explode")
             .unwrap();

@@ -157,6 +157,7 @@ pub struct SessionState {
     pub remote_breaking: std::collections::HashMap<i32, RemoteBreak>,
     pub item_pickups: crate::play::item_pickup::ItemPickups,
     pub particle_emits: Vec<ParticleEmit>,
+    pub pending_knockback: Option<[f64; 3]>,
     pub map_updates: Vec<MapUpdate>,
     pub clear_maps: bool,
     pub attack_held: bool,

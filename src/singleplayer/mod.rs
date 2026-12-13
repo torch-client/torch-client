@@ -13,4 +13,6 @@ mod pipe;
 pub(crate) mod store;
 pub(crate) mod worldgen_data;
 
+pub(crate) const VERSION: &str = "26.3";
+
 pub(crate) use library::ready as library_ready;

@@ -204,7 +204,14 @@ if python3 tools/artifact_name.py has asset_download "$@"; then
   echo "==> assets: skipped, this build downloads its own"
 else
   echo "==> assets"
-  python3 tools/pack_assets.py --out "$DIST/assets.bin"
+  pack_args=(--out "$DIST/assets.bin")
+  # Singleplayer sets are keyed by their own version in the archive, so a bundled
+  # build packs them from the 26.3 tree; without that tree they stay absent and
+  # packed() reports them missing instead of using the 26.4 sets.
+  if (( WORLD )) && [[ -d reference/minecraft-26.3/data/minecraft ]]; then
+    pack_args+=(--singleplayer-data reference/minecraft-26.3/data/minecraft --singleplayer-version 26.3)
+  fi
+  python3 tools/pack_assets.py "${pack_args[@]}"
 fi
 
 WASM_OUT="$DIST/torch-client_bg.wasm"

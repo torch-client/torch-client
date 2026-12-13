@@ -33,7 +33,7 @@ use azalea_registry::{
 pub use profile::*;
 pub use typed::*;
 use serde::{Serialize, Serializer, ser::SerializeMap};
-use simdnbt::owned::{Nbt, NbtCompound};
+use simdnbt::owned::{Nbt, NbtCompound, NbtTag};
 use tracing::trace;
 
 use crate::{ItemStack, item::consume_effect::ConsumeEffect};
@@ -1742,7 +1742,7 @@ impl Default for TooltipDisplay {
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct DispenseBehavior {
-    pub value: NbtCompound,
+    pub value: NbtTag,
 }
 
 #[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]

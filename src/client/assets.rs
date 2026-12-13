@@ -59,7 +59,16 @@ impl Kept {
 #[derive(Default)]
 struct Collected {
     base: Vec<(String, Vec<u8>)>,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     singleplayer: Vec<(String, Vec<u8>)>,
+}
+
+#[cfg(all(singleplayer, target_arch = "wasm32"))]
+fn singleplayer_key(key: &str) -> String {
+    match key.strip_prefix(DATA_DIR) {
+        Some(rest) => format!("{DATA_DIR}{}/{rest}", crate::singleplayer::VERSION),
+        None => key.to_owned(),
+    }
 }
 
 fn fold(entries: &mut Vec<(String, Vec<u8>)>, add: Vec<(String, Vec<u8>)>) {
@@ -938,19 +947,19 @@ impl Download {
     async fn repair(&'static self, version: &str, missing: u8) -> Result<bool, Failure> {
         let mounted = MOUNTED_INDEX.lock().unwrap().clone();
         self.set(Stage::Asking);
-        let manifest = get_json(VERSION_MANIFEST).await?;
-        let meta = get_json(&pick_version(&manifest, version)?).await?;
 
         #[cfg(singleplayer)]
         if missing & piece::SINGLEPLAYER != 0
             && self.saves_singleplayer()
-            && !self.repair_singleplayer(&meta).await?
+            && !self.repair_singleplayer().await?
         {
             return Ok(false);
         }
         if missing & !piece::SINGLEPLAYER == 0 {
             return Ok(true);
         }
+        let manifest = get_json(VERSION_MANIFEST).await?;
+        let meta = get_json(&pick_version(&manifest, version)?).await?;
 
         let index_url = meta["assetIndex"]["url"]
             .as_str()
@@ -997,24 +1006,30 @@ impl Download {
         Ok(true)
     }
 
-    #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
-    async fn repair_singleplayer(&self, meta: &serde_json::Value) -> Result<bool, Failure> {
+    #[cfg(singleplayer)]
+    async fn singleplayer_client(&self) -> Result<(String, String, u64), Failure> {
+        self.set(Stage::Asking);
+        let manifest = get_json(VERSION_MANIFEST).await?;
+        let meta = get_json(&pick_version(&manifest, crate::singleplayer::VERSION)?).await?;
         let client = &meta["downloads"]["client"];
         let url = client["url"]
             .as_str()
             .ok_or_else(|| Failure::plain(NO_LINK))?;
         let sha1 = client["sha1"].as_str().unwrap_or("");
         let size = client["size"].as_u64().unwrap_or(0);
+        Ok((url.to_owned(), sha1.to_owned(), size))
+    }
+
+    #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
+    async fn repair_singleplayer(&self) -> Result<bool, Failure> {
+        let (url, sha1, size) = self.singleplayer_client().await?;
         self.total.store(size, Ordering::Relaxed);
-        let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
+        let Some(jar) = self.fetch_jar_at(&url, &sha1, size, 0).await? else {
             return Ok(false);
         };
-        let Some(collected) = self.collect(&jar, false, true)? else {
-            return Ok(false);
-        };
-        drop(jar);
-        crate::singleplayer::worldgen_data::install(&collected.singleplayer)
+        crate::singleplayer::worldgen_data::install_from_jar(&jar)
             .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
+        drop(jar);
         Ok(true)
     }
 
@@ -1063,25 +1078,59 @@ impl Download {
         let expected = expected_objects(id) & !kept.objects;
         let objects_size =
             listed_size(&listed_objects(&index, |key| object_wanted(expected, key))?);
-        self.total.store(size + objects_size, Ordering::Relaxed);
+        #[cfg_attr(not(singleplayer), allow(unused_variables))]
+        let singleplayer = self.saves_singleplayer();
+        #[cfg(singleplayer)]
+        let sp_client = if singleplayer {
+            Some(self.singleplayer_client().await?)
+        } else {
+            None
+        };
+        #[cfg(not(singleplayer))]
+        let sp_client: Option<(String, String, u64)> = None;
+        let sp_size = sp_client.as_ref().map_or(0, |c| c.2);
+        self.total
+            .store(size + objects_size + sp_size, Ordering::Relaxed);
 
         let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
             return Ok(false);
         };
+        #[cfg_attr(not(singleplayer), allow(unused_variables))]
+        let jar_len = jar.len() as u64;
 
-        let singleplayer = self.saves_singleplayer();
-        let Some(collected) = self.collect(&jar, true, singleplayer)? else {
+        let Some(collected) = self.collect(&jar, true, false)? else {
             return Ok(false);
         };
         drop(jar);
-        #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
-        if singleplayer {
-            crate::singleplayer::worldgen_data::install(&collected.singleplayer)
-                .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
-        }
         let mut entries = collected.base;
-        #[cfg(target_arch = "wasm32")]
-        entries.extend(collected.singleplayer);
+        #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
+        if let Some((sp_url, sp_sha1, sp_size)) = &sp_client {
+            let Some(jar) = self
+                .fetch_jar_at(sp_url, sp_sha1, *sp_size, jar_len)
+                .await?
+            else {
+                return Ok(false);
+            };
+            crate::singleplayer::worldgen_data::install_from_jar(&jar)
+                .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
+            drop(jar);
+        }
+        #[cfg(all(singleplayer, target_arch = "wasm32"))]
+        if let Some((sp_url, sp_sha1, sp_size)) = &sp_client {
+            let Some(jar) = self
+                .fetch_jar_at(sp_url, sp_sha1, *sp_size, jar_len)
+                .await?
+            else {
+                return Ok(false);
+            };
+            let Some(sp) = self.collect(&jar, false, true)? else {
+                return Ok(false);
+            };
+            drop(jar);
+            for (key, bytes) in sp.singleplayer {
+                entries.push((singleplayer_key(&key), bytes));
+            }
+        }
 
         let wants_objects = wanted_objects(|key| {
             entries
@@ -1191,8 +1240,24 @@ impl Download {
         sha1: &str,
         size: u64,
     ) -> Result<Option<Vec<u8>>, Failure> {
+        self.fetch_jar_at(url, sha1, size, 0).await
+    }
+
+    async fn fetch_jar_at(
+        &self,
+        url: &str,
+        sha1: &str,
+        size: u64,
+        offset: u64,
+    ) -> Result<Option<Vec<u8>>, Failure> {
+        if sha1.is_empty() {
+            return Err(Failure::new(
+                DOWNLOAD_DAMAGED,
+                format!("the client download from {url} names no sha1"),
+            ));
+        }
         log_info!("assets", "downloading {size} bytes from {url}");
-        self.done.store(0, Ordering::Relaxed);
+        self.done.store(offset, Ordering::Relaxed);
         self.set(Stage::Downloading);
 
         let mut reported = 0u64;
@@ -1200,7 +1265,7 @@ impl Download {
             if done < reported {
                 reported = 0;
             }
-            self.done.store(done, Ordering::Relaxed);
+            self.done.store(offset + done, Ordering::Relaxed);
             if done >= reported + REPORT_STEP {
                 reported = done;
                 log_info!("assets", "jar: {}", progress_line(done, total.max(size)));
@@ -1225,7 +1290,7 @@ impl Download {
         };
 
         let got = sha1_hex(&bytes);
-        if !sha1.is_empty() && got != sha1 {
+        if got != sha1 {
             return Err(Failure::new(
                 DOWNLOAD_DAMAGED,
                 format!("sha1 {got}, expected {sha1}"),
@@ -1586,17 +1651,9 @@ impl Download {
     async fn repair_web_singleplayer(&'static self, version: &str) -> Result<bool, Failure> {
         self.done.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
-        self.set(Stage::Asking);
-        let manifest = get_json(VERSION_MANIFEST).await?;
-        let meta = get_json(&pick_version(&manifest, version)?).await?;
-        let client = &meta["downloads"]["client"];
-        let url = client["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_LINK))?;
-        let sha1 = client["sha1"].as_str().unwrap_or("");
-        let size = client["size"].as_u64().unwrap_or(0);
+        let (url, sha1, size) = self.singleplayer_client().await?;
         self.total.store(size, Ordering::Relaxed);
-        let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
+        let Some(jar) = self.fetch_jar_at(&url, &sha1, size, 0).await? else {
             return Ok(false);
         };
         let Some(collected) = self.collect(&jar, false, true)? else {
@@ -1604,7 +1661,12 @@ impl Download {
         };
         drop(jar);
         let mut entries = transfer::current_entries();
-        fold(&mut entries, collected.singleplayer);
+        let sp: Vec<(String, Vec<u8>)> = collected
+            .singleplayer
+            .into_iter()
+            .map(|(key, bytes)| (singleplayer_key(&key), bytes))
+            .collect();
+        fold(&mut entries, sp);
         store::save_version(version, &pack(entries)).map_err(|e| Failure::new(CANNOT_WRITE, e))?;
         if call_page("keepStoredAssetsAndReload").is_err() {
             if let Err(e) = call_page("keepStoredAssets") {

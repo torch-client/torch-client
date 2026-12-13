@@ -60,6 +60,31 @@ def collect_pack_icon(root: Path) -> list[tuple[str, Path]]:
     icon = root.parent.parent / "pack.png"
     return [(PACK_ICON_KEY, icon)] if icon.is_file() else []
 
+def singleplayer_rules() -> list[str]:
+    rules = []
+    current = ""
+    for line in (line.strip() for line in KEEP_LIST.read_text().splitlines()):
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+            continue
+        if current == "singleplayer":
+            rules.append(line)
+    return rules
+
+def collect_singleplayer(root: Path, version: str) -> list[tuple[str, Path]]:
+    rules = singleplayer_rules()
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in filenames:
+            path = Path(dirpath) / name
+            relative = path.relative_to(root).as_posix()
+            if kept(DATA_KEY_PREFIX + relative, rules):
+                out.append((f"{DATA_KEY_PREFIX}{version}/{relative}", path))
+    out.sort()
+    return out
+
 def pack(entries: list[tuple[str, Path]]) -> bytes:
     table = bytearray()
     blobs = bytearray()
@@ -89,6 +114,11 @@ def main() -> int:
     ap.add_argument("--part", action="append", default=[],
                     help="also pack this optional part of the keep list "
                          "(singleplayer); repeatable")
+    ap.add_argument("--singleplayer-data", type=Path, default=None,
+                    help="data/minecraft directory holding the singleplayer "
+                         "sets; packed under a version segment")
+    ap.add_argument("--singleplayer-version", default="26.3",
+                    help="version segment for --singleplayer-data entries")
     args = ap.parse_args()
 
     if not args.root.is_dir():
@@ -101,6 +131,15 @@ def main() -> int:
         entries.sort()
     else:
         print(f"no datapack at {args.data}; packing assets only", file=sys.stderr)
+    if args.singleplayer_data is not None:
+        if args.singleplayer_data.is_dir():
+            entries += collect_singleplayer(args.singleplayer_data,
+                                             args.singleplayer_version)
+            entries.sort()
+        else:
+            print(f"no singleplayer datapack at {args.singleplayer_data}; "
+                  "packing without it", file=sys.stderr)
+
     if not any(key == PACK_ICON_KEY for key, _ in entries):
         entries += collect_pack_icon(args.root)
         entries.sort()

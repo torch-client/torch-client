@@ -180,8 +180,13 @@ pub struct PacketRelayPlugin;
 
 impl azalea::app::Plugin for PacketRelayPlugin {
     fn build(&self, app: &mut azalea::app::App) {
+        use azalea::ecs::prelude::IntoScheduleConfigs as _;
         azalea::connection::set_game_packet_observer(relay_packet);
         app.add_observer(on_transfer);
+        app.add_systems(
+            azalea_core::tick::GameTick,
+            apply_pending_explosion_knockback.before(azalea::physics::PhysicsSystems),
+        );
         app.add_systems(azalea::app::Last, carry_cookies);
         app.add_systems(azalea::app::Update, leave_before_game);
         app.add_systems(azalea::app::Update, crate::client::level_load::publish);
@@ -388,6 +393,37 @@ fn on_transfer(
     crate::diag::on_disconnected();
     reset_session_side_tables(false);
     exits.write(azalea::app::AppExit::Success);
+}
+
+fn apply_pending_explosion_knockback(
+    mut commands: azalea::ecs::prelude::Commands,
+    query: azalea::ecs::prelude::Query<
+        azalea::ecs::prelude::Entity,
+        azalea::ecs::prelude::With<azalea::entity::LocalEntity>,
+    >,
+) {
+    let Some(shared) = SHARED.get() else {
+        return;
+    };
+    let pending = shared.lock().unwrap().session.pending_knockback.take();
+    let Some(pending) = pending else {
+        return;
+    };
+    let impulse = azalea_core::position::Vec3::new(pending[0], pending[1], pending[2]);
+    let mut triggered = false;
+    for entity in query.iter() {
+        commands.trigger(azalea::movement::KnockbackEvent {
+            entity,
+            data: azalea::movement::KnockbackData::Add(impulse),
+        });
+        triggered = true;
+    }
+    if !triggered {
+        let mut s = shared.lock().unwrap();
+        if s.session.pending_knockback.is_none() {
+            s.session.pending_knockback = Some(pending);
+        }
+    }
 }
 
 fn carry_cookies(query: azalea::ecs::prelude::Query<(&State, &azalea::cookies::ServerCookies)>) {
@@ -697,10 +733,19 @@ fn start(
             };
             #[cfg(not(feature = "online_mode"))]
             let account = Account::offline(&username());
-            #[cfg(feature = "multiversion")]
+            #[cfg(all(feature = "multiversion", singleplayer))]
             if local {
-                crate::protocol::set_session(Some(777));
+                crate::protocol::set_session(
+                    crate::protocol::version::ProtocolVersion::from_name(
+                        crate::singleplayer::VERSION,
+                    )
+                    .map(|v| v.protocol),
+                );
             } else if dial.is_none() {
+                crate::protocol::detect(&address).await;
+            }
+            #[cfg(all(feature = "multiversion", not(singleplayer)))]
+            if dial.is_none() {
                 crate::protocol::detect(&address).await;
             }
             #[cfg(any(feature = "eagler", target_arch = "wasm32"))]

@@ -34,12 +34,6 @@ const STRUCTURE: Set = Set {
 const SETS: [&Set; 2] = [&WORLDGEN, &STRUCTURE];
 
 #[cfg(not(target_arch = "wasm32"))]
-const SINGLEPLAYER_VERSION: &str = "26.3";
-
-#[cfg(not(target_arch = "wasm32"))]
-const VERSION_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-
-#[cfg(not(target_arch = "wasm32"))]
 const DATA_KEY: &str = "data/minecraft/";
 
 pub(crate) enum Error {
@@ -56,15 +50,9 @@ pub(crate) struct Folders {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn ensure() -> Result<Folders, Error> {
-    let missing: Vec<&Set> = SETS
-        .iter()
-        .copied()
-        .filter(|&set| !extracted(set))
-        .collect();
-    if !missing.is_empty() {
-        let jar = client_jar()?;
-        for set in missing {
-            extract_set(set, &jar)?;
+    for set in SETS {
+        if !extracted(set) {
+            return Err(Error::Missing(set.dirs[0]));
         }
     }
     Ok(Folders {
@@ -111,8 +99,13 @@ pub(crate) fn available() -> bool {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn data_root() -> PathBuf {
+    crate::datapack_root().join(super::VERSION)
+}
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn available() -> bool {
-    let data = crate::datapack_root();
+    let data = data_root();
     SETS.iter().all(|set| {
         set.dirs
             .iter()
@@ -146,13 +139,21 @@ fn remove_incomplete(set: &Set) -> Result<(), String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn install(_entries: &[(String, Vec<u8>)]) -> Result<(), String> {
-    ensure().map_err(|e| match e {
-        Error::Missing(dir) => {
-            format!("the {SINGLEPLAYER_VERSION} client jar has no data/minecraft/{dir}")
+pub(crate) fn install_from_jar(jar: &[u8]) -> Result<(), String> {
+    for set in SETS {
+        if extracted(set) {
+            continue;
         }
-        Error::Io(detail) => detail,
-    })?;
+        extract_set(set, jar).map_err(|e| match e {
+            Error::Missing(dir) => {
+                format!(
+                    "the {} client jar has no data/minecraft/{dir}",
+                    super::VERSION
+                )
+            }
+            Error::Io(detail) => detail,
+        })?;
+    }
     Ok(())
 }
 
@@ -188,14 +189,14 @@ fn root(set: &Set) -> PathBuf {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn target(set: &Set) -> PathBuf {
-    root(set).join(SINGLEPLAYER_VERSION)
+    root(set).join(super::VERSION)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn jar_cache() -> PathBuf {
     let root = storage::dir().join("singleplayer");
     let root = std::path::absolute(&root).unwrap_or(root);
-    root.join(format!("minecraft-{SINGLEPLAYER_VERSION}.jar"))
+    root.join(format!("minecraft-{}.jar", super::VERSION))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -210,7 +211,8 @@ fn extract_set(set: &Set, jar: &[u8]) -> Result<(), Error> {
 fn files_from_jar(set: &Set, jar: &[u8]) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     let entries = crate::util::zip::entries(jar).map_err(|e| {
         Error::Io(format!(
-            "the {SINGLEPLAYER_VERSION} client jar is not readable: {e}"
+            "the {} client jar is not readable: {e}",
+            super::VERSION
         ))
     })?;
     let base = format!("{DATA_KEY}{}/", set.base);
@@ -230,8 +232,9 @@ fn files_from_jar(set: &Set, jar: &[u8]) -> Result<Vec<(PathBuf, Vec<u8>)>, Erro
                 .ok_or_else(|| Error::Io(format!("unexpected jar entry {}", entry.name)))?;
             let bytes = crate::util::zip::read(jar, entry).map_err(|e| {
                 Error::Io(format!(
-                    "could not read {} in the {SINGLEPLAYER_VERSION} client jar: {e}",
-                    entry.name
+                    "could not read {} in the {} client jar: {e}",
+                    entry.name,
+                    super::VERSION
                 ))
             })?;
             out.push((relative.to_path_buf(), bytes));
@@ -244,168 +247,10 @@ fn files_from_jar(set: &Set, jar: &[u8]) -> Result<Vec<(PathBuf, Vec<u8>)>, Erro
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn client_jar() -> Result<Vec<u8>, Error> {
-    let (url, sha1, size) = client_jar_info()?;
-    let cache = jar_cache();
-    if let Ok(bytes) = std::fs::read(&cache) {
-        if sha1.is_empty() || crate::util::hash::sha1_hex(&bytes) == sha1 {
-            crate::log_info!(
-                "worlds",
-                "reusing the cached {} client jar at {} ({} bytes)",
-                SINGLEPLAYER_VERSION,
-                cache.display(),
-                bytes.len()
-            );
-            return Ok(bytes);
-        }
-        crate::log_warn!(
-            "worlds",
-            "the cached {} client jar at {} does not match its published sha1; \
-             downloading it again",
-            SINGLEPLAYER_VERSION,
-            cache.display()
-        );
-    }
-    if size > 0 {
-        crate::log_info!(
-            "worlds",
-            "downloading the {} client jar ({size} bytes) from {url}",
-            SINGLEPLAYER_VERSION
-        );
-    } else {
-        crate::log_info!(
-            "worlds",
-            "downloading the {} client jar from {url}",
-            SINGLEPLAYER_VERSION
-        );
-    }
-    let bytes = fetch_blocking(&url)?;
-    if !sha1.is_empty() {
-        let got = crate::util::hash::sha1_hex(&bytes);
-        if got != sha1 {
-            return Err(Error::Io(format!(
-                "the {SINGLEPLAYER_VERSION} client jar from {url} hashed to {got}, \
-                 expected {sha1}"
-            )));
-        }
-    }
-    store_jar_cache(&cache, &bytes);
-    Ok(bytes)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn client_jar_info() -> Result<(String, String, u64), Error> {
-    let manifest_bytes = fetch_blocking(VERSION_MANIFEST)?;
-    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
-        .map_err(|e| Error::Io(format!("the version manifest is not readable: {e}")))?;
-    let meta_url = manifest["versions"]
-        .as_array()
-        .and_then(|versions| {
-            versions
-                .iter()
-                .find(|v| v["id"].as_str() == Some(SINGLEPLAYER_VERSION))
-        })
-        .and_then(|v| v["url"].as_str())
-        .ok_or_else(|| {
-            Error::Io(format!(
-                "the version manifest lists no {SINGLEPLAYER_VERSION}"
-            ))
-        })?
-        .to_owned();
-    let meta_bytes = fetch_blocking(&meta_url)?;
-    let meta: serde_json::Value = serde_json::from_slice(&meta_bytes).map_err(|e| {
-        Error::Io(format!(
-            "the {SINGLEPLAYER_VERSION} version metadata is not readable: {e}"
-        ))
-    })?;
-    let client = &meta["downloads"]["client"];
-    let url = client["url"].as_str().ok_or_else(|| {
-        Error::Io(format!(
-            "the {SINGLEPLAYER_VERSION} metadata names no client download"
-        ))
-    })?;
-    let sha1 = client["sha1"].as_str().unwrap_or("");
-    let size = client["size"].as_u64().unwrap_or(0);
-    Ok((url.to_owned(), sha1.to_owned(), size))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn store_jar_cache(cache: &Path, bytes: &[u8]) {
-    let mut part_os = cache.as_os_str().to_owned();
-    part_os.push(".part");
-    let part = PathBuf::from(part_os);
-    let stored = (|| -> std::io::Result<()> {
-        if let Some(parent) = cache.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&part, bytes)?;
-        std::fs::rename(&part, cache)
-    })();
-    if let Err(e) = stored {
-        let _ = std::fs::remove_file(&part);
-        crate::log_warn!(
-            "worlds",
-            "could not cache the client jar at {}: {e}",
-            cache.display()
-        );
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn fetch_blocking(url: &str) -> Result<Vec<u8>, Error> {
-    let shown = url.to_owned();
-    let url = url.to_owned();
-    match std::thread::Builder::new()
-        .name("worldgen-data".into())
-        .spawn(move || get_blocking(&url))
-    {
-        Ok(handle) => handle
-            .join()
-            .map_err(|_| Error::Io(format!("downloading {shown} panicked")))?,
-        Err(e) => Err(Error::Io(format!(
-            "could not start the download thread for {shown}: {e}"
-        ))),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn get_blocking(url: &str) -> Result<Vec<u8>, Error> {
-    let resp = http_client()?
-        .get(url)
-        .send()
-        .map_err(|e| Error::Io(format!("could not download {url}: {e}")))?
-        .error_for_status()
-        .map_err(|e| Error::Io(format!("could not download {url}: {e}")))?;
-    resp.bytes()
-        .map(|b| b.to_vec())
-        .map_err(|e| Error::Io(format!("could not download {url}: {e}")))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn http_client() -> Result<&'static reqwest::blocking::Client, Error> {
-    static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> =
-        std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            crate::install_crypto_provider();
-            let builder =
-                reqwest::blocking::Client::builder().user_agent(crate::platform::http::USER_AGENT);
-            #[cfg(target_os = "android")]
-            let builder = match crate::android_tls_config() {
-                Some(tls) => builder.tls_backend_preconfigured(tls),
-                None => builder,
-            };
-            builder.build().map_err(|e| e.to_string())
-        })
-        .as_ref()
-        .map_err(|e| Error::Io(format!("could not create the HTTP client: {e}")))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf, String> {
     let root = root(set);
-    let target = root.join(SINGLEPLAYER_VERSION);
-    let stale_prefix = format!("{SINGLEPLAYER_VERSION}.tmp-");
+    let target = root.join(super::VERSION);
+    let stale_prefix = format!("{}.tmp-", super::VERSION);
     for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
         if entry
             .file_name()
@@ -415,7 +260,7 @@ fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf, String>
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
-    let staged = root.join(format!("{SINGLEPLAYER_VERSION}.tmp-{}", std::process::id()));
+    let staged = root.join(format!("{}.tmp-{}", super::VERSION, std::process::id()));
     let written = write_all(&staged, files).and_then(|()| std::fs::rename(&staged, &target));
     if let Err(e) = written {
         let _ = std::fs::remove_dir_all(&staged);
@@ -436,7 +281,7 @@ fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf, String>
 
 #[cfg(target_arch = "wasm32")]
 fn collect(set: &Set) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
-    let data = crate::datapack_root();
+    let data = data_root();
     let base = data.join(set.base);
     let mut out = Vec::new();
     for &dir in set.dirs {

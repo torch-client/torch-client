@@ -437,6 +437,15 @@ pub(crate) fn record_velocity(id: i32, delta: azalea_core::position::Vec3) {
         .insert(id, ([delta.x, delta.y, delta.z], seq));
 }
 
+pub(crate) fn record_velocity_add(id: i32, delta: azalea_core::position::Vec3) {
+    let seq = VELOCITY_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut velocities = velocities().lock().unwrap();
+    let entry = velocities.entry(id).or_insert(([0.0, 0.0, 0.0], seq));
+    let [x, y, z] = entry.0;
+    entry.0 = [x + delta.x, y + delta.y, z + delta.z];
+    entry.1 = seq;
+}
+
 global! {
 pub(crate) fn add_entity_data() -> SideMutex<HashMap<i32, i32>>
 }

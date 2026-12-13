@@ -94,3 +94,4 @@ To build without the default features, add `--no-default-features` and list the 
 - **Say how you tested it**, name the setup, "tested" on it's own isn't enough
 - **Avoid new dependencies, downloads or tooling files**, ask before
 - **No comments in code**, unless something cannot be understood without one.
+- **State why you added each change**

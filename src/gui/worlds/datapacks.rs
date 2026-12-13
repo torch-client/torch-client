@@ -145,6 +145,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn typing(&self) -> bool {
+        self.search.focused
+    }
+
     pub fn open(&mut self, selected: &[String]) {
         self.opened = selected.to_vec();
         self.search =

@@ -59,6 +59,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn typing(&self) -> bool {
+        self.search.focused || self.boxes.iter().any(|b| b.focused)
+    }
+
     pub fn open(&mut self, changed: &BTreeMap<String, String>) {
         let mut search = TextBox::bordered(MAX_LEN, &translate("gui.game_rule.search", &[]));
         search.focus();

@@ -148,6 +148,10 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) fn search_focused(&self) -> bool {
+        self.search.focused
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }

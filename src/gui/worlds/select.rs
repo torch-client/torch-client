@@ -84,6 +84,10 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) fn search_focused(&self) -> bool {
+        self.search.focused
+    }
+
     pub fn open(&mut self) {
         *self = State::default();
         self.search.placeholder = label!("gui.selectWorld.search").to_owned();

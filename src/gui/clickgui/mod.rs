@@ -1145,6 +1145,15 @@ impl ClickGuiState {
         }
     }
 
+    pub(crate) fn text_focused(&self) -> bool {
+        match self.keys() {
+            Keys::Search | Keys::Field | Keys::Number | Keys::Overlay => true,
+            #[cfg(lua_mods)]
+            Keys::ModEditor => true,
+            Keys::Capture(_) | Keys::Nothing => false,
+        }
+    }
+
     fn block_open(&self, id: ModuleIx) -> bool {
         self.tab == Tab::Modules
             && self.expanded == Some(id)
@@ -3542,6 +3551,14 @@ mod tests {
             "below a log track's floor"
         );
         assert_eq!(track_t_of(5.0, 5.0, 5.0, true), 0.0, "zero-width log track");
+    }
+
+    #[test]
+    fn text_focused_follows_keys_classification() {
+        let mut state = ClickGuiState::default();
+        assert!(state.text_focused());
+        state.tab = Tab::Config;
+        assert!(!state.text_focused());
     }
 
     #[test]

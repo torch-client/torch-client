@@ -214,6 +214,10 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) fn typing(&self) -> bool {
+        self.tab == BROWSE_TAB && self.search.focused
+    }
+
     pub fn open(&mut self) {
         if !self.tags_requested {
             self.tags_requested = true;

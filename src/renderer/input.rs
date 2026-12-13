@@ -1545,6 +1545,8 @@ pub(super) fn toggle_screen(
     {
         let click_gui = state.keybinds.just(Action::ClickGui, &keys, &buttons);
         if state.screen == Screen::ClickGui {
+            let click_gui = click_gui
+                && !(state.clickgui.look().unlock_right_shift && state.typing_somewhere());
             #[cfg(lua_mods)]
             let click_gui = click_gui && !state.clickgui.typing();
             let escape =

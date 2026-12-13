@@ -33,6 +33,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn typing(&self) -> bool {
+        self.name.focused
+    }
+
     pub fn open(&mut self, world: &WorldSummary) {
         self.folder = world.folder.clone();
         self.name = TextBox::bordered(NAME_MAX_LEN, "");

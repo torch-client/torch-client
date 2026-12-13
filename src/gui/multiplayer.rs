@@ -126,6 +126,29 @@ impl Default for MenuState {
 }
 
 impl MenuState {
+    pub(crate) fn direct_focused(&self) -> bool {
+        self.direct.focused
+    }
+
+    pub(crate) fn manage_focused(&self) -> bool {
+        self.name.focused || self.address.focused
+    }
+
+    #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
+    pub(crate) fn custom_proxy_focused(&self) -> bool {
+        self.custom_name.focused || self.custom_url.focused
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_direct_for_test(&mut self) {
+        self.direct.focus();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_name_for_test(&mut self) {
+        self.name.focus();
+    }
+
     pub fn ensure_loaded(&mut self) {
         if self.loaded {
             return;

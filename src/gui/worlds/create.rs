@@ -71,6 +71,10 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) fn typing(&self) -> bool {
+        (self.tab == GAME_TAB && self.name.focused) || (self.tab == WORLD_TAB && self.seed.focused)
+    }
+
     pub fn open_fresh(&mut self) {
         *self = State::default();
         self.settings.name = label!("selectWorld.newWorld").to_owned();

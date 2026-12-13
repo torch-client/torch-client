@@ -90,6 +90,12 @@ pub struct Outcome {
 }
 
 impl DialogState {
+    pub(crate) fn typing(&self) -> bool {
+        self.inputs
+            .iter()
+            .any(|i| matches!(i, InputState::Text(f) if f.focused))
+    }
+
     pub fn show(&mut self, dialog: Arc<Dialog>, current: Screen) {
         if current != Screen::Dialog {
             self.parent = current;

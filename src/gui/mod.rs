@@ -1716,6 +1716,50 @@ impl GuiState {
         let ui_utils_typing = self.ui_utils.holds_keyboard();
         #[cfg(not(feature = "ui_utils"))]
         let ui_utils_typing = false;
+        #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
+        let custom_proxy_typing =
+            self.screen == Screen::CustomProxy && self.menu.custom_proxy_focused();
+        #[cfg(not(any(feature = "eagler", target_arch = "wasm32")))]
+        let custom_proxy_typing = false;
+        #[cfg(feature = "asset_download")]
+        let language_typing = self.screen == Screen::Language && self.language.search_focused();
+        #[cfg(not(feature = "asset_download"))]
+        let language_typing = false;
+        #[cfg(singleplayer)]
+        let worlds_typing = (self.screen == Screen::SelectWorld
+            && self.worlds.select.search_focused())
+            || (self.screen == Screen::CreateWorld && self.worlds.create.typing())
+            || (self.screen == Screen::EditWorld && self.worlds.edit.typing())
+            || (self.screen == Screen::WorldGameRules && self.worlds.gamerules.typing())
+            || (self.screen == Screen::InWorldGameRules && self.worlds.gamerules.typing())
+            || (self.screen == Screen::WorldDataPacks && self.worlds.datapacks.typing())
+            || (self.screen == Screen::WorldFlat && self.worlds.flat.typing())
+            || (self.screen == Screen::WorldBuffet && self.worlds.buffet.typing());
+        #[cfg(not(singleplayer))]
+        let worlds_typing = false;
+        #[cfg(resource_packs)]
+        let resource_packs_typing =
+            self.screen == Screen::ResourcePacks && self.resourcepacks.search_focused();
+        #[cfg(not(resource_packs))]
+        let resource_packs_typing = false;
+        #[cfg(explore_modrinth)]
+        let explore_packs_typing =
+            self.screen == Screen::ExplorePacks && self.explore_packs.typing();
+        #[cfg(not(explore_modrinth))]
+        let explore_packs_typing = false;
+        #[cfg(feature = "shader_support")]
+        let shader_packs_typing =
+            self.screen == Screen::ShaderPacks && self.shaderpacks.search_focused();
+        #[cfg(not(feature = "shader_support"))]
+        let shader_packs_typing = false;
+        #[cfg(lua_mods)]
+        let lua_list_typing = self.screen == Screen::LuaList && self.lua_list.typing();
+        #[cfg(not(lua_mods))]
+        let lua_list_typing = false;
+        #[cfg(feature = "click_gui")]
+        let click_gui_typing = self.screen == Screen::ClickGui && self.clickgui.text_focused();
+        #[cfg(not(feature = "click_gui"))]
+        let click_gui_typing = false;
         self.screen.chat_open()
             || self.anvil_typing()
             || (self.screen == Screen::Creative && self.creative.search_focused())
@@ -1725,6 +1769,20 @@ impl GuiState {
             )
             || self.screen.is_op_block_editor()
             || ui_utils_typing
+            || (self.screen == Screen::DirectConnect && self.menu.direct_focused())
+            || (self.screen == Screen::ManageServer && self.menu.manage_focused())
+            || custom_proxy_typing
+            || (self.screen == Screen::EditProfile && self.profile.username_focused())
+            || language_typing
+            || worlds_typing
+            || resource_packs_typing
+            || explore_packs_typing
+            || shader_packs_typing
+            || (self.screen == Screen::Dialog && self.dialog.typing())
+            || lua_list_typing
+            || (matches!(self.screen, Screen::Inventory | Screen::Container(_))
+                && self.recipe_book.search_focused())
+            || click_gui_typing
     }
 
     pub fn screen_is_menu(&self) -> bool {
@@ -1889,6 +1947,30 @@ mod tests {
         assert_eq!(snap.hotbar(3).item, "diamond_pickaxe");
         assert_eq!(snap.offhand().item, "shield");
         assert!(snap.hotbar(0).is_empty());
+    }
+
+    #[test]
+    fn typing_somewhere_is_false_by_default() {
+        assert!(!GuiState::default().typing_somewhere());
+    }
+
+    #[test]
+    fn typing_somewhere_tracks_direct_connect_focus() {
+        let mut state = GuiState::default();
+        state.menu.focus_direct_for_test();
+        assert!(!state.typing_somewhere());
+        state.screen = Screen::DirectConnect;
+        assert!(state.typing_somewhere());
+        state.screen = Screen::Multiplayer;
+        assert!(!state.typing_somewhere());
+    }
+
+    #[test]
+    fn typing_somewhere_tracks_manage_server_name_focus() {
+        let mut state = GuiState::default();
+        state.menu.focus_name_for_test();
+        state.screen = Screen::ManageServer;
+        assert!(state.typing_somewhere());
     }
 }
 

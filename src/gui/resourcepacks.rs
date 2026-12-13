@@ -145,6 +145,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn search_focused(&self) -> bool {
+        self.search.focused
+    }
+
     pub fn open(&mut self) {
         self.saved = resourcepacks::selected();
         self.load(&self.saved.clone());

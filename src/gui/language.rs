@@ -54,6 +54,10 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) fn search_focused(&self) -> bool {
+        self.search.focused
+    }
+
     pub fn open(&mut self) {
         language::retry();
         language::request_list();

@@ -69,6 +69,10 @@ fn read_dropped(paths: &[PathBuf]) -> Result<(String, Vec<u8>), String> {
 }
 
 impl LuaListState {
+    pub(crate) fn typing(&self) -> bool {
+        self.field.focused
+    }
+
     pub fn close(&mut self) {
         self.drag = None;
         self.canvas_press = None;

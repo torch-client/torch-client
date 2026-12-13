@@ -359,6 +359,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn typing(&self) -> bool {
+        self.presets.as_ref().is_some_and(|p| p.export.focused)
+    }
+
     pub fn open(&mut self, current: &str) {
         *self = State {
             settings: Settings::default().read_share(current),

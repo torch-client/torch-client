@@ -71,6 +71,10 @@ impl Default for ProfileState {
 }
 
 impl ProfileState {
+    pub(crate) fn username_focused(&self) -> bool {
+        self.username.focused
+    }
+
     pub fn starting(first_run: bool, pending_connect: Option<String>) -> ProfileState {
         let mut state = ProfileState {
             first_run,

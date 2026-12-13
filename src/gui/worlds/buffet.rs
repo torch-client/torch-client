@@ -118,6 +118,10 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn typing(&self) -> bool {
+        self.search.focused
+    }
+
     pub fn open(&mut self, current: &str) {
         let biome = if current.is_empty() {
             "minecraft:plains".to_owned()

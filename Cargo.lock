@@ -6582,6 +6582,7 @@ dependencies = [
  "sha1",
  "sha2",
  "simdnbt",
+ "socket2",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",

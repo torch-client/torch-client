@@ -13,6 +13,7 @@
   "gui.multiplayer.proxy_url": "Proxy URL",
   "gui.multiplayer.wisp_hint": "Must be a Wisp protocol proxy: wss://host/",
   "gui.multiplayer.java_hint": "Join java servers using: java://[server-ip]",
+  "gui.multiplayer.lan_scanning": "Scanning for games on your local network",
   "gui.packs.choose_files": "Choose Files...",
   "gui.packs.in_memory": "Kept until this tab closes",
   "gui.packs.failed": "%s failed to load. Check the log.",

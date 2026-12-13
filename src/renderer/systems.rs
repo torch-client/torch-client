@@ -2132,10 +2132,12 @@ pub(super) fn enter_screen(
     if state.screen == crate::gui::Screen::LuaList && next != state.screen {
         state.lua_list.close();
     }
+    #[cfg(feature = "lan_discovery")]
     if state.screen == crate::gui::Screen::Multiplayer && next != state.screen {
         crate::gui::lan::stop();
         state.menu.clear_lan();
     }
+    #[cfg(feature = "lan_discovery")]
     if next == crate::gui::Screen::Multiplayer && state.screen != next {
         crate::gui::lan::start();
     }

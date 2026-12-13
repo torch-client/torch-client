@@ -45,6 +45,7 @@ pub mod hud;
 pub mod hud_editor;
 pub mod hud_layout;
 pub mod keybinds;
+#[cfg(feature = "lan_discovery")]
 pub mod lan;
 #[cfg(feature = "asset_download")]
 pub mod language;

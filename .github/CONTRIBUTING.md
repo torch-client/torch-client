@@ -74,6 +74,7 @@ tools/build_web.sh --features webgpu
 | `deadlock-detection` | off | Names the threads involved when the client freezes on a lock. |
 | `alloc_diag` | off | Heap usage rows on the F3 screen. |
 | `budget` | off | Per-frame timing breakdown. |
+| `lan_discovery` | off | Discovers vanilla LAN worlds in the multiplayer list over UDP multicast 224.0.2.60:4445. On in the desktop and desktop_clickgui presets. |
 
 Each release build is one preset, on top of the default features:
 

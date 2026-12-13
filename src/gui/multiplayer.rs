@@ -1,4 +1,5 @@
 use crate::gui::focus;
+#[cfg(feature = "lan_discovery")]
 use crate::gui::lan;
 use crate::gui::options::{self, SCROLLBAR_GAP};
 use crate::gui::painter::Painter;
@@ -65,6 +66,8 @@ const MOTD_INSET: f32 = ICON_SIZE + 2.0;
 const MOTD_LINES: usize = 2;
 const MOTD_Y: f32 = 12.0;
 const LINE_H: f32 = 9.0;
+#[cfg(feature = "lan_discovery")]
+const SCANNING_H: f32 = 13.0;
 const REASON_W: f32 = 200.0;
 const VERSION_W: f32 = 64.0;
 const VERSION_X: f32 = 4.0;
@@ -82,6 +85,7 @@ const NAME_MAX_LEN: usize = 32;
 
 pub struct MenuState {
     pub servers: Vec<ServerEntry>,
+    #[cfg(feature = "lan_discovery")]
     lan: Vec<ServerEntry>,
     loaded: bool,
     pub selected: Option<usize>,
@@ -106,6 +110,7 @@ impl Default for MenuState {
     fn default() -> MenuState {
         MenuState {
             servers: Vec::new(),
+            #[cfg(feature = "lan_discovery")]
             lan: Vec::new(),
             loaded: false,
             selected: None,
@@ -141,8 +146,19 @@ impl MenuState {
         serverlist::save(&self.servers);
     }
 
+    #[cfg(feature = "lan_discovery")]
     fn refresh_lan(&mut self) {
-        let next: Vec<ServerEntry> = lan::snapshot()
+        let found = lan::snapshot();
+        if found.len() == self.lan.len()
+            && found.iter().zip(&self.lan).all(|(found, entry)| {
+                found.motd == entry.name
+                    && found.address == entry.address
+                    && !self.servers.iter().any(|e| e.address == found.address)
+            })
+        {
+            return;
+        }
+        let next: Vec<ServerEntry> = found
             .into_iter()
             .filter(|found| !self.servers.iter().any(|e| e.address == found.address))
             .map(|found| ServerEntry {
@@ -159,6 +175,7 @@ impl MenuState {
         self.lan = next;
     }
 
+    #[cfg(feature = "lan_discovery")]
     pub fn clear_lan(&mut self) {
         for entry in &self.lan {
             ping::forget(&entry.address);
@@ -166,10 +183,17 @@ impl MenuState {
         self.lan.clear();
     }
 
+    #[cfg(feature = "lan_discovery")]
     fn total_rows(&self) -> usize {
         self.servers.len() + self.lan.len()
     }
 
+    #[cfg(not(feature = "lan_discovery"))]
+    fn total_rows(&self) -> usize {
+        self.servers.len()
+    }
+
+    #[cfg(feature = "lan_discovery")]
     fn row_entry(&self, index: usize) -> Option<&ServerEntry> {
         if let Some(entry) = self.servers.get(index) {
             return Some(entry);
@@ -177,8 +201,17 @@ impl MenuState {
         self.lan.get(index - self.servers.len())
     }
 
+    #[cfg(not(feature = "lan_discovery"))]
+    fn row_entry(&self, index: usize) -> Option<&ServerEntry> {
+        self.servers.get(index)
+    }
+
     fn is_saved_row(&self, index: usize) -> bool {
         index < self.servers.len()
+    }
+
+    fn content_height(&self) -> f32 {
+        list_content_height(self.total_rows()) + scanning_h()
     }
 
     fn begin_add(&mut self) {
@@ -280,6 +313,16 @@ pub(in crate::gui) fn clamp_list_scroll(scroll: &mut f32, rows: usize, list_h: f
     *scroll = scroll.clamp(0.0, list_max_scroll(rows, list_h));
 }
 
+#[cfg(feature = "lan_discovery")]
+fn scanning_h() -> f32 {
+    SCANNING_H
+}
+
+#[cfg(not(feature = "lan_discovery"))]
+fn scanning_h() -> f32 {
+    0.0
+}
+
 pub fn valid_address(s: &str) -> bool {
     let s = s.trim();
     if s.is_empty() {
@@ -333,13 +376,14 @@ pub(in crate::gui) fn arrow_select(
 
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     state.menu.ensure_loaded();
+    #[cfg(feature = "lan_discovery")]
     lan::start();
+    #[cfg(feature = "lan_discovery")]
     state.menu.refresh_lan();
     menu::background(p, ctx.vw, ctx.vh);
 
     if state.menu.confirm_delete.is_some() {
         draw_delete_confirm(p, state, ctx);
-        stop_if_leaving(state);
         return;
     }
 
@@ -363,14 +407,6 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     if !dropped {
         handle_list_keys(state, ctx, list_focused);
-    }
-    stop_if_leaving(state);
-}
-
-fn stop_if_leaving(state: &mut GuiState) {
-    if state.nav.is_some() || state.connect.is_some() {
-        lan::stop();
-        state.menu.clear_lan();
     }
 }
 
@@ -562,6 +598,11 @@ fn row_rect(vw: f32, ly: f32, scroll: f32, index: usize) -> (f32, f32) {
     )
 }
 
+#[cfg(feature = "lan_discovery")]
+fn scanning_y(ly: f32, scroll: f32, total: usize) -> f32 {
+    ly + CONTENT_PAD - scroll + total as f32 * ROW_H + 2.0
+}
+
 fn draw_rows(
     p: &mut Painter,
     state: &mut GuiState,
@@ -582,7 +623,8 @@ fn draw_rows(
     } = state;
     let total = st.total_rows();
     let saved = st.servers.len();
-    clamp_list_scroll(&mut st.scroll, total, lh);
+    let max_scroll = (st.content_height() - lh).max(0.0);
+    st.scroll = st.scroll.clamp(0.0, max_scroll);
 
     let mut click_join: Option<usize> = None;
     let mut swap: Option<(usize, i32)> = None;
@@ -606,12 +648,12 @@ fn draw_rows(
         let Some(entry) = st.row_entry(i) else {
             continue;
         };
+        let is_lan = !st.is_saved_row(i);
         if let Some(tip) = draw_row_content(p, entry, cx, cy, cw, cursor) {
             tooltip = Some(tip);
         }
 
         if hovered {
-            let is_lan = !st.is_saved_row(i);
             let raw_action = icon_action(ctx, cx, cy);
             let action = if is_lan && raw_action != Some(IconAction::Join) {
                 None
@@ -619,7 +661,9 @@ fn draw_rows(
                 raw_action
             };
             let count = if is_lan { total } else { saved };
-            draw_icon_overlay(p, cx, cy, action, i, count);
+            if !is_lan || action == Some(IconAction::Join) {
+                draw_icon_overlay(p, cx, cy, action, i, count);
+            }
             if ctx.input.left_click
                 && let Some(action) = action
             {
@@ -639,6 +683,8 @@ fn draw_rows(
             }
         }
     }
+    #[cfg(feature = "lan_discovery")]
+    draw_scanning(p, ctx, ly, total, st.scroll);
     p.pop_clip(guard);
 
     if let Some((i, delta)) = swap {
@@ -652,6 +698,18 @@ fn draw_rows(
         *nav = Some(Screen::None);
     }
     (tooltip, list_focused)
+}
+
+#[cfg(feature = "lan_discovery")]
+fn draw_scanning(p: &mut Painter, ctx: &ScreenCtx, ly: f32, total: usize, scroll: f32) {
+    let y = scanning_y(ly, scroll, total);
+    p.text_centered(
+        crate::lang::tr!("gui.multiplayer.lan_scanning"),
+        row_left(ctx.vw) + ROW_W / 2.0,
+        y,
+        0xA0A0A0,
+        true,
+    );
 }
 
 type Tooltip = Vec<Vec<Span>>;
@@ -820,7 +878,7 @@ fn draw_icon_overlay(
 }
 
 fn draw_scrollbar(p: &mut Painter, st: &mut MenuState, ctx: &ScreenCtx, list_h: f32, locked: bool) {
-    let content_h = list_content_height(st.total_rows());
+    let content_h = st.content_height();
     list_scrollbar(
         p,
         ctx,
@@ -934,11 +992,15 @@ fn draw_footer(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: b
         state.nav = Some(Screen::ManageServer);
     }
     if delete && let Some(i) = saved_selected {
-        state.menu.confirm_delete_text = crate::gui::tooltip::translate(
-            "selectServer.deleteWarning",
-            &[serverlist::display_name(&state.menu.servers[i]).to_string()],
-        );
-        state.menu.confirm_delete = Some(i);
+        let name = state
+            .menu
+            .row_entry(i)
+            .map(|entry| serverlist::display_name(entry).to_string());
+        if let Some(name) = name {
+            state.menu.confirm_delete_text =
+                crate::gui::tooltip::translate("selectServer.deleteWarning", &[name]);
+            state.menu.confirm_delete = Some(i);
+        }
     }
     if refresh {
         ping::refresh();
@@ -1221,6 +1283,7 @@ mod tests {
         assert_eq!(st.scroll, 164.0);
     }
 
+    #[cfg(feature = "lan_discovery")]
     #[test]
     fn lan_rows_follow_the_saved_rows() {
         let mut st = MenuState::default();
@@ -1241,6 +1304,44 @@ mod tests {
         assert!(st.row_entry(2).is_none());
         assert!(st.is_saved_row(0));
         assert!(!st.is_saved_row(1));
+    }
+
+    #[cfg(feature = "lan_discovery")]
+    #[test]
+    fn scanning_line_trails_the_lan_rows() {
+        let mut st = MenuState::default();
+        st.loaded = true;
+        st.servers = vec![ServerEntry {
+            name: "saved".into(),
+            address: "saved.example.com".into(),
+            ..Default::default()
+        }];
+        st.lan = vec![ServerEntry {
+            name: "world".into(),
+            address: "192.168.1.5:25565".into(),
+            ..Default::default()
+        }];
+        assert_eq!(row_rect(854.0, 100.0, 0.0, 0).1, 100.0 + CONTENT_PAD);
+        assert_eq!(
+            row_rect(854.0, 100.0, 0.0, 1).1,
+            100.0 + CONTENT_PAD + ROW_H
+        );
+        assert_eq!(
+            row_rect(854.0, 100.0, 10.0, 1).1,
+            100.0 + CONTENT_PAD - 10.0 + ROW_H
+        );
+        assert_eq!(
+            scanning_y(100.0, 0.0, st.total_rows()),
+            100.0 + CONTENT_PAD + 2.0 * ROW_H + 2.0
+        );
+        assert_eq!(
+            scanning_y(100.0, 10.0, st.total_rows()),
+            100.0 + CONTENT_PAD - 10.0 + 2.0 * ROW_H + 2.0
+        );
+        assert_eq!(
+            st.content_height(),
+            list_content_height(st.total_rows()) + SCANNING_H
+        );
     }
 
     #[test]

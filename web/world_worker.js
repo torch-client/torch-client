@@ -181,7 +181,10 @@ function clockNow(id) {
     case CLOCK_MONOTONIC:
     case CLOCK_PROCESS_CPUTIME:
     case CLOCK_THREAD_CPUTIME:
-      return BigInt(Math.floor((performance.timeOrigin + performance.now()) * 1e6));
+      return (
+        BigInt(Math.trunc(performance.timeOrigin)) * 1000000n +
+        BigInt(Math.floor(performance.now() * 1e6))
+      );
     default:
       return -1n;
   }
@@ -244,17 +247,16 @@ function fdWrite(fd, iovs, count, writtenPtr) {
   if (fd !== 1 && fd !== 2) return call(OP_WRITE, fd, iovs, count, writtenPtr);
   iovs >>>= 0;
   count >>>= 0;
-  const v = view();
-  const all = bytes();
   let total = 0;
   for (let i = 0; i < count; i++) {
+    const v = view();
     const ptr = v.getUint32(iovs + i * 8, true);
     const len = v.getUint32(iovs + i * 8 + 4, true);
     if (len === 0) continue;
-    consoleWrite(fd, all.slice(ptr, ptr + len));
+    consoleWrite(fd, bytes().slice(ptr, ptr + len));
     total += len;
   }
-  v.setUint32(writtenPtr >>> 0, total, true);
+  view().setUint32(writtenPtr >>> 0, total, true);
   return E.SUCCESS;
 }
 
@@ -519,8 +521,15 @@ function fatal(why) {
   complain(why);
   self.postMessage({ t: "fatal", error });
   finished = true;
+  self.onmessage = null;
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = 0;
+  if (fsWorker) {
+    fsWorker.terminate();
+    fsWorker = null;
+  }
+  for (const worker of threads.values()) worker.terminate();
+  threads.clear();
 }
 
 async function loadModule(cacheName, url) {
@@ -670,7 +679,7 @@ function writeToWorld(data) {
 }
 
 function applyPage(m) {
-  if (!m || typeof m !== "object") return;
+  if (finished || !m || typeof m !== "object") return;
   try {
     switch (m.t) {
       case "write":

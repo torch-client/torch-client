@@ -88,6 +88,9 @@ Each release build is one preset, on top of the default features:
 
 To build without the default features, add `--no-default-features` and list the ones you want.
 
-## AI_assisted contributions
+## AI-assisted contributions
 - **Test it yourself**, untested code will be closed.
 - **Answer reviews yourself**, do not be a [meat proxy](https://dontbeameatproxy.com/).
+- **Say how you tested it**, name the setup, "tested" on it's own isn't enough
+- **Avoid new dependencies, downloads or tooling files**, ask before
+- **No comments in code**, unless something cannot be understood without one.

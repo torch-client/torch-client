@@ -10,6 +10,7 @@ self.onmessage = async (first) => {
     await init({ module_or_path: first.data.module });
     start_mesh_worker(new Uint8Array(first.data.assets));
   } catch (e) {
+    queued.length = 0;
     self.postMessage(`${e}`);
     self.onmessage = null;
     return;
@@ -20,6 +21,8 @@ self.onmessage = async (first) => {
     queued.length = 0;
     return;
   }
-  for (const e of queued) handler(e);
-  queued.length = 0;
+  for (const e of queued.splice(0)) {
+    if (self.onmessage !== handler) break;
+    handler(e);
+  }
 };

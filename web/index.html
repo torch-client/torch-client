@@ -49,6 +49,7 @@
   #logbar button {
     font: inherit; font-size: 11px; color: #ddd; background: #222;
     border: 1px solid #555; border-radius: 3px; padding: 4px 8px;
+    cursor: pointer;
   }
   #logbar #count { font-size: 11px; color: #888; margin-left: auto; }
 
@@ -75,7 +76,15 @@
 <canvas id="canvas" hidden></canvas>
 
 <script type="module">
-  import init, { start_web, take_web_assets, asset_cache_key, ships_assets, seed_mod_file, stored_assets_loaded } from "./torch-client.js";
+  import init, * as torch from "./torch-client.js";
+  import {
+    start_web,
+    take_web_assets,
+    asset_cache_key,
+    ships_assets,
+    seed_mod_file,
+    stored_assets_loaded,
+  } from "./torch-client.js";
 
   globalThis.torchWorker = "./worker.js";
   globalThis.torchSeedWorker = "./seed_worker.js";
@@ -86,13 +95,14 @@
 
   const status = document.getElementById("status");
   const label = document.getElementById("label");
+  const bar = document.getElementById("bar");
   const fill = document.getElementById("fill");
   const pct = document.getElementById("pct");
   const consoleEl = document.getElementById("console");
   const countEl = document.getElementById("count");
   const canvas = document.getElementById("canvas");
 
-  if (navigator.maxTouchPoints > 0) {
+  if (window.matchMedia("(pointer: coarse)").matches) {
     let held = { key: null, w: 0, h: 0 };
     const hold = () => {
       const body = document.body;
@@ -154,8 +164,26 @@
     if (line.includes("= PANIC =")) dismissed = false;
     if (problem && !dismissed) status.classList.remove("quiet");
   };
-  const format = (args) => args.map((a) => (a instanceof Error ? a.message : String(a))).join(" ");
-  for (const [method, prefix] of [["log", ""], ["warn", "warn: "], ["error", "error: "]]) {
+  const stringifyArg = (a) => {
+    if (a instanceof Error) return a.message;
+    if (a !== null && typeof a === "object") {
+      try { return JSON.stringify(a); } catch {}
+    }
+    return String(a);
+  };
+  const format = (args) => {
+    const rest = [...args];
+    if (typeof rest[0] === "string" && rest[0].includes("%c")) {
+      let styles = 0;
+      rest[0] = rest[0].replace(/%c/g, () => {
+        styles++;
+        return "";
+      });
+      if (styles > 0) rest.splice(1, styles);
+    }
+    return rest.map(stringifyArg).join(" ").trim();
+  };
+  for (const [method, prefix] of [["log", ""], ["info", ""], ["warn", "warn: "], ["error", "error: "]]) {
     const real = console[method].bind(console);
     console[method] = (...args) => {
       real(...args);
@@ -164,7 +192,7 @@
     };
   }
   window.addEventListener("error", (e) => logTail(`error: ${e.message}`, true));
-  window.addEventListener("unhandledrejection", (e) => logTail(`error: ${e.reason}`, true));
+  window.addEventListener("unhandledrejection", (e) => logTail(`error: ${stringifyArg(e.reason)}`, true));
   canvas.addEventListener("webglcontextlost", (e) => {
     logTail(`error: WebGL context lost (${e.statusMessage || "no reason given"})`, true);
   });
@@ -178,9 +206,15 @@
       fill.style.width = `${p}%`;
       pct.textContent = `${p}% (${mb(loaded)}/${mb(total)} MB)`;
     } else {
-      fill.style.width = "100%";
-      pct.textContent = `${mb(loaded)} MB`;
+      fill.style.width = loaded > 0 ? "100%" : "0%";
+      pct.textContent = loaded > 0 ? `${mb(loaded)} MB` : "0%";
     }
+  };
+
+  let allowUnload = false;
+  const reloadPage = () => {
+    allowUnload = true;
+    location.reload();
   };
 
   const DB = "torch-client";
@@ -233,13 +267,13 @@
     } catch (e) {
       console.warn("could not clear the stored assets:", e);
     }
-    location.reload();
+    reloadPage();
   };
 
   window.keepStoredAssets = () => keepAssets();
 
   window.keepStoredAssetsAndReload = async () => {
-    if (await keepAssets()) location.reload();
+    if (await keepAssets()) reloadPage();
   };
 
   const MODS_DB = "torch-client-mods";
@@ -253,7 +287,7 @@
     put: (path, bytes) => keepMod((store) => store.put(bytes, path)),
     mkdir: (path) => keepMod((store) => store.put(null, path)),
     remove: (path) => keepMod((store) => {
-      store.delete(IDBKeyRange.bound(`${path}/`, `${path}/￿`));
+      store.delete(IDBKeyRange.bound(`${path}/`, `${path}0`, false, true));
       return store.delete(path);
     }),
   };
@@ -333,7 +367,7 @@
   async function fetchModule(onProgress) {
     let packed = null;
     let failure = null;
-    for (const name of new Set([MODULE, `${MODULE_BASE}.gz`, MODULE_BASE])) {
+    for (const name of [MODULE, MODULE_BASE]) {
       packed = await fetchWithProgress(`./${name}`, onProgress).catch((e) => {
         failure = e;
         return null;
@@ -352,27 +386,35 @@
 
   const user = params.get("user") ?? "";
   const server = params.get("server") ?? "";
+  let started = false;
 
   try {
     say("loading the client…");
     const wasmBytes = await fetchModule(progress);
     await init({ module_or_path: wasmBytes });
 
-    say("downloading assets…");
-    progress(0, 1);
+    say("checking assets…");
     let assets = await storedAssets();
     const fromStore = assets !== null;
     if (assets) {
+      bar.hidden = true;
+      pct.hidden = true;
       say(`using the ${(assets.length / 1048576).toFixed(1)} MB stored earlier…`);
     } else if (ships_assets()) {
+      say("downloading assets…");
+      progress(0, 0);
       const assetBytes = await fetchWithProgress("./assets.bin", progress).catch(() => null);
       assets = assetBytes ? new Uint8Array(assetBytes) : new Uint8Array();
     } else {
+      bar.hidden = true;
+      pct.hidden = true;
       assets = new Uint8Array();
     }
 
     await restoreMods();
 
+    bar.hidden = true;
+    pct.hidden = true;
     say("initializing client, this may take a moment…");
     await new Promise((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -381,6 +423,7 @@
     canvas.hidden = false;
     try {
       start_web(assets, user, server);
+      started = true;
     } catch (e) {
       let rejected = true;
       try { rejected = !stored_assets_loaded(); } catch {}
@@ -392,7 +435,7 @@
       throw e;
     }
     label.remove();
-    document.getElementById("bar").remove();
+    bar.remove();
     pct.remove();
     status.classList.add("overlay");
     if (!forceLog) status.classList.add("quiet");
@@ -403,14 +446,14 @@
   }
 
   window.addEventListener("beforeunload", (event) => {
+    if (allowUnload) return;
     event.preventDefault();
     event.returnValue = "";
   });
 
   document.addEventListener("paste", (event) => {
+    if (!started) return;
     const text = event.clipboardData?.getData("text") ?? "";
-    if (text) {
-      import("./torch-client.js").then((m) => m.on_paste?.(text));
-    }
+    if (text) torch.on_paste?.(text);
   });
 </script>

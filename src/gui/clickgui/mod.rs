@@ -1645,11 +1645,7 @@ impl ClickGuiState {
             let look = self.look;
             if self.look.modern_layout {
                 p.rounded_rect(GAP, y, BUTTON_W, BUTTON_H, TAB_RADIUS, look.header());
-                let tx = GAP + 6.0;
-                let iy = y + 2.0;
-                p.fill(tx, iy + 1.0, 3.0, 3.0, 0xFFFF_D34B);
-                p.fill(tx + 2.0, iy - 1.0, 3.0, 3.0, 0xFFFF_B52E);
-                p.fill(tx + 2.0, iy + 4.0, 2.0, 5.0, 0xFF8A_5B_2E);
+                p.sprite("torch_favicon", GAP + 7.0, y + 1.0, 4.0, BUTTON_H - 2.0);
                 p.text_plain(
                     "TORCH CLIENT",
                     GAP + 15.0,

@@ -785,6 +785,43 @@ fn dirt_tile(textures: &Path) -> Option<RgbaImage> {
     Some(out)
 }
 
+#[cfg(not(feature = "module_panel"))]
+fn torch_favicon() -> Option<RgbaImage> {
+    let bytes = include_bytes!("../../windows/icon.png");
+    let mut image = match image::load_from_memory(bytes) {
+        Ok(image) => image.to_rgba8(),
+        Err(error) => {
+            crate::log_error!("atlas", "gui: failed to decode torch favicon: {error}");
+            return None;
+        }
+    };
+
+    let mut bounds = None::<(u32, u32, u32, u32)>;
+    for (x, y, pixel) in image.enumerate_pixels() {
+        let [r, g, b, a] = pixel.0;
+        if a == 0 || (r <= 10 && g <= 10 && b <= 10) {
+            continue;
+        }
+        bounds = Some(bounds.map_or((x, y, x, y), |(left, top, right, bottom)| {
+            (left.min(x), top.min(y), right.max(x), bottom.max(y))
+        }));
+    }
+
+    let Some((left, top, right, bottom)) = bounds else {
+        crate::log_error!("atlas", "gui: torch favicon contains no visible pixels");
+        return None;
+    };
+    for pixel in image.pixels_mut() {
+        let [r, g, b, _] = pixel.0;
+        if r <= 10 && g <= 10 && b <= 10 {
+            pixel.0[3] = 0;
+        }
+    }
+    Some(
+        image::imageops::crop_imm(&image, left, top, right - left + 1, bottom - top + 1).to_image(),
+    )
+}
+
 fn load_extra(textures: &Path, extra: &Extra) -> Option<RgbaImage> {
     let path = textures.join(extra.path);
     let img = match crate::platform::assets::open_image(&path) {
@@ -839,6 +876,16 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         image: RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 255])),
         scaling: Scaling::Stretch,
     });
+
+    #[cfg(not(feature = "module_panel"))]
+    if let Some(image) = torch_favicon() {
+        entries.push(Entry {
+            kind: Kind::Sprite,
+            key: "torch_favicon".to_string(),
+            image,
+            scaling: Scaling::Stretch,
+        });
+    }
 
     let sprites_dir = gui_dir.join("sprites");
     let mut sprite_files = Vec::new();

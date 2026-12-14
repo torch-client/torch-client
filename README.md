@@ -81,17 +81,22 @@ Make sure you downloaded a release with `clickgui` in the file name. Builds with
 
 <details>
 <summary>Edit HUD or mobile controls</summary>
+
 Go into `Options -> Manage Storage -> restart tutorial` or on mobile:<br>
   `Options -> Controls -> Edit control layout`
+
 </details>
 
 <details>
 <summary>Asset issues</summary>
+
 Go into `Options -> Manage Storage -> Reinstall Missing Assets` or import assets (generate full asset importable package on the website) if on HTML release.
+
 </details>
 
 <details>
 <summary>How to use Litematica?</summary>
+
 ClickGUI -> mods at the top<br>
 Press explore mods<br>
 Install "litematica"<br>
@@ -100,6 +105,7 @@ Enable "Litematica" module<br>
 Press Open, next to menu while in a world<br>
 Click load...<br>
 Load `.schem` or `.litematica` model and it will render into the world<br>
+
 </details>
 
 <details>

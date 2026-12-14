@@ -116,7 +116,7 @@ Drag and right click element to open delete menu<br>
 
 ## Star History
 
-[[https://api.star-history.com/chart?repos=torch-client/torch-client&type=date&legend=top-left]](https://www.star-history.com/?repos=torch-client%2Ftorch-client&type=date&legend=top-left)
+[![Star History Chart](https://api.star-history.com/chart?repos=torch-client/torch-client&type=date&legend=top-left)](https://www.star-history.com/?repos=torch-client%2Ftorch-client&type=date&legend=top-left)
 
 ## License
 

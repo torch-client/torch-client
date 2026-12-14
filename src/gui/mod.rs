@@ -1694,6 +1694,9 @@ pub struct GuiState {
 
 impl GuiState {
     pub fn menu_blur_wanted(&self) -> bool {
+        #[cfg(all(feature = "click_gui", not(feature = "module_panel")))]
+        let asks = self.screen == Screen::ClickGui && self.clickgui.modern_layout();
+        #[cfg(any(not(feature = "click_gui"), feature = "module_panel"))]
         let asks = false;
         self.options.menu_blur && asks
     }

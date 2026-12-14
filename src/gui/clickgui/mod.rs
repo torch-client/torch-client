@@ -1,5 +1,7 @@
 #[cfg(not(feature = "module_panel"))]
 mod columns;
+#[cfg(not(feature = "module_panel"))]
+mod desktop;
 pub(crate) mod kit;
 #[cfg(lua_mods)]
 mod mod_editor;
@@ -148,6 +150,12 @@ const CFG: &[CfgRow] = &[
     CfgRow::Accent,
     CfgRow::Surface,
     CfgRow::Scale,
+    #[cfg(not(feature = "module_panel"))]
+    CfgRow::Toggle {
+        name: "Modern layout",
+        label: Key::of("clickgui.config.modern_layout"),
+        field: |l| &mut l.modern_layout,
+    },
     CfgRow::Slider {
         ctl: Cfg::Opacity,
         name: "Opacity",
@@ -243,6 +251,8 @@ pub(crate) struct Look {
     pub(crate) radius: f32,
     pub(crate) row_h: f32,
     panel_w: f32,
+    #[cfg(not(feature = "module_panel"))]
+    modern_layout: bool,
     animate: bool,
     pub(crate) shadow: bool,
     scrim: bool,
@@ -267,6 +277,8 @@ impl Default for Look {
             radius: 4.0,
             row_h: 13.0,
             panel_w: 106.0,
+            #[cfg(not(feature = "module_panel"))]
+            modern_layout: true,
             animate: true,
             shadow: false,
             scrim: true,
@@ -797,6 +809,8 @@ pub struct ClickGuiState {
     hover_last: Option<ModuleIx>,
     #[cfg(feature = "module_panel")]
     modules: panel::State,
+    #[cfg(not(feature = "module_panel"))]
+    desktop: desktop::State,
     close: bool,
 }
 
@@ -866,6 +880,8 @@ impl Default for ClickGuiState {
             hover_last: None,
             #[cfg(feature = "module_panel")]
             modules: panel::State::default(),
+            #[cfg(not(feature = "module_panel"))]
+            desktop: desktop::State::default(),
             close: false,
         }
     }
@@ -974,7 +990,11 @@ impl ClickGuiState {
         match self.tab {
             Tab::Modules => {
                 #[cfg(not(feature = "module_panel"))]
-                self.columns(p, ui);
+                if self.look.modern_layout {
+                    self.desktop_modules(p, ui);
+                } else {
+                    self.columns(p, ui);
+                }
                 #[cfg(feature = "module_panel")]
                 self.module_panel(p, ui);
                 self.overlay_window(p, ui);
@@ -1107,6 +1127,10 @@ impl ClickGuiState {
             Keys::Field | Keys::Number => self.owner = KeyOwner::None,
             #[cfg(feature = "module_panel")]
             Keys::Search if self.expanded.is_some() => self.close_sheet(),
+            #[cfg(not(feature = "module_panel"))]
+            Keys::Search if self.look.modern_layout && self.expanded.is_some() => {
+                self.expanded = None;
+            }
             Keys::Search | Keys::Nothing => return false,
             #[cfg(lua_mods)]
             Keys::ModEditor => {}
@@ -1619,30 +1643,46 @@ impl ClickGuiState {
         #[cfg(not(feature = "module_panel"))]
         {
             let look = self.look;
-            let hovered = active && ui.hovering(GAP, y, BUTTON_W, BUTTON_H);
-            p.rounded_rect(
-                GAP,
-                y,
-                BUTTON_W,
-                BUTTON_H,
-                TAB_RADIUS,
-                if hovered {
-                    look.accent()
-                } else {
-                    look.header()
-                },
-            );
-            let label = crate::lang::tr!("clickgui.reset_layout");
-            let tw = p.atlas.font.width_str(label);
-            p.text_plain(
-                label,
-                GAP + ((BUTTON_W - tw) * 0.5).floor(),
-                text_y(y, BUTTON_H),
-                if hovered { theme::TEXT_ON } else { look.text() },
-                look.shadow,
-            );
-            if hovered && ui.input.left_click {
-                self.reset_layout();
+            if self.look.modern_layout {
+                p.rounded_rect(GAP, y, BUTTON_W, BUTTON_H, TAB_RADIUS, look.header());
+                let tx = GAP + 6.0;
+                let iy = y + 2.0;
+                p.fill(tx, iy + 1.0, 3.0, 3.0, 0xFFFF_D34B);
+                p.fill(tx + 2.0, iy - 1.0, 3.0, 3.0, 0xFFFF_B52E);
+                p.fill(tx + 2.0, iy + 4.0, 2.0, 5.0, 0xFF8A_5B_2E);
+                p.text_plain(
+                    "TORCH CLIENT",
+                    GAP + 15.0,
+                    text_y(y, BUTTON_H),
+                    look.text_title(),
+                    look.shadow,
+                );
+            } else {
+                let hovered = active && ui.hovering(GAP, y, BUTTON_W, BUTTON_H);
+                p.rounded_rect(
+                    GAP,
+                    y,
+                    BUTTON_W,
+                    BUTTON_H,
+                    TAB_RADIUS,
+                    if hovered {
+                        look.accent()
+                    } else {
+                        look.header()
+                    },
+                );
+                let label = crate::lang::tr!("clickgui.reset_layout");
+                let tw = p.atlas.font.width_str(label);
+                p.text_plain(
+                    label,
+                    GAP + ((BUTTON_W - tw) * 0.5).floor(),
+                    text_y(y, BUTTON_H),
+                    if hovered { theme::TEXT_ON } else { look.text() },
+                    look.shadow,
+                );
+                if hovered && ui.input.left_click {
+                    self.reset_layout();
+                }
             }
         }
 
@@ -1860,6 +1900,11 @@ impl ClickGuiState {
 
     pub(crate) fn look(&self) -> Look {
         self.look
+    }
+
+    #[cfg(not(feature = "module_panel"))]
+    pub(crate) fn modern_layout(&self) -> bool {
+        self.look.modern_layout
     }
 
     fn dragging_scale(&self) -> bool {

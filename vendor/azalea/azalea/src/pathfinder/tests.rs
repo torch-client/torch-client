@@ -40,6 +40,8 @@ fn setup_blockposgoal_simulation(
             yield_fn: None,
             placing: None,
             safety: super::MoveSafety::new(),
+            verify_fn: None,
+            continuation_timeout: None,
         },
         continuation: false,
     });

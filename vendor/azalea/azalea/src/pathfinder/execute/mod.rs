@@ -10,7 +10,7 @@ use azalea_client::{
     mining::{Mining, MiningSystems, StartMiningBlockEvent},
 };
 use azalea_core::{position::Vec3, tick::GameTick};
-use azalea_entity::{LookDirection, Physics, Position, inventory::Inventory};
+use azalea_entity::{LookDirection, Physics, Position, inventory::Inventory, metadata::Swimming};
 use azalea_physics::{PhysicsSystems, get_block_pos_below_that_affects_movement};
 use azalea_world::{WorldName, Worlds};
 use bevy_app::{App, Plugin};
@@ -80,6 +80,7 @@ pub fn tick_execute_path(
         Option<&Pathfinder>,
         Option<&LookDirection>,
         Option<&mut ExecutorIntent>,
+        Option<&Swimming>,
     )>,
     mut look_at_events: MessageWriter<LookAtEvent>,
     mut sprint_events: MessageWriter<StartSprintEvent>,
@@ -98,6 +99,7 @@ pub fn tick_execute_path(
         pathfinder,
         look,
         published,
+        swimming,
     ) in &mut query
     {
         executing_path.ticks_since_last_node_reached += 1;
@@ -115,6 +117,7 @@ pub fn tick_execute_path(
                 position: **position,
                 start: executing_path.last_reached_node,
                 physics,
+                swimming: swimming.is_some_and(|s| **s),
                 is_currently_mining: mining.is_some(),
                 can_mine,
                 world: world_holder.shared.clone(),
@@ -354,6 +357,11 @@ pub fn timeout_movement(
             continue;
         }
 
+        if intent.is_some_and(|i| i.hold) {
+            executing_path.ticks_since_last_node_reached = 0;
+            continue;
+        }
+
         let mut timeout = 2 * 20;
 
         if physics.is_some_and(|p| p.is_in_water()) {
@@ -453,7 +461,7 @@ pub fn recalculate_near_end_of_path(
 
                     #[cfg(not(target_arch = "wasm32"))]
                     if executing_path.path.len() >= 5 {
-                        opts.min_timeout = opts.max_timeout;
+                        opts.min_timeout = opts.continuation_timeout.unwrap_or(opts.max_timeout);
                     }
 
                     goto_events.write(GotoEvent {

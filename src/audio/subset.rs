@@ -1,5 +1,7 @@
 use serde_json::{Map, Value, json};
 
+use super::defs::{DEFAULT_ATTENUATION, SILENT_RANGE};
+
 pub(crate) const MATERIALS: [&str; 10] = [
     "stone", "wood", "grass", "gravel", "sand", "wool", "glass", "metal", "snow", "ladder",
 ];
@@ -148,6 +150,47 @@ fn referenced(body: &Value) -> impl Iterator<Item = &str> {
         })
 }
 
+fn file_ranges(body: &Value) -> impl Iterator<Item = f64> {
+    body["sounds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|sound| sound["type"].as_str() != Some("event"))
+        .map(|sound| {
+            sound["attenuation_distance"]
+                .as_f64()
+                .unwrap_or(f64::from(DEFAULT_ATTENUATION))
+        })
+}
+
+fn silent(all: &Map<String, Value>, body: &Value) -> Option<Value> {
+    let subtitle = body.get("subtitle")?;
+    let range = file_ranges(body)
+        .chain(
+            referenced(body)
+                .filter_map(|name| all.get(name))
+                .flat_map(file_ranges),
+        )
+        .reduce(f64::max)?;
+    Some(json!({ "sounds": [], "subtitle": subtitle, SILENT_RANGE: range }))
+}
+
+pub(crate) fn uncaptioned(text: &str) -> bool {
+    !text.contains(SILENT_RANGE)
+}
+
+pub(crate) fn add_captions(old: &str, full: &str) -> Result<String, String> {
+    let mut kept: Map<String, Value> = serde_json::from_str(old).map_err(|e| e.to_string())?;
+    let trimmed: Map<String, Value> =
+        serde_json::from_str(&trim(full)?).map_err(|e| e.to_string())?;
+    for (name, body) in trimmed {
+        if body.get(SILENT_RANGE).is_some() && !kept.contains_key(&name) {
+            kept.insert(name, body);
+        }
+    }
+    Ok(Value::Object(kept).to_string())
+}
+
 pub(crate) fn trim(text: &str) -> Result<String, String> {
     let json: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let all = json.as_object().ok_or("sounds.json is not an object")?;
@@ -170,11 +213,13 @@ pub(crate) fn trim(text: &str) -> Result<String, String> {
     }
 
     let mut redirects = Vec::new();
+    let mut captions = Vec::new();
     for (name, body) in all {
         if kept.contains_key(name) {
             continue;
         }
         let Some(target) = fallback(name).filter(|target| kept.contains_key(target)) else {
+            captions.extend(silent(all, body).map(|body| (name.clone(), body)));
             continue;
         };
         let mut redirect = Map::new();
@@ -187,11 +232,12 @@ pub(crate) fn trim(text: &str) -> Result<String, String> {
         }
         redirects.push((name.clone(), Value::Object(redirect)));
     }
-    let redirected = redirects.len();
+    let (redirected, silenced) = (redirects.len(), captions.len());
     kept.extend(redirects);
+    kept.extend(captions);
     crate::log_debug!(
         "audio",
-        "sound subset: {} of {} events, {redirected} of them redirected",
+        "sound subset: {} of {} events, {redirected} of them redirected and {silenced} captions alone",
         kept.len(),
         all.len()
     );
@@ -252,12 +298,15 @@ mod tests {
             "block.deepslate.hit": {"sounds": ["step/deepslate1"], "subtitle": "subtitles.block.generic.hit"},
             "entity.player.hurt": {"sounds": [{"name": "inner.event", "type": "event"}]},
             "inner.event": {"sounds": ["damage/hit1"]},
+            "entity.warden.roar": {"sounds": ["mob/warden/roar", {"name": "mob/warden/far", "attenuation_distance": 32}], "subtitle": "subtitles.entity.warden.roar"},
+            "entity.warden.empty": {"sounds": [], "subtitle": "subtitles.entity.warden.empty"},
             "music.game": {"sounds": ["music/game/a"]}
         }"#;
         let trimmed: Value = serde_json::from_str(&trim(text).unwrap()).unwrap();
         let trimmed = trimmed.as_object().unwrap();
         assert!(trimmed.contains_key("inner.event"));
         assert!(!trimmed.contains_key("music.game"));
+        assert!(!trimmed.contains_key("entity.warden.empty"));
         let redirect = &trimmed["block.deepslate.hit"];
         assert_eq!(redirect["sounds"][0]["name"], "block.stone.hit");
         assert_eq!(redirect["sounds"][0]["type"], "event");
@@ -267,6 +316,32 @@ mod tests {
         assert_eq!(
             defs.object_keys(),
             ["sounds/damage/hit1.ogg", "sounds/step/stone1.ogg"]
+        );
+        assert_eq!(
+            defs.silent("entity.warden.roar"),
+            Some(("entity.warden.roar", 32.0))
+        );
+        assert_eq!(
+            defs.subtitle("entity.warden.roar"),
+            Some("subtitles.entity.warden.roar")
+        );
+    }
+
+    #[test]
+    fn captions_are_added_without_touching_what_plays() {
+        let old = r#"{"block.stone.hit": {"sounds": ["step/old"]}}"#;
+        let full = r#"{
+            "block.stone.hit": {"sounds": ["step/new"]},
+            "entity.warden.roar": {"sounds": ["mob/warden/roar"], "subtitle": "subtitles.entity.warden.roar"}
+        }"#;
+        assert!(uncaptioned(old));
+        let text = add_captions(old, full).unwrap();
+        assert!(!uncaptioned(&text));
+        let defs = crate::audio::defs::Defs::parse(&text).unwrap();
+        assert_eq!(defs.object_keys(), ["sounds/step/old.ogg"]);
+        assert_eq!(
+            defs.silent("entity.warden.roar"),
+            Some(("entity.warden.roar", 16.0))
         );
     }
 }

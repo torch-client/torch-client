@@ -32,6 +32,15 @@ pub struct GuiAssets {
     pub atlas: Arc<GuiAtlas>,
     pub image: Handle<Image>,
     pub unihex_image: Handle<Image>,
+    #[cfg(target_arch = "wasm32")]
+    pub icon_pages_image: Handle<Image>,
+}
+
+pub(crate) struct AtlasTextures {
+    pub atlas: Image,
+    pub unihex: Image,
+    #[cfg(target_arch = "wasm32")]
+    pub icon_pages: Image,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -299,7 +308,7 @@ impl Plugin for GuiPlugin {
 #[derive(Resource)]
 struct PendingGuiAtlas(Arc<GuiAtlas>);
 
-pub(crate) fn atlas_textures(atlas: &GuiAtlas) -> (Image, Image) {
+pub(crate) fn atlas_textures(atlas: &GuiAtlas) -> AtlasTextures {
     let (width, height) = atlas.size();
     let size = Extent3d {
         width,
@@ -313,9 +322,10 @@ pub(crate) fn atlas_textures(atlas: &GuiAtlas) -> (Image, Image) {
             "atlas pixels already uploaded; binding a blank atlas"
         );
     }
-    let (rgba, unihex) = match pixels {
-        Some(p) => (Some(p.rgba.into_raw()), p.unihex),
-        None => (None, Vec::new()),
+    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+    let (rgba, unihex, icon_pages) = match pixels {
+        Some(p) => (Some(p.rgba.into_raw()), p.unihex, p.icon_pages),
+        None => (None, Vec::new(), image::RgbaImage::new(0, 0)),
     };
 
     let mut image = match rgba {
@@ -366,7 +376,39 @@ pub(crate) fn atlas_textures(atlas: &GuiAtlas) -> (Image, Image) {
         ..default()
     });
 
-    (image, unihex_image)
+    AtlasTextures {
+        atlas: image,
+        unihex: unihex_image,
+        #[cfg(target_arch = "wasm32")]
+        icon_pages: icon_pages_texture(icon_pages, atlas.icon_page_h()),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn icon_pages_texture(pages: image::RgbaImage, page_h: u32) -> Image {
+    let (w, h) = pages.dimensions();
+    let (size, data) = if page_h > 0 && w > 0 && h % page_h == 0 && h / page_h >= 2 {
+        ((w, page_h, h / page_h), pages.into_raw())
+    } else {
+        ((1, 1, 2), vec![0u8; 8])
+    };
+    let mut image = Image::new(
+        Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: size.2,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image
 }
 
 fn setup_gui(
@@ -377,19 +419,25 @@ fn setup_gui(
 ) {
     let atlas = pending.0.clone();
 
-    let (image, unihex_image) = atlas_textures(&atlas);
-    let image_handle = images.add(image);
+    let textures = atlas_textures(&atlas);
+    let image_handle = images.add(textures.atlas);
     writes.image = Some(image_handle.clone());
-    let unihex_image_handle = images.add(unihex_image);
+    let unihex_image_handle = images.add(textures.unihex);
+    #[cfg(target_arch = "wasm32")]
+    let icon_pages_handle = images.add(textures.icon_pages);
 
     commands.insert_resource(GuiTextures {
         atlas: image_handle.clone(),
         unihex: unihex_image_handle.clone(),
+        #[cfg(target_arch = "wasm32")]
+        icon_pages: icon_pages_handle.clone(),
     });
     commands.insert_resource(GuiAssets {
         atlas,
         image: image_handle,
         unihex_image: unihex_image_handle,
+        #[cfg(target_arch = "wasm32")]
+        icon_pages_image: icon_pages_handle,
     });
     commands.remove_resource::<PendingGuiAtlas>();
 }

@@ -153,6 +153,7 @@ pub struct ServerPacks {
     status: PromptStatus,
     waiting: Vec<Request>,
     packs: Vec<Pack>,
+    faked: Vec<(Uuid, crate::modules::client_spoof::FakeLoad)>,
     next_serial: u64,
     replies: Vec<(Uuid, Reply)>,
     disconnect: bool,
@@ -197,6 +198,7 @@ impl ServerPacks {
         kept.answer = None;
         kept.waiting.clear();
         kept.replies.clear();
+        kept.faked.clear();
         kept.disconnect = false;
         #[cfg(resource_packs)]
         kept.loading.clear();
@@ -268,6 +270,18 @@ impl ServerPacks {
         required: bool,
         prompt: Option<&azalea::FormattedText>,
     ) {
+        if http_url(url)
+            && let Some(load) = crate::modules::client_spoof::fake_load(|| pack_size(url))
+        {
+            crate::log_info!(
+                "net",
+                "ClientSpoof is faking the server resource pack {url}"
+            );
+            self.replace(id);
+            self.replies.push((id, Reply::Accepted));
+            self.faked.push((id, load));
+            return;
+        }
         #[cfg(feature = "ui_utils")]
         if crate::modules::ui_utils::bypass_pack(required) {
             crate::log_info!("net", "UI Utils bypassed the server resource pack {url}");
@@ -324,11 +338,7 @@ impl ServerPacks {
             self.replies.push((request.id, Reply::Declined));
             return;
         }
-        for pack in &mut self.packs {
-            if pack.id == request.id {
-                pack.remove(Removal::ServerReplaced);
-            }
-        }
+        self.replace(request.id);
         self.next_serial += 1;
         let mut pack = Pack {
             serial: self.next_serial,
@@ -348,6 +358,15 @@ impl ServerPacks {
             self.replies.push((pack.id, Reply::Accepted));
         }
         self.packs.push(pack);
+    }
+
+    fn replace(&mut self, id: Uuid) {
+        for pack in &mut self.packs {
+            if pack.id == id {
+                pack.remove(Removal::ServerReplaced);
+            }
+        }
+        self.faked.retain(|(faked, _)| *faked != id);
     }
 
     fn allow(&mut self) {
@@ -372,6 +391,8 @@ impl ServerPacks {
     }
 
     fn pop(&mut self, id: Option<Uuid>) {
+        self.faked
+            .retain(|(faked, _)| id.is_some_and(|id| id != *faked));
         match id {
             Some(id) => {
                 if let Some(pack) = self
@@ -395,7 +416,22 @@ impl ServerPacks {
         }
         #[cfg(resource_packs)]
         self.answer_loaded();
+        self.answer_faked();
         self.cleanup();
+    }
+
+    fn answer_faked(&mut self) {
+        let replies = &mut self.replies;
+        self.faked.retain_mut(|(id, load)| {
+            let due = load.poll();
+            if due.downloaded {
+                replies.push((*id, Reply::Downloaded));
+            }
+            if due.loaded {
+                replies.push((*id, Reply::Loaded));
+            }
+            !due.loaded
+        });
     }
 
     #[cfg(resource_packs)]
@@ -416,6 +452,7 @@ impl ServerPacks {
             return true;
         }
         self.prompt.is_some()
+            || !self.faked.is_empty()
             || self
                 .packs
                 .iter()
@@ -597,6 +634,36 @@ fn download(requests: Vec<(u64, String, Option<String>)>) -> Batch {
         crate::log_warn!("resourcepacks", "could not start a download thread: {e}");
     }
     rx
+}
+
+#[cfg(resource_packs)]
+fn pack_size(url: &str) -> Option<std::sync::mpsc::Receiver<Option<u64>>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = url.to_owned();
+    let ask = async move {
+        let size = crate::platform::http::content_length(&url)
+            .await
+            .unwrap_or_else(|e| {
+                crate::log_warn!("resourcepacks", "no size for server pack {url}: {e}");
+                None
+            });
+        let _ = tx.send(size);
+    };
+    #[cfg(target_arch = "wasm32")]
+    crate::platform::executor::spawn_detached(ask);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(e) = std::thread::Builder::new()
+        .name("server-pack-size".into())
+        .spawn(move || crate::platform::executor::block_on(ask))
+    {
+        crate::log_warn!("resourcepacks", "could not start a size thread: {e}");
+    }
+    Some(rx)
+}
+
+#[cfg(not(resource_packs))]
+fn pack_size(_: &str) -> Option<std::sync::mpsc::Receiver<Option<u64>>> {
+    None
 }
 
 #[cfg(resource_packs)]

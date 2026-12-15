@@ -207,8 +207,15 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn load() -> Self {
+        let mut layout = HudLayout::load();
+        crate::gui::migrate_fps_counter(|on| {
+            if !on || crate::platform::storage::HUD.load().is_none() {
+                layout.set_shown(ElementId::Fps, on);
+                layout.save();
+            }
+        });
         EditorState {
-            layout: HudLayout::load(),
+            layout,
             ..Default::default()
         }
     }

@@ -58,7 +58,8 @@ pub(crate) mod time;
         resource_packs,
         eagler_skins,
         lua_mods,
-        feature = "asset_download"
+        feature = "asset_download",
+        feature = "replay"
     )
 ))]
 pub(crate) mod upload;

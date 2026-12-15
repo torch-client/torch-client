@@ -213,6 +213,30 @@ fn mine_parses_a_name_off_the_list() {
 }
 
 #[test]
+fn drop_completes_items_and_parses_a_name_off_the_list() {
+    let (t, _) = Table::with_scripts(Vec::new());
+    assert!(complete(&t, ".drop al").contains(&"all".to_string()));
+    assert_eq!(complete(&t, ".drop ender_pe"), ["ender_pearl"]);
+    let tree = super::tree::build(&t, Names::English);
+    let options = Options {
+        lead: '.',
+        ..Options::CHAT
+    };
+    for line in [".drop all", ".drop minecraft:stone", ".drop Ender Pearl"] {
+        let info = update_command_info(
+            Some(&tree),
+            line,
+            line.chars().count(),
+            &Source::default(),
+            options,
+            None,
+        );
+        let red = info.usage.iter().any(|(_, error)| *error);
+        assert!(!red, "{line}: {:?}", info.usage);
+    }
+}
+
+#[test]
 fn mine_count_is_a_whole_number_from_one() {
     use super::builtin::mine_count;
     assert_eq!(mine_count("40"), Some(40));

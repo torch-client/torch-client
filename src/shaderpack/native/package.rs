@@ -261,7 +261,7 @@ fn missing(file: &FileRef) -> Problem {
     }
 }
 
-fn text(bytes: &[u8]) -> String {
+pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(crate::platform::assets::skip_bom(bytes)).into_owned()
 }
 

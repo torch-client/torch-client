@@ -2,6 +2,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 
 use azalea::Client;
+use azalea::Vec3 as AzVec3;
 use azalea::attack::AttackQueued;
 use azalea::ecs::entity::Entity as AzEntity;
 use azalea::entity::metadata::{
@@ -38,6 +39,10 @@ const HORIZON: usize = 60;
 
 const MARGIN: usize = 1;
 
+const LEAD: usize = 2;
+
+const FAR: f64 = 1000.0;
+
 const TARGET_SLACK: f64 = 0.5;
 
 const TARGET_SPEED_CAP: f64 = 1.0;
@@ -52,7 +57,7 @@ const STUN_TICKS: i64 = 20;
 
 const CRIT_CHARGE: f32 = 0.95;
 const CHARGE_RANGE: f64 = 10.0;
-const SWORD_TICKS: usize = 14;
+const SWORD_TICKS: usize = 15;
 const FIST_TICKS: usize = 6;
 
 static EDGE: Edge = Edge::new(Id::AutoMace);
@@ -85,6 +90,7 @@ struct Run {
     stun: Option<(i32, i64)>,
     stunned: Vec<(i32, i64)>,
     home: Option<Restore>,
+    struck: Option<(i32, f64)>,
     reason: Option<Reason>,
     last_y: Option<f64>,
     spent: f64,
@@ -93,7 +99,10 @@ struct Run {
 
 impl Run {
     fn fall(&mut self, bot: &Client) -> f64 {
-        let Ok(total) = bot.component::<Physics>().map(|p| p.fall_distance) else {
+        let Ok((total, down)) = bot
+            .component::<Physics>()
+            .map(|p| (p.fall_distance, p.velocity.y))
+        else {
             return 0.0;
         };
         let y = bot.position().ok().map(|p| p.y);
@@ -103,6 +112,9 @@ impl Run {
             self.spent = total;
         }
         self.last_y = y;
+        if down > -0.5 && bot.component::<FallFlying>().is_ok_and(|f| **f) {
+            self.spent = self.spent.max(total - 1.0);
+        }
         if total < self.spent {
             self.spent = 0.0;
         }
@@ -120,6 +132,7 @@ impl Run {
         turn: 0.0,
         swung: None,
         stop_sprint: false,
+        struck: None,
         reason: None,
         last_y: None,
         spent: 0.0,
@@ -131,7 +144,6 @@ struct Target {
     id: i32,
     aim: [f64; 3],
     centre: [f64; 3],
-    vel: [f64; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,12 +198,11 @@ fn steer_look(bot: &Client, run: &mut Run, yaw: f32, pitch: f32, flags: u8) -> (
     }
     let want = match &run.target {
         Some(t) => {
-            let aim = [t.aim[0] + t.vel[0], t.aim[1], t.aim[2] + t.vel[2]];
             let Some(eye) = eye_next_tick(bot) else {
                 run.silent.drop_out();
                 return (yaw, pitch, flags);
             };
-            Some(look_at(eye, aim))
+            Some(look_at(eye, t.aim))
         }
         None => None,
     };
@@ -234,6 +245,9 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let mut run = RUN.lock().unwrap();
     let fall = run.fall(bot);
     let feedback = s.flag(setting::FEEDBACK);
+    if run.struck.is_some_and(|(_, at)| fall < at) {
+        run.struck = None;
+    }
 
     if let Some(sw) = run.swung {
         let queued = bot.component::<AttackQueued>().is_ok();
@@ -271,6 +285,24 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let ready = match ready(bot, shared, fall) {
         Ok(r) => r,
         Err(why) => {
+            if feedback && run.target.is_some() && run.swung.is_none() {
+                let line = match (why, run.reason) {
+                    (Reason::Hands, _) => Some(crate::lang::tr!("modmsg.auto_mace.fail_hands")),
+                    (_, Some(Reason::RayMiss)) => {
+                        Some(crate::lang::tr!("modmsg.auto_mace.fail_aim"))
+                    }
+                    (_, Some(Reason::Strength)) => {
+                        Some(crate::lang::tr!("modmsg.auto_mace.fail_charge"))
+                    }
+                    (_, Some(Reason::Approach)) => {
+                        Some(crate::lang::tr!("modmsg.auto_mace.fail_reach"))
+                    }
+                    _ => None,
+                };
+                if let Some(line) = line {
+                    run.feedback.event(shared, now, line);
+                }
+            }
             run.target = None;
             run.stop_sprint = false;
             shared.lock().unwrap().session.auto_mace = None;
@@ -281,10 +313,6 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             return;
         }
     };
-    if s.flag(setting::ATTRIBUTE_SWAP) && run.home.is_none() && run.stun.is_none() {
-        attribute_swap(bot, shared, &mut run, &ready, now);
-    }
-
     let range = s.num(setting::RANGE) as f64;
     let aim = s.choice(setting::AIM);
     let Some(found) = pick(
@@ -301,6 +329,13 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         note(&mut run, Reason::NoTarget);
         return;
     };
+    if s.flag(setting::ATTRIBUTE_SWAP)
+        && run.home.is_none()
+        && run.stun.is_none()
+        && run.struck.is_none()
+    {
+        attribute_swap(bot, shared, &mut run, &ready, &found, now);
+    }
 
     let centre = centre(found.min, found.max);
     let before = run
@@ -323,17 +358,38 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             [0.0; 3]
         }
     };
-    let point = aim_point(found.min, found.max, ready.eye, aim);
+    let feet = ready
+        .path
+        .get(LEAD)
+        .or(ready.path.last())
+        .copied()
+        .unwrap_or(ready.eye);
+    let eye = [feet[0], feet[1] + ready.eye_height, feet[2]];
+    let ahead = |b: [f64; 3]| {
+        [
+            b[0] + vel[0] * LEAD as f64,
+            b[1],
+            b[2] + vel[2] * LEAD as f64,
+        ]
+    };
+    let point = aim_point(ahead(found.min), ahead(found.max), eye, aim);
     run.target = Some(Target {
         id: found.id,
         aim: point,
         centre,
-        vel,
     });
-    shared.lock().unwrap().session.auto_mace = (!silent).then_some(CameraAim {
-        aim: point,
-        turn: run.turn,
+    shared.lock().unwrap().session.auto_mace = (!silent).then(|| {
+        let dir = view_vector(look_at(eye, point));
+        CameraAim {
+            aim: std::array::from_fn(|i| ready.eye[i] + dir[i] * FAR),
+            turn: run.turn,
+        }
     });
+
+    if run.struck.is_some_and(|(id, _)| id == found.id) {
+        run.stop_sprint = false;
+        return;
+    }
 
     let min_fall = s.num(setting::MIN_FALL) as f64;
     let last = last_in_reach(
@@ -432,6 +488,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         restore,
         queued_at: now,
     });
+    run.struck = Some((found.id, ready.fall));
     run.stop_sprint = false;
     if feedback {
         let fell = format!("{:.1}", ready.fall);
@@ -468,7 +525,14 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     );
 }
 
-fn attribute_swap(bot: &Client, shared: &SharedMutex, run: &mut Run, ready: &Ready, now: i64) {
+fn attribute_swap(
+    bot: &Client,
+    shared: &SharedMutex,
+    run: &mut Run,
+    ready: &Ready,
+    found: &Found,
+    now: i64,
+) {
     let left = ready.path.len();
     let Ok(current) = bot.selected_hotbar_slot() else {
         return;
@@ -490,22 +554,11 @@ fn attribute_swap(bot: &Client, shared: &SharedMutex, run: &mut Run, ready: &Rea
         return;
     };
     let eye = ready.eye;
-    let mut near = false;
-    super::nearby::each(bot, |e| {
-        if near
-            || !e.health.is_some_and(|h| h > 0.0)
-            || !super::entities::kind_enabled(e.kind)
-            || e.protected()
-        {
-            return;
-        }
-        let b = &e.physics.bounding_box;
-        let (x, z) = (
-            (b.min.x + b.max.x) * 0.5 - eye[0],
-            (b.min.z + b.max.z) * 0.5 - eye[2],
-        );
-        near = x.hypot(z) <= CHARGE_RANGE && b.min.y <= eye[1];
-    });
+    let (x, z) = (
+        (found.min[0] + found.max[0]) * 0.5 - eye[0],
+        (found.min[2] + found.max[2]) * 0.5 - eye[2],
+    );
+    let near = x.hypot(z) <= CHARGE_RANGE && found.min[1] <= eye[1];
     if near {
         Restore::take(&mut run.home, bot, current, slot, now);
     }
@@ -590,10 +643,28 @@ fn ready(bot: &Client, shared: &SharedMutex, fall: f64) -> Result<Ready, Reason>
 
     let feet = bot.position().map_err(|_| Reason::NoFall)?;
     let eye = bot.eye_position().map_err(|_| Reason::NoFall)?;
-    let floor = match landing(bot, feet) {
-        Landing::Ground(drop) | Landing::Fluid(drop) => Some(feet.y - drop),
-        Landing::None => None,
-    };
+    let floor = [
+        (0.0, 0.0),
+        (0.3, 0.3),
+        (0.3, -0.3),
+        (-0.3, 0.3),
+        (-0.3, -0.3),
+    ]
+    .into_iter()
+    .filter_map(|(dx, dz)| {
+        match landing(
+            bot,
+            AzVec3 {
+                x: feet.x + dx,
+                y: feet.y,
+                z: feet.z + dz,
+            },
+        ) {
+            Landing::Ground(drop) | Landing::Fluid(drop) => Some(feet.y - drop),
+            Landing::None => None,
+        }
+    })
+    .reduce(f64::max);
     if floor.is_some_and(|f| fall + (feet.y - f) < min_fall) {
         return Err(Reason::NoFall);
     }
@@ -793,9 +864,9 @@ fn aim_point(min: [f64; 3], max: [f64; 3], eye: [f64; 3], at: AimPoint) -> [f64;
             ];
             let core = [mid(0), up(0.4), mid(2)];
             [
-                near[0] + (core[0] - near[0]) * 0.1,
-                near[1] + (core[1] - near[1]) * 0.1,
-                near[2] + (core[2] - near[2]) * 0.1,
+                near[0] + (core[0] - near[0]) * 0.3,
+                near[1] + (core[1] - near[1]) * 0.3,
+                near[2] + (core[2] - near[2]) * 0.3,
             ]
         }
     }

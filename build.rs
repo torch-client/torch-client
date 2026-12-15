@@ -26,7 +26,7 @@ fn main() {
     }
 
     println!("cargo::rustc-check-cfg=cfg(lua_mods)");
-    if std::env::var_os("CARGO_FEATURE_LUA_MODS").is_some() && os != "android" {
+    if std::env::var_os("CARGO_FEATURE_LUA_MODS").is_some() {
         println!("cargo::rustc-cfg=lua_mods");
     }
 
@@ -62,5 +62,11 @@ fn main() {
             .set_icon("windows/icon.ico")
             .compile()
             .expect("embedding windows/icon.ico");
+    }
+
+    println!("cargo::rustc-check-cfg=cfg(fight_log)");
+    if std::env::var_os("CARGO_FEATURE_CLICK_GUI").is_some() && arch != "wasm32" && os != "android"
+    {
+        println!("cargo::rustc-cfg=fight_log");
     }
 }

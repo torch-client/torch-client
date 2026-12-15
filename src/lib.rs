@@ -39,6 +39,8 @@ mod play;
 #[cfg(feature = "multiversion")]
 mod protocol;
 mod renderer;
+#[cfg(feature = "replay")]
+mod replay;
 #[cfg(resource_packs)]
 mod resourcepacks;
 mod session;
@@ -621,6 +623,8 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     client::lod::cache::install();
     #[cfg(feature = "click_gui")]
     crate::modules::fake_player::install();
+    #[cfg(feature = "replay")]
+    crate::replay::install();
     let tracing = crate::diag::trace_enabled();
     if tracing
         && azalea_protocol::packet_trace::set_sent_packet_hook(Box::new(move |p| {

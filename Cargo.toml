@@ -1,6 +1,6 @@
 [package]
 name = "torch-client"
-version = "0.1.15"
+version = "0.1.16"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 
@@ -113,6 +113,8 @@ module_panel = ["click_gui"]
 lua_mods = ["click_gui", "dep:mlua", "dep:reqwest", "dep:rustls", "dep:azalea-crypto", "dep:sha1"]
 
 world_download = ["click_gui"]
+
+replay = ["click_gui", "azalea/packet-record"]
 
 singleplayer = ["dep:libloading", "asset_download", "dep:sha2"]
 
@@ -431,13 +433,12 @@ arboard = { version = "3.6", default-features = false, features = ["wayland-data
 
 winit = { version = "0.30", default-features = false }
 
-mlua = { version = "0.11", features = ["luau", "vendored", "send"], optional = true }
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.libloading]
 version = "0.8.9"
 optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mlua = { version = "0.11", features = ["luau", "vendored", "send"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = [
     "blocking",
     "rustls-no-provider",

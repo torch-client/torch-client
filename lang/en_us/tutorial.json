@@ -5,7 +5,7 @@
   "tutorial.accounts": "Add an account, then Select it to play as it.",
   "tutorial.version": "Picking a version here forces it. Left alone, the client matches each server.",
   "tutorial.video": "Video Settings: render distance, GUI scale, brightness.",
-  "tutorial.shader_button": "Shaders: open Shader Packs at the bottom of Video Settings.",
+  "tutorial.shader_button": "Shaders: open Shader Packs at the top of Video Settings.",
   "tutorial.shader_folder": "Put a shader pack zip in this folder, or drop it on the window. R reads the folder again.",
   "tutorial.shader_folder_android": "Put a shader pack zip in this folder. R reads the folder again.",
   "tutorial.shader_list": "Tap a pack to turn it on. (none) turns shaders off.",

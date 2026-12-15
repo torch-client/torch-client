@@ -441,7 +441,7 @@ pub fn begin(state: &mut GuiState, input: &GuiInput) -> Option<GuiInput> {
         state.hud_state.set_touches(std::iter::empty());
     }
     if state.screen == Screen::VideoSettings && STEPS[run.step].spot == Some(Spot::ShaderButton) {
-        state.video_scroll = f32::MAX;
+        state.video_scroll = 0.0;
     }
     Some(GuiInput {
         size: input.size,

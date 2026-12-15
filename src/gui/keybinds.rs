@@ -389,7 +389,7 @@ pub static BINDS: LazyLock<Vec<BindDef>> = LazyLock::new(|| {
     BindDef { action: Action::DebugSpectate, id: "key.debug.spectate", name: "Cycle Spectator", category: DEBUG, default: Bound::Key(KeyCode::KeyN) },
     BindDef { action: Action::SwitchGameMode, id: "key.debug.switchGameMode", name: "Game Mode Switcher", category: DEBUG, default: Bound::Key(KeyCode::F4) },
 
-    BindDef { action: Action::Freecam, id: "key.client.freecam", name: "Detached Camera", category: CLIENT, default: Bound::Key(KeyCode::KeyC) },
+    BindDef { action: Action::Freecam, id: "key.client.freecam", name: "Detached Camera", category: CLIENT, default: Bound::Unbound },
     ];
     #[cfg(target_arch = "wasm32")]
     binds.push(BindDef { action: Action::Pause, id: "key.client.pause", name: "Pause Menu", category: CLIENT, default: Bound::Key(KeyCode::Backquote) });

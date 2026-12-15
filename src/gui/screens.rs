@@ -267,7 +267,7 @@ pub fn draw(
         );
         hud::draw_nametags(p, &ctx, &state.hud.nametags);
         hud::draw_world_labels(p, &state.hud.world_labels);
-        let show_fps = state.options.fps_counter && state.hud.debug.is_none();
+        let show_fps = state.hud.debug.is_none();
         let no_sidebar;
         let sidebar = if no_render.has(NoRenderPart::Scoreboard) {
             no_sidebar = crate::client::tablist::Sidebar::default();
@@ -285,6 +285,11 @@ pub fn draw(
             &mut elements,
         );
         crate::modules::hud_panels::draw(p, ctx.vw, ctx.vh, &snap, &mut elements);
+        #[cfg(feature = "replay")]
+        {
+            crate::gui::replays::draw_timeline(p, &ctx);
+            crate::gui::replays::draw_recording(p, &ctx);
+        }
         elements.draw(p, ctx.vw, ctx.vh, ElementId::BossBars, |p| {
             let bars: &[crate::client::bossbar::BossBar] = if no_render.has(NoRenderPart::BossBars)
             {
@@ -584,6 +589,11 @@ pub fn draw(
         }
         Screen::DirectConnect => {
             multiplayer::draw_direct(p, state, &ctx);
+            None
+        }
+        #[cfg(feature = "replay")]
+        Screen::Replays => {
+            crate::gui::replays::draw(p, state, &ctx);
             None
         }
         #[cfg(singleplayer)]
@@ -1051,6 +1061,7 @@ fn local_stack(stack: &SlotStack) -> SlotStack {
             stew_effects: stack.extra.stew_effects.clone(),
             ominous_amplifier: stack.extra.ominous_amplifier,
             painting_variant: stack.extra.painting_variant.clone(),
+            instrument: stack.extra.instrument.clone(),
             ..Default::default()
         }
         .into(),

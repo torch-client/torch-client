@@ -9,6 +9,7 @@ pub(crate) mod ban;
 pub(crate) mod bedrock_art;
 pub(crate) mod bossbar;
 pub(crate) mod bot;
+pub(crate) mod brand;
 pub(crate) mod chat_recv;
 pub(crate) mod chat_sign;
 pub(crate) mod chat_text;
@@ -26,7 +27,12 @@ pub(crate) mod lod;
 pub(crate) mod mesh_worker;
 pub(crate) mod outbox;
 pub(crate) mod packets;
-#[cfg(any(feature = "eagler", target_arch = "wasm32", singleplayer))]
+#[cfg(any(
+    feature = "eagler",
+    target_arch = "wasm32",
+    singleplayer,
+    feature = "replay"
+))]
 pub(crate) mod parked;
 #[cfg(all(resource_packs, feature = "asset_download"))]
 pub(crate) mod programmer_art;

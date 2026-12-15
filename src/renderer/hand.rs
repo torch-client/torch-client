@@ -914,7 +914,7 @@ fn label_mesh(
     let mut bufs = crate::gui::painter::PainterBuffers::default();
     if let Some(atlas) = atlas {
         let mut painter = crate::gui::painter::Painter::new(atlas, 0);
-        painter.unihex_enabled = false;
+        painter.gui_textures = false;
         crate::renderer::maps::paint_labels(&mut painter, decorations, Mat4::IDENTITY);
         bufs = painter.into_buffers();
     }

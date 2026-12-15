@@ -311,9 +311,11 @@ fn adopt(world: &mut World) {
             let _ = images.insert(&block.0, block_image);
         }
         if let Some(mut assets) = world.get_resource_mut::<crate::gui::render::GuiAssets>() {
-            let (image, unihex) = crate::gui::render::atlas_textures(&gui);
-            let _ = images.insert(&assets.image, image);
-            let _ = images.insert(&assets.unihex_image, unihex);
+            let textures = crate::gui::render::atlas_textures(&gui);
+            let _ = images.insert(&assets.image, textures.atlas);
+            let _ = images.insert(&assets.unihex_image, textures.unihex);
+            #[cfg(target_arch = "wasm32")]
+            let _ = images.insert(&assets.icon_pages_image, textures.icon_pages);
             assets.atlas = Arc::new(gui);
         }
         for (id, pixels) in decoded {

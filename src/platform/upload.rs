@@ -252,10 +252,10 @@ fn input() -> Option<HtmlInputElement> {
     })
 }
 
-#[cfg(any(eagler_skins, lua_mods, feature = "asset_download"))]
+#[cfg(any(eagler_skins, lua_mods, feature = "asset_download", feature = "replay"))]
 type Chosen = Mutex<Option<(String, Vec<u8>)>>;
 
-#[cfg(any(eagler_skins, lua_mods, feature = "asset_download"))]
+#[cfg(any(eagler_skins, lua_mods, feature = "asset_download", feature = "replay"))]
 fn read_one(files: Vec<File>, slot: &'static Chosen, tag: &'static str) {
     let Some(file) = files.into_iter().next() else {
         return;
@@ -266,6 +266,24 @@ fn read_one(files: Vec<File>, slot: &'static Chosen, tag: &'static str) {
             Err(e) => crate::log_warn!(tag, "could not read {}: {e:?}", file.name()),
         }
     });
+}
+
+#[cfg(feature = "replay")]
+static REPLAY: Chosen = Mutex::new(None);
+
+#[cfg(feature = "replay")]
+pub(crate) fn choose_replay() {
+    match hidden_input("mc-replay-input", ".mcpr,.torchreplay", false, |files| {
+        read_one(files, &REPLAY, "replay")
+    }) {
+        Some(input) => input.click(),
+        None => crate::log_warn!("replay", "could not make the file input"),
+    }
+}
+
+#[cfg(feature = "replay")]
+pub(crate) fn take_replay() -> Option<(String, Vec<u8>)> {
+    REPLAY.lock().take()
 }
 
 #[cfg(eagler_skins)]

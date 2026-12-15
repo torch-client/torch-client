@@ -14,10 +14,11 @@ use azalea_inventory::ItemStack;
 use azalea_inventory::components::EquipmentSlotGroup as Group;
 use azalea_registry::builtin::ItemKind;
 
-use self::search::{Crystal, NoBase, top_click};
+use self::search::{Crystal, NoBase, look_hit, top_click};
 use super::feedback::Feedback;
 use super::hotbar::{Restore, held_or_first};
 use super::outline::{Outline, block_box};
+use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, crystal_aura as setting, options};
 use super::sent::{Look, look_at, sent_view};
 use super::turn::{Shape, SilentTurn};
@@ -84,6 +85,7 @@ impl Run {
 enum Spot {
     Base(BlockPos),
     Crystal(i32),
+    Cell(BlockPos),
 }
 
 struct Hit {
@@ -110,6 +112,7 @@ pub(super) struct Me {
 
 struct Held {
     crystals: Option<Hand>,
+    obsidian: Option<(u8, ItemStack)>,
     weapon: Option<u8>,
     weak: bool,
 }
@@ -121,6 +124,12 @@ enum Plan {
         base: BlockPos,
         aim: [f64; 3],
         click: Option<azalea_core::hit_result::BlockHitResult>,
+    },
+    Obsidian {
+        cell: BlockPos,
+        slot: u8,
+        click: Click,
+        ready: bool,
     },
 }
 
@@ -258,16 +267,44 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 Plan::Break(c, aim, seen)
             }
             None if s.flag(setting::PLACE) && held.crystals.is_some() => {
-                match scene.best_base(
-                    &w,
-                    &me,
-                    &rules,
-                    place_reach,
-                    !strict,
-                    s.flag(setting::BREAK).then_some(break_reach),
-                    &gone,
-                ) {
-                    Some((base, aim, _)) => {
+                let reach = s.flag(setting::BREAK).then_some(break_reach);
+                let base = scene.best_base(&w, &me, &rules, place_reach, !strict, reach, &gone);
+                let clearing = hits.iter().any(|h| now - h.at < OWN_TICKS);
+                let cell = match &held.obsidian {
+                    Some((slot, stack)) if base.is_none() && !clearing => {
+                        let kept = match run.spot {
+                            Some(Spot::Cell(c)) => Some(c),
+                            _ => None,
+                        };
+                        scene
+                            .best_cell(
+                                &w,
+                                &me,
+                                &rules,
+                                place_reach,
+                                !strict,
+                                reach,
+                                &gone,
+                                stack,
+                                kept,
+                            )
+                            .and_then(|(cell, clicks)| {
+                                let ready = !strict
+                                    || views
+                                        .as_ref()
+                                        .is_some_and(|v| agreed_place(&w, v, &clicks, place_reach));
+                                Some(Plan::Obsidian {
+                                    cell,
+                                    slot: *slot,
+                                    click: most_central(clicks)?,
+                                    ready,
+                                })
+                            })
+                    }
+                    _ => None,
+                };
+                match (base, cell) {
+                    (Some((base, aim, _)), _) => {
                         let click = if strict {
                             views
                                 .as_ref()
@@ -277,12 +314,18 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                         };
                         Plan::Place { base, aim, click }
                     }
-                    None => {
+                    (None, Some(fill)) => fill,
+                    (None, None) => {
                         if asking {
-                            let reach = s.flag(setting::BREAK).then_some(break_reach);
                             why = scene
                                 .no_base(&w, &me, &rules, place_reach, !strict, reach, &gone)
                                 .map(|n| match n {
+                                    NoBase::None
+                                        if s.flag(setting::OBSIDIAN) && held.obsidian.is_none() =>
+                                    {
+                                        crate::lang::tr!("modmsg.crystal_aura.no_obsidian")
+                                            .to_string()
+                                    }
                                     NoBase::None => {
                                         crate::lang::tr!("modmsg.crystal_aura.no_base").to_string()
                                     }
@@ -396,6 +439,43 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
             true
         }
+        Plan::Obsidian {
+            cell,
+            slot,
+            click,
+            ready,
+        } => {
+            run.base = Some(cell);
+            let at = click.hit.location;
+            face(run, s, Spot::Cell(cell), Some([at.x, at.y, at.z]));
+            if now < run.next_place || !ready {
+                return true;
+            }
+            let silent = s.choice(setting::SWITCH) == CrystalSwitch::Silent;
+            if slot != me.selected {
+                if silent {
+                    Restore::take(&mut run.restore, bot, me.selected, slot, now);
+                } else {
+                    select_hotbar_slot(bot, slot);
+                }
+            }
+            let want = Want { cell, state: None };
+            let fired = if strict {
+                place::fire(bot, shared, &want, place_reach)
+            } else {
+                place::fire_at(bot, shared, &want, &click.hit)
+            };
+            if !strict
+                && silent
+                && let Some(r) = run.restore.take()
+            {
+                r.put_back(bot);
+            }
+            if fired != Fired::NotAimed {
+                run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
+            }
+            true
+        }
     }
 }
 
@@ -460,13 +540,50 @@ fn agreed_click(
         .then_some(hit)
 }
 
+fn agreed_place(
+    w: &azalea_world::World,
+    views: &[([f64; 3], Look); 4],
+    clicks: &[Click],
+    reach: f64,
+) -> bool {
+    let (eye, look) = views[0];
+    let Some(hit) = look_hit(w, eye, look, reach) else {
+        return false;
+    };
+    clicks
+        .iter()
+        .any(|c| c.hit.block_pos == hit.block_pos && c.hit.direction == hit.direction)
+        && views[1..].iter().all(|&(eye, look)| {
+            click_on(w, eye, look, hit.block_pos, reach)
+                .is_some_and(|h| h.direction == hit.direction)
+        })
+}
+
+fn most_central(clicks: Vec<Click>) -> Option<Click> {
+    let off = |c: &Click| {
+        let (p, b) = (c.hit.location, c.hit.block_pos);
+        super::sent::distance(
+            [p.x, p.y, p.z],
+            [
+                f64::from(b.x) + 0.5,
+                f64::from(b.y) + 0.5,
+                f64::from(b.z) + 0.5,
+            ],
+        )
+    };
+    clicks.into_iter().min_by(|a, b| off(a).total_cmp(&off(b)))
+}
+
 fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<(Me, Held)> {
+    if super::escape_web::busy() {
+        return None;
+    }
     if s.flag(setting::PAUSE_EAT) && crate::play::interaction::is_using_item() {
         return None;
     }
     let me = Me::read(bot, shared)?;
     let selected = me.selected;
-    let (weak, hotbar_crystals, weapon) = {
+    let (weak, hotbar_crystals, hotbar_obsidian, weapon) = {
         let st = shared.lock().unwrap();
         let effects = &st.session.active_effects;
         let level =
@@ -482,14 +599,22 @@ fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<(Me, Held)> {
         let crystals = held_or_first(selected, is_crystal);
         let is_weapon = |i: u8| super::triggerbot::is_weapon(item(i));
         let weapon = held_or_first(selected, is_weapon);
-        (weak, crystals, weapon)
+        let obsidian = held_or_first(selected, |i| item(i) == "obsidian").filter(|&i| {
+            s.flag(setting::OBSIDIAN)
+                && (i == selected || s.choice(setting::SWITCH) != CrystalSwitch::Off)
+        });
+        (weak, crystals, obsidian, weapon)
     };
-    let offhand = bot
-        .component::<Inventory>()
-        .ok()?
-        .inventory_menu
-        .slot(45)
-        .is_some_and(|st| st.kind() == ItemKind::EndCrystal);
+    let (offhand, obsidian) = {
+        let inv = bot.component::<Inventory>().ok()?;
+        let menu = &inv.inventory_menu;
+        let offhand = menu
+            .slot(45)
+            .is_some_and(|st| st.kind() == ItemKind::EndCrystal);
+        let obsidian = hotbar_obsidian
+            .and_then(|i| Some((i, menu.slot(InteractionHand::Main.menu_slot(i))?.clone())));
+        (offhand, obsidian)
+    };
     let crystals = match hotbar_crystals {
         Some(i) if i == selected => Some(Hand::Held),
         _ if offhand => Some(Hand::Off),
@@ -500,6 +625,7 @@ fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<(Me, Held)> {
         me,
         Held {
             crystals,
+            obsidian,
             weapon,
             weak,
         },

@@ -156,7 +156,7 @@ impl ClickGuiState {
         if self.button(p, ui, ix + dw + 4.0, cy, nw, bh, new, Tone::Plain, active) {
             act = Some(Act::Author(None));
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         let _ = self.button(
             p,
             ui,
@@ -165,6 +165,18 @@ impl ClickGuiState {
             dw,
             bh,
             tr!("clickgui.mods.drop_native"),
+            Tone::Idle,
+            active,
+        );
+        #[cfg(target_os = "android")]
+        let _ = self.button(
+            p,
+            ui,
+            ix,
+            cy,
+            dw,
+            bh,
+            tr!("clickgui.mods.drop_android"),
             Tone::Idle,
             active,
         );
@@ -475,7 +487,14 @@ impl ClickGuiState {
         match act {
             Some(Act::Reload) => script::reload(),
             #[cfg(not(target_arch = "wasm32"))]
-            Some(Act::Folder) => crate::platform::url::open_folder(&script::folder()),
+            Some(Act::Folder) => {
+                #[cfg(target_os = "android")]
+                if !crate::platform::gamefiles::open() {
+                    crate::log_warn!("files", "no app opened the game files");
+                }
+                #[cfg(not(target_os = "android"))]
+                crate::platform::url::open_folder(&script::folder());
+            }
             Some(Act::Explore) => self.open_explore(),
             Some(Act::Reset(id)) => script::reset(id),
             Some(Act::AskUninstall(id)) => self.mod_uninstall = id,

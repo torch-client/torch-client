@@ -31,8 +31,42 @@ pub const SWIM_UP_AGAINST_CURRENT_COST: f32 = 1.
     / ((VERTICAL_WATER_DRAG * (WATER_JUMP - WATER_CURRENT) - WATER_SINK)
         / (1. - VERTICAL_WATER_DRAG)
         + (WATER_JUMP - WATER_CURRENT));
-pub const SINK_ONE_BLOCK_COST: f32 = (1. - VERTICAL_WATER_DRAG) / WATER_SINK;
+const WATER_DOWN: f32 = 0.04;
+pub const SINK_ONE_BLOCK_COST: f32 = (1. - VERTICAL_WATER_DRAG) / (WATER_DOWN + WATER_SINK);
 pub const SUBMERGED_PENALTY: f32 = 6.;
+
+const STANDING_EYE: f32 = azalea_physics::fluids::PLAYER_EYE_HEIGHT as f32;
+
+const CROUCHING_EYE: f32 = azalea_physics::fluids::CROUCHING_EYE_HEIGHT as f32;
+
+const SNEAKING_SPEED: f32 = 0.3;
+
+const fn sneak_sink_ticks(depth: f32) -> f32 {
+    let mut down = 0.;
+    let mut sunk = 0.;
+    let mut ticks = 0.;
+    loop {
+        down += WATER_DOWN;
+        if sunk + down >= depth {
+            return ticks + (depth - sunk) / down;
+        }
+        sunk += down;
+        ticks += 1.;
+        down = down * VERTICAL_WATER_DRAG + WATER_SINK;
+    }
+}
+
+pub const SWIM_SPRINT_ENTRY_PENALTY: f32 = sneak_sink_ticks(CROUCHING_EYE)
+    * (1. - SNEAKING_SPEED * SWIM_SPRINT_ONE_BLOCK_COST / SWIM_ONE_BLOCK_COST);
+
+pub fn sprint_swim_dive_cells(top_is_source: bool) -> u32 {
+    let surface = if top_is_source {
+        SOURCE_SURFACE
+    } else {
+        FLOWING_SURFACE
+    };
+    (STANDING_EYE - surface).ceil() as u32
+}
 
 pub const SOURCE_SURFACE: f32 = 8. / 9.;
 pub const FLOWING_SURFACE: f32 = 1. / 9.;
@@ -155,9 +189,13 @@ mod tests {
         assert!(close(SWIM_UP_ONE_BLOCK_COST, 5.714));
         assert!(close(1. / settle(0.04 - 0.014, 0.8, 0.005), SWIM_UP_AGAINST_CURRENT_COST));
         assert!(close(SWIM_UP_AGAINST_CURRENT_COST, 9.524));
-        assert!(close(1. / -settle(0., 0.8, 0.005), SINK_ONE_BLOCK_COST));
-        assert!(close(SINK_ONE_BLOCK_COST, 40.));
+        assert!(close(1. / -settle(-0.04, 0.8, 0.005), SINK_ONE_BLOCK_COST));
+        assert!(close(SINK_ONE_BLOCK_COST, 4.444));
         assert!(SWIM_SPRINT_ONE_BLOCK_COST + SUBMERGED_PENALTY > SWIM_ONE_BLOCK_COST);
+        assert!((sneak_sink_ticks(1.27) - 9.229).abs() < 0.01);
+        assert!((SWIM_SPRINT_ENTRY_PENALTY - 7.845).abs() < 0.01);
+        assert_eq!(sprint_swim_dive_cells(true), 1);
+        assert_eq!(sprint_swim_dive_cells(false), 2);
     }
 
     #[test]

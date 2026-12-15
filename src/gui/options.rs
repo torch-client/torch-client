@@ -148,6 +148,7 @@ const MENU_BLUR: Key = Key::of("options_screen.menu_blur");
 const LIGHTING_ENGINE: Key = Key::of("options_screen.lighting_engine");
 const VSYNC: Key = Key::of("options_screen.vsync");
 
+#[cfg(feature = "hud_editor")]
 const FPS_COUNTER: Key = Key::of("options_screen.fps_counter");
 
 const TERRAIN_CULLING: Key = Key::of("options_screen.terrain_culling");
@@ -316,7 +317,14 @@ const HEADER_PAD_TOP: f32 = 2.0 * LINE_HEIGHT;
 const HEADER_H: f32 = LINE_HEIGHT + 4.0;
 
 const Y_DISPLAY_HEADER: f32 = 0.0;
-const Y_DISPLAY_ROW_0: f32 = Y_DISPLAY_HEADER + HEADER_H;
+const Y_DISPLAY_TOP_ROW: f32 = Y_DISPLAY_HEADER + HEADER_H;
+const DISPLAY_TOP_ROW_H: f32 = if cfg!(any(feature = "shader_support", not(target_arch = "wasm32")))
+{
+    ROW_H
+} else {
+    0.0
+};
+const Y_DISPLAY_ROW_0: f32 = Y_DISPLAY_TOP_ROW + DISPLAY_TOP_ROW_H;
 const Y_DISPLAY_ROW_1: f32 = Y_DISPLAY_ROW_0 + ROW_H;
 const Y_DISPLAY_ROW_2: f32 = Y_DISPLAY_ROW_1 + ROW_H;
 const Y_DISPLAY_ROW_3: f32 = Y_DISPLAY_ROW_2 + ROW_H;
@@ -364,12 +372,6 @@ const Y_QUALITY_LAST: f32 = Y_RENDER_SCALE_ROW;
 #[cfg(not(feature = "render_scale"))]
 const Y_QUALITY_LAST: f32 = Y_QUALITY_GRID_LAST;
 
-#[cfg(feature = "shader_support")]
-const Y_SHADERPACKS_ROW: f32 = Y_QUALITY_LAST + ROW_H;
-
-#[cfg(feature = "shader_support")]
-const Y_RESET_ROW: f32 = Y_SHADERPACKS_ROW + ROW_H;
-#[cfg(not(feature = "shader_support"))]
 const Y_RESET_ROW: f32 = Y_QUALITY_LAST + ROW_H;
 
 const VIDEO_CONTENT_H: f32 = Y_RESET_ROW + ROW_H;
@@ -918,6 +920,23 @@ fn toggle(p: &mut Painter, ctx: &ScreenCtx, x: f32, y: f32, label: &str, value: 
     true
 }
 
+#[cfg(feature = "hud_editor")]
+fn hud_toggle(
+    p: &mut Painter,
+    ctx: &ScreenCtx,
+    state: &mut GuiState,
+    (x, y): (f32, f32),
+    label: &str,
+    id: crate::gui::hud_layout::ElementId,
+) {
+    let layout = &mut state.hud_state.layout;
+    let mut on = layout.get(id).visibility == crate::gui::hud_layout::Visibility::Shown;
+    if toggle(p, ctx, x, y, label, &mut on) {
+        layout.set_shown(id, on);
+        layout.save();
+    }
+}
+
 macro_rules! opt_toggle {
     ($p:ident, $ctx:ident, $state:ident; $x:expr, $y:expr, $label:expr, $field:ident) => {
         if toggle($p, $ctx, $x, $y, $label, &mut $state.options.$field) {
@@ -1005,7 +1024,6 @@ const VIDEO_KEYS: &[&str] = &[
     "vsync",
     "inactivityFpsLimit",
     "terrainCulling",
-    "fpsCounter",
     "shaders",
     "shaderQuality",
     "playerShadows",
@@ -1032,6 +1050,16 @@ const GAME_KEYS: &[&str] = &[
 
 fn reset_video_options(o: &mut crate::gui::GuiOptions) {
     crate::gui::reset_options(o, |key| VIDEO_KEYS.contains(&key));
+}
+
+#[cfg(feature = "hud_editor")]
+fn reset_hud_toggles(state: &mut GuiState) {
+    use crate::gui::hud_layout::{ElementId, Visibility};
+    let layout = &mut state.hud_state.layout;
+    for id in [ElementId::Fps, ElementId::Coords] {
+        layout.set_shown(id, id.default_visibility() == Visibility::Shown);
+    }
+    layout.save();
 }
 
 fn reset_game_options(o: &mut crate::gui::GuiOptions) {
@@ -1309,6 +1337,8 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
     let (x, y) = cell(0);
     if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, RESET_ALL.get()).draw(p, ctx) {
         reset_video_options(&mut state.options);
+        #[cfg(feature = "hud_editor")]
+        reset_hud_toggles(state);
         reset_game_options(&mut state.options);
         reset_mouse_options(&mut state.options);
         #[cfg(feature = "audio")]
@@ -1596,6 +1626,33 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     header(p, Y_DISPLAY_HEADER, 0.0, tr::display_header());
 
+    #[cfg(feature = "shader_support")]
+    {
+        let (x, y) = cell(0.0, Y_DISPLAY_TOP_ROW);
+        let packs = Button::new(
+            x,
+            y,
+            COLUMN_W,
+            WIDGET_HEIGHT,
+            crate::gui::shaderpacks::SHADER_PACKS.get(),
+        );
+        #[cfg(feature = "tutorial")]
+        crate::gui::tutorial::mark(
+            crate::gui::tutorial::Spot::ShaderButton,
+            crate::gui::hud_layout::Rect::new(x, y, COLUMN_W, WIDGET_HEIGHT),
+        );
+        if packs.draw(p, ctx) {
+            state.shaderpacks.refresh();
+            state.nav = Some(Screen::ShaderPacks);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (x, y) = cell(1.0, Y_DISPLAY_TOP_ROW);
+        opt_toggle!(p, ctx, state; x, y, VSYNC.get(), vsync);
+    }
+
     let stored_fps = state.options.max_fps;
     let stored_step = (stored_fps / FRAMERATE_STEP) as i32;
     let (x, y) = cell(0.0, Y_DISPLAY_ROW_0);
@@ -1648,17 +1705,25 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let (x, y) = cell(1.0, Y_DISPLAY_ROW_1);
     opt_slider!(p, ctx, state; x, y, FOV_SLIDER_ID, fov, FOV_MIN, FOV_MAX, fov_label);
 
-    let (x, y) = cell(0.0, Y_DISPLAY_ROW_2);
-    opt_toggle!(p, ctx, state; x, y, FPS_COUNTER.get(), fps_counter);
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let vsync_cell = Some(cell(1.0, Y_DISPLAY_ROW_2));
-    #[cfg(target_arch = "wasm32")]
-    let vsync_cell: Option<(f32, f32)> = None;
-    if let Some((x, y)) = vsync_cell
-        && toggle(p, ctx, x, y, VSYNC.get(), &mut state.options.vsync)
+    #[cfg(feature = "hud_editor")]
     {
-        crate::gui::save_options(&state.options);
+        use crate::gui::hud_layout::ElementId;
+        hud_toggle(
+            p,
+            ctx,
+            state,
+            cell(0.0, Y_DISPLAY_ROW_2),
+            FPS_COUNTER.get(),
+            ElementId::Fps,
+        );
+        hud_toggle(
+            p,
+            ctx,
+            state,
+            cell(1.0, Y_DISPLAY_ROW_2),
+            ElementId::Coords.label(),
+            ElementId::Coords,
+        );
     }
 
     let (x, y) = cell(0.0, Y_DISPLAY_ROW_3);
@@ -1863,31 +1928,12 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         }
     }
 
-    #[cfg(feature = "shader_support")]
-    {
-        let (x, y) = cell(0.0, Y_SHADERPACKS_ROW);
-        let packs = Button::new(
-            x,
-            y,
-            BIG_W,
-            WIDGET_HEIGHT,
-            crate::gui::shaderpacks::SHADER_PACKS.get(),
-        );
-        #[cfg(feature = "tutorial")]
-        crate::gui::tutorial::mark(
-            crate::gui::tutorial::Spot::ShaderButton,
-            crate::gui::hud_layout::Rect::new(x, y, BIG_W, WIDGET_HEIGHT),
-        );
-        if packs.draw(p, ctx) {
-            state.shaderpacks.refresh();
-            state.nav = Some(Screen::ShaderPacks);
-        }
-    }
-
     let (x, y) = cell(0.0, Y_RESET_ROW);
     let reset_video = Button::new(x, y, BIG_W, WIDGET_HEIGHT, RESET_VIDEO.get());
     if reset_video.draw(p, ctx) {
         reset_video_options(&mut state.options);
+        #[cfg(feature = "hud_editor")]
+        reset_hud_toggles(state);
         crate::gui::save_options(&state.options);
     }
 
@@ -2932,12 +2978,14 @@ mod tests {
 
     #[test]
     fn video_grid_stacks_like_the_options_list() {
-        assert_eq!(Y_DISPLAY_ROW_0, 13.0);
-        assert_eq!(Y_DISPLAY_ROW_1, 38.0);
-        assert_eq!(Y_DISPLAY_ROW_2, 63.0);
-        assert_eq!(Y_DISPLAY_ROW_3, 88.0);
-        assert_eq!(Y_DISPLAY_ROW_4, 113.0);
-        assert_eq!(Y_DISPLAY_ROW_5, 138.0);
+        const TOP: f32 = DISPLAY_TOP_ROW_H;
+        assert_eq!(Y_DISPLAY_TOP_ROW, 13.0);
+        assert_eq!(Y_DISPLAY_ROW_0, 13.0 + TOP);
+        assert_eq!(Y_DISPLAY_ROW_1, 38.0 + TOP);
+        assert_eq!(Y_DISPLAY_ROW_2, 63.0 + TOP);
+        assert_eq!(Y_DISPLAY_ROW_3, 88.0 + TOP);
+        assert_eq!(Y_DISPLAY_ROW_4, 113.0 + TOP);
+        assert_eq!(Y_DISPLAY_ROW_5, 138.0 + TOP);
         const LOD_GROUP: f32 = if cfg!(feature = "render_lod") {
             31.0 + 23.0 + 3.0 * ROW_H
         } else {
@@ -2945,18 +2993,17 @@ mod tests {
         };
         #[cfg(feature = "render_lod")]
         {
-            assert_eq!(Y_LOD_HEADER, 163.0);
-            assert_eq!(Y_LOD_HINT, 194.0);
-            assert_eq!(Y_LOD_ROW_0, 217.0);
-            assert_eq!(Y_LOD_ROW_1, 242.0);
-            assert_eq!(Y_LOD_ROW_2, 267.0);
+            assert_eq!(Y_LOD_HEADER, 163.0 + TOP);
+            assert_eq!(Y_LOD_HINT, 194.0 + TOP);
+            assert_eq!(Y_LOD_ROW_0, 217.0 + TOP);
+            assert_eq!(Y_LOD_ROW_1, 242.0 + TOP);
+            assert_eq!(Y_LOD_ROW_2, 267.0 + TOP);
         }
-        assert_eq!(Y_QUALITY_HEADER, 163.0 + LOD_GROUP);
-        assert_eq!(Y_QUALITY_ROW_0, 194.0 + LOD_GROUP);
+        assert_eq!(Y_QUALITY_HEADER, 163.0 + TOP + LOD_GROUP);
+        assert_eq!(Y_QUALITY_ROW_0, 194.0 + TOP + LOD_GROUP);
         const EXTRA_ROWS: f32 = cfg!(feature = "builtin_shaders") as u32 as f32
-            + cfg!(feature = "render_scale") as u32 as f32
-            + cfg!(feature = "shader_support") as u32 as f32;
-        assert_eq!(Y_RESET_ROW, 344.0 + EXTRA_ROWS * ROW_H + LOD_GROUP);
+            + cfg!(feature = "render_scale") as u32 as f32;
+        assert_eq!(Y_RESET_ROW, 344.0 + TOP + EXTRA_ROWS * ROW_H + LOD_GROUP);
         assert_eq!(VIDEO_CONTENT_H, Y_RESET_ROW + ROW_H);
     }
 
@@ -2983,9 +3030,8 @@ mod tests {
     #[test]
     #[cfg(not(any(
         feature = "render_lod",
-        all(feature = "builtin_shaders", feature = "render_scale"),
-        all(feature = "builtin_shaders", feature = "shader_support"),
-        all(feature = "render_scale", feature = "shader_support")
+        feature = "builtin_shaders",
+        feature = "render_scale"
     )))]
     fn a_tall_window_has_nothing_to_scroll() {
         let (_, _, _, list_h) = LAYOUT.content_rect(854.0, 480.0);

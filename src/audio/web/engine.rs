@@ -277,6 +277,17 @@ pub(in crate::audio) fn end_loop(id: u64) {
     }
 }
 
+pub(in crate::audio) fn installed_defs() -> Option<String> {
+    STATE.lock().as_ref().map(|state| state.sounds.defs.clone())
+}
+
+pub(in crate::audio) fn replace_defs(text: String) {
+    if let Some(state) = STATE.lock().as_mut() {
+        state.sounds.defs = text;
+    }
+    reload();
+}
+
 pub(in crate::audio) fn reload() {
     let state = STATE.lock();
     let Some(state) = state.as_ref() else {

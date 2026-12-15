@@ -6,6 +6,7 @@ use azalea_core::{
     direction::CardinalDirection,
     position::{BlockPos, Vec3},
 };
+use azalea_physics::collision::BlockWithShape;
 
 use super::{Edge, ExecuteCtx, IsReachedCtx, MoveData, MovesCtx, default_is_reached, swim};
 use crate::pathfinder::{
@@ -145,11 +146,15 @@ fn execute_ascend_move(mut ctx: ExecuteCtx) {
 
     let target_center = target.center();
 
-    ctx.look_at(target_center);
-    ctx.walk(WalkDirection::Forward);
-
     let x_axis = target.x - start.x;
     let z_axis = target.z - start.z;
+
+    ctx.look_at(target_center);
+    if overshoot_is_flat(&ctx, target, x_axis, z_axis) {
+        ctx.sprint(SprintDirection::Forward);
+    } else {
+        ctx.walk(WalkDirection::Forward);
+    }
 
     let x_axis_abs = x_axis.abs();
     let z_axis_abs = z_axis.abs();
@@ -258,7 +263,8 @@ fn descend_move(ctx: &mut MovesCtx, pos: RelBlockPos) {
             let cost = WALK_OFF_BLOCK_COST
                 + f32::max(fall, CENTER_AFTER_FALL_COST)
                 + break_cost_1
-                + ENTER_WATER_PENALTY;
+                + ENTER_WATER_PENALTY
+                + swim::sprint_entry_penalty(ctx, pos, below);
             ctx.edges.push(Edge {
                 movement: astar::Movement {
                     target: below,
@@ -318,6 +324,16 @@ fn descend_move(ctx: &mut MovesCtx, pos: RelBlockPos) {
         })
     }
 }
+fn overshoot_is_flat(ctx: &ExecuteCtx, target: BlockPos, dx: i32, dz: i32) -> bool {
+    if dx == 0 && dz == 0 {
+        return false;
+    }
+    let past = BlockPos::new(target.x + dx, target.y, target.z + dz);
+    ctx.get_block_state(past.down(1)).is_collision_shape_full()
+        && ctx.get_block_state(past).is_collision_shape_empty()
+        && ctx.get_block_state(past.up(1)).is_collision_shape_empty()
+}
+
 pub fn execute_descend_move(mut ctx: ExecuteCtx) {
     let ExecuteCtx {
         target,
@@ -346,16 +362,23 @@ pub fn execute_descend_move(mut ctx: ExecuteCtx) {
         start_center.z + (center.z - start_center.z) * 1.5,
     );
 
+    let flat = overshoot_is_flat(&ctx, target, target.x - start.x, target.z - start.z);
     if (BlockPos::from(position).horizontal_distance_squared_to(target) > 0)
         || horizontal_distance_from_target > 0.25
     {
-        if horizontal_distance_from_start < 1.25 {
+        if horizontal_distance_from_start < 1.25 || flat {
             ctx.look_at(dest_ahead);
-            ctx.walk(WalkDirection::Forward);
         } else {
             ctx.look_at(center);
+        }
+        if flat {
+            ctx.sprint(SprintDirection::Forward);
+        } else {
             ctx.walk(WalkDirection::Forward);
         }
+    } else if flat {
+        ctx.look_at(dest_ahead);
+        ctx.sprint(SprintDirection::Forward);
     } else {
         ctx.walk(WalkDirection::None);
     }

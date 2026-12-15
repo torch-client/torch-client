@@ -54,6 +54,10 @@ static FOR_WORLDS: AtomicBool = AtomicBool::new(false);
 pub(crate) fn check_missing(state: &mut GuiState) -> bool {
     let list_missing = crate::client::language::request_list();
     if !crate::client::assets::check_missing() {
+        #[cfg(feature = "audio")]
+        if crate::client::assets::request_captions() {
+            return true;
+        }
         return list_missing;
     }
     TOP_UP.store(true, Ordering::Relaxed);

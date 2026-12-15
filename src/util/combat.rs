@@ -32,6 +32,26 @@ pub(crate) fn seen_percent(
     max: [f64; 3],
     gone: Option<BlockPos>,
 ) -> f32 {
+    seen_share(chunks, center, min, max, gone, f64::NEG_INFINITY)
+}
+
+pub(crate) fn seen_percent_on_new_block(
+    chunks: &ChunkStorage,
+    center: [f64; 3],
+    min: [f64; 3],
+    max: [f64; 3],
+) -> f32 {
+    seen_share(chunks, center, min, max, None, center[1])
+}
+
+fn seen_share(
+    chunks: &ChunkStorage,
+    center: [f64; 3],
+    min: [f64; 3],
+    max: [f64; 3],
+    gone: Option<BlockPos>,
+    floor: f64,
+) -> f32 {
     let xs = 1.0 / ((max[0] - min[0]) * 2.0 + 1.0);
     let ys = 1.0 / ((max[1] - min[1]) * 2.0 + 1.0);
     let zs = 1.0 / ((max[2] - min[2]) * 2.0 + 1.0);
@@ -59,20 +79,21 @@ pub(crate) fn seen_percent(
                     None => Some(to),
                     Some(cell) => short_of_cell(from, to, cell),
                 };
-                let clear = end.is_none_or(|to| {
-                    clip(
-                        chunks,
-                        ClipContext {
-                            from,
-                            to,
-                            block_shape_type: BlockShapeType::Collider,
-                            fluid_pick_type: FluidPickType::None,
-                            held_item: azalea_registry::builtin::ItemKind::Air,
-                            entity: None,
-                        },
-                    )
-                    .miss
-                });
+                let clear = from.y >= floor
+                    && end.is_none_or(|to| {
+                        clip(
+                            chunks,
+                            ClipContext {
+                                from,
+                                to,
+                                block_shape_type: BlockShapeType::Collider,
+                                fluid_pick_type: FluidPickType::None,
+                                held_item: azalea_registry::builtin::ItemKind::Air,
+                                entity: None,
+                            },
+                        )
+                        .miss
+                    });
                 if clear {
                     hits += 1;
                 }

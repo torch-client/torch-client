@@ -31,6 +31,7 @@ pub enum Shape {
     Goto,
     Follow,
     Mine,
+    Drop,
     Choice(&'static [&'static str]),
     Friend,
     FakePlayer,
@@ -126,10 +127,14 @@ impl Call<'_> {
     }
 }
 
-const DEV_BUILTINS: usize = 0;
+const DEV_BUILTINS: usize = {
+    #[allow(unused_mut)]
+    let mut n = 0;
+    n
+};
 
 pub static BUILTINS: [Builtin;
-    20 + cfg!(feature = "seed_cracker") as usize
+    21 + cfg!(feature = "seed_cracker") as usize
         + cfg!(feature = "world_download") as usize
         + DEV_BUILTINS] = [
     Builtin {
@@ -258,6 +263,15 @@ pub static BUILTINS: [Builtin;
         tip_names: ore_miner_name,
         shape: Shape::Choice(&[]),
         run: stop,
+    },
+    Builtin {
+        name: "drop",
+        aliases: &[],
+        usage: Key::of("commands.drop.usage"),
+        tip: Key::of("commands.drop.tip"),
+        tip_names: no_names,
+        shape: Shape::Drop,
+        run: drop_items,
     },
     Builtin {
         name: "follow",
@@ -404,11 +418,16 @@ fn find_module(name: &str) -> Result<&'static ModuleDef, String> {
 
 fn find_setting(m: &'static ModuleDef, name: &str) -> Result<(usize, &'static SettingDef), String> {
     rescued(name, |typed| {
-        let rows = || m.slots().zip(m.settings());
+        let rows = || m.slots().zip(m.settings()).filter(|(_, d)| !d.show.never());
         pick(rows, &norm(typed), |(_, d)| [d.name], |(_, d)| d.label())
     })
     .ok_or_else(|| {
-        let names: Vec<String> = m.settings().iter().map(|d| norm(d.label())).collect();
+        let names: Vec<String> = m
+            .settings()
+            .iter()
+            .filter(|d| !d.show.never())
+            .map(|d| norm(d.label()))
+            .collect();
         if names.is_empty() {
             trf!("commands.no_settings", m.label())
         } else {
@@ -696,7 +715,7 @@ fn get(c: &mut Call) {
     }
     let bind = store().bind(m.id);
     c.line(state_line(m).fill(tr!("commands.get.bound"), &[(bind.display_name(), YELLOW)]));
-    for (slot, def) in m.slots().zip(m.settings()) {
+    for (slot, def) in m.slots().zip(m.settings()).filter(|(_, d)| !d.show.never()) {
         if let Some(now) = shown(slot, def) {
             c.line(
                 Line::default()
@@ -972,6 +991,28 @@ fn stop(c: &mut Call) {
     }
     store().set_enabled(registry::Id::OreMiner, false);
     c.line(state_line(registry::module(registry::Id::OreMiner)));
+}
+
+fn drop_items(c: &mut Call) {
+    use crate::modules::drop_items::{What, request};
+    use azalea_registry::builtin::ItemKind;
+    let words: Vec<&str> = c
+        .toks
+        .iter()
+        .flat_map(|t| t.text.split_whitespace())
+        .collect();
+    let name = words.join("_").to_lowercase();
+    if name.is_empty() {
+        return c.err(trf!("commands.drop.usage_line", c.prefix));
+    }
+    let what = match name.as_str() {
+        "all" => What::All,
+        _ => match name.parse::<ItemKind>() {
+            Ok(kind) if kind != ItemKind::Air => What::Item(kind),
+            _ => return c.err(trf!("commands.drop.not_item", name)),
+        },
+    };
+    request(c.shared, what);
 }
 
 pub(super) fn mine_count(t: &str) -> Option<u32> {

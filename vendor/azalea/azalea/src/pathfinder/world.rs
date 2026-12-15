@@ -3,7 +3,10 @@ use std::{
     cell::{RefCell, UnsafeCell},
     fmt::Debug,
     mem,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{self, AtomicU64},
+    },
 };
 
 use azalea_block::{
@@ -47,7 +50,10 @@ pub struct CachedWorld {
     cost_table: bool,
     place_rules: Option<Arc<dyn PlaceRules>>,
     safety: MoveSafety,
+    search: u64,
 }
+
+static NEXT_SEARCH_ID: AtomicU64 = AtomicU64::new(0);
 
 type CachedChunk = Box<[PalettedContainer<BlockState>]>;
 
@@ -71,11 +77,10 @@ impl CachedSections {
             return Some(fast_item);
         }
 
-        if let Some(item) = self.fallback_sections.iter_mut().find(|s| s.pos == pos) {
-            return Some(item);
-        }
-
-        None
+        self.fallback_sections
+            .binary_search_by(|s| s.pos.cmp(&pos))
+            .ok()
+            .map(|i| &mut self.fallback_sections[i])
     }
 
     #[inline]
@@ -210,7 +215,16 @@ impl CachedWorld {
             cost_table: true,
             place_rules: None,
             safety: MoveSafety::new(),
+            search: NEXT_SEARCH_ID.fetch_add(1, atomic::Ordering::Relaxed),
         }
+    }
+
+    pub fn search_id(&self) -> u64 {
+        self.search
+    }
+
+    pub fn world_lock(&self) -> &Arc<RwLock<World>> {
+        &self.world_lock
     }
 
     pub fn with_safety(mut self, safety: MoveSafety) -> Self {
@@ -224,6 +238,25 @@ impl CachedWorld {
 
     pub fn safety(&self) -> MoveSafety {
         self.safety
+    }
+
+    pub fn min_y(&self) -> i32 {
+        self.min_y
+    }
+
+    pub fn column_bits(&self, x: i32, z: i32, section_y: i32) -> [u16; 3] {
+        let pos = BlockPos::new(x, section_y * 16, z);
+        self.with_cached_section(pos, |cached, base| {
+            let b = &cached.bitsets;
+            let mut out = [0u16; 3];
+            for i in 0..16 {
+                let index = base + (i << 8);
+                out[0] |= u16::from(b.passable.index(index)) << i;
+                out[1] |= u16::from(b.standable.index(index)) << i;
+                out[2] |= u16::from(b.danger.index(index)) << i;
+            }
+            out
+        })
     }
 
     pub fn with_place_rules(mut self, rules: Option<Arc<dyn PlaceRules>>) -> Self {

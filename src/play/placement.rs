@@ -181,7 +181,10 @@ pub fn predict_placed(
         &block_at,
     )?;
 
-    if BlockState::from(block).is_collision_shape_empty() && attachment == Attachment::None {
+    if BlockState::from(block).is_collision_shape_empty()
+        && attachment == Attachment::None
+        && block != BlockKind::Cobweb
+    {
         return None;
     }
     if !survives(state, pos, &block_at) {
@@ -1709,6 +1712,18 @@ mod tests {
 
     fn property(state: BlockState, name: &str) -> Option<&'static str> {
         Box::<dyn BlockTrait>::from(state).get_property(name)
+    }
+
+    #[test]
+    fn a_cobweb_goes_on_any_face() {
+        for clicked in [BlockKind::Stone, BlockKind::Cobweb] {
+            for face in [Direction::Up, Direction::Down, Direction::North] {
+                let (pos, state) = place(ItemKind::Cobweb, face, 0.5, 0., clicked)
+                    .expect("a cobweb is predictable");
+                assert_eq!(pos, TARGET + face.normal());
+                assert_eq!(BlockKind::from(state), BlockKind::Cobweb);
+            }
+        }
     }
 
     #[test]

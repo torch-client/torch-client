@@ -58,6 +58,15 @@ pub(crate) fn save(index_id: &str, set: Set, pack: &[u8], defs: &str) -> Result<
     write(defs_path(index_id, set), defs.as_bytes())
 }
 
+pub(crate) fn uncaptioned(index_id: &str) -> Option<String> {
+    let small = installed_set(index_id).filter(|set| *set == Set::Small)?;
+    load_defs(index_id, small).filter(|text| super::subset::uncaptioned(text))
+}
+
+pub(crate) fn save_small_defs(index_id: &str, defs: &str) -> Result<(), String> {
+    crate::client::assets::write_whole(&defs_path(index_id, Set::Small), defs.as_bytes())
+}
+
 pub(crate) fn load_defs(index_id: &str, set: Set) -> Option<String> {
     std::fs::read_to_string(defs_path(index_id, set)).ok()
 }

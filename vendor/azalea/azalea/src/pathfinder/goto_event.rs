@@ -1,6 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
+use azalea_core::position::BlockPos;
 use bevy_ecs::prelude::*;
+use parking_lot::RwLock;
 
 use crate::pathfinder::{
     astar::{PathfinderTimeout, YieldFn},
@@ -30,6 +32,21 @@ impl GotoEvent {
     }
 }
 
+pub type VerifyFn = fn(
+    world: &Arc<RwLock<azalea_world::World>>,
+    start: BlockPos,
+    path: &[BlockPos],
+    round: u32,
+    cancelled: &dyn Fn() -> bool,
+) -> PathVerdict;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathVerdict {
+    Accept,
+    Truncate(usize),
+    Retry,
+}
+
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct PathfinderOpts {
@@ -41,6 +58,8 @@ pub struct PathfinderOpts {
     pub(crate) yield_fn: Option<YieldFn>,
     pub(crate) placing: Option<Arc<dyn PlaceRules>>,
     pub(crate) safety: MoveSafety,
+    pub(crate) verify_fn: Option<VerifyFn>,
+    pub(crate) continuation_timeout: Option<PathfinderTimeout>,
 }
 
 impl PathfinderOpts {
@@ -54,7 +73,17 @@ impl PathfinderOpts {
             yield_fn: None,
             placing: None,
             safety: MoveSafety::new(),
+            verify_fn: None,
+            continuation_timeout: None,
         }
+    }
+    pub fn continuation_timeout(mut self, timeout: Option<PathfinderTimeout>) -> Self {
+        self.continuation_timeout = timeout;
+        self
+    }
+    pub fn verify_fn(mut self, verify_fn: Option<VerifyFn>) -> Self {
+        self.verify_fn = verify_fn;
+        self
     }
     pub fn safety(mut self, safety: MoveSafety) -> Self {
         self.safety = safety;

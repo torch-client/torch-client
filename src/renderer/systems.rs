@@ -822,9 +822,9 @@ fn place_camera(
             pitch: s.x_rot,
         }
         .camera();
-        CameraAngles { yaw, pitch }
+        CameraAngles::of(yaw, pitch)
     });
-    let angles = spectated_angles.as_ref().unwrap_or(angles);
+    let angles = &spectated_angles.unwrap_or_else(|| angles.drawn());
     let (feet, sleeping, bed_orientation, camera_distance) = match view.spectate {
         Some(s) => (s.feet, s.sleeping, s.bed_orientation, s.camera_distance),
         None => (
@@ -964,6 +964,9 @@ fn poll_shared_state(
 
     sync_bot_options(&mut state, &gui, &camera_view);
     view.fill(&state, true);
+    let drawn = angles.drawn();
+    view.camera_yaw += drawn.yaw - angles.yaw;
+    view.camera_pitch += drawn.pitch - angles.pitch;
     if let Ok(mut transform) = camera.single_mut() {
         let mut moved = *origin;
         place_camera(
@@ -1149,7 +1152,7 @@ pub fn partial_ticks(state: &SharedState) -> f32 {
     state
         .session
         .last_tick_time
-        .map(|t| (t.elapsed().as_secs_f32() / TICK_SECS).min(1.0))
+        .map(|t| (t.elapsed().as_secs_f32() / tick_secs()).min(1.0))
         .unwrap_or(0.0)
 }
 
@@ -1162,6 +1165,15 @@ pub fn world_partial_ticks(state: &SharedState) -> f32 {
 }
 
 const TICK_SECS: f32 = 0.05;
+
+#[inline]
+fn tick_secs() -> f32 {
+    #[cfg(feature = "replay")]
+    if crate::replay::active() {
+        return crate::replay::play::tick_secs();
+    }
+    TICK_SECS
+}
 
 pub(super) fn spawn_overlay<M: bevy::pbr::Material, K: Component>(
     commands: &mut Commands,

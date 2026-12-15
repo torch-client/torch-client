@@ -26,6 +26,7 @@ pub use client::{
     InConfigState, InGameState, JoinedClientBundle, LocalPlayerBundle, start_ecs_runner,
 };
 pub use client::AmbiguityLoggerPlugin;
+pub use client::{game_tick_period, set_game_tick_period};
 pub use movement::{StartSprintEvent, StartWalkEvent};
 pub use plugins::*;
 

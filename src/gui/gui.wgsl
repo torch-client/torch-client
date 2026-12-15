@@ -18,6 +18,11 @@ struct Glint {
 };
 @group(0) @binding(4) var<uniform> glint: Glint;
 
+#ifdef ICON_PAGES
+@group(0) @binding(5) var icon_pages: texture_2d_array<f32>;
+const ICON_UV_BIAS: f32 = 2.0;
+#endif
+
 const GLINT_GAMMA: f32 = 2.2;
 
 fn add_glint(rgb: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
@@ -56,7 +61,14 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+#ifdef ICON_PAGES
+    if abs(in.uv.x) >= UNIHEX_UV_TEST {
+        if in.uv.x < 0.0 {
+            return icon_page_fragment(in.uv, in.color, in.clip_position.xy);
+        }
+#else
     if in.uv.x >= UNIHEX_UV_TEST {
+#endif
         let biased = in.uv.x - UNIHEX_UV_BIAS;
         let layer = floor(biased);
         let uv = vec2((biased - layer - UNIHEX_U_INSET) * UNIHEX_U_SCALE, in.uv.y);
@@ -69,13 +81,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         uv.y -= GLINT_UV_BIAS;
     }
     let texel = textureSampleLevel(atlas_texture, atlas_sampler, uv, 0.0);
-    if in.color.a < 0.0 {
-        return vec4(texel.rgb * in.color.rgb, 0.0);
+    return shade(in.color, in.clip_position.xy, texel, glinting);
+}
+
+#ifdef ICON_PAGES
+fn icon_page_fragment(in_uv: vec2<f32>, tint: vec4<f32>, frag: vec2<f32>) -> vec4<f32> {
+    let biased = -in_uv.x - ICON_UV_BIAS;
+    let layer = floor(biased);
+    var v = in_uv.y;
+    let glinting = v >= GLINT_UV_TEST;
+    if glinting {
+        v -= GLINT_UV_BIAS;
     }
-    let color = in.color * texel;
+    let uv = vec2((biased - layer - UNIHEX_U_INSET) * UNIHEX_U_SCALE, v);
+    let texel = textureSampleLevel(icon_pages, atlas_sampler, uv, i32(layer), 0.0);
+    return shade(tint, frag, texel, glinting);
+}
+#endif
+
+fn shade(tint: vec4<f32>, frag: vec2<f32>, texel: vec4<f32>, glinting: bool) -> vec4<f32> {
+    if tint.a < 0.0 {
+        return vec4(texel.rgb * tint.rgb, 0.0);
+    }
+    let color = tint * texel;
     var rgb = color.rgb;
     if glinting && glint.params.w > 0.0 {
-        rgb = add_glint(rgb, in.clip_position.xy);
+        rgb = add_glint(rgb, frag);
     }
     return vec4(rgb * color.a, color.a);
 }

@@ -29,6 +29,8 @@ impl Feedback {
 
     pub fn event(&mut self, shared: &SharedMutex, now: i64, text: impl Into<String>) {
         self.text = text.into();
+        #[cfg(fight_log)]
+        super::fight_log::note(&self.text);
         self.at = now;
         let spans = vec![crate::text::Span::new(self.text.clone())];
         shared.lock().unwrap().session.set_action_bar(spans);

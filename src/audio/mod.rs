@@ -166,6 +166,16 @@ pub(crate) fn packs_changed() {
     engine::reload();
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn installed_defs() -> Option<String> {
+    engine::installed_defs()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn replace_defs(text: String) {
+    engine::replace_defs(text);
+}
+
 pub fn ready() -> bool {
     DEFS.read().is_some()
 }
@@ -240,6 +250,8 @@ fn bus_gain(category: SoundCategory) -> f32 {
 pub struct LoopId(u64);
 
 static NEXT_LOOP: AtomicU64 = AtomicU64::new(1);
+
+const SILENT_VOICE: LoopId = LoopId(0);
 
 pub fn start_loop(event: &str, category: SoundCategory, volume: f32, pitch: f32) -> Option<LoopId> {
     debug_assert_ne!(category, SoundCategory::Master, "{event} looped on Master");
@@ -518,6 +530,16 @@ enum Spot {
     Flat([f64; 3]),
 }
 
+impl Spot {
+    fn reach(self, linear: f32) -> (Option<[f64; 3]>, f32) {
+        match self {
+            Spot::Nowhere => (None, linear),
+            Spot::Linear(at) => (Some(at), linear),
+            Spot::Flat(at) => (Some(at), f32::INFINITY),
+        }
+    }
+}
+
 fn start_held(
     event: &str,
     category: SoundCategory,
@@ -529,13 +551,14 @@ fn start_held(
     pick: &mut impl FnMut(u32) -> u32,
 ) -> Option<(LoopId, f32, Arc<str>)> {
     let defs = defs()?;
-    let (name, entry) = defs.resolve(event, pick)?;
-    let linear = entry.attenuation * (volume * entry.volume).max(1.0);
-    let (at, range) = match spot {
-        Spot::Nowhere => (None, linear),
-        Spot::Linear(at) => (Some(at), linear),
-        Spot::Flat(at) => (Some(at), f32::INFINITY),
+    let Some((name, entry)) = defs.resolve(event, pick) else {
+        let range = note_silent(&defs, event, volume, spot, looping)?;
+        if let Some(live) = live {
+            live.store(0, Ordering::Relaxed);
+        }
+        return Some((SILENT_VOICE, range, Arc::from("")));
     };
+    let (at, range) = spot.reach(entry.attenuation * (volume * entry.volume).max(1.0));
     note_subtitle(&defs, name, at, range, looping);
     let place = at.map(|at| held_place(at, range));
     let order = START_ORDER.lock().ok()?;
@@ -596,6 +619,13 @@ fn submit(
         return;
     };
     let Some((name, entry)) = defs.resolve(event, roll) else {
+        note_silent(
+            &defs,
+            event,
+            volume,
+            at.map_or(Spot::Nowhere, Spot::Linear),
+            false,
+        );
         return;
     };
     let instance_volume = volume * entry.volume;
@@ -680,6 +710,19 @@ fn note_subtitle(defs: &defs::Defs, event: &str, at: Option<[f64; 3]>, range: f3
             looping,
         });
     }
+}
+
+fn note_silent(
+    defs: &defs::Defs,
+    event: &str,
+    volume: f32,
+    spot: Spot,
+    looping: bool,
+) -> Option<f32> {
+    let (name, range) = defs.silent(event)?;
+    let (at, range) = spot.reach(range * volume.max(1.0));
+    note_subtitle(defs, name, at, range, looping);
+    Some(range)
 }
 
 pub struct Scene {

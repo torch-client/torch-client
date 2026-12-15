@@ -760,6 +760,83 @@ pub(crate) fn check_missing() -> bool {
     true
 }
 
+#[cfg(feature = "audio")]
+static CAPTIONS_FETCHING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+fn uncaptioned() -> Option<String> {
+    let index = MOUNTED_INDEX.lock().unwrap().clone()?;
+    crate::audio::store::uncaptioned(&index)
+}
+
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+fn uncaptioned() -> Option<String> {
+    if RESTART_PENDING.load(Ordering::Relaxed) {
+        return None;
+    }
+    crate::audio::installed_defs().filter(|text| crate::audio::subset::uncaptioned(text))
+}
+
+#[cfg(feature = "audio")]
+pub(crate) fn request_captions() -> bool {
+    if uncaptioned().is_none() {
+        return false;
+    }
+    if CAPTIONS_FETCHING.swap(true, Ordering::Relaxed) {
+        return true;
+    }
+    log_info!("assets", "fetching the subtitles the sound set lacks");
+    super::language::spawn("captions", || async {
+        if let Err(e) = fetch_captions().await {
+            log_warn!(
+                "assets",
+                "no subtitles for the missing sounds: {}",
+                e.detail
+            );
+        }
+        CAPTIONS_FETCHING.store(false, Ordering::Relaxed);
+    });
+    true
+}
+
+#[cfg(feature = "audio")]
+async fn fetch_captions() -> Result<(), Failure> {
+    let index = super::language::fetch_index().await?;
+    let Some(full) = fetch_sound_defs(&index, &|| false).await? else {
+        return Ok(());
+    };
+    let Some(old) = uncaptioned() else {
+        return Ok(());
+    };
+    let text = crate::audio::subset::add_captions(&old, &full)
+        .map_err(|e| Failure::new(SOUNDS_PARSE, e))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let Some(id) = MOUNTED_INDEX.lock().unwrap().clone() else {
+            return Ok(());
+        };
+        crate::audio::store::save_small_defs(&id, &text)
+            .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
+        crate::audio::packs_changed();
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut entries = transfer::current_entries();
+        entries.retain(|(key, _)| key.as_str() != crate::audio::store::DEFS_KEY);
+        entries.push((
+            crate::audio::store::DEFS_KEY.to_owned(),
+            text.clone().into_bytes(),
+        ));
+        store::save_version(crate::ASSET_VERSION, &pack(entries))
+            .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
+        if let Err(e) = call_page("keepStoredAssets") {
+            log_warn!("assets", "{e}; the subtitles last until the tab closes");
+        }
+        crate::audio::replace_defs(text);
+    }
+    Ok(())
+}
+
 #[cfg(feature = "asset_download")]
 pub(super) fn archived_languages() -> Option<&'static [u8]> {
     crate::platform::assets::archive::get(LANGUAGES_KEY)
@@ -1376,7 +1453,7 @@ impl Download {
         self.sound_total.store(0, Ordering::Relaxed);
         let index = get_json(index_url).await?;
 
-        let Some(defs_text) = self.fetch_sound_defs(&index).await? else {
+        let Some(defs_text) = fetch_sound_defs(&index, &|| self.cancelled()).await? else {
             return Ok(false);
         };
         let set = self.sound_set();
@@ -1459,18 +1536,6 @@ impl Download {
         Ok(true)
     }
 
-    #[cfg(feature = "audio")]
-    async fn fetch_sound_defs(&self, index: &serde_json::Value) -> Result<Option<String>, Failure> {
-        let (hash, _) = index_object(index, "minecraft/sounds.json")
-            .ok_or_else(|| Failure::plain(NO_SOUNDS_JSON))?;
-        let Some(bytes) = get_object(&hash, &|| self.cancelled()).await? else {
-            return Ok(None);
-        };
-        String::from_utf8(bytes)
-            .map(Some)
-            .map_err(|e| Failure::new(SOUNDS_NOT_TEXT, e))
-    }
-
     #[cfg(all(feature = "audio", target_arch = "wasm32"))]
     async fn web_sound_run(
         &self,
@@ -1494,7 +1559,7 @@ impl Download {
 
         self.sound_done.store(0, Ordering::Relaxed);
         self.sound_total.store(0, Ordering::Relaxed);
-        let Some(full) = self.fetch_sound_defs(index).await? else {
+        let Some(full) = fetch_sound_defs(index, &|| self.cancelled()).await? else {
             return Ok(None);
         };
         let trimmed = subset::trim(&full).map_err(|e| Failure::new(SOUNDS_PARSE, e))?;
@@ -1697,6 +1762,21 @@ fn index_object(index: &serde_json::Value, name: &str) -> Option<(String, u64)> 
     let info = &index["objects"][name];
     let hash = info["hash"].as_str().filter(|h| h.len() >= 2)?.to_owned();
     Some((hash, info["size"].as_u64().unwrap_or(0)))
+}
+
+#[cfg(feature = "audio")]
+async fn fetch_sound_defs(
+    index: &serde_json::Value,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<String>, Failure> {
+    let (hash, _) = index_object(index, "minecraft/sounds.json")
+        .ok_or_else(|| Failure::plain(NO_SOUNDS_JSON))?;
+    let Some(bytes) = get_object(&hash, cancelled).await? else {
+        return Ok(None);
+    };
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|e| Failure::new(SOUNDS_NOT_TEXT, e))
 }
 
 #[cfg(feature = "audio")]

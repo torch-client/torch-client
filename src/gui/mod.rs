@@ -75,6 +75,8 @@ pub mod puppet;
 pub mod recipe_book;
 pub mod recipe_book_ghost;
 pub mod render;
+#[cfg(feature = "replay")]
+pub mod replays;
 #[cfg(resource_packs)]
 pub mod resourcepacks;
 pub mod screen_effects;
@@ -119,7 +121,8 @@ pub use render::{GuiInput, GuiPlugin};
 
 #[inline]
 pub fn keyboard_elsewhere() -> bool {
-    false
+    let focused: &[bool] = &[];
+    focused.contains(&true)
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -149,6 +152,8 @@ pub enum Screen {
     Multiplayer,
     ManageServer,
     DirectConnect,
+    #[cfg(feature = "replay")]
+    Replays,
     #[cfg(singleplayer)]
     SelectWorld,
     #[cfg(all(singleplayer, target_arch = "wasm32"))]
@@ -288,6 +293,10 @@ impl Screen {
         }
         #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
         if self == Screen::CustomProxy {
+            return true;
+        }
+        #[cfg(feature = "replay")]
+        if self == Screen::Replays {
             return true;
         }
         #[cfg(singleplayer)]
@@ -442,6 +451,10 @@ impl Screen {
 
     pub fn tab_navigates(self) -> bool {
         if self.is_options() {
+            return true;
+        }
+        #[cfg(feature = "replay")]
+        if self == Screen::Replays {
             return true;
         }
         #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
@@ -691,7 +704,6 @@ pub struct GuiOptions {
     pub main_hand_left: bool,
     #[cfg(feature = "skins")]
     pub skin_parts: u8,
-    pub fps_counter: bool,
     pub shader_quality: crate::renderer::terrain::ShaderQuality,
     pub shaders_enabled: bool,
     pub player_shadows: bool,
@@ -765,8 +777,6 @@ pub fn window_size(options: &GuiOptions) -> (u32, u32) {
         options.window_height.max(WINDOW_SIZE_MIN.1),
     )
 }
-
-pub const FPS_COUNTER_DEFAULT: bool = true;
 
 pub const MAX_FPS_MIN: u32 = 10;
 pub const MAX_FPS_UNLIMITED: u32 = 260;
@@ -1096,7 +1106,12 @@ pub const MODEL_PART_KEYS: [(&str, u8); 7] = [
 
 impl Default for GuiOptions {
     fn default() -> Self {
-        let chosen = load_options().map(chosen_from_stored).unwrap_or_default();
+        let mut chosen = load_options().map(chosen_from_stored).unwrap_or_default();
+        let _legacy_fps = chosen.remove(LEGACY_FPS_KEY).and_then(|v| v.as_bool());
+        #[cfg(feature = "hud_editor")]
+        {
+            *LEGACY_FPS.lock().unwrap_or_else(|e| e.into_inner()) = _legacy_fps;
+        }
         let options = GuiOptions::from_stored(Some(&serde_json::Value::Object(chosen.clone())));
         *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = chosen;
         options
@@ -1254,9 +1269,6 @@ impl GuiOptions {
                 }
                 parts
             },
-            fps_counter: value("fpsCounter")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(FPS_COUNTER_DEFAULT),
             shader_quality: value("shaderQuality")
                 .and_then(|v| {
                     v.as_str()
@@ -1355,6 +1367,21 @@ impl GuiOptions {
     }
 }
 
+const LEGACY_FPS_KEY: &str = "fpsCounter";
+#[cfg(feature = "hud_editor")]
+static LEGACY_FPS: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+#[cfg(feature = "hud_editor")]
+pub(in crate::gui) fn migrate_fps_counter(apply: impl FnOnce(bool)) {
+    let Some(on) = LEGACY_FPS.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    apply(on);
+    let mut file = CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    file.insert(OPTIONS_FORMAT_KEY.to_owned(), OPTIONS_FORMAT.into());
+    crate::platform::storage::OPTIONS.store(&serde_json::Value::Object(file).to_string());
+}
+
 fn load_options() -> Option<serde_json::Value> {
     let text = crate::platform::storage::OPTIONS.load()?;
     serde_json::from_str(&text).ok()
@@ -1366,7 +1393,7 @@ const OPTIONS_FORMAT: u64 = 2;
 fn format_1_default(key: &str) -> Option<serde_json::Value> {
     let web = cfg!(all(target_arch = "wasm32", not(feature = "mobile_ui")));
     match key {
-        "toggleSprint" => Some(true.into()),
+        "toggleSprint" | LEGACY_FPS_KEY => Some(true.into()),
         "renderDistance" if web => Some(8u32.into()),
         "ao" if web => Some(true.into()),
         "renderClouds" if web => Some(CloudStatus::Fancy.serialized_name().into()),
@@ -1508,7 +1535,6 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "toggleSprint": options.toggle_sprint,
         "doubleTapSprint": options.double_tap_sprint,
         "mainHand": if options.main_hand_left { "left" } else { "right" },
-        "fpsCounter": options.fps_counter,
         "shaders": options.shaders_enabled,
         "shaderQuality": options.shader_quality.serialized_name(),
         "playerShadows": options.player_shadows,
@@ -1667,6 +1693,8 @@ pub struct GuiState {
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     pub asset_import: assetimport::State,
     pub log_export: logexport::State,
+    #[cfg(feature = "replay")]
+    pub replays: replays::State,
     pub networking: networking::State,
     #[cfg(feature = "asset_download")]
     pub language: language::State,

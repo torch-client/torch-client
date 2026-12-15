@@ -289,7 +289,18 @@ pub(super) struct Def {
     pub packets: super::packets::PacketSet,
     pub panels: Vec<PanelSpec>,
     pub commands: Vec<(CommandDecl, Function)>,
+    pub touch: Vec<TouchSpec>,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TouchSpec {
+    pub key: &'static str,
+    pub text: &'static str,
+    pub key_at: usize,
+    pub show_at: usize,
+}
+
+const TOUCH_TEXT: usize = 4;
 
 const COMMAND_FIELDS: [&str; 5] = ["name", "aliases", "tip", "args", "run"];
 const COMMAND_ARG_FIELDS: [&str; 4] = ["name", "type", "optional", "suggest"];
@@ -1101,7 +1112,7 @@ enum SpecKind {
         default: String,
         hint: String,
     },
-    Key(Bound),
+    Key(Bound, Option<String>),
     Button(String),
     Choice {
         options: Vec<String>,
@@ -1232,12 +1243,21 @@ fn setting_table(lua: &Lua) -> mlua::Result<Table> {
         "key",
         lua.create_function(|lua, arg: Value| {
             let what = "torch.setting.key";
-            let f = Fields::read(&arg, what, &["default", "label", "tip", "visible"])?;
+            let f = Fields::read(&arg, what, &["default", "label", "tip", "visible", "touch"])?;
             let default = match f.str("default")? {
                 None => Bound::Unbound,
                 Some(name) => bound(&name).map_err(|e| Error::runtime(format!("{what}: {e}")))?,
             };
-            lua.create_userdata(f.spec(SpecKind::Key(default))?)
+            let touch = f.str("touch")?;
+            if let Some(text) = &touch {
+                let chars = text.chars().count();
+                if !(1..=TOUCH_TEXT).contains(&chars) {
+                    return Err(Error::runtime(format!(
+                        "{what}: touch `{text}` is {chars} characters; 1 to {TOUCH_TEXT}"
+                    )));
+                }
+            }
+            lua.create_userdata(f.spec(SpecKind::Key(default, touch))?)
         })?,
     )?;
     t.raw_set(
@@ -1487,6 +1507,7 @@ fn module_fn(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Function> {
         let values = lua.create_table()?;
         let mut defs = Vec::with_capacity(settings.len());
         let mut visibles = Vec::with_capacity(settings.len());
+        let mut touch_keys: Vec<(usize, String, String)> = Vec::new();
         for (key, spec) in settings {
             visibles.push(spec.visible);
             let kind = match spec.kind {
@@ -1508,8 +1529,13 @@ fn module_fn(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Function> {
                         hint_key: Key::NONE,
                     }
                 }
-                SpecKind::Key(default) => {
+                SpecKind::Key(default, touch) => {
                     values.raw_set(key.as_str(), default.serialized_name())?;
+                    if let Some(text) = touch
+                        && cfg!(feature = "mobile_ui")
+                    {
+                        touch_keys.push((defs.len(), key.clone(), text));
+                    }
                     Kind::Key { default }
                 }
                 SpecKind::Button(text) => {
@@ -1535,6 +1561,31 @@ fn module_fn(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Function> {
                 show: Show::Always,
             };
             defs.push((intern(key), def));
+        }
+        let mut touch = Vec::with_capacity(touch_keys.len());
+        for (key_at, key, text) in touch_keys {
+            let show = format!("{key}_button");
+            if defs.iter().any(|(k, _)| *k == show) {
+                return Err(Error::runtime(format!(
+                    "{what}: settings.{key} has a touch button, whose switch is settings.{show}; that name is taken"
+                )));
+            }
+            values.raw_set(show.as_str(), true)?;
+            touch.push(TouchSpec { key: intern(key), text: intern(text.clone()), key_at, show_at: defs.len() });
+            visibles.push(None);
+            defs.push((
+                intern(show),
+                SettingDef {
+                    name: intern(format!("Show {text} button")),
+                    name_key: Key::NONE,
+                    tip: intern(format!(
+                        "Shows a {text} button with the touch controls that presses this key. The HUD editor moves it"
+                    )),
+                    tip_key: Key::NONE,
+                    kind: Kind::Toggle { on: true },
+                    show: Show::Always,
+                },
+            ));
         }
         let keys: Vec<(&str, Kind)> = defs.iter().map(|(k, d)| (*k, d.kind)).collect();
         for (i, v) in visibles.iter().enumerate() {
@@ -1623,6 +1674,7 @@ fn module_fn(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Function> {
             packets,
             panels,
             commands: Vec::new(),
+            touch,
         });
         Ok(m)
     })

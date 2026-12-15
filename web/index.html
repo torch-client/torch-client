@@ -165,8 +165,56 @@
   }
   window.addEventListener("error", (e) => logTail(`error: ${e.message}`, true));
   window.addEventListener("unhandledrejection", (e) => logTail(`error: ${e.reason}`, true));
+  let wasmExports = null;
+  const CONTEXT_RETRY_KEY = "context-retried";
+
+  const glTrace = params.get("gltrace") === "1" ? [] : null;
+  let glCalls = 0;
+  if (glTrace && typeof WebGL2RenderingContext === "function") {
+    const short = (a) => {
+      if (a === null || a === undefined) return String(a);
+      if (typeof a === "number") return Number.isInteger(a) && a >= 0x1000 ? `0x${a.toString(16)}` : String(a);
+      if (typeof a === "string") return JSON.stringify(a.length > 24 ? `${a.slice(0, 24)}…` : a);
+      if (ArrayBuffer.isView(a)) return `${a.constructor.name}(${a.length})`;
+      return a.constructor ? a.constructor.name : typeof a;
+    };
+    const proto = WebGL2RenderingContext.prototype;
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      const desc = Object.getOwnPropertyDescriptor(proto, name);
+      if (!desc || typeof desc.value !== "function" || name === "constructor") continue;
+      const real = desc.value;
+      proto[name] = function (...args) {
+        glCalls++;
+        glTrace.push(`#${glCalls} ${name}(${args.map(short).join(", ")})`);
+        if (glTrace.length > 48) glTrace.shift();
+        return real.apply(this, args);
+      };
+    }
+    logTail("gltrace: recording the last 48 WebGL calls", false);
+  }
+
   canvas.addEventListener("webglcontextlost", (e) => {
-    logTail(`error: WebGL context lost (${e.statusMessage || "no reason given"})`, true);
+    let heap = "unknown";
+    try { heap = `${(wasmExports.memory.buffer.byteLength / 1048576).toFixed(0)} MiB`; } catch {}
+    logTail(
+      `error: WebGL context lost (${e.statusMessage || "no reason given"}); wasm heap ${heap}, page ${document.visibilityState}`,
+      true,
+    );
+    if (glTrace) {
+      console.error(`gltrace: ${glCalls} calls before the loss, the last ${glTrace.length}:\n${glTrace.join("\n")}`);
+      return;
+    }
+    let retry = false;
+    try {
+      retry = !sessionStorage.getItem(CONTEXT_RETRY_KEY);
+      if (retry) sessionStorage.setItem(CONTEXT_RETRY_KEY, "1");
+    } catch {}
+    if (retry) {
+      logTail("reloading once to get a new context", true);
+      const reload = () => location.reload();
+      if (document.visibilityState === "visible") setTimeout(reload, 1500);
+      else document.addEventListener("visibilitychange", reload, { once: true });
+    }
   });
   canvas.addEventListener("webglcontextrestored", () => logTail("WebGL context restored", true));
 
@@ -347,7 +395,7 @@
     }
     say("decompressing the client…");
     const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
-    return await new Response(stream).arrayBuffer();
+    return new Response(stream, { headers: { "Content-Type": "application/wasm" } });
   }
 
   const user = params.get("user") ?? "";
@@ -355,8 +403,7 @@
 
   try {
     say("loading the client…");
-    const wasmBytes = await fetchModule(progress);
-    await init({ module_or_path: wasmBytes });
+    wasmExports = await init({ module_or_path: await fetchModule(progress) });
 
     say("downloading assets…");
     progress(0, 1);

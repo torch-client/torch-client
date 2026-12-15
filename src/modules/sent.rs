@@ -1,13 +1,13 @@
-use azalea::Client;
 use azalea::entity::LastSentPosition;
 use azalea::entity::dimensions::EntityDimensions;
 use azalea::movement::LastSentLookDirection;
 use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
+use azalea::{Client, SprintDirection, WalkDirection};
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::Vec3;
 use azalea_world::World;
 
-use crate::session::{MOVE_BACK, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT};
+use crate::session::{MOVE_BACK, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT, MOVE_SPRINT};
 use crate::util::mth::wrap_degrees;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +80,31 @@ pub fn move_fix(flags: u8, camera_yaw: f32, sent_yaw: f32) -> u8 {
     let heading = wrap_degrees(i as f32 * 45.0 + camera_yaw - sent_yaw);
     let j = ((heading / 45.0).round() as i32).rem_euclid(8) as usize;
     flags & !WALK_KEYS | DIRS[j]
+}
+
+pub fn walk_of(keys: u8) -> (WalkDirection, Option<SprintDirection>) {
+    let (fwd, back) = (keys & MOVE_FORWARD != 0, keys & MOVE_BACK != 0);
+    let (left, right) = (keys & MOVE_LEFT != 0, keys & MOVE_RIGHT != 0);
+    let walk = match (fwd, back, left, right) {
+        (true, false, false, false) => WalkDirection::Forward,
+        (false, true, false, false) => WalkDirection::Backward,
+        (false, false, true, false) => WalkDirection::Left,
+        (false, false, false, true) => WalkDirection::Right,
+        (true, false, true, false) => WalkDirection::ForwardLeft,
+        (true, false, false, true) => WalkDirection::ForwardRight,
+        (false, true, true, false) => WalkDirection::BackwardLeft,
+        (false, true, false, true) => WalkDirection::BackwardRight,
+        _ => WalkDirection::None,
+    };
+    let sprint = (keys & MOVE_SPRINT != 0)
+        .then_some(match walk {
+            WalkDirection::Forward => Some(SprintDirection::Forward),
+            WalkDirection::ForwardLeft => Some(SprintDirection::ForwardLeft),
+            WalkDirection::ForwardRight => Some(SprintDirection::ForwardRight),
+            _ => None,
+        })
+        .flatten();
+    (walk, sprint)
 }
 
 pub fn keys_toward(dx: f64, dz: f64, yaw: f32) -> Option<u8> {

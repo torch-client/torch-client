@@ -42,6 +42,8 @@ pub const UNIHEX_U_SPAN: f32 = 0.5;
 
 pub const GLINT_UV_BIAS: f32 = 2.0;
 
+pub const ICON_UV_BIAS: f32 = 2.0;
+
 fn gui_vertex_layout() -> VertexBufferLayout {
     VertexBufferLayout {
         array_stride: GUI_VERTEX_STRIDE,
@@ -69,7 +71,7 @@ fn gui_vertex_layout() -> VertexBufferLayout {
 #[derive(Resource, Default)]
 pub struct GuiBindGroup {
     pub group: Option<BindGroup>,
-    key: Option<(TextureViewId, TextureViewId)>,
+    key: Option<Vec<TextureViewId>>,
 }
 
 #[derive(Resource, Default)]
@@ -132,6 +134,8 @@ fn two_texture_layout() -> BindGroupLayoutDescriptor {
             texture_2d_array(TextureSampleType::Float { filterable: true }),
             sampler(SamplerBindingType::Filtering),
             uniform_buffer_sized(false, NonZeroU64::new(GLINT_UNIFORM_SIZE)),
+            #[cfg(target_arch = "wasm32")]
+            texture_2d_array(TextureSampleType::Float { filterable: true }),
         ),
     );
     BindGroupLayoutDescriptor::new("gui", &entries)
@@ -153,10 +157,14 @@ impl SpecializedRenderPipeline for GuiPipeline {
 
     fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
         let glint_def = || {
-            vec![ShaderDefVal::UInt(
+            #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+            let mut defs = vec![ShaderDefVal::UInt(
                 "GLINT_ROTATION_BITS".into(),
                 crate::items::glint::ROTATION.to_bits(),
-            )]
+            )];
+            #[cfg(target_arch = "wasm32")]
+            defs.push(ShaderDefVal::Bool("ICON_PAGES".into(), true));
+            defs
         };
         let (label, shader, layout, vertex_entry, fragment_entry, buffers, blend, defs) =
             match key.kind {
@@ -430,30 +438,73 @@ fn prepare_gui_bind_group(
     mut bind_group: ResMut<GuiBindGroup>,
 ) {
     let Some(textures) = textures else { return };
-    let (Some(atlas), Some(unihex)) = (images.get(&textures.atlas), images.get(&textures.unihex))
-    else {
+    let Some(atlas) = images.get(&textures.atlas) else {
+        return;
+    };
+    let Some(shared) = SharedViews::get(&textures, &images) else {
         return;
     };
     let Some(glint) = &pool.glint else { return };
 
-    let key = (atlas.texture_view.id(), unihex.texture_view.id());
-    if bind_group.key == Some(key) && bind_group.group.is_some() {
+    let key = shared.key(atlas.texture_view.id());
+    if bind_group.key.as_ref() == Some(&key) && bind_group.group.is_some() {
         return;
     }
 
     let layout = pipeline_cache.get_bind_group_layout(&pipeline.gui_layout);
-    bind_group.group = Some(device.create_bind_group(
+    bind_group.group = Some(shared.group(
+        &device,
         "gui",
         &layout,
-        &BindGroupEntries::sequential((
-            &atlas.texture_view,
-            &atlas.sampler,
-            &unihex.texture_view,
-            &unihex.sampler,
-            glint.as_entire_binding(),
-        )),
+        &atlas.texture_view,
+        &atlas.sampler,
+        glint,
     ));
     bind_group.key = Some(key);
+}
+
+struct SharedViews<'a> {
+    unihex: &'a GpuImage,
+    #[cfg(target_arch = "wasm32")]
+    icon_pages: &'a GpuImage,
+}
+
+impl<'a> SharedViews<'a> {
+    fn get(textures: &GuiTextures, images: &'a RenderAssets<GpuImage>) -> Option<Self> {
+        Some(Self {
+            unihex: images.get(&textures.unihex)?,
+            #[cfg(target_arch = "wasm32")]
+            icon_pages: images.get(&textures.icon_pages)?,
+        })
+    }
+
+    fn key(&self, atlas: TextureViewId) -> Vec<TextureViewId> {
+        let mut key = vec![atlas, self.unihex.texture_view.id()];
+        #[cfg(target_arch = "wasm32")]
+        key.push(self.icon_pages.texture_view.id());
+        key
+    }
+
+    fn group(
+        &self,
+        device: &RenderDevice,
+        label: &'static str,
+        layout: &bevy::render::render_resource::BindGroupLayout,
+        view: &TextureView,
+        sampler: &Sampler,
+        glint: &bevy::render::render_resource::Buffer,
+    ) -> BindGroup {
+        let entries = BindGroupEntries::sequential((
+            view,
+            sampler,
+            &self.unihex.texture_view,
+            &self.unihex.sampler,
+            glint.as_entire_binding(),
+            #[cfg(target_arch = "wasm32")]
+            &self.icon_pages.texture_view,
+        ));
+        device.create_bind_group(label, layout, &entries)
+    }
 }
 
 #[allow(clippy::too_many_arguments, reason = "one system, flat arguments")]
@@ -471,7 +522,7 @@ pub(crate) fn prepare_gui_image_groups(
     if views.0.is_empty() {
         return;
     }
-    let Some(unihex) = textures.as_ref().and_then(|t| images.get(&t.unihex)) else {
+    let Some(shared) = textures.as_ref().and_then(|t| SharedViews::get(t, &images)) else {
         return;
     };
     let Some(glint) = &pool.glint else { return };
@@ -480,17 +531,7 @@ pub(crate) fn prepare_gui_image_groups(
         if groups.0.get(&key).is_some_and(|(id, _)| *id == view.id()) {
             continue;
         }
-        let group = device.create_bind_group(
-            "gui_image",
-            &layout,
-            &BindGroupEntries::sequential((
-                view,
-                sampler,
-                &unihex.texture_view,
-                &unihex.sampler,
-                glint.as_entire_binding(),
-            )),
-        );
+        let group = shared.group(&device, "gui_image", &layout, view, sampler, glint);
         groups.0.insert(key, (view.id(), group));
     }
 }

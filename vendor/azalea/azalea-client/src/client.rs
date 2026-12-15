@@ -131,6 +131,21 @@ pub fn start_ecs_runner(
     (ecs, start_running_systems, appexit_rx)
 }
 
+static GAME_TICK_PERIOD_MICROS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1_000_000 / 20);
+
+pub fn set_game_tick_period(period: Option<Duration>) {
+    let micros = period.map_or(0, |p| (p.as_micros() as u64).max(1_000));
+    GAME_TICK_PERIOD_MICROS.store(micros, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn game_tick_period() -> Option<Duration> {
+    match GAME_TICK_PERIOD_MICROS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        micros => Some(Duration::from_micros(micros)),
+    }
+}
+
 async fn run_schedule_loop(
     ecs: Arc<RwLock<World>>,
     outer_schedule_label: InternedScheduleLabel,
@@ -144,7 +159,6 @@ async fn run_schedule_loop(
     const UPDATE_DURATION_TARGET: Duration = Duration::from_micros(1_000_000 / 20);
     #[cfg(target_arch = "wasm32")]
     const BACKLOG_UPDATE_DURATION: Duration = Duration::from_micros(1_000_000 / 30);
-    const GAME_TICK_DURATION_TARGET: Duration = Duration::from_micros(1_000_000 / 20);
     const MIN_YIELD: Duration = Duration::from_millis(1);
     const PRE_GAME_UPDATE_DURATION: Duration = Duration::from_millis(4);
     let mut pre_game = true;
@@ -153,6 +167,10 @@ async fn run_schedule_loop(
 
     loop {
         let now = Instant::now();
+        let tick_period = game_tick_period();
+        if tick_period.is_none() {
+            last_tick = None;
+        }
         let update_period = if pre_game {
             PRE_GAME_UPDATE_DURATION
         } else {
@@ -165,7 +183,7 @@ async fn run_schedule_loop(
             update_period
         };
         let next_update = last_update.map(|t| t + update_period);
-        let next_tick = last_tick.map(|t| t + GAME_TICK_DURATION_TARGET);
+        let next_tick = last_tick.zip(tick_period).map(|(t, p)| t + p);
         let wake = match (next_update, next_tick) {
             (Some(u), Some(t)) => Some(u.min(t)),
             (u, t) => u.or(t),
@@ -178,16 +196,17 @@ async fn run_schedule_loop(
         let mut ecs = ecs.write();
 
         ecs.run_schedule(outer_schedule_label);
-        if last_tick
-            .map(|last_tick| {
-                now.saturating_duration_since(last_tick) >= GAME_TICK_DURATION_TARGET
-            })
-            .unwrap_or(true)
+        if let Some(game_tick_duration_target) = tick_period
+            && last_tick
+                .map(|last_tick| {
+                    now.saturating_duration_since(last_tick) >= game_tick_duration_target
+                })
+                .unwrap_or(true)
         {
             if let Some(last_tick) = &mut last_tick {
-                *last_tick += GAME_TICK_DURATION_TARGET;
+                *last_tick += game_tick_duration_target;
 
-                if (now - *last_tick) > GAME_TICK_DURATION_TARGET * 10 {
+                if (now - *last_tick) > game_tick_duration_target * 10 {
                     warn!(
                         "GameTick is more than 10 ticks behind, skipping ticks so we don't have to burst too much"
                     );

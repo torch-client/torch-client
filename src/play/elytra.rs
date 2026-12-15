@@ -54,7 +54,7 @@ impl Plugin for ElytraPlugin {
     }
 }
 
-fn can_glide_using(stack: &ItemStack, slot: EquipmentSlot) -> bool {
+pub(crate) fn can_glide_using(stack: &ItemStack, slot: EquipmentSlot) -> bool {
     if stack.get_component::<Glider>().is_none() {
         return false;
     }

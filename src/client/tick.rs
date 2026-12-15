@@ -1,5 +1,4 @@
 use azalea::prelude::*;
-use azalea::{SprintDirection, WalkDirection};
 use azalea_core::{direction::Direction, position::BlockPos as AzBlockPos};
 use azalea_inventory::ItemStack;
 use azalea_protocol::packets::game::{
@@ -849,6 +848,15 @@ fn block_distance_sqr(pos: AzBlockPos, point: [f64; 3]) -> f64 {
 pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     let _ticking = crate::diag::TickGuard::new();
 
+    #[cfg(feature = "replay")]
+    {
+        crate::replay::record::tick();
+        crate::replay::selfplayer::tick(bot);
+        if crate::replay::active() {
+            crate::replay::play::tick();
+        }
+    }
+
     #[cfg(eagler_skins)]
     for data in crate::eagler::skins::take_outbox() {
         bot.write_packet(
@@ -1499,7 +1507,11 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         Some(look) => {
             let mut s = shared.lock().unwrap();
             (s.camera_yaw, s.camera_pitch) = look;
-            s.pending_look = Some(look);
+            s.pending_look = Some(crate::session::PendingLook {
+                yaw: look.0,
+                pitch: look.1,
+                glide: false,
+            });
             look
         }
         None => script_look.map_or((yaw, pitch), |(y, p)| {
@@ -1519,22 +1531,27 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             sprint: flags & crate::session::MOVE_SPRINT != 0,
         },
     );
-    let (sent_yaw, sent_pitch, flags) =
-        crate::modules::hooks::sent_look(bot, shared, camera.yaw, camera.pitch, flags);
+    let sent_look =
+        || crate::modules::hooks::sent_look(bot, shared, camera.yaw, camera.pitch, flags);
+    let (sent_yaw, sent_pitch, flags) = sent_look();
     if let Err(e) = bot.set_direction(sent_yaw, sent_pitch) {
         note_movement_write("the look direction", e);
     }
-    if crate::modules::pathfinder::drives(bot, hand_keys) {
+    let drives = || crate::modules::pathfinder::drives(bot, hand_keys);
+    let keys = if drives() {
         let sent = crate::modules::sent::Look {
             yaw: sent_yaw,
             pitch: sent_pitch,
         };
         let keys = crate::modules::pathfinder::steer(bot, shared, camera, sent);
         apply_movement(bot, keys, false);
+        keys
     } else {
         crate::modules::pathfinder::publish_look(shared, None);
         apply_movement(bot, flags, auto_jump_enabled);
-    }
+        flags
+    };
+    crate::modules::pathfinder::note_sprint_key(bot, keys);
 
     if let Some(power) = jump_power {
         let id = bot
@@ -1565,6 +1582,8 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     #[cfg(feature = "click_gui")]
     crate::modules::fake_player::tick(bot, shared);
     interaction::handle_interaction(bot, shared);
+    #[cfg(fight_log)]
+    crate::modules::fight_log::tick(bot, shared);
 
     viewwindow::apply_client_information_requests(bot, shared);
 
@@ -2100,6 +2119,10 @@ pub(crate) fn swing_local_player(
         let started = anim.swing_left_arm(left_arm, animation);
         (started, anim.clone())
     };
+    #[cfg(feature = "replay")]
+    if started {
+        crate::replay::selfplayer::swing(off_hand, animation);
+    }
     shared.lock().unwrap().session.local_anim = snapshot;
     started
 }
@@ -2392,31 +2415,9 @@ fn apply_movement(bot: &Client, flags: u8, auto_jump_enabled: bool) {
         note_movement_write("the sneak flag", e);
     }
 
-    let walk_dir = match (fwd, back, left, right) {
-        (true, false, false, false) => WalkDirection::Forward,
-        (false, true, false, false) => WalkDirection::Backward,
-        (false, false, true, false) => WalkDirection::Left,
-        (false, false, false, true) => WalkDirection::Right,
-        (true, false, true, false) => WalkDirection::ForwardLeft,
-        (true, false, false, true) => WalkDirection::ForwardRight,
-        (false, true, true, false) => WalkDirection::BackwardLeft,
-        (false, true, false, true) => WalkDirection::BackwardRight,
-        _ => WalkDirection::None,
-    };
-
-    if sprint
-        && matches!(
-            walk_dir,
-            WalkDirection::Forward | WalkDirection::ForwardLeft | WalkDirection::ForwardRight
-        )
-    {
-        bot.sprint(match walk_dir {
-            WalkDirection::ForwardLeft => SprintDirection::ForwardLeft,
-            WalkDirection::ForwardRight => SprintDirection::ForwardRight,
-            _ => SprintDirection::Forward,
-        });
-    } else {
-        bot.walk(walk_dir);
+    match crate::modules::sent::walk_of(flags) {
+        (_, Some(direction)) => bot.sprint(direction),
+        (walk_dir, None) => bot.walk(walk_dir),
     }
 
     let can_auto_jump =

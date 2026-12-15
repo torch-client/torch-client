@@ -740,7 +740,7 @@ impl SkyPart {
         SkyPart::ALL.into_iter().find(|part| part.name() == name)
     }
 
-    fn constant(self) -> String {
+    pub(crate) fn constant(self) -> String {
         format!("SKY_PART_{}", self.name().to_ascii_uppercase())
     }
 }
@@ -1056,7 +1056,7 @@ impl PreludeTarget {
         self.formats[self.chosen]
     }
 
-    fn format_constant(&self) -> Option<String> {
+    pub(crate) fn format_constant(&self) -> Option<String> {
         (self.formats.len() > 1).then(|| format!("FORMAT_{}", self.id.to_ascii_uppercase()))
     }
 }
@@ -1545,6 +1545,24 @@ const SHADOW_FUNCTIONS: [&str; 2] = ["shadow_cascade", "shadow_light"];
 
 const SHADOW_WGSL: &str = include_str!("wgsl/shadow.wgsl");
 
+const NOISE_FUNCTIONS: [&str; 13] = [
+    "hash21",
+    "hash22",
+    "hash31",
+    "hash33",
+    "value_noise2",
+    "value_noise3",
+    "gradient_noise2",
+    "gradient_noise3",
+    "simplex_noise2",
+    "cell_noise2",
+    "cell_noise3",
+    "fbm2",
+    "fbm3",
+];
+
+const NOISE_WGSL: &str = include_str!("wgsl/noise.wgsl");
+
 fn declarations(pack: &PackInterface, bindings: &[Binding]) -> Vec<Decl> {
     let mut decls = Vec::new();
     let engine_structs = [&SURFACE, &FRAGMENT_INFO].into_iter().chain(INPUTS.iter());
@@ -1569,6 +1587,12 @@ fn declarations(pack: &PackInterface, bindings: &[Binding]) -> Vec<Decl> {
         since: 0,
         what: What::Engine,
         text: SHADOW_WGSL.to_owned(),
+    });
+    decls.push(Decl {
+        name: NOISE_FUNCTIONS[0].to_owned(),
+        since: 0,
+        what: What::Engine,
+        text: NOISE_WGSL.to_owned(),
     });
     for part in SkyPart::ALL {
         let name = part.constant();
@@ -1667,6 +1691,11 @@ pub(crate) fn check_interface(pack: &PackInterface) -> Vec<NameProblem> {
     names.push((SCREEN_TARGET.to_owned(), What::Engine));
     names.extend(
         SHADOW_FUNCTIONS
+            .iter()
+            .map(|name| ((*name).to_owned(), What::Engine)),
+    );
+    names.extend(
+        NOISE_FUNCTIONS
             .iter()
             .map(|name| ((*name).to_owned(), What::Engine)),
     );
@@ -3778,6 +3807,74 @@ mod tests {
             problems[0]
                 .message
                 .contains("`shadow_light` is both a name the engine declares and an option"),
+            "{problems:#?}"
+        );
+    }
+
+    const NOISE_CALLS: &str = "fn lighting(in: ScreenInput) -> vec4<f32> {\n    \
+                                   let p = in.uv * 8.0;\n    \
+                                   let q = vec3<f32>(p, 3.5);\n    \
+                                   let h = hash21(p) + hash22(p).x + hash31(q) + hash33(q).z;\n    \
+                                   let v = value_noise2(p) + value_noise3(q);\n    \
+                                   let g = gradient_noise2(p) + gradient_noise3(q) + simplex_noise2(p);\n    \
+                                   let c = cell_noise2(p) + cell_noise3(q);\n    \
+                                   let f = fbm2(p, 4, 2.0, 0.5) + fbm3(q, 9, 2.0, -0.5);\n    \
+                                   return vec4<f32>(h, v + g, c.x + c.y, f);\n}\n";
+
+    #[test]
+    fn noise_functions_are_in_the_prelude() {
+        let pack = test_pack();
+        assert_eq!(pack.api, Api { major: 1, minor: 0 });
+        let bindings = bindings(&pack, &screen_kind(vec![0]));
+        let text = prelude(&pack, &bindings);
+        for name in NOISE_FUNCTIONS {
+            assert!(text.contains(&format!("\nfn {name}(")), "{name}");
+        }
+        let own = "fn hash21(p: vec2<f32>) -> f32 {\n    return fract(p.x * 0.5);\n}\n";
+        assert!(naga::front::wgsl::parse_str(&format!("{text}{own}")).is_err());
+    }
+
+    #[test]
+    fn noise_functions_validate_and_bind_nothing() {
+        let (composed, module) = screen_module(NOISE_CALLS);
+        let info = validator()
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(composed.text())));
+        validate_webgl2(&module, composed.text());
+        none(&check_rules(&module, &composed));
+        let used: Vec<&str> =
+            used_globals(&module, &info, &composed, &[SCREEN_VERTEX, SCREEN_FRAGMENT])
+                .iter()
+                .map(|b| b.name.as_str())
+                .collect();
+        assert_eq!(used, ["frame"]);
+    }
+
+    #[test]
+    fn noise_functions_run_in_displace() {
+        let text = "fn displace(in: VertexInput) -> vec3<f32> {\n    \
+                        let n = fbm3(in.position * 0.25, 3, 2.0, 0.5) + cell_noise2(in.position.xz).x;\n    \
+                        return vec3<f32>(0.0, n - 0.5, 0.0);\n}\n";
+        let kind = shadow_kind(false, true, TerrainTier::Direct);
+        let composed = build(text, &kind);
+        let (module, _) = validate(composed.text());
+        validate_webgl2(&module, composed.text());
+        none(&check_signatures(&module, &composed, &test_pack(), &kind));
+    }
+
+    #[test]
+    fn noise_names_are_engine_names() {
+        let mut pack = test_pack();
+        pack.options.push(PreludeOption {
+            id: "fbm2".to_owned(),
+            kind: Kind::Bool,
+        });
+        let problems = check_interface(&pack);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0]
+                .message
+                .contains("`fbm2` is both a name the engine declares and an option"),
             "{problems:#?}"
         );
     }

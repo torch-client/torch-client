@@ -1,5 +1,5 @@
 use std::io::Read;
-#[cfg(any(test, singleplayer))]
+#[cfg(any(test, singleplayer, feature = "replay"))]
 use std::io::{Seek, SeekFrom};
 
 const EOCD_SIG: u32 = 0x0605_4b50;
@@ -134,7 +134,46 @@ pub fn read(jar: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
     )
 }
 
-#[cfg(any(test, singleplayer))]
+impl Entry {
+    #[cfg(feature = "replay")]
+    pub fn stored_len(&self) -> u64 {
+        self.compressed
+    }
+
+    #[cfg(feature = "replay")]
+    pub fn deflated(&self) -> Result<bool, String> {
+        match self.method {
+            0 => Ok(false),
+            8 => Ok(true),
+            m => Err(format!("compression method {m} is not supported")),
+        }
+    }
+}
+
+#[cfg(feature = "replay")]
+pub fn data_start(jar: &[u8], entry: &Entry) -> Result<usize, String> {
+    let head_at = entry.offset as usize;
+    let skip = local_skip(at(jar, head_at, LOCAL_FIXED)?)?;
+    let start = head_at + LOCAL_FIXED + skip;
+    at(jar, start, entry.compressed as usize)?;
+    Ok(start)
+}
+
+#[cfg(feature = "replay")]
+pub fn data_start_in(file: &mut (impl Read + Seek), entry: &Entry) -> Result<u64, String> {
+    let mut head = [0u8; LOCAL_FIXED];
+    let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(entry.offset))
+        .and_then(|_| file.read_exact(&mut head))
+        .map_err(|e| e.to_string())?;
+    let start = entry.offset + (LOCAL_FIXED + local_skip(&head)?) as u64;
+    if start + entry.compressed > len {
+        return Err("the archive ends mid-record".into());
+    }
+    Ok(start)
+}
+
+#[cfg(any(test, singleplayer, feature = "replay"))]
 pub fn entries_in(file: &mut (impl Read + Seek)) -> Result<Vec<Entry>, String> {
     let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     let mut tail = vec![0u8; tail_len(len)];
@@ -152,7 +191,7 @@ pub fn entries_in(file: &mut (impl Read + Seek)) -> Result<Vec<Entry>, String> {
     parse_central(&cd, end.count)
 }
 
-#[cfg(any(test, singleplayer))]
+#[cfg(any(test, singleplayer, feature = "replay"))]
 pub fn read_in(file: &mut (impl Read + Seek), entry: &Entry) -> Result<Vec<u8>, String> {
     let mut head = [0u8; LOCAL_FIXED];
     file.seek(SeekFrom::Start(entry.offset))
@@ -174,6 +213,7 @@ pub fn read_in(file: &mut (impl Read + Seek), entry: &Entry) -> Result<Vec<u8>, 
 #[cfg(any(
     test,
     singleplayer,
+    feature = "replay",
     all(target_arch = "wasm32", feature = "asset_download")
 ))]
 pub struct Writer<W: std::io::Write> {
@@ -186,6 +226,7 @@ pub struct Writer<W: std::io::Write> {
 #[cfg(any(
     test,
     singleplayer,
+    feature = "replay",
     all(target_arch = "wasm32", feature = "asset_download")
 ))]
 impl<W: std::io::Write> Writer<W> {
@@ -224,17 +265,7 @@ impl<W: std::io::Write> Writer<W> {
         let mut crc = flate2::Crc::new();
         crc.update(data);
 
-        let mut common = Vec::with_capacity(26);
-        common.extend_from_slice(&Self::VERSION.to_le_bytes());
-        common.extend_from_slice(&Self::FLAG_UTF8.to_le_bytes());
-        common.extend_from_slice(&Self::DEFLATE.to_le_bytes());
-        common.extend_from_slice(&0u16.to_le_bytes());
-        common.extend_from_slice(&Self::DOS_DATE.to_le_bytes());
-        common.extend_from_slice(&crc.sum().to_le_bytes());
-        common.extend_from_slice(&(packed.len() as u32).to_le_bytes());
-        common.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        common.extend_from_slice(&name_len.to_le_bytes());
-        common.extend_from_slice(&0u16.to_le_bytes());
+        let common = Self::common(crc.sum(), packed.len() as u32, data.len() as u32, name_len);
 
         let mut head = Vec::with_capacity(4 + common.len() + name.len());
         head.extend_from_slice(&LOCAL_SIG.to_le_bytes());
@@ -245,17 +276,76 @@ impl<W: std::io::Write> Writer<W> {
             .and_then(|()| self.out.write_all(&packed))
             .map_err(|e| e.to_string())?;
 
-        self.central.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
-        self.central.extend_from_slice(&Self::VERSION.to_le_bytes());
-        self.central.extend_from_slice(&common);
-        self.central.extend_from_slice(&[0u8; 2 + 2 + 2 + 4]);
-        self.central
-            .extend_from_slice(&(self.written as u32).to_le_bytes());
-        self.central.extend_from_slice(name.as_bytes());
+        self.push_central(&common, name);
 
         self.written += (head.len() + packed.len()) as u64;
         self.count += 1;
         Ok(())
+    }
+
+    #[cfg(feature = "replay")]
+    pub fn add_packed(
+        &mut self,
+        name: &str,
+        packed: &mut impl Read,
+        packed_len: u64,
+        raw_len: u64,
+        crc: u32,
+    ) -> Result<(), String> {
+        use std::io::Write;
+
+        let too_large = || "too large for a zip archive (over 4 GiB or 65,534 files)".to_owned();
+        if self.count == 0xFFFE
+            || raw_len > Self::MAX_32
+            || packed_len > Self::MAX_32
+            || self.written > Self::MAX_32
+        {
+            return Err(too_large());
+        }
+        let name_len =
+            u16::try_from(name.len()).map_err(|_| format!("the path {name} is too long"))?;
+        let common = Self::common(crc, packed_len as u32, raw_len as u32, name_len);
+        let mut head = Vec::with_capacity(4 + common.len() + name.len());
+        head.extend_from_slice(&LOCAL_SIG.to_le_bytes());
+        head.extend_from_slice(&common);
+        head.extend_from_slice(name.as_bytes());
+        self.out.write_all(&head).map_err(|e| e.to_string())?;
+        let copied = std::io::copy(&mut packed.take(packed_len), &mut self.out)
+            .map_err(|e| e.to_string())?;
+        if copied != packed_len {
+            return Err(format!(
+                "{name}: the packed stream ended after {copied} of {packed_len} bytes"
+            ));
+        }
+        self.push_central(&common, name);
+        self.written += head.len() as u64 + packed_len;
+        self.count += 1;
+        Ok(())
+    }
+
+    fn common(crc: u32, packed_len: u32, raw_len: u32, name_len: u16) -> Vec<u8> {
+        let mut common = Vec::with_capacity(26);
+        common.extend_from_slice(&Self::VERSION.to_le_bytes());
+        common.extend_from_slice(&Self::FLAG_UTF8.to_le_bytes());
+        common.extend_from_slice(&Self::DEFLATE.to_le_bytes());
+        common.extend_from_slice(&0u16.to_le_bytes());
+        common.extend_from_slice(&Self::DOS_DATE.to_le_bytes());
+        common.extend_from_slice(&crc.to_le_bytes());
+        common.extend_from_slice(&packed_len.to_le_bytes());
+        common.extend_from_slice(&raw_len.to_le_bytes());
+        common.extend_from_slice(&name_len.to_le_bytes());
+        common.extend_from_slice(&0u16.to_le_bytes());
+        common
+    }
+
+    fn push_central(&mut self, common: &[u8], name: &str) {
+        self.central.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
+        self.central.extend_from_slice(&Self::VERSION.to_le_bytes());
+        self.central.extend_from_slice(common);
+        self.central.extend_from_slice(&[0u8; 2 + 2 + 2 + 4]);
+        self.central
+            .extend_from_slice(&(self.written as u32).to_le_bytes());
+        self.central.extend_from_slice(name.as_bytes());
     }
 
     pub fn finish(mut self) -> Result<(W, u64), String> {

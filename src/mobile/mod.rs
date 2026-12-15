@@ -51,6 +51,8 @@ enum Claim {
     Chat,
     #[cfg(feature = "module_panel")]
     Modules,
+    #[cfg(lua_mods)]
+    ModKey(u8),
     Look(LookTrack),
     LookOnly(LookTrack),
     Zoom(LookTrack),
@@ -72,6 +74,8 @@ impl Claim {
             Control::Chat => Claim::Chat,
             #[cfg(feature = "module_panel")]
             Control::Modules => Claim::Modules,
+            #[cfg(lua_mods)]
+            Control::ModKey(slot) => Claim::ModKey(slot),
             Control::Look => Claim::Look(LookTrack::new(pos, now)),
             Control::LookOnly => Claim::LookOnly(LookTrack::new(pos, now)),
             Control::Zoom => Claim::Zoom(LookTrack::new(pos, now)),
@@ -92,6 +96,8 @@ pub struct MobileUi {
     dpad_held: Option<(i8, i8)>,
     dpad_sprint: bool,
     keys_held: u16,
+    #[cfg(lua_mods)]
+    mod_keys_held: u16,
     last_tap: Option<LastTap>,
     hold_hints: Vec<(Vec2, f32)>,
     zoom: ZoomTaps,
@@ -113,6 +119,10 @@ impl MobileUi {
         self.dpad_held = None;
         self.dpad_sprint = false;
         self.keys_held = 0;
+        #[cfg(lua_mods)]
+        {
+            self.mod_keys_held = 0;
+        }
         self.last_tap = None;
         self.hold_hints.clear();
         crate::modules::zoom::set_touch(self.zoom.latched);
@@ -200,6 +210,17 @@ fn mobile_input(
         return;
     }
 
+    #[cfg(lua_mods)]
+    {
+        let on_canvas = gui.screen == Screen::LuaList;
+        gui.lua_list.set_touches(
+            ui.pointers
+                .iter()
+                .filter(|p| on_canvas && !p.released)
+                .map(|p| p.pos),
+        );
+    }
+
     if gui.screen.is_open() {
         let on_close = |at: Vec2| match layout.bedrock {
             Some(b) => {
@@ -252,6 +273,8 @@ fn mobile_input(
         dpad_held,
         dpad_sprint,
         keys_held,
+        #[cfg(lua_mods)]
+        mod_keys_held,
         last_tap,
         hold_hints,
         zoom,
@@ -276,9 +299,21 @@ fn mobile_input(
     let mut look_delta = Vec2::ZERO;
     let mut claimed = false;
 
+    #[cfg(lua_mods)]
+    let mod_keys = if pointers.iter().any(|p| p.pressed) {
+        crate::modules::script::touch_buttons()
+    } else {
+        Vec::new()
+    };
+
     for p in pointers.iter() {
         if p.pressed {
             let mut control = layout.hit_in(p.pos, &xf, &gui.hud_state.layout.areas);
+            #[cfg(lua_mods)]
+            if let Some(b) = mod_keys.iter().find(|b| mod_key_hit(b.slot, p.pos, &xf)) {
+                crate::modules::script::touch_press(b);
+                control = Control::ModKey(b.slot as u8);
+            }
             if control == Control::DPad
                 && owners
                     .iter()
@@ -342,6 +377,8 @@ fn mobile_input(
                     }
                 },
                 Control::Stick | Control::DPad | Control::Look | Control::LookOnly => {}
+                #[cfg(lua_mods)]
+                Control::ModKey(_) => {}
             }
             let camera = matches!(control, Control::Look | Control::LookOnly | Control::Zoom);
             claimed |= !camera;
@@ -391,6 +428,8 @@ fn mobile_input(
             | Claim::Chat => continue,
             #[cfg(feature = "module_panel")]
             Claim::Modules => continue,
+            #[cfg(lua_mods)]
+            Claim::ModKey(_) => continue,
         };
         let moved = track.advance(p.pos);
         look_delta += moved;
@@ -425,6 +464,10 @@ fn mobile_input(
     *dpad_held = None;
     *dpad_sprint = false;
     *keys_held = 0;
+    #[cfg(lua_mods)]
+    {
+        *mod_keys_held = 0;
+    }
     hold_hints.clear();
     for owner in owners.iter() {
         match owner.claim {
@@ -502,6 +545,8 @@ fn mobile_input(
             Claim::Hotbar | Claim::Chat => {}
             #[cfg(feature = "module_panel")]
             Claim::Modules => {}
+            #[cfg(lua_mods)]
+            Claim::ModKey(slot) => *mod_keys_held |= 1 << slot,
         }
     }
     if layout.movement != Movement::Buttons {
@@ -778,6 +823,8 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
     if view.hide_gui && !shown {
         return;
     }
+    #[cfg(lua_mods)]
+    draw_mod_keys(p, vw, vh, ui, hud);
     if let Some(b) = layout.bedrock {
         #[cfg(feature = "asset_download")]
         crate::client::bedrock_art::request();
@@ -890,6 +937,30 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
     });
 
     draw_hold_hints(p, &layout, ui);
+}
+
+#[cfg(lua_mods)]
+const MOD_KEY_RECT: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: crate::modules::script::TOUCH_SIZE,
+    h: crate::modules::script::TOUCH_SIZE,
+};
+
+#[cfg(lua_mods)]
+fn draw_mod_keys(p: &mut Painter, vw: f32, vh: f32, ui: &MobileUi, hud: &mut Hud) {
+    for b in crate::modules::script::touch_buttons() {
+        let held = ui.mod_keys_held & (1 << b.slot) != 0;
+        hud.draw(p, vw, vh, ElementId::mod_panel_slot(b.slot), |p| {
+            button(p, MOD_KEY_RECT, b.text, held, false);
+        });
+    }
+}
+
+#[cfg(lua_mods)]
+fn mod_key_hit(slot: usize, at: Vec2, xf: &Transforms) -> bool {
+    let id = ElementId::mod_panel_slot(slot);
+    xf.drawn(id) && MOD_KEY_RECT.contains(xf.to_local(id, at))
 }
 
 fn draw_hold_hints(p: &mut Painter, layout: &Layout, ui: &MobileUi) {

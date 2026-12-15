@@ -15,7 +15,7 @@ use super::auto_anchor::{REACH, WEIGHS, lands_on};
 use super::auto_bow::solve::{Shot, solve};
 use super::crystal_aura::{self, Body, Me, Rules, Scene, click_on};
 use super::feedback::Feedback;
-use super::hotbar::{Restore, held_or_first};
+use super::hotbar::{Restore, held_or_first, stands};
 use super::outline::{Box3, Outline, block_box};
 use super::place::{self, Fired, Want};
 use super::registry::{Id, auto_cart as setting};
@@ -27,20 +27,31 @@ use super::{Edge, Phase, Store, delay_ticks, roll, store};
 use crate::play::interaction::{
     has_ammo, is_using_item, module_use_item, module_use_on, use_ticks,
 };
+use crate::play::inventory_bridge::swap_with_hotbar;
 use crate::play::placement::replaceable;
-use crate::session::{InteractionHand, SharedMutex};
+use crate::session::{CameraAim, InteractionHand, SharedMutex};
 use crate::util::combat::{TNT_MINECART_MAX_POWER, TNT_MINECART_POWER};
 use crate::util::projectile::{self, ARROW};
 
 const DRAW: i32 = projectile::MIN_DRAW + 1;
-const LONGEST_DRAW: i32 = 10;
+const FLIGHT: f64 = 7.0;
+const SHOT_WAIT: i64 = 14;
+const BLAST_REACH: f64 = 2.0 * TNT_MINECART_POWER as f64;
+const RANGE_SLACK: f64 = 1.5;
 const PLAN_REACH: f64 = REACH - 0.2;
-const SHOT_REACH: f64 = 8.0;
+const NEAR_SHOT: f64 = 8.0;
 const WAIT_TICKS: i64 = 20;
 const ARRIVE_TICKS: i64 = 10;
 const HOLD_TICKS: i64 = 60;
+const QUIET_TICKS: i64 = 3;
+const SEQUENCE_TICKS: i64 = 30;
+const GRACE_TICKS: i64 = 3;
 const REUSE: i32 = 3;
 const REUSE_UP: i32 = 1;
+const DRAW_GRACE: i64 = 10;
+const SLOT_HOLD: i64 = 4;
+const REFILL_WAIT: i64 = 30;
+const UNSEEN: i32 = i32::MIN;
 const RETRY_TICKS: i64 = 4;
 const CART_LIFT: f64 = 0.0625;
 const CART_HEIGHT: f64 = 0.7;
@@ -55,6 +66,10 @@ static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
 static DRAWING: AtomicBool = AtomicBool::new(false);
 
+static COMMITTED: AtomicBool = AtomicBool::new(false);
+
+static STILL: AtomicBool = AtomicBool::new(false);
+
 struct Run {
     aim: Option<[f64; 3]>,
     spot: Option<Spot>,
@@ -64,12 +79,21 @@ struct Run {
     next: i64,
     restore: Option<Restore>,
     sent: Option<(BlockPos, i64)>,
+    quiet: Option<i64>,
+    turn_ends: i64,
+    cart_slot: Option<u8>,
+    next_refill: i64,
+    still: Option<i64>,
+    expect: Option<(BlockPos, i64)>,
+    good: i64,
+    acted: i64,
     drawing: bool,
     last_eye: Option<[f64; 3]>,
     shot: Option<(i32, i64)>,
     feedback: Feedback,
     next_why: i64,
     outline: Outline,
+    published: bool,
 }
 
 impl Run {
@@ -82,18 +106,36 @@ impl Run {
         next: 0,
         restore: None,
         sent: None,
+        quiet: None,
+        turn_ends: 0,
+        cart_slot: None,
+        next_refill: 0,
+        still: None,
+        expect: None,
+        good: 0,
+        acted: 0,
         drawing: false,
         last_eye: None,
         shot: None,
         feedback: Feedback::NEW,
         next_why: 0,
         outline: Outline::new(OWNER, false),
+        published: false,
     };
 
     fn idle(&mut self) {
         self.aim = None;
         self.spot = None;
         self.shown = None;
+    }
+
+    fn take_slot(&mut self, bot: &Client, selected: u8, slot: u8, now: i64) {
+        let home = if self.restore.is_none() {
+            super::auto_web::hand_over()
+        } else {
+            None
+        };
+        Restore::take(&mut self.restore, bot, home.unwrap_or(selected), slot, now);
     }
 
     fn face(&mut self, s: &Store, spot: Spot, shown: Box3, aim: Option<[f64; 3]>) {
@@ -132,8 +174,28 @@ pub(super) fn drawing() -> bool {
     DRAWING.load(Relaxed)
 }
 
+pub(super) fn committed() -> bool {
+    enabled() && COMMITTED.load(Relaxed)
+}
+
+pub(super) fn standing() -> bool {
+    enabled() && STILL.load(Relaxed)
+}
+
+fn imprisons() -> bool {
+    store().flag(setting::IMPRISON) && super::auto_web::enabled()
+}
+
+pub fn drives_camera() -> bool {
+    enabled() && imprisons() && super::auto_web::drives_camera()
+}
+
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
     let mut run = RUN.lock().unwrap();
+    if drives_camera() {
+        run.silent.drop_out();
+        return None;
+    }
     let (aim, rate) = (run.aim, run.turn);
     run.silent.toward(
         bot,
@@ -153,6 +215,9 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         Phase::Stopped => {
             let mut run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
             DRAWING.store(false, Relaxed);
+            COMMITTED.store(false, Relaxed);
+            STILL.store(false, Relaxed);
+            shared.lock().unwrap().session.auto_cart = None;
             if let Some(r) = run.restore {
                 r.put_back(bot);
             }
@@ -162,6 +227,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         Phase::Started => {
             *RUN.lock().unwrap() = Run::IDLE;
             DRAWING.store(false, Relaxed);
+            COMMITTED.store(false, Relaxed);
         }
         Phase::Running => {}
     }
@@ -169,17 +235,42 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
     let now = crate::client::tracking::client_ticks();
     let mut guard = RUN.lock().unwrap();
     let run = &mut *guard;
+    STILL.store(false, Relaxed);
     let button = act(bot, shared, s, run, now);
+    if !STILL.load(Relaxed) {
+        run.still = None;
+    }
+    match button {
+        Button::Busy | Button::Draw => run.acted = now,
+        Button::Release => run.acted = now - SLOT_HOLD,
+        Button::Hand | Button::Idle => {}
+    }
     run.drawing = button == Button::Draw;
     DRAWING.store(run.drawing, Relaxed);
     if matches!(button, Button::Hand | Button::Idle) {
         run.idle();
+        run.turn_ends = run.turn_ends.min(now + GRACE_TICKS);
     }
-    if button == Button::Idle {
+    if button == Button::Idle && now - run.acted >= SLOT_HOLD {
         Restore::release(&mut run.restore, bot, now, s.flag(setting::SWAP_BACK));
     }
     run.outline
         .show(run.shown.filter(|_| s.flag(setting::RENDER)), BOX_ARGB);
+    let placed = run.sent.is_some_and(|(_, at)| now - at < ARRIVE_TICKS);
+    let shooting = matches!(run.spot, Some(Spot::Cart(_)));
+    COMMITTED.store(
+        placed || shooting || run.restore.is_some() || now < run.turn_ends,
+        Relaxed,
+    );
+
+    let camera = run.aim.filter(|_| drives_camera());
+    if camera.is_some() || run.published {
+        run.published = camera.is_some();
+        shared.lock().unwrap().session.auto_cart = camera.map(|aim| CameraAim {
+            aim,
+            turn: run.turn,
+        });
+    }
 
     match button {
         Button::Hand => hand,
@@ -219,6 +310,36 @@ impl Stock {
     }
 }
 
+fn refill(bot: &Client, shared: &SharedMutex, last: Option<u8>) -> Option<(u16, u8)> {
+    if shared.lock().unwrap().slot_screen {
+        return None;
+    }
+    let inv = bot.component::<Inventory>().ok()?;
+    if inv.carried.is_present() {
+        return None;
+    }
+    let menu = &inv.inventory_menu;
+    let cart = |i: usize| {
+        menu.slot(i)
+            .is_some_and(|x| x.is_present() && x.kind() == ItemKind::TntMinecart)
+    };
+    if menu.hotbar_slots_range().any(cart) {
+        return None;
+    }
+    let source = menu
+        .player_slots_without_hotbar_range()
+        .find(|&i| cart(i))?;
+    let first = *menu.hotbar_slots_range().start();
+    let empty = |k: u8| {
+        menu.slot(first + usize::from(k))
+            .is_some_and(|x| x.is_empty())
+    };
+    let target = last
+        .filter(|&k| empty(k))
+        .or_else(|| (0..9).find(|&k| empty(k)))?;
+    Some((source as u16, target))
+}
+
 struct Cart {
     id: i32,
     body: Body,
@@ -252,7 +373,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     run.last_eye = view.map(|(eye, _)| eye);
 
     let drawn = use_ticks(ItemKind::Bow).filter(|_| run.drawing);
-    if drawn.is_none() && is_using_item() {
+    if drawn.is_none() && (is_using_item() || super::eats(bot, shared)) {
         return Button::Hand;
     }
     let give_up = |run: &mut Run| {
@@ -263,12 +384,15 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         }
         Button::Idle
     };
+    let in_grace = |run: &Run| drawn.is_some() && now - run.good <= DRAW_GRACE;
     if super::freecam::active()
         || crate::play::riding::hands_busy()
         || bot.is_mining()
         || crystal_aura::busy()
         || super::auto_anchor::working()
+        || super::escape_web::busy()
     {
+        run.acted = now - SLOT_HOLD;
         return give_up(run);
     }
     let Some(me) = Me::read(bot, shared) else {
@@ -284,14 +408,50 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         face: None,
         difficulty: crystal_aura::difficulty(s.flag(setting::IGNORE_PEACEFUL)),
     };
-    let scene = Scene::gather(bot, &me, &rules, SHOT_REACH);
+    let reach = s.num(setting::SHOT_RANGE) as f64;
+    let wide = Rules {
+        target_range: rules.target_range.max(reach + BLAST_REACH),
+        ..rules
+    };
+    let mut scene = Scene::gather(bot, &me, &wide, reach);
+    let slack = if matches!(run.spot, Some(Spot::Rail(_))) {
+        RANGE_SLACK
+    } else {
+        0.0
+    };
+    let rail_range = rules.target_range + slack;
+    let close = scene
+        .feet()
+        .any(|feet| distance(feet, me.body.feet) <= rail_range);
     let feedback = s.flag(setting::FEEDBACK);
-    if scene.targets.is_empty() {
+    let no_target = |run: &mut Run| {
         if feedback {
             let line = crate::lang::trf!("modmsg.blast.no_target", "AutoCart", rules.target_range);
             run.feedback.once(shared, now, line);
         }
-        return give_up(run);
+        if in_grace(run) {
+            return Button::Draw;
+        }
+        give_up(run)
+    };
+    if scene.targets.is_empty() {
+        return no_target(run);
+    }
+    let shooting =
+        drawn.is_some() || run.expect.is_some() || matches!(run.spot, Some(Spot::Cart(_)));
+    if s.flag(setting::REFILL)
+        && close
+        && !shooting
+        && now >= run.next_refill
+        && let Some((source, target)) = refill(bot, shared, run.cart_slot)
+    {
+        let up = now - *run.still.get_or_insert(now);
+        if stands(up, motion[0].hypot(motion[2])) {
+            swap_with_hotbar(bot, source, target);
+            run.next_refill = now + REFILL_WAIT;
+        }
+        STILL.store(true, Relaxed);
+        run.next_why = run.next_why.max(now + RETRY_TICKS);
     }
     let stock = Stock::read(shared, me.selected);
     let arrows = has_ammo(bot, false);
@@ -308,6 +468,29 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
         });
     }
+    if let Some((cell, at)) = run.expect {
+        let shown = carts
+            .iter()
+            .find(|c| distance(c.body.feet, on_rail(cell)) <= 1.0);
+        if let Some(cart) = shown {
+            if let Some((id, _)) = &mut run.shot
+                && *id == UNSEEN
+            {
+                *id = cart.id;
+            }
+            run.expect = None;
+        } else if now - at > ARRIVE_TICKS {
+            run.expect = None;
+        } else if stock.bow.is_some() && arrows && run.shot.is_none_or(|(_, shot)| shot < at) {
+            carts.push(cart_on(cell));
+        }
+    }
+    let in_range = carts
+        .iter()
+        .any(|c| box_distance(me.eye, c.body.min, c.body.max) <= reach);
+    if !close && !in_range {
+        return no_target(run);
+    }
     let rails = stock.rail.filter(|_| stocked).and_then(|slot| {
         let inv = bot.component::<Inventory>().ok()?;
         inv.inventory_menu
@@ -319,7 +502,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         now - at < ARRIVE_TICKS
             || (now - at < HOLD_TICKS
                 && carts.iter().any(|c| {
-                    box_distance(me.eye, c.body.min, c.body.max) <= SHOT_REACH
+                    box_distance(me.eye, c.body.min, c.body.max) <= NEAR_SHOT.min(reach)
                         && scene.bound(&rules, c.body.feet) > 0.0
                 }))
     });
@@ -330,7 +513,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             return give_up(run);
         };
         let w = world.read();
-        let search = Search {
+        let shot = Search {
             w: &w,
             scene: &scene,
             me: &me,
@@ -339,15 +522,30 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             motion,
             on_ground,
             drawn,
-        };
-        match search.shot(carts) {
+            reach,
+        }
+        .shot(carts);
+        match shot {
             Some(plan) => plan,
             None if drawn.is_some() => Plan::Idle,
             None if hold => {
                 why = Some(crate::lang::tr!("modmsg.auto_cart.hold").to_string());
                 Plan::Idle
             }
+            None if !close => Plan::Idle,
             None => {
+                scene.keep_within(me.body.feet, rail_range);
+                let search = Search {
+                    w: &w,
+                    scene: &scene,
+                    me: &me,
+                    rules: &rules,
+                    view,
+                    motion,
+                    on_ground,
+                    drawn,
+                    reach,
+                };
                 let plan = rails
                     .as_ref()
                     .and_then(|stack| search.spot(stack, run.spot));
@@ -359,20 +557,53 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         }
     };
 
+    let plan = match plan {
+        Plan::Cart { .. } | Plan::Rail { .. } if imprisons() && now >= run.turn_ends => {
+            let from = run.quiet.get_or_insert(now + QUIET_TICKS);
+            if super::auto_web::working() {
+                *from = now + QUIET_TICKS;
+            }
+            if now < *from {
+                why = Some(crate::lang::tr!("modmsg.auto_cart.imprison").to_string());
+                Plan::Idle
+            } else {
+                run.quiet = None;
+                run.turn_ends = now + SEQUENCE_TICKS;
+                plan
+            }
+        }
+        Plan::Idle => {
+            run.quiet = None;
+            if hold {
+                run.turn_ends = run.turn_ends.max(now + 1);
+            }
+            plan
+        }
+        Plan::Shoot { .. } => {
+            run.turn_ends = now + 1;
+            plan
+        }
+        _ => plan,
+    };
+
     match plan {
         Plan::Idle => {
             if asking {
                 run.next_why = now + crystal_aura::WHY_TICKS;
-                if !stocked && why.is_none() {
+                if close && !stocked && why.is_none() {
                     why = Some(missing(&stock, arrows));
                 }
                 if let Some(line) = why {
                     run.feedback.status(shared, now, line);
                 }
             }
+            if in_range && in_grace(run) {
+                return Button::Draw;
+            }
             give_up(run)
         }
         Plan::Shoot { cart, aim, lands } => {
+            run.good = now;
             run.face(s, Spot::Cart(cart.id), (cart.body.min, cart.body.max), aim);
             if let Some(ticks) = drawn {
                 if ticks < DRAW || !lands {
@@ -385,7 +616,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     }
                     return Button::Draw;
                 }
-                run.next = now + WAIT_TICKS;
+                run.next = now + SHOT_WAIT;
                 run.shot = Some((cart.id, now));
                 if feedback {
                     run.feedback
@@ -396,7 +627,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             if feedback {
                 if run
                     .shot
-                    .is_some_and(|(id, at)| id == cart.id && now - at >= WAIT_TICKS)
+                    .is_some_and(|(id, at)| id == cart.id && now - at >= SHOT_WAIT)
                 {
                     run.shot = None;
                     run.feedback
@@ -410,7 +641,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 return Button::Busy;
             };
             if slot != me.selected {
-                Restore::take(&mut run.restore, bot, me.selected, slot, now);
+                run.take_slot(bot, me.selected, slot, now);
             }
             if module_use_item(bot, shared, InteractionHand::Main)
                 && use_ticks(ItemKind::Bow).is_some()
@@ -440,10 +671,15 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 && now >= run.next
             {
                 if slot != me.selected {
-                    Restore::take(&mut run.restore, bot, me.selected, slot, now);
+                    run.take_slot(bot, me.selected, slot, now);
                 }
                 module_use_on(bot, shared, &hit, InteractionHand::Main);
                 run.sent = Some((cell, now));
+                run.expect = Some((cell, now));
+                run.cart_slot = Some(slot);
+                if imprisons() {
+                    run.turn_ends = now + SEQUENCE_TICKS;
+                }
                 run.next = now + delay_ticks(s.range(setting::DELAY));
             }
             Button::Busy
@@ -459,9 +695,12 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 && now >= run.next
             {
                 if slot != me.selected {
-                    Restore::take(&mut run.restore, bot, me.selected, slot, now);
+                    run.take_slot(bot, me.selected, slot, now);
                 }
                 if place::fire(bot, shared, &Want { cell, state: None }, REACH) == Fired::Placed {
+                    if imprisons() {
+                        run.turn_ends = now + SEQUENCE_TICKS;
+                    }
                     run.next = now + delay_ticks(s.range(setting::DELAY));
                 }
             }
@@ -479,13 +718,14 @@ struct Search<'a> {
     motion: [f64; 3],
     on_ground: bool,
     drawn: Option<i32>,
+    reach: f64,
 }
 
 impl Search<'_> {
     fn shot(&self, carts: Vec<Cart>) -> Option<Plan> {
         let mut best: Option<(f32, Cart, Option<(i32, Look)>)> = None;
         for cart in carts {
-            if box_distance(self.me.eye, cart.body.min, cart.body.max) > SHOT_REACH {
+            if box_distance(self.me.eye, cart.body.min, cart.body.max) > self.reach {
                 continue;
             }
             let target = centre(cart.body.min, cart.body.max);
@@ -494,7 +734,7 @@ impl Search<'_> {
                 continue;
             }
             let rules = self.powered(
-                self.drawn.or(solved.map(|(draw, _)| draw)).unwrap_or(DRAW),
+                solved.map(|(draw, _)| draw).or(self.drawn).unwrap_or(DRAW),
                 target,
             );
             let beat = best.as_ref().map_or(0.0, |b| b.0);
@@ -511,16 +751,28 @@ impl Search<'_> {
             std::array::from_fn(|i| self.me.eye[i] + dir[i] * FAR)
         });
         let draw = self.drawn.or(solved.map(|(draw, _)| draw)).unwrap_or(DRAW);
-        let lands = self
-            .view
-            .is_some_and(|(eye, look)| self.meets(&self.arrow(eye, draw), look, &cart));
+        let ripe = self
+            .drawn
+            .is_none_or(|ticks| ticks >= self.least_draw(&cart));
+        let lands = ripe
+            && self
+                .view
+                .is_some_and(|(eye, look)| self.meets(&self.arrow(eye, draw), look, &cart));
         Some(Plan::Shoot { cart, aim, lands })
+    }
+
+    fn least_draw(&self, cart: &Cart) -> i32 {
+        let far = distance(self.me.eye, centre(cart.body.min, cart.body.max));
+        (DRAW..projectile::MAX_DRAW)
+            .find(|&draw| projectile::bow_speed(draw) * FLIGHT >= far)
+            .unwrap_or(projectile::MAX_DRAW)
     }
 
     fn solve(&self, cart: &Cart) -> Option<(i32, Look)> {
         let target = centre(cart.body.min, cart.body.max);
-        let from = self.drawn.map_or(DRAW, |ticks| (ticks + 1).max(DRAW));
-        (from..=from.max(LONGEST_DRAW)).find_map(|draw| {
+        let least = self.least_draw(cart);
+        let from = self.drawn.map_or(least, |ticks| (ticks + 1).max(least));
+        (from..=from.max(projectile::MAX_DRAW)).find_map(|draw| {
             let arrow = self.arrow(self.me.eye, draw);
             let look = solve(&arrow, target)?;
             self.meets(&arrow, look, cart).then_some((draw, look))
@@ -611,8 +863,8 @@ impl Search<'_> {
         for (k, a, b) in shot.flight.segments(shot.origin, shot.launch(look)) {
             let len = distance(a, b);
             if len < 1e-9
-                || distance(shot.origin, a) > SHOT_REACH * 2.0
-                || a[1] < min[1] - SHOT_REACH
+                || distance(shot.origin, a) > self.reach.max(NEAR_SHOT) * 2.0
+                || a[1] < min[1] - NEAR_SHOT
             {
                 return false;
             }
@@ -736,7 +988,7 @@ fn cart_on(cell: BlockPos) -> Cart {
         ],
         feet,
     };
-    Cart { id: i32::MIN, body }
+    Cart { id: UNSEEN, body }
 }
 
 fn missing(stock: &Stock, arrows: bool) -> String {

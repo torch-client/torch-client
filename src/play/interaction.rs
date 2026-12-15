@@ -267,6 +267,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     crate::modules::air_place::tick(bot);
 
     crate::modules::inventory_tweaks::tick(bot, shared);
+    #[cfg(feature = "click_gui")]
+    crate::modules::drop_items::tick(bot, shared);
     crate::modules::xcarry::tick(bot);
 
     let hand_attack_held = attack_held;
@@ -278,6 +280,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::auto_wind_charge::tick(bot, shared);
     crate::modules::pearl_catch::tick(bot, shared);
+    crate::modules::escape_web::tick(bot, shared);
+    crate::modules::elytra_swap::tick(bot, shared);
     let (use_held, use_clicked) = if crate::modules::throws::busy() && !is_using_item() {
         (false, false)
     } else {
@@ -292,6 +296,13 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::auto_anchor::tick(bot, shared);
     let (use_held, use_clicked) = if crate::modules::auto_anchor::masks_use() {
+        (false, false)
+    } else {
+        (use_held, use_clicked)
+    };
+
+    crate::modules::auto_web::tick(bot, shared);
+    let (use_held, use_clicked) = if crate::modules::auto_web::masks_use() {
         (false, false)
     } else {
         (use_held, use_clicked)

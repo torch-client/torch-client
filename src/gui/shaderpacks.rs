@@ -247,6 +247,12 @@ fn load_native(name: &str) -> Result<Loaded, String> {
         return Err(native::problem::summary(&report.problems));
     }
     let package = package.ok_or_else(|| "the pack could not be read".to_owned())?;
+    Ok(native_loaded(name, &package))
+}
+
+#[cfg(feature = "native_shaders")]
+fn native_loaded(name: &str, package: &crate::shaderpack::native::package::Package) -> Loaded {
+    use crate::shaderpack::native;
     let saved = packfs::read_to_string(values_path(name)).ok();
     let menu = native::menu::options_menu(
         &package.manifest,
@@ -269,7 +275,7 @@ fn load_native(name: &str) -> Result<Loaded, String> {
     };
     loaded.menu = Menu::of(&loaded.options, &loaded.props);
     loaded.profile = matching_profile(&loaded);
-    Ok(loaded)
+    loaded
 }
 
 fn parse_properties(

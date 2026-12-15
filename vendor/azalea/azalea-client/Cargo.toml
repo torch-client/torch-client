@@ -48,6 +48,7 @@ packet-event = []
 multiversion = []
 packet-trace = ["azalea-protocol/packet-trace"]
 packet-trace-recv = ["packet-trace"]
+packet-record = ["packet-trace"]
 online-mode = [
     "azalea-auth/online-mode",
     "azalea-protocol/online-mode",

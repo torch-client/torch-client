@@ -3,12 +3,15 @@ use azalea::entity::metadata::PlayerAbsorption;
 use azalea_core::direction::Direction;
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::{BlockPos, Vec3};
+use azalea_inventory::ItemStack;
 use azalea_registry::builtin::{BlockKind, EntityKind};
 use azalea_world::World;
 
 use super::Me;
+use crate::modules::place::{self, Click, Want};
 use crate::modules::sent::{Look, box_distance, distance, outline_trace, ray_entry, view_vector};
-use crate::util::combat::{self, Defense, seen_percent};
+use crate::play::placement::replaceable;
+use crate::util::combat::{self, Defense, seen_percent, seen_percent_on_new_block};
 
 const FACE_MIN: f32 = 1.5;
 
@@ -119,6 +122,8 @@ enum Miss {
 
 const WHY_SPOTS: usize = 12;
 
+const CELL_WEIGHS: usize = 24;
+
 pub(in crate::modules) struct Scene {
     pub targets: Vec<Target>,
     pub crystals: Vec<Crystal>,
@@ -220,10 +225,22 @@ impl Scene {
         gone: Option<BlockPos>,
         beat: f32,
     ) -> Option<f32> {
+        self.weigh_seen(me, rules, center, beat, |body| {
+            seen_percent(&w.chunks, center, body.min, body.max, gone)
+        })
+    }
+
+    fn weigh_seen(
+        &self,
+        me: &Me,
+        rules: &Rules,
+        center: [f64; 3],
+        beat: f32,
+        seen: impl Fn(&Body) -> f32,
+    ) -> Option<f32> {
         let hurt = |power: f32, body: &Body, def: &Defense, exposure: f32| {
             combat::explosion(power, center, body.feet, exposure, def, rules.difficulty)
         };
-        let seen = |body: &Body| seen_percent(&w.chunks, center, body.min, body.max, gone);
         let own = |exposure: f32| me.blast(rules, center, exposure);
         let safe = |d: f32| me.safe(rules, d);
         if !safe(own(1.0)) && !safe(own(seen(&me.body))) {
@@ -312,6 +329,10 @@ impl Scene {
         self.targets.iter().map(|t| t.body.feet)
     }
 
+    pub fn keep_within(&mut self, at: [f64; 3], range: f64) {
+        self.targets.retain(|t| distance(t.body.feet, at) <= range);
+    }
+
     pub fn occupied(&self, me: &Me, cell: BlockPos) -> bool {
         let lo = [f64::from(cell.x), f64::from(cell.y), f64::from(cell.z)];
         let hits =
@@ -397,6 +418,73 @@ impl Scene {
             }
         }
         best
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn best_cell(
+        &self,
+        w: &World,
+        me: &Me,
+        rules: &Rules,
+        reach: f64,
+        walls: bool,
+        break_reach: Option<f64>,
+        gone: impl Fn(i32) -> bool,
+        obsidian: &ItemStack,
+        kept: Option<BlockPos>,
+    ) -> Option<(BlockPos, Vec<Click>)> {
+        let mut open: Vec<(f32, BlockPos, [f64; 3])> = bases(me.eye, reach)
+            .filter(|&(cell, _)| {
+                w.get_block_state(cell)
+                    .is_some_and(|s| replaceable(s, BlockKind::Obsidian) == Some(true))
+                    && w.get_block_state(cell.up(1)).is_some_and(|s| s.is_air())
+            })
+            .filter_map(|(cell, top)| {
+                let bound = self.bound(rules, top);
+                (bound > 0.0).then_some((bound, cell, top))
+            })
+            .collect();
+        open.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let kept = kept.and_then(|k| open.iter().position(|o| o.1 == k));
+        if let Some(i) = kept {
+            open[..=i].rotate_right(1);
+        }
+        let mut best: Option<(f32, BlockPos, Vec<Click>)> = None;
+        let mut weighed = 0;
+        for (i, &(bound, cell, top)) in open.iter().enumerate() {
+            let beat = best.as_ref().map_or(0.0, |b| b.0);
+            if weighed >= CELL_WEIGHS || bound <= beat {
+                break;
+            }
+            if self.occupied(me, cell)
+                || self.obstructed(me, cell, &gone)
+                || break_reach.is_some_and(|hit| !can_hit(me.eye, crystal_box(cell), hit))
+                || !(walls || clear_to(w, me.eye, cell, reach))
+            {
+                continue;
+            }
+            let clicks = place::candidates(
+                w,
+                me.eye,
+                reach,
+                obsidian,
+                &Want { cell, state: None },
+                !walls,
+            );
+            if clicks.is_empty() {
+                continue;
+            }
+            weighed += 1;
+            let seen = |body: &Body| seen_percent_on_new_block(&w.chunks, top, body.min, body.max);
+            let Some(d) = self.weigh_seen(me, rules, top, beat, seen) else {
+                continue;
+            };
+            best = Some((d, cell, clicks));
+            if i == 0 && kept.is_some() {
+                break;
+            }
+        }
+        best.map(|(_, cell, clicks)| (cell, clicks))
     }
 
     pub fn no_base(
@@ -501,6 +589,10 @@ pub(in crate::modules) fn click_on(
     base: BlockPos,
     reach: f64,
 ) -> Option<BlockHitResult> {
+    look_hit(w, eye, look, reach).filter(|hit| hit.block_pos == base)
+}
+
+pub(super) fn look_hit(w: &World, eye: [f64; 3], look: Look, reach: f64) -> Option<BlockHitResult> {
     let d = view_vector(look);
     let to = [
         eye[0] + d[0] * reach,
@@ -508,9 +600,7 @@ pub(in crate::modules) fn click_on(
         eye[2] + d[2] * reach,
     ];
     let hit = outline_trace(w, eye, to);
-    (!hit.miss
-        && hit.block_pos == base
-        && distance(eye, [hit.location.x, hit.location.y, hit.location.z]) <= reach)
+    (!hit.miss && distance(eye, [hit.location.x, hit.location.y, hit.location.z]) <= reach)
         .then_some(hit)
 }
 
@@ -555,8 +645,7 @@ pub(in crate::modules) fn face_point(
     base: BlockPos,
     reach: f64,
 ) -> Option<[f64; 3]> {
-    let (x, y, z) = (base.x as f64 + 0.5, base.y as f64, base.z as f64 + 0.5);
-    [[x, y + 0.95, z], [x, y + 0.5, z]].into_iter().find(|&p| {
+    face_aims(base).into_iter().find(|&p| {
         let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
         let to = [
             eye[0] + d[0] * 1.2,
@@ -567,6 +656,18 @@ pub(in crate::modules) fn face_point(
         !hit.miss
             && hit.block_pos == base
             && distance(eye, [hit.location.x, hit.location.y, hit.location.z]) <= reach
+    })
+}
+
+fn face_aims(base: BlockPos) -> [[f64; 3]; 2] {
+    let (x, y, z) = (base.x as f64 + 0.5, base.y as f64, base.z as f64 + 0.5);
+    [[x, y + 0.95, z], [x, y + 0.5, z]]
+}
+
+fn clear_to(w: &World, eye: [f64; 3], cell: BlockPos, reach: f64) -> bool {
+    face_aims(cell).into_iter().any(|p| {
+        let hit = outline_trace(w, eye, p);
+        distance(eye, p) <= reach && (hit.miss || hit.block_pos == cell)
     })
 }
 

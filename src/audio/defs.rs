@@ -52,12 +52,14 @@ struct Event {
     entries: Vec<Entry>,
     total_weight: u32,
     subtitle: Option<&'static str>,
+    silent_range: Option<f32>,
 }
 
 struct Registration {
     entries: Vec<Entry>,
     replace: bool,
     subtitle: Option<&'static str>,
+    silent_range: Option<f32>,
 }
 
 #[derive(Default)]
@@ -65,7 +67,9 @@ pub struct Defs {
     events: HashMap<&'static str, Event>,
 }
 
-const DEFAULT_ATTENUATION: f32 = 16.0;
+pub(super) const DEFAULT_ATTENUATION: f32 = 16.0;
+
+pub(crate) const SILENT_RANGE: &str = "silent_range";
 
 const MAX_INDIRECTION: usize = 8;
 
@@ -98,6 +102,7 @@ impl Defs {
                 entries,
                 replace,
                 subtitle,
+                silent_range,
             } = registration;
             let event = match self.events.entry(intern(&key)) {
                 Slot::Occupied(slot) => {
@@ -105,6 +110,7 @@ impl Defs {
                     if replace {
                         *event = Event {
                             subtitle,
+                            silent_range,
                             ..Event::default()
                         };
                     }
@@ -112,6 +118,7 @@ impl Defs {
                 }
                 Slot::Vacant(slot) => slot.insert(Event {
                     subtitle,
+                    silent_range,
                     ..Event::default()
                 }),
             };
@@ -141,7 +148,8 @@ impl Defs {
             }
             event.total_weight = sum_weights(event.entries.iter().map(|entry| entry.weight));
         }
-        self.events.retain(|_, event| event.total_weight > 0);
+        self.events
+            .retain(|_, event| event.total_weight > 0 || event.silent_range.is_some());
     }
 
     fn weigh(
@@ -175,6 +183,14 @@ impl Defs {
 
     pub fn subtitle(&self, event: &str) -> Option<&'static str> {
         self.events.get(event)?.subtitle
+    }
+
+    pub fn silent(&self, event: &str) -> Option<(&'static str, f32)> {
+        let (key, event) = self.events.get_key_value(event)?;
+        event
+            .silent_range
+            .filter(|_| event.total_weight == 0)
+            .map(|range| (*key, range))
     }
 
     pub fn len(&self) -> usize {
@@ -323,10 +339,15 @@ fn parse_event(body: &Value) -> Result<Registration, String> {
                 .collect::<Result<Vec<Entry>, String>>()?
         }
     };
+    let silent_range = object
+        .get(SILENT_RANGE)
+        .and_then(Value::as_f64)
+        .map(|range| range as f32);
     Ok(Registration {
         entries,
         replace,
         subtitle,
+        silent_range,
     })
 }
 
@@ -543,6 +564,25 @@ mod tests {
             ("minecraft", r#"{"e":{"subtitle":"pack","sounds":["a"]}}"#),
         ]);
         assert_eq!(defs.subtitle("e"), Some("base"));
+    }
+
+    #[test]
+    fn a_silent_event_captions_until_a_pack_fills_or_empties_it() {
+        let base = (
+            "minecraft",
+            r#"{"e":{"subtitle":"base","sounds":[],"silent_range":32}}"#,
+        );
+        let defs = stack(&[base]);
+        assert!(defs.pick("e", &mut first).is_none());
+        assert_eq!(defs.silent("e"), Some(("e", 32.0)));
+        assert_eq!(defs.subtitle("e"), Some("base"));
+
+        let filled = stack(&[base, ("minecraft", r#"{"e":{"sounds":["a"]}}"#)]);
+        assert_eq!(filled.silent("e"), None);
+        assert!(filled.pick("e", &mut first).is_some());
+
+        let emptied = stack(&[base, ("minecraft", r#"{"e":{"replace":true,"sounds":[]}}"#)]);
+        assert_eq!(emptied.silent("e"), None);
     }
 
     #[test]

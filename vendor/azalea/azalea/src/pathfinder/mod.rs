@@ -39,6 +39,7 @@ use bevy_tasks::{AsyncComputeTaskPool, Task};
 use custom_state::{CustomPathfinderState, CustomPathfinderStateRef};
 use futures_lite::future;
 pub use goto_event::{GotoEvent, PathfinderOpts};
+pub use goto_event::{PathVerdict, VerifyFn};
 use parking_lot::RwLock;
 pub use placing::PlaceRules;
 use positions::RelBlockPos;
@@ -133,6 +134,7 @@ pub struct PathFoundEvent {
     pub allow_mining: bool,
     pub placing: Option<Arc<dyn PlaceRules>>,
     pub safety: MoveSafety,
+    pub verify_fn: Option<VerifyFn>,
 }
 
 #[allow(clippy::type_complexity)]
@@ -323,6 +325,7 @@ pub fn goto_listener(
                     opts: PathfinderOpts {
                         min_timeout: PathfinderTimeout::Nodes(2_000),
                         max_timeout: PathfinderTimeout::Nodes(2_000),
+                        verify_fn: None,
                         ..opts.clone()
                     },
                 });
@@ -434,12 +437,15 @@ async fn calculate_path_on_pool(ctx: CalculatePathCtx) -> Option<PathFoundEvent>
     calculate_path(ctx)
 }
 
+pub const MAX_VERIFY_ROUNDS: u32 = 64;
+
 pub async fn calculate_path_sliced(ctx: CalculatePathCtx) -> Option<PathFoundEvent> {
     debug!("start: {}", ctx.start);
 
     let goto_id = ctx.goto_id_atomic.fetch_add(1, atomic::Ordering::SeqCst) + 1;
 
     let origin = ctx.start;
+    let verify = ctx.opts.verify_fn.map(|f| (f, ctx.world_lock.clone()));
     let cached_world = CachedWorld::new(ctx.world_lock, origin)
         .with_place_rules(ctx.opts.placing.clone())
         .with_safety(ctx.opts.safety);
@@ -466,30 +472,74 @@ pub async fn calculate_path_sliced(ctx: CalculatePathCtx) -> Option<PathFoundEve
     let start_time = Instant::now();
 
     let goto_id_atomic = &ctx.goto_id_atomic;
-    let astar::Path {
-        movements,
-        is_partial,
-        cost,
-    } = a_star_sliced(
-        RelBlockPos::get_origin(origin),
-        |n| ctx.goal.heuristic(n.apply(origin)),
-        successors_into,
-        |n| ctx.goal.success(n.apply(origin)),
-        ctx.opts.min_timeout,
-        ctx.opts.max_timeout,
-        || goto_id_atomic.load(atomic::Ordering::Relaxed) != goto_id,
-        ctx.opts.yield_fn,
-    )
-    .await;
+    let mut round: u32 = 0;
+    let (movements, is_partial, cost) = loop {
+        let astar::Path {
+            mut movements,
+            is_partial,
+            cost,
+        } = a_star_sliced(
+            RelBlockPos::get_origin(origin),
+            |n| ctx.goal.heuristic(n.apply(origin)),
+            &successors_into,
+            |n| ctx.goal.success(n.apply(origin)),
+            ctx.opts.min_timeout,
+            ctx.opts.max_timeout,
+            || goto_id_atomic.load(atomic::Ordering::Relaxed) != goto_id,
+            ctx.opts.yield_fn,
+        )
+        .await;
+        let Some((verify_fn, verify_world)) = verify.as_ref() else {
+            break (movements, is_partial, cost);
+        };
+        if goto_id_atomic.load(atomic::Ordering::SeqCst) != goto_id {
+            warn!("finished calculating a path, but it's outdated");
+            return None;
+        }
+        let targets = movements
+            .iter()
+            .map(|m| m.target.apply(origin))
+            .collect::<Vec<BlockPos>>();
+        let cancelled = || goto_id_atomic.load(atomic::Ordering::Relaxed) != goto_id;
+        let mut verdict = (*verify_fn)(verify_world, ctx.start, &targets, round, &cancelled);
+        if verdict == PathVerdict::Retry && round + 1 >= MAX_VERIFY_ROUNDS {
+            warn!("path still rejected after {MAX_VERIFY_ROUNDS} searches, giving up");
+            verdict = PathVerdict::Truncate(0);
+        }
+        match verdict {
+            PathVerdict::Accept => break (movements, is_partial, cost),
+            PathVerdict::Truncate(n) if n >= movements.len() => {
+                break (movements, is_partial, cost);
+            }
+            PathVerdict::Truncate(n) => {
+                movements.truncate(n);
+                break (movements, true, cost);
+            }
+            PathVerdict::Retry => {
+                if goto_id_atomic.load(atomic::Ordering::SeqCst) != goto_id {
+                    warn!("finished calculating a path, but it's outdated");
+                    return None;
+                }
+                round += 1;
+            }
+        }
+    };
     let end_time = Instant::now();
     debug!("partial: {is_partial:?}, cost: {cost}");
     let duration = end_time - start_time;
+    let rounds = if round > 0 {
+        format!(", {} searches", round + 1)
+    } else {
+        String::new()
+    };
     if is_partial {
         if movements.is_empty() {
-            info!("Pathfinder took {duration:?} (empty path)");
+            info!("Pathfinder took {duration:?} (empty path{rounds})");
         } else {
-            info!("Pathfinder took {duration:?} (incomplete path)");
+            info!("Pathfinder took {duration:?} (incomplete path{rounds})");
         }
+    } else if round > 0 {
+        info!("Pathfinder took {duration:?} ({} searches)", round + 1);
     } else {
         info!("Pathfinder took {duration:?}");
     }
@@ -513,7 +563,8 @@ pub async fn calculate_path_sliced(ctx: CalculatePathCtx) -> Option<PathFoundEve
 
     let mut mapped_path = VecDeque::with_capacity(path.len());
     let mut current_position = RelBlockPos::get_origin(origin);
-    for movement in path {
+    let mut is_partial = is_partial;
+    for (index, movement) in path.into_iter().enumerate() {
         let mut found_edge = None;
         for edge in successors(current_position) {
             if edge.movement.target == movement.target {
@@ -522,9 +573,14 @@ pub async fn calculate_path_sliced(ctx: CalculatePathCtx) -> Option<PathFoundEve
             }
         }
 
-        let found_edge = found_edge.expect(
-            "path should always still be possible because we're using the same world cache",
-        );
+        let Some(found_edge) = found_edge else {
+            warn!(
+                "edge {index} of the path found (to {}) is no longer offered; keeping the {index} before it",
+                movement.target.apply(origin)
+            );
+            is_partial = true;
+            break;
+        };
         current_position = found_edge.movement.target;
 
         mapped_path.push_back(Edge {
@@ -545,6 +601,7 @@ pub async fn calculate_path_sliced(ctx: CalculatePathCtx) -> Option<PathFoundEve
         allow_mining: ctx.opts.allow_mining,
         placing: ctx.opts.placing.clone(),
         safety: ctx.opts.safety,
+        verify_fn: ctx.opts.verify_fn,
     })
 }
 

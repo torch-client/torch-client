@@ -97,7 +97,7 @@ fn client_version(username: &str) -> eyre::Result<Vec<u8>> {
         .map_err(|_| eyre::eyre!("minecraft protocol version does not fit the eagler handshake"))?;
     out.extend_from_slice(&1u16.to_be_bytes());
     out.extend_from_slice(&protocol.to_be_bytes());
-    put_str(&mut out, "vanilla")?;
+    put_str(&mut out, &crate::modules::client_spoof::brand())?;
     put_str(&mut out, offered_version_name())?;
     out.push(0);
     put_str(&mut out, username)?;

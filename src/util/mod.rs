@@ -37,6 +37,7 @@ pub(crate) mod wire;
 #[cfg(any(
     feature = "asset_download",
     feature = "shader_support",
+    feature = "replay",
     resource_packs,
     lua_mods
 ))]

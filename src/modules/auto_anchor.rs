@@ -189,6 +189,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         || crate::play::riding::hands_busy()
         || bot.is_mining()
         || crystal_aura::busy()
+        || super::escape_web::busy()
     {
         return false;
     }

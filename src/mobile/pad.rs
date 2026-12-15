@@ -63,6 +63,8 @@ pub enum Control {
     Chat,
     #[cfg(feature = "module_panel")]
     Modules,
+    #[cfg(lua_mods)]
+    ModKey(u8),
     Zoom,
     Look,
     LookOnly,

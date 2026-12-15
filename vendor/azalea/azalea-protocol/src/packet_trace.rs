@@ -48,3 +48,18 @@ pub fn note_recv(phase: ConnectionProtocol, name: Option<&'static str>, bytes: &
         hook(&TracedPacket { phase, name, bytes });
     }
 }
+
+pub type FrameHook = Box<dyn Fn(ConnectionProtocol, &[u8]) + Send + Sync>;
+
+static FRAME: OnceLock<FrameHook> = OnceLock::new();
+
+pub fn set_frame_hook(hook: FrameHook) -> Result<(), FrameHook> {
+    FRAME.set(hook)
+}
+
+#[inline]
+pub fn note_frame(phase: ConnectionProtocol, bytes: &[u8]) {
+    if let Some(hook) = FRAME.get() {
+        hook(phase, bytes);
+    }
+}

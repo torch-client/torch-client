@@ -1,15 +1,21 @@
 use std::f32::consts::SQRT_2;
 
+use azalea_block::fluid_state::FluidState;
 use azalea_client::{SprintDirection, WalkDirection};
-use azalea_core::direction::CardinalDirection;
+use azalea_core::{
+    direction::CardinalDirection,
+    position::{BlockPos, Vec3},
+};
+use azalea_physics::fluids::SWIMMING_EYE_HEIGHT;
 
 use super::{Edge, ExecuteCtx, IsReachedCtx, MoveData, MovesCtx, default_is_reached};
 use crate::pathfinder::{
     astar,
     costs::{
         ENTER_WATER_PENALTY, SINK_ONE_BLOCK_COST, SUBMERGED_PENALTY, SWIM_AGAINST_CURRENT_COST,
-        SWIM_ONE_BLOCK_COST, SWIM_SPRINT_AGAINST_CURRENT_COST, SWIM_SPRINT_ONE_BLOCK_COST,
-        SWIM_UP_AGAINST_CURRENT_COST, SWIM_UP_ONE_BLOCK_COST,
+        SWIM_ONE_BLOCK_COST, SWIM_SPRINT_AGAINST_CURRENT_COST, SWIM_SPRINT_ENTRY_PENALTY,
+        SWIM_SPRINT_ONE_BLOCK_COST, SWIM_UP_AGAINST_CURRENT_COST, SWIM_UP_ONE_BLOCK_COST,
+        sprint_swim_dive_cells,
     },
     player_pos_to_block_pos,
     positions::RelBlockPos,
@@ -64,15 +70,44 @@ fn submerged(ctx: &MovesCtx, pos: RelBlockPos) -> bool {
     !ctx.world.is_block_passable(pos.up(1))
 }
 
+pub fn sprint_surface(ctx: &MovesCtx, pos: RelBlockPos) -> bool {
+    if !ctx.world.is_block_water(pos) || submerged(ctx, pos) {
+        return false;
+    }
+    let need = sprint_swim_dive_cells(!ctx.world.is_block_flowing(pos));
+    ctx.world.water_depth(pos.down(1), need) >= need
+}
+
+fn sprint_surface_at(ctx: &ExecuteCtx, target: BlockPos) -> bool {
+    let top = ctx.get_block_state(target);
+    if !is_block_state_water(top) {
+        return false;
+    }
+    let need = sprint_swim_dive_cells(FluidState::from(top).is_source());
+    (1..=need as i32).all(|d| is_block_state_water(ctx.get_block_state(target.down(d))))
+}
+
+pub fn sprint_entry_penalty(ctx: &MovesCtx, from: RelBlockPos, to: RelBlockPos) -> f32 {
+    let swimming_already =
+        sprint_surface(ctx, from) || (ctx.world.is_block_water(from) && submerged(ctx, from));
+    if sprint_surface(ctx, to) && !swimming_already {
+        SWIM_SPRINT_ENTRY_PENALTY
+    } else {
+        0.
+    }
+}
+
 fn level_cost(ctx: &MovesCtx, from: RelBlockPos, to: RelBlockPos) -> f32 {
     let under = submerged(ctx, from) || submerged(ctx, to);
+    let sprint = under || (sprint_surface(ctx, from) && sprint_surface(ctx, to));
     let flowing = ctx.world.is_block_flowing(from) || ctx.world.is_block_flowing(to);
-    match (under, flowing) {
+    let ticks = match (sprint, flowing) {
         (false, false) => SWIM_ONE_BLOCK_COST,
         (false, true) => SWIM_AGAINST_CURRENT_COST,
-        (true, false) => SWIM_SPRINT_ONE_BLOCK_COST + SUBMERGED_PENALTY,
-        (true, true) => SWIM_SPRINT_AGAINST_CURRENT_COST + SUBMERGED_PENALTY,
-    }
+        (true, false) => SWIM_SPRINT_ONE_BLOCK_COST,
+        (true, true) => SWIM_SPRINT_AGAINST_CURRENT_COST,
+    };
+    if under { ticks + SUBMERGED_PENALTY } else { ticks }
 }
 
 fn push(ctx: &mut MovesCtx, target: RelBlockPos, cost: f32, data: MoveData) {
@@ -88,14 +123,14 @@ fn swim_level(ctx: &mut MovesCtx, node: RelBlockPos) {
         if !is_water_node(ctx, to) {
             continue;
         }
-        let cost = level_cost(ctx, node, to);
+        let cost = level_cost(ctx, node, to) + sprint_entry_penalty(ctx, node, to);
         push(
             ctx,
             to,
             cost,
             MoveData {
                 execute: &execute_swim,
-                is_reached: &default_is_reached,
+                is_reached: &swim_is_reached,
             },
         );
     }
@@ -118,14 +153,15 @@ fn swim_diagonal(ctx: &mut MovesCtx, node: RelBlockPos) {
         {
             continue;
         }
-        let cost = level_cost(ctx, node, to).mul_add(SQRT_2, 0.001);
+        let cost = level_cost(ctx, node, to).mul_add(SQRT_2, 0.001)
+            + sprint_entry_penalty(ctx, node, to);
         push(
             ctx,
             to,
             cost,
             MoveData {
                 execute: &execute_swim,
-                is_reached: &default_is_reached,
+                is_reached: &swim_is_reached,
             },
         );
     }
@@ -198,14 +234,15 @@ fn wade_in(ctx: &mut MovesCtx, node: RelBlockPos) {
         if !is_water_node(ctx, to) {
             continue;
         }
-        let cost = ENTER_WATER_PENALTY + level_cost(ctx, node, to);
+        let cost =
+            ENTER_WATER_PENALTY + level_cost(ctx, node, to) + sprint_entry_penalty(ctx, node, to);
         push(
             ctx,
             to,
             cost,
             MoveData {
                 execute: &execute_swim,
-                is_reached: &default_is_reached,
+                is_reached: &swim_is_reached,
             },
         );
     }
@@ -227,13 +264,28 @@ fn execute_swim(mut ctx: ExecuteCtx) {
     let target = ctx.target;
     let head = ctx.get_block_state(target.up(1));
     let surface = is_block_state_passable(head) && !is_block_state_water(head);
-    ctx.look_at(target.center());
-    if surface {
+    let c = target.center();
+    if !surface {
+        ctx.look_at_exact(Vec3::new(c.x, target.y as f64 + SWIMMING_EYE_HEIGHT, c.z));
+        ctx.sprint(SprintDirection::Forward);
+    } else if ctx.swimming || sprint_surface_at(&ctx, target) {
+        ctx.look_at_exact(Vec3::new(c.x, (target.y + 1) as f64, c.z));
+        ctx.sprint(SprintDirection::Forward);
+        if !ctx.swimming && ctx.physics.is_in_water() && !ctx.physics.on_ground() {
+            ctx.sneak();
+        }
+    } else {
+        ctx.look_at(c);
         ctx.walk(WalkDirection::Forward);
         ctx.jump();
-    } else {
-        ctx.sprint(SprintDirection::Forward);
     }
+}
+
+#[must_use]
+pub fn swim_is_reached(ctx: IsReachedCtx) -> bool {
+    let below =
+        ctx.physics.is_in_water() && player_pos_to_block_pos(ctx.position).up(1) == ctx.target;
+    below || default_is_reached(ctx)
 }
 
 fn execute_swim_up(mut ctx: ExecuteCtx) {

@@ -188,8 +188,12 @@ pub(crate) fn check(path: &Path) -> Report {
 }
 
 pub(crate) fn check_and_open(path: &Path) -> (Report, Option<Package>) {
+    check_opened(path.display().to_string(), package::open(path))
+}
+
+fn check_opened(pack: String, opened: package::Opened) -> (Report, Option<Package>) {
     let mut report = Report {
-        pack: path.display().to_string(),
+        pack,
         problems: Vec::new(),
         skipped: Vec::new(),
         tiers: Vec::new(),
@@ -197,7 +201,6 @@ pub(crate) fn check_and_open(path: &Path) -> (Report, Option<Package>) {
         needs: Needs::default(),
         modules: Vec::new(),
     };
-    let opened = package::open(path);
     report.add(opened.problems);
     match &opened.package {
         None => report.skip(
@@ -461,7 +464,7 @@ fn capabilities(tier: TierName) -> naga::valid::Capabilities {
     }
 }
 
-fn guarded<R>(work: impl FnOnce() -> R) -> Result<R, String> {
+pub(crate) fn guarded<R>(work: impl FnOnce() -> R) -> Result<R, String> {
     panic::catch_unwind(AssertUnwindSafe(work)).map_err(|payload| {
         payload
             .downcast_ref::<&str>()

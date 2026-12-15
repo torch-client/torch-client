@@ -85,7 +85,7 @@ pub struct Painter<'a> {
     pub indices: Vec<u32>,
     pub frame: u32,
     pub scale: f32,
-    pub unihex_enabled: bool,
+    pub gui_textures: bool,
     glint: bool,
     pub textures: Vec<(u32, u64)>,
     rng: u32,
@@ -101,6 +101,13 @@ pub struct Painter<'a> {
 
 #[derive(Clone, Copy)]
 pub struct ClipGuard(Option<[f32; 4]>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Atlas,
+    Unihex,
+    IconPages,
+}
 
 #[derive(Default)]
 pub struct PainterBuffers {
@@ -134,7 +141,7 @@ impl<'a> Painter<'a> {
             indices: bufs.indices,
             frame,
             scale: 4.0,
-            unihex_enabled: true,
+            gui_textures: true,
             glint: false,
             textures: bufs.textures,
             rng: frame.wrapping_mul(0x9E37_79B9) | 1,
@@ -285,7 +292,7 @@ impl<'a> Painter<'a> {
         color: [f32; 4],
         shear: f32,
     ) {
-        self.quad_from(x, y, w, h, u0, v0, u1, v1, color, shear, false);
+        self.quad_from(x, y, w, h, u0, v0, u1, v1, color, shear, Source::Atlas);
     }
 
     #[allow(clippy::too_many_arguments, reason = "one quad's full geometry")]
@@ -301,7 +308,7 @@ impl<'a> Painter<'a> {
         v1: f32,
         color: [f32; 4],
         shear: f32,
-        unihex: bool,
+        source: Source,
     ) {
         if w <= 0.0 || h <= 0.0 || color[3] <= 0.0 {
             return;
@@ -310,12 +317,12 @@ impl<'a> Painter<'a> {
         else {
             return;
         };
-        let ([au0, mut av0], [au1, mut av1]) = if unihex {
-            self.atlas.unihex_uvs(u0, v0, u1, v1)
-        } else {
-            (self.atlas.uv(u0, v0), self.atlas.uv(u1, v1))
+        let ([au0, mut av0], [au1, mut av1]) = match source {
+            Source::Atlas => (self.atlas.uv(u0, v0), self.atlas.uv(u1, v1)),
+            Source::Unihex => self.atlas.unihex_uvs(u0, v0, u1, v1),
+            Source::IconPages => self.atlas.icon_page_uvs(u0, v0, u1, v1),
         };
-        if self.glint && !unihex {
+        if self.glint && source != Source::Unihex {
             av0 += GLINT_UV_BIAS;
             av1 += GLINT_UV_BIAS;
         }
@@ -802,7 +809,7 @@ impl<'a> Painter<'a> {
             return;
         }
         let shear = if italic { 1.0 } else { 0.0 };
-        if self.atlas.font.is_unihex(ch) && self.unihex_enabled {
+        if self.atlas.font.is_unihex(ch) && self.gui_textures {
             let [x0, y0, w, h] = g.rect;
             self.quad_from(
                 x,
@@ -815,7 +822,7 @@ impl<'a> Painter<'a> {
                 (y0 + h) as f32,
                 color,
                 shear,
-                true,
+                Source::Unihex,
             );
             return;
         }
@@ -851,7 +858,7 @@ impl<'a> Painter<'a> {
 
     pub fn item_icon(&mut self, id: &str, x: f32, y: f32) {
         let target_px = ITEM_SIZE * self.scale;
-        let Some(r) = self.atlas.item_for_size(id, target_px) else {
+        let Some(tier) = self.atlas.item_tier(id, target_px, self.gui_textures) else {
             if let Some((item, color)) = crate::items::potions::parse_tint_key(id) {
                 self.potion_layers(item, color, x, y);
                 return;
@@ -863,8 +870,28 @@ impl<'a> Painter<'a> {
             self.fill(x, y, ITEM_SIZE, ITEM_SIZE, 0xFFFF_00FF);
             return;
         };
-        self.region_part(
-            r, 0.0, 0.0, r.w as f32, r.h as f32, x, y, ITEM_SIZE, ITEM_SIZE, [1.0; 4],
+        self.item_tier_quad(tier, x, y, [1.0; 4]);
+    }
+
+    fn item_tier_quad(&mut self, (r, paged): (Region, bool), x: f32, y: f32, color: [f32; 4]) {
+        let source = if paged {
+            Source::IconPages
+        } else {
+            Source::Atlas
+        };
+        let (u0, v0) = (r.x as f32, r.y as f32);
+        self.quad_from(
+            x,
+            y,
+            ITEM_SIZE,
+            ITEM_SIZE,
+            u0,
+            v0,
+            u0 + r.w as f32,
+            v0 + r.h as f32,
+            color,
+            0.0,
+            source,
         );
     }
 
@@ -945,7 +972,10 @@ impl<'a> Painter<'a> {
         let target_px = ITEM_SIZE * self.scale;
         let mut drew = false;
         for layer in 0..2 {
-            let Some(r) = self.atlas.item_for_size(&layer_key(item, layer), target_px) else {
+            let Some(tier) =
+                self.atlas
+                    .item_tier(&layer_key(item, layer), target_px, self.gui_textures)
+            else {
                 continue;
             };
             let tint = if layer == 0 {
@@ -953,9 +983,7 @@ impl<'a> Painter<'a> {
             } else {
                 [1.0; 4]
             };
-            self.region_part(
-                r, 0.0, 0.0, r.w as f32, r.h as f32, x, y, ITEM_SIZE, ITEM_SIZE, tint,
-            );
+            self.item_tier_quad(tier, x, y, tint);
             drew = true;
         }
         if !drew {
@@ -994,13 +1022,11 @@ impl<'a> Painter<'a> {
         }
 
         let plain = crate::blockentities::banner::key_item(key);
-        let Some(r) = self.atlas.item_for_size(plain, target_px) else {
+        let Some(tier) = self.atlas.item_tier(plain, target_px, self.gui_textures) else {
             self.fill(x, y, ITEM_SIZE, ITEM_SIZE, 0xFFFF_00FF);
             return;
         };
-        self.region_part(
-            r, 0.0, 0.0, r.w as f32, r.h as f32, x, y, ITEM_SIZE, ITEM_SIZE, [1.0; 4],
-        );
+        self.item_tier_quad(tier, x, y, [1.0; 4]);
     }
 
     pub fn item_decorations(&mut self, x: f32, y: f32, count: u8, damage: u16, max_damage: u16) {

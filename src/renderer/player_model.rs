@@ -1372,7 +1372,11 @@ fn sync_player_models(
             view.local_body.scale,
             dirs,
         );
-        let shown = if view.spectate.is_some() {
+        #[cfg(feature = "replay")]
+        let replay_viewer = crate::replay::active();
+        #[cfg(not(feature = "replay"))]
+        let replay_viewer = false;
+        let shown = if view.spectate.is_some() || replay_viewer {
             RigVisibility::Hidden
         } else if camera_view.detached() {
             RigVisibility::Shown

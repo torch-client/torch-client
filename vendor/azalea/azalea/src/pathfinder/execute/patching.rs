@@ -167,6 +167,7 @@ pub fn patch_path(
         opts: PathfinderOpts {
             min_timeout: PathfinderTimeout::Nodes(10_000),
             max_timeout: PathfinderTimeout::Nodes(10_000),
+            verify_fn: None,
             ..opts
         },
     });

@@ -212,6 +212,11 @@ const CFG: &[CfgRow] = &[
         label: Key::of("clickgui.config.attack_friends"),
         field: |l| &mut l.attack_friends,
     },
+    CfgRow::Toggle {
+        name: "Smooth rotations",
+        label: Key::of("clickgui.config.smooth_rotations"),
+        field: |l| &mut l.smooth_rotations,
+    },
     #[cfg(feature = "audio")]
     CfgRow::Toggle {
         name: "UI Sounds",
@@ -247,6 +252,7 @@ pub(crate) struct Look {
     pub(crate) shadow: bool,
     scrim: bool,
     attack_friends: bool,
+    smooth_rotations: bool,
     #[cfg(feature = "audio")]
     ui_sounds: bool,
     #[cfg(feature = "audio")]
@@ -271,6 +277,7 @@ impl Default for Look {
             shadow: false,
             scrim: true,
             attack_friends: false,
+            smooth_rotations: true,
             #[cfg(feature = "audio")]
             ui_sounds: false,
             #[cfg(feature = "audio")]
@@ -806,6 +813,7 @@ impl Default for ClickGuiState {
             .load()
             .map_or((Look::default(), false), |text| Look::from_json(&text));
         crate::modules::friends::set_attack(look.attack_friends);
+        crate::renderer::input::set_smooth_rotations(look.smooth_rotations);
         crate::modules::friends::load();
         ClickGuiState {
             look,
@@ -2657,6 +2665,7 @@ impl ClickGuiState {
         if now != self.saved {
             self.saved = now;
             crate::modules::friends::set_attack(self.look.attack_friends);
+            crate::renderer::input::set_smooth_rotations(self.look.smooth_rotations);
             *PENDING_LOOK.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(self.look.to_json(self.scale_set));
         }

@@ -2,8 +2,11 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused};
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use super::systems::{Shared, WorldCamera, enter_screen};
 use crate::gui::keybinds::Action;
+use crate::platform::time::Instant;
 use crate::session::{
     DropRequest, GAME_MASTER_LEVEL, Gamemode, InvAction, MOVE_BACK, MOVE_DESCEND, MOVE_FORWARD,
     MOVE_JUMP, MOVE_LEFT, MOVE_RIGHT, MOVE_SNEAK, MOVE_SPRINT,
@@ -13,9 +16,61 @@ use crate::session::{
 pub(crate) struct CameraAngles {
     pub(crate) yaw: f32,
     pub(crate) pitch: f32,
+    glides: std::collections::VecDeque<Glide>,
+}
+
+struct Glide {
+    at: Instant,
+    yaw: f32,
+    pitch: f32,
+}
+
+const GLIDE: f32 = 0.05;
+
+static SMOOTH_ROTATIONS: AtomicBool = AtomicBool::new(true);
+
+#[cfg(feature = "click_gui")]
+pub(crate) fn set_smooth_rotations(on: bool) {
+    SMOOTH_ROTATIONS.store(on, Relaxed);
 }
 
 impl CameraAngles {
+    pub(crate) fn of(yaw: f32, pitch: f32) -> Self {
+        CameraAngles {
+            yaw,
+            pitch,
+            ..default()
+        }
+    }
+
+    fn glide(&mut self, yaw: f32, pitch: f32) {
+        if (yaw, pitch) == (0.0, 0.0) || !SMOOTH_ROTATIONS.load(Relaxed) {
+            return;
+        }
+        while self
+            .glides
+            .front()
+            .is_some_and(|g| g.at.elapsed().as_secs_f32() >= GLIDE)
+        {
+            self.glides.pop_front();
+        }
+        self.glides.push_back(Glide {
+            at: Instant::now(),
+            yaw,
+            pitch,
+        });
+    }
+
+    pub(crate) fn drawn(&self) -> CameraAngles {
+        let (mut yaw, mut pitch) = (self.yaw, self.pitch);
+        for g in &self.glides {
+            let left = (1.0 - g.at.elapsed().as_secs_f32() / GLIDE).max(0.0);
+            yaw -= g.yaw * left;
+            pitch -= g.pitch * left;
+        }
+        CameraAngles::of(yaw, pitch.clamp(-89., 89.))
+    }
+
     pub(crate) fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw.to_radians())
             * Quat::from_rotation_x(self.pitch.to_radians())
@@ -91,6 +146,8 @@ pub(crate) fn run_exit_tasks() {
         return;
     }
     save_on_session_end();
+    #[cfg(feature = "replay")]
+    crate::replay::record::shutdown();
     crate::client::bot::shutdown_connection();
     #[cfg(singleplayer)]
     crate::singleplayer::backend::shutdown();
@@ -619,14 +676,22 @@ pub(super) fn apply_server_look(
     shared: Res<Shared>,
     camera: Res<CameraView>,
 ) {
-    let Some((yaw, pitch)) = shared.0.lock().unwrap().pending_look.take() else {
+    let Some(look) = shared.0.lock().unwrap().pending_look.take() else {
         return;
     };
     if camera.free() {
         return;
     }
-    angles.yaw = yaw;
-    angles.pitch = pitch.clamp(-89., 89.);
+    let pitch = look.pitch.clamp(-89., 89.);
+    if look.glide {
+        let turn = crate::util::mth::wrap_degrees(look.yaw - angles.yaw);
+        let tilt = pitch - angles.pitch;
+        angles.glide(turn, tilt);
+    } else {
+        angles.glides.clear();
+    }
+    angles.yaw = look.yaw;
+    angles.pitch = pitch;
 }
 
 #[derive(Resource, Default)]
@@ -681,15 +746,19 @@ pub(crate) fn apply_look(
     freecam_active: bool,
     dt: f32,
 ) {
-    let (dx, dy) = if !freecam_active && crate::modules::hooks::shapes_look() {
+    let hand = (dx, dy);
+    let ((dx, dy), hand) = if !freecam_active && crate::modules::hooks::shapes_look() {
         let s = shared.0.lock().unwrap();
-        crate::modules::hooks::look_delta(&s, angles.yaw, angles.pitch, dt, (dx, dy))
+        crate::modules::hooks::look_delta(&s, angles.yaw, angles.pitch, dt, hand)
     } else {
-        (dx, dy)
+        (hand, hand)
     };
 
     angles.yaw -= dx;
+    let by_hand = (angles.pitch - hand.1).clamp(-89., 89.);
     angles.pitch = (angles.pitch - dy).clamp(-89., 89.);
+    let tilt = angles.pitch - by_hand;
+    angles.glide(hand.0 - dx, tilt);
     if freecam_active {
         return;
     }
@@ -1094,7 +1163,10 @@ pub(super) fn poll_module_binds(
     crate::modules::ui_utils::poll_restore(&keys, &buttons);
     crate::modules::lunge_swap::poll_key(&keys, &buttons);
     crate::modules::pearl_catch::poll_key(&keys, &buttons);
+    crate::modules::escape_web::poll_key(&keys, &buttons);
+    crate::modules::elytra_swap::poll_key(&keys, &buttons);
     crate::modules::auto_wind_charge::poll_key(&keys, &buttons);
+    crate::modules::dash::poll_key(&keys, &buttons);
     #[cfg(lua_mods)]
     if crate::modules::script::wants_keys() {
         let pressed = (keys.get_just_pressed().map(|&k| Bound::Key(k)))
@@ -1147,7 +1219,16 @@ pub(super) fn toggle_freecam(
     state: Res<crate::gui::GuiState>,
 ) {
     if !state.screen.is_open() && state.keybinds.just(Action::Freecam, &keys, &buttons) {
-        crate::modules::freecam::toggle();
+        #[cfg(feature = "replay")]
+        let in_replay = crate::replay::active();
+        #[cfg(not(feature = "replay"))]
+        let in_replay = false;
+        if in_replay {
+            #[cfg(feature = "replay")]
+            crate::replay::play::toggle_follow();
+        } else {
+            crate::modules::freecam::toggle();
+        }
     }
     let want = crate::modules::freecam::active();
     if want == view.free {
@@ -2054,6 +2135,31 @@ pub(super) fn handle_keybinds(
 
     if state.screen.is_open() {
         return;
+    }
+
+    #[cfg(feature = "replay")]
+    if crate::replay::active() {
+        use crate::replay::play;
+        if keys.just_pressed(KeyCode::KeyP) {
+            play::toggle_pause();
+        }
+        if keys.just_pressed(KeyCode::ArrowLeft) {
+            play::seek_by(-5_000);
+        }
+        if keys.just_pressed(KeyCode::ArrowRight) {
+            play::seek_by(5_000);
+        }
+        if keys.just_pressed(KeyCode::Comma) {
+            play::step_speed(false);
+        }
+        if keys.just_pressed(KeyCode::Period) {
+            play::step_speed(true);
+        }
+        if keys.just_pressed(KeyCode::KeyC)
+            && !state.keybinds.just(Action::Freecam, &keys, &buttons)
+        {
+            play::toggle_follow();
+        }
     }
 
     if state.keybinds.just(Action::ToggleGui, &keys, &buttons) {

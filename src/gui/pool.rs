@@ -103,6 +103,8 @@ impl GuiFrames {
 pub struct GuiTextures {
     pub atlas: Handle<Image>,
     pub unihex: Handle<Image>,
+    #[cfg(target_arch = "wasm32")]
+    pub icon_pages: Handle<Image>,
 }
 
 #[derive(Resource, Default)]

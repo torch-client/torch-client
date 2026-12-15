@@ -60,24 +60,42 @@ impl Aimer {
         rotate: ThrowRotate,
         pitch: Option<f32>,
     ) -> Option<(f32, f32, u8)> {
+        self.steer_to(
+            bot,
+            camera,
+            flags,
+            rotate,
+            pitch.map(|pitch| Look {
+                yaw: camera.yaw,
+                pitch,
+            }),
+        )
+    }
+
+    pub fn steer_to(
+        &mut self,
+        bot: &Client,
+        camera: Look,
+        flags: u8,
+        rotate: ThrowRotate,
+        want: Option<Look>,
+    ) -> Option<(f32, f32, u8)> {
         match rotate {
             ThrowRotate::Legit => {
                 self.silent.drop_out();
                 None
             }
             ThrowRotate::Silent => {
-                let want = pitch.map(|pitch| Look {
-                    yaw: camera.yaw,
-                    pitch,
-                });
                 let rate = self.turn;
                 let next = self.silent.next(bot, camera, want, rate, Shape::Capped)?;
                 Some((next.yaw, next.pitch, flags))
             }
             ThrowRotate::Snap => {
                 self.silent.drop_out();
-                let pitch = camera.pitch + turn::quantise(pitch? - camera.pitch);
-                Some((camera.yaw, pitch.clamp(-90.0, 90.0), flags))
+                let want = want?;
+                let yaw = camera.yaw + turn::quantise(wrap_degrees(want.yaw - camera.yaw));
+                let pitch = camera.pitch + turn::quantise(want.pitch - camera.pitch);
+                Some((yaw, pitch.clamp(-90.0, 90.0), flags))
             }
         }
     }
@@ -88,6 +106,26 @@ impl Aimer {
         camera: Look,
         rotate: ThrowRotate,
         pitch: Option<f32>,
+        now: i64,
+    ) -> Option<CameraAim> {
+        self.camera_to(
+            bot,
+            camera,
+            rotate,
+            pitch.map(|pitch| Look {
+                yaw: camera.yaw,
+                pitch,
+            }),
+            now,
+        )
+    }
+
+    pub fn camera_to(
+        &mut self,
+        bot: &Client,
+        camera: Look,
+        rotate: ThrowRotate,
+        want: Option<Look>,
         now: i64,
     ) -> Option<CameraAim> {
         if let Some((look, until)) = self.back
@@ -101,10 +139,10 @@ impl Aimer {
             self.back = None;
             return None;
         }
-        let look = match pitch {
-            Some(pitch) => Look {
-                yaw: camera.yaw,
-                pitch: pitch.clamp(-CAMERA_PITCH, CAMERA_PITCH),
+        let look = match want {
+            Some(want) => Look {
+                yaw: want.yaw,
+                pitch: want.pitch.clamp(-CAMERA_PITCH, CAMERA_PITCH),
             },
             None => self.back?.0,
         };
@@ -204,5 +242,8 @@ impl Armed {
 }
 
 pub(crate) fn busy() -> bool {
-    super::auto_wind_charge::busy() || super::pearl_catch::busy()
+    super::auto_wind_charge::busy()
+        || super::pearl_catch::busy()
+        || super::escape_web::busy()
+        || super::elytra_swap::busy()
 }

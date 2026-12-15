@@ -69,6 +69,8 @@ const VERSION_W: f32 = 64.0;
 const VERSION_X: f32 = 4.0;
 const VERSION_Y: f32 = 4.0;
 const VERSION_GAP: f32 = 2.0;
+#[cfg(feature = "replay")]
+const REPLAYS_ICON: f32 = 10.0;
 #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
 const PROXY_X: f32 = VERSION_X + VERSION_W + VERSION_GAP;
 #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
@@ -309,6 +311,10 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     draw_version_menu(p, state, ctx, false);
     #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
     draw_proxy_menu(p, state, ctx, false);
+    #[cfg(feature = "replay")]
+    if crate::modules::replay_recorder::enabled() {
+        draw_replays_button(p, state, ctx, dropped);
+    }
     if let Some(lines) = tooltip
         && let Some(m) = ctx.mouse()
     {
@@ -317,6 +323,33 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     if !dropped {
         handle_list_keys(state, ctx, list_focused);
+    }
+}
+
+#[cfg(feature = "replay")]
+fn draw_replays_button(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: bool) {
+    let size = WIDGET_HEIGHT;
+    let (x, y) = (ctx.vw - size - VERSION_X, VERSION_Y);
+    let button = Button {
+        active: !locked,
+        ..Button::new(x, y, size, size, "")
+    };
+    if button.draw(p, ctx) {
+        state.replays.open();
+        state.nav = Some(Screen::Replays);
+    }
+    let (ix, iy) = (x + 6.0, y + ((size - REPLAYS_ICON) / 2.0).floor());
+    let rows = REPLAYS_ICON as u32;
+    for row in 0..rows {
+        let from_edge = row.min(rows - 1 - row) as f32;
+        p.fill(ix, iy + row as f32, 2.0 * from_edge + 1.0, 1.0, 0xFFFF_FFFF);
+    }
+    if !locked
+        && ctx.hovering(x, y, size, size)
+        && let Some(m) = ctx.mouse()
+    {
+        let tip = Span::colored(crate::lang::tr!("replay.title"), 0xFFFFFF);
+        crate::gui::tooltip::draw_lines(p, &[vec![tip]], m.x, m.y, ctx.vw, ctx.vh);
     }
 }
 

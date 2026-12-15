@@ -105,6 +105,14 @@ impl Borrow {
     }
 }
 
+const STILL_LEAST: i64 = 2;
+const STILL_MOST: i64 = 6;
+const STANDING: f64 = 0.05;
+
+pub(super) fn stands(up: i64, speed: f64) -> bool {
+    up >= STILL_LEAST && (speed < STANDING || up >= STILL_MOST)
+}
+
 pub(super) struct Pace(AtomicI64);
 
 impl Pace {

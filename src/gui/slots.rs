@@ -1152,6 +1152,9 @@ impl MenuModel {
                 if !Self::same_item(&self.cursor, &self.slots[i]) {
                     continue;
                 }
+                if self.layout.is_output(i) {
+                    continue;
+                }
                 if pass == 0 && self.slots[i].count >= item_max_stack(self.slots[i].item) {
                     continue;
                 }
@@ -1298,6 +1301,11 @@ impl MenuModel {
         if source.is_empty() {
             self.slots[target] = clicked;
             self.slots[slot] = SlotStack::default();
+            if self.layout == Layout::PlayerMenu && slot == 0 {
+                for i in 1..5 {
+                    self.take(i, 1);
+                }
+            }
             return;
         }
         if !self.layout.may_place(slot, source.item) {
@@ -1383,7 +1391,11 @@ fn crafter_toggle(
 }
 
 fn predicts(mode: Mode, layout: Layout, click: SlotClick, menu: &MenuModel, slot: usize) -> bool {
-    !menu.is_bundle_click(click, slot)
+    let crafts_all = mode == Mode::Protocol
+        && matches!(click, SlotClick::QuickMove { .. })
+        && layout.is_output(slot);
+    !crafts_all
+        && !menu.is_bundle_click(click, slot)
         && (mode == Mode::Local
             || layout == Layout::PlayerMenu
             || matches!(click, SlotClick::Pickup { .. }))
@@ -2728,6 +2740,60 @@ mod tests {
         menu.pickup_all(9);
         assert_eq!(menu.cursor.count, 1);
         assert_eq!(menu.slots[9].count, 64);
+    }
+
+    #[test]
+    fn pickup_all_leaves_the_craft_result() {
+        let filled = [(0, stack("stick", 4)), (9, stack("stick", 2))];
+        let mut menu =
+            MenuModel::from_snapshot(&snap(Gamemode::Survival, &filled), stack("stick", 1));
+        menu.pickup_all(20);
+        assert_eq!(menu.cursor.count, 3);
+        assert_eq!(menu.slots[0].count, 4);
+    }
+
+    #[test]
+    fn a_shift_clicked_craft_result_is_sent_but_not_previewed() {
+        let snapshot = snap(
+            Gamemode::Survival,
+            &[
+                (0, stack("stick", 4)),
+                (1, stack("oak_planks", 2)),
+                (3, stack("oak_planks", 2)),
+            ],
+        );
+        let shift = GuiInput {
+            shift: true,
+            ..left()
+        };
+        let mut out = Vec::new();
+        let (_, preview) = slot_clicks(
+            &shift,
+            Mode::Protocol,
+            Layout::PlayerMenu,
+            0,
+            &snapshot,
+            &SlotStack::default(),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert!(preview.is_none());
+    }
+
+    #[test]
+    fn swapping_out_the_craft_result_consumes_the_grid() {
+        let filled = [
+            (0, stack("stick", 4)),
+            (1, stack("oak_planks", 2)),
+            (3, stack("oak_planks", 1)),
+        ];
+        let mut menu =
+            MenuModel::from_snapshot(&snap(Gamemode::Survival, &filled), SlotStack::default());
+        menu.swap(0, 0);
+        assert_eq!(menu.slots[36].count, 4);
+        assert!(menu.slots[0].is_empty());
+        assert_eq!(menu.slots[1].count, 1);
+        assert!(menu.slots[3].is_empty());
     }
 
     #[test]

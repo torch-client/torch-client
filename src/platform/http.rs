@@ -121,6 +121,16 @@ mod imp {
         Ok(Fetched::Body(out))
     }
 
+    #[cfg(resource_packs)]
+    pub(super) async fn content_length(url: &str) -> Result<Option<u64>, HttpError> {
+        client()
+            .get(url)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map(|r| r.content_length())
+            .map_err(classify)
+    }
+
     #[cfg(feature = "audio")]
     pub(super) fn get_bytes_blocking(url: &str) -> Result<Vec<u8>, HttpError> {
         client()
@@ -261,6 +271,20 @@ mod imp {
         Ok(Fetched::Body(out))
     }
 
+    #[cfg(resource_packs)]
+    pub(super) async fn content_length(url: &str) -> Result<Option<u64>, HttpError> {
+        let resp = response(url).await?;
+        if let Some(body) = resp.body() {
+            let _ = body.cancel();
+        }
+        Ok(resp
+            .headers()
+            .get("content-length")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok()))
+    }
+
     #[cfg(lua_mods)]
     pub(super) async fn get_status(url: &str) -> Result<(u16, Vec<u8>), String> {
         let window = web_sys::window().ok_or("no window")?;
@@ -291,6 +315,11 @@ pub(crate) async fn get_bytes(
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<Fetched, HttpError> {
     imp::get_bytes(url, expected, progress).await
+}
+
+#[cfg(resource_packs)]
+pub(crate) async fn content_length(url: &str) -> Result<Option<u64>, HttpError> {
+    imp::content_length(url).await
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "audio"))]

@@ -101,9 +101,22 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     } else {
         tr::disconnect()
     };
+    #[cfg(feature = "replay")]
+    let replay = crate::replay::active();
+    #[cfg(feature = "replay")]
+    let disconnect_label = if replay {
+        crate::lang::tr!("replay.exit")
+    } else {
+        disconnect_label
+    };
     if button(3, 0, BUTTON_WIDTH_FULL, disconnect_label) {
         state.disconnect = true;
         state.nav = Some(Screen::Multiplayer);
+        #[cfg(feature = "replay")]
+        if replay {
+            state.replays.open();
+            state.nav = Some(Screen::Replays);
+        }
         #[cfg(all(target_arch = "wasm32", feature = "screen_record"))]
         crate::platform::record::stop();
     }

@@ -261,7 +261,7 @@ fn pass(bot: &Client, shared: &SharedMutex) {
     }
     run.last_slot = Some(me.selected);
 
-    if paused(bot, s, &me) {
+    if super::escape_web::busy() || paused(bot, s, &me) {
         stop(bot, shared, s, &mut run);
         return;
     }

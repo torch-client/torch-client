@@ -7,12 +7,14 @@ use super::auto_eat::EatWhen;
 use super::auto_mace::AimPoint;
 use super::auto_mine::{FluidRule, InvFull, LowHealth, MineMode, ReachMode};
 use super::auto_totem::TotemMode;
+use super::auto_web::WebShape;
 use super::auto_wind_charge::WindTrigger;
 use super::better_tooltips::{DEFAULT_DISPLAY as BETTER_TOOLTIPS_DISPLAY, DisplayWhen};
 use super::builder::{BreakMode, BuildMode};
 use super::criticals::CritMode;
 use super::crystal_aura::CrystalSwitch;
 use super::elytra_fly::{ElytraMode, YawLock};
+use super::escape_web::EscapeMode;
 use super::esp::Shape;
 use super::extra_hud::{Durability, Shown};
 use super::farmer::Crop;
@@ -28,6 +30,7 @@ use super::mace_kill::MaceKillServer;
 use super::mass_tpa::TpaSource;
 use super::nametags::{Health, Sizing};
 use super::ore_miner::OreSource;
+use super::replay_recorder::ReplayFormat;
 use super::scaffold::{BlockFilter, ScaffoldMode, Tower};
 use super::seed_cracker::CrackMode;
 use super::throws::ThrowRotate;
@@ -67,6 +70,10 @@ pub enum Show {
 }
 
 impl Show {
+    pub const fn never(self) -> bool {
+        matches!(self, Show::Any(list) if list.is_empty())
+    }
+
     pub const fn is(slot: u16, options: &[u8]) -> Show {
         let mut mask = 0u32;
         let mut i = 0;
@@ -586,8 +593,21 @@ const PEARL_CATCH_TURN: Show = Show::is(
     &[ThrowRotate::Legit as u8, ThrowRotate::Silent as u8],
 );
 const PEARL_CATCH_LEGIT: Show = Show::is(pearl_catch::ROTATE.0, &[ThrowRotate::Legit as u8]);
+const ESCAPE_WEB_TURN: Show = Show::is(
+    escape_web::ROTATE.0,
+    &[ThrowRotate::Legit as u8, ThrowRotate::Silent as u8],
+);
+const ESCAPE_WEB_LEGIT: Show = Show::is(escape_web::ROTATE.0, &[ThrowRotate::Legit as u8]);
 const AUTO_ARMOR_BREAK: Show = Show::On(offset_of(auto_armor::ANTI_BREAK.0));
 const AUTO_ARMOR_LEGIT: Show = Show::Off(offset_of(auto_armor::ILLEGIT.0));
+
+const AUTO_WEB_TURN: Show = Show::is(
+    auto_web::ROTATE.0,
+    &[ThrowRotate::Legit as u8, ThrowRotate::Silent as u8],
+);
+const AUTO_WEB_SILENT: Show = Show::is(auto_web::ROTATE.0, &[ThrowRotate::Silent as u8]);
+const AUTO_WEB_SNAP: Show = Show::is(auto_web::ROTATE.0, &[ThrowRotate::Snap as u8]);
+const AUTO_WEB_SWITCH: Show = Show::On(offset_of(auto_web::SWITCH.0));
 
 const SCAFFOLD_LEGIT: Show = Show::is(scaffold::MODE.0, &[ScaffoldMode::Legit as u8]);
 const SCAFFOLD_BRIDGE: Show = Show::is(
@@ -646,6 +666,14 @@ const SWAP_OTHER: Show = Show::All(&[
     Show::On(offset_of(attribute_swap::OTHER_SWAPPING.0)),
 ]);
 const SWAP_WEAPONS: Show = Show::On(offset_of(attribute_swap::ONLY_ON_WEAPON.0));
+
+const HARD_PARKOUR_SHOW: Show = Show::Any(&[]);
+
+const CLIENT_SPOOF_PACKS: Show = Show::On(offset_of(client_spoof::FAKE_PACKS.0));
+const CLIENT_SPOOF_SCALE: Show = Show::All(&[
+    CLIENT_SPOOF_PACKS,
+    Show::On(offset_of(client_spoof::SCALE.0)),
+]);
 
 const UI_UTILS_BYPASS: Show = Show::On(offset_of(ui_utils::BYPASS_PACK.0));
 
@@ -868,7 +896,7 @@ modules! {
     }
 
     AutoMace / auto_mace: Combat, Normal,
-        "Smashes the nearest target with your mace while you fall, swapping to it for the hit" {
+        "Smashes the nearest target with your mace while you fall. Hold your sword; the mace is swapped in only for the hit" {
         TARGETS: "Targets",
             "Which entity kinds may be hit, shared with TriggerBot and AimAssist",
             List { list: &super::entities::LIST };
@@ -881,14 +909,14 @@ modules! {
         FOV: "FOV",
             "Width in degrees of the cone around your view a target must be inside, 360 for anywhere",
             Slider { min: 30.0, max: 360.0, value: 360.0, decimals: 0 };
-        COOLDOWN: "Cooldown",
+        COOLDOWN: "Charge",
             "Percent the held item's attack should have recharged. Over 90 lands a critical hit. Waited for while the fall allows, else it smashes anyway at the last tick in reach",
             Slider { min: 0.0, max: 100.0, value: 95.0, decimals: 0 };
         WAIT_CHARGE: "Wait for charge",
             "Never swing short of Cooldown, even when the fall ends first. Off smashes anyway",
             Toggle { on: false };
         ATTRIBUTE_SWAP: "Attribute swap",
-            "While falling near a target with an uncharged mace, hold a sword or an empty slot, which recharge faster, until the hit. The smash keeps that charge",
+            "Only acts while you hold the mace. With a target near and too little fall left to charge it, hold a sword or an empty slot, which recharge faster, until the hit. The smash keeps that charge",
             Toggle { on: false };
         STOP_SPRINT: "Stop sprint",
             "Let go of forward for the ticks before a planned critical hit so the sprint ends, as releasing W does. The server refuses a crit while sprinting",
@@ -900,7 +928,7 @@ modules! {
             "Degrees per second the aim may travel, rolled fresh inside this range for every target",
             Range { min: 90.0, max: 1800.0, low: 600.0, high: 1000.0, decimals: 0, log: false };
         AIM: "Aim point",
-            "Where on the hitbox the aim goes. Nearest turns the least",
+            "Where on the hitbox the aim goes. Nearest turns the least but aims near the edge, so Body is steadier",
             Enum<AimPoint> { default: AimPoint::Body };
         MOVE_FIX: "Move fix",
             "While the sent look is off your camera, re-pick the walk keys so you keep heading the same way",
@@ -1105,7 +1133,7 @@ modules! {
             Toggle { on: true } if TOTEM_CHECKS;
         MAINHAND: "Mainhand backup",
             "With a slot screen open, the offhand already holding a totem and a check above firing, swap a second totem into the held hotbar slot. Once the screen is shut and the offhand has used its totem, F moves this one across",
-            Toggle { on: true };
+            Toggle { on: false };
         ILLEGIT: "Illegit",
             "Click the totem straight into the offhand under any screen or none, whatever the cursor holds, instead of only the moves a hand can make",
             Toggle { on: false };
@@ -1183,6 +1211,9 @@ modules! {
         PLACE_RANGE: "Place range",
             "Blocks from your eye to the clicked block. Strict holds it to 4.5, survival block reach",
             Slider { min: 1.0, max: 6.0, value: 4.5, decimals: 1 } if Show::On(offset_of(crystal_aura::PLACE.0));
+        OBSIDIAN: "Place obsidian",
+            "With no base in reach that hurts a target enough, place obsidian from the hotbar for the next crystal",
+            Toggle { on: true } if Show::On(offset_of(crystal_aura::PLACE.0));
         BREAK: "Break",
             "Hit crystals that hurt a target enough",
             Toggle { on: true };
@@ -1287,6 +1318,9 @@ modules! {
         TARGET_RANGE: "Target range",
             "Blocks from you a target may stand",
             Slider { min: 2.0, max: 8.0, value: 6.0, decimals: 0 };
+        SHOT_RANGE: "Shot range",
+            "Blocks from you a TNT minecart may be shot at, whoever placed it. Only the blast's damage to a target counts here, not Target range",
+            Slider { min: 4.0, max: 32.0, value: 20.0, decimals: 0 };
         MIN_DAMAGE: "Min damage",
             "Least the minecart must deal the target, worked out at its weakest blast",
             Slider { min: 0.0, max: 36.0, value: 7.0, decimals: 1 };
@@ -1308,6 +1342,12 @@ modules! {
         SWAP_BACK: "Swap back",
             "Go back to the item you were holding once there is nothing to click",
             Toggle { on: true };
+        REFILL: "Refill carts",
+            "While a target is in range and your hotbar has no TNT minecart, move one from your inventory into an empty hotbar slot. Lets go of your walk keys for a moment first, since servers undo the move while you walk",
+            Toggle { on: true };
+        IMPRISON: "Imprison first",
+            "With AutoWeb on, wait for its webs on the target before the rail goes down. With AutoWeb's Rotate on Legit, this turns your camera too",
+            Toggle { on: true };
         IGNORE_PEACEFUL: "Ignore peaceful",
             "Work on peaceful too, where vanilla explosions do players no damage",
             Toggle { on: true };
@@ -1316,6 +1356,82 @@ modules! {
             Toggle { on: true };
         RENDER: "Render",
             "Outline the rail or the minecart",
+            Toggle { on: true };
+    }
+
+    AutoWeb / auto_web: Combat, Normal,
+        "Places cobwebs from your hotbar on a target. At its defaults every web is one your own crosshair could place" {
+        TARGETS: "Targets",
+            "Which entity kinds may be targeted, shared with TriggerBot and AimAssist",
+            List { list: &super::entities::LIST };
+        SHAPE: "Shape",
+            "Feet or Head places one web there. Double imprison places the feet web, then one at the head on top of it",
+            Enum<WebShape> { default: WebShape::Double };
+        ABOVE: "Layers above",
+            "Extra webs stacked over the top one",
+            Slider { min: 0.0, max: 2.0, value: 0.0, decimals: 0 };
+        AROUND: "Layers around",
+            "Rings of webs around the target, at each height Shape fills",
+            Slider { min: 0.0, max: 2.0, value: 0.0, decimals: 0 };
+        COVER: "Cover all",
+            "When the target stands over a block edge, web every block it touches. Off places one, which already slows it",
+            Toggle { on: false };
+        PRIORITY: "Priority",
+            "Which target in range is webbed first",
+            Enum<Priority> { default: Priority::ClosestAngle };
+        TARGET_RANGE: "Target range",
+            "Blocks from your eye to the target's hitbox",
+            Slider { min: 1.0, max: 8.0, value: 4.5, decimals: 1 };
+        FOV: "FOV",
+            "Only targets inside this many degrees around your crosshair. 360 is everywhere",
+            Slider { min: 10.0, max: 360.0, value: 100.0, decimals: 0 };
+        GROUND: "Only on ground",
+            "Wait until the target stands on something or is already in a web. Off also places where a jumping target will land",
+            Toggle { on: false };
+        LEAD: "Extra lead",
+            "Ticks added to how far a moving target is led, which your ping, turn and delays already set. Raise it if webs land behind the target, lower it if they land too far ahead",
+            Slider { min: -5.0, max: 10.0, value: 0.0, decimals: 0 };
+        AVOID_SELF: "Avoid self",
+            "Never place a web that touches you",
+            Toggle { on: true };
+        ROTATE: "Rotate",
+            "Legit turns your camera. Silent turns only the look sent to the server. Snap sends the look and the click at once",
+            Enum<ThrowRotate> { default: ThrowRotate::Legit };
+        TURN: "Turn speed",
+            "Degrees per second the aim may travel, rolled fresh inside this range for every web",
+            Range { min: 90.0, max: 1800.0, low: 300.0, high: 500.0, decimals: 0, log: false } if AUTO_WEB_TURN;
+        MOVE_FIX: "Move fix",
+            "While the sent look is off your camera, re-pick the walk keys so you keep heading the same way",
+            Toggle { on: true } if AUTO_WEB_SILENT;
+        RANGE: "Place range",
+            "Blocks from your eye to the face clicked. Legit and Silent hold it to 4.5, survival reach",
+            Slider { min: 1.0, max: 5.5, value: 4.5, decimals: 1 };
+        WALLS: "Through walls",
+            "Click faces you cannot see",
+            Toggle { on: false } if AUTO_WEB_SNAP;
+        PER_TICK: "Webs per tick",
+            "Most webs placed in one tick",
+            Slider { min: 1.0, max: 6.0, value: 1.0, decimals: 0 } if AUTO_WEB_SNAP;
+        REACTION: "Reaction",
+            "Milliseconds between picking a new target and starting on it, rolled fresh inside this range",
+            Range { min: 0.0, max: 1000.0, low: 100.0, high: 200.0, decimals: 0, log: false };
+        PLACE_DELAY: "Place delay",
+            "Milliseconds between webs, rolled fresh inside this range",
+            Range { min: 0.0, max: 1000.0, low: 200.0, high: 300.0, decimals: 0, log: false };
+        SWITCH: "Switch",
+            "Select the cobwebs in your hotbar. Off only places while you hold them",
+            Toggle { on: true };
+        SWITCH_DELAY: "Switch delay",
+            "Milliseconds between selecting the cobwebs and placing one, rolled fresh inside this range",
+            Range { min: 0.0, max: 500.0, low: 50.0, high: 100.0, decimals: 0, log: false } if AUTO_WEB_SWITCH;
+        SWAP_BACK: "Swap back",
+            "Go back to the item you were holding once there is nothing to web",
+            Toggle { on: true } if AUTO_WEB_SWITCH;
+        FEEDBACK: "Feedback",
+            "Say over the hotbar when a target is near and you have no cobwebs",
+            Toggle { on: true };
+        RENDER: "Render",
+            "Outline the block the next web goes in",
             Toggle { on: true };
     }
 
@@ -1651,6 +1767,23 @@ modules! {
         RADIUS: "Radius",
             "How far from where you turned it on, in chunks. At most 32 in the browser",
             Slider { min: 1.0, max: 64.0, value: 32.0, decimals: 0 } if WORLD_DOWNLOAD_RADIUS;
+    }
+
+    ReplayRecorder / replay_recorder: Misc, Legit,
+        "Records each session from the moment you join, to watch from the Replays button the multiplayer screen shows while this is on. Turned on in a world, it starts with the next join" if built(feature = "replay") {
+        FORMAT: "Format",
+            "ReplayMod: a .mcpr file ReplayMod opens too. Torch: this client's format, which seeks faster and survives a crash",
+            Enum<ReplayFormat> { default: ReplayFormat::Torch };
+    }
+
+    FightLog / fight_log: Misc, Legit,
+        "Saves the last seconds of a fight to a text file when you die: your state, the targets, every hit, what the combat modules did and what the server answered. Also when you disconnect mid fight or switch this off" if built(fight_log) {
+        SECONDS: "Seconds",
+            "How many seconds before the end the file covers",
+            Slider { min: 5.0, max: 180.0, value: 30.0, decimals: 0 };
+        PATH: "File",
+            "Where the file goes. [unixtimestamp] becomes the time it is saved",
+            Text { max_len: 256, default: "fight-log-[unixtimestamp].txt", expand: false, hint: "Type a file path" };
     }
 
     SeedCracker / seed_cracker: World, Legit,
@@ -2308,7 +2441,7 @@ modules! {
             "Blocks a tick added along your look. Past 10 in one tick a vanilla server puts you back",
             Slider { min: 0.1, max: 8.0, value: 4.0, decimals: 1 };
         SCROLL_BOOST: "Scroll boost",
-            "Stay on and dash once per wheel notch while Left Alt is held. Off with Auto boost off, it dashes once and switches itself off",
+            "Stay on and dash once per wheel notch while Left Alt is held. With Auto boost off and no Key set, it dashes once and switches itself off",
             Toggle { on: false };
         AUTO_BOOST: "Auto boost",
             "Stay on and dash on a timer",
@@ -2316,6 +2449,9 @@ modules! {
         INTERVAL: "Interval",
             "Ticks between dashes. 0 dashes every tick",
             Slider { min: 0.0, max: 120.0, value: 20.0, decimals: 0 } if DASH_AUTO;
+        KEY: "Key",
+            "Dashes once per press, with no screen open. The module stays on while a key is set",
+            Key { default: Bound::Unbound };
     }
 
     AutoWindCharge / auto_wind_charge: Movement, Normal,
@@ -2395,6 +2531,65 @@ modules! {
             Toggle { on: true };
     }
 
+    ElytraSwap / elytra_swap: Combat, Normal,
+        "Swaps your elytra for a chestplate over a target so you fall on it with the mace, and back when you are launched up. Keep the chestplate or elytra you are not wearing in your hotbar" {
+        KEY: "Key",
+            "Swaps elytra and chestplate once per press, with no screen open",
+            Key { default: Bound::Unbound };
+        DROP: "Drop on targets",
+            "While gliding, put the chestplate on when the fall from there would bring a target in reach. Needs a mace in your hotbar",
+            Toggle { on: true };
+        MIN_DROP: "Min drop",
+            "Blocks you must fall after the swap before reaching the target. More hits harder and gives it longer to move",
+            Slider { min: 2.0, max: 25.0, value: 5.0, decimals: 1 } if Show::On(offset_of(elytra_swap::DROP.0));
+        LAND: "Chestplate on landing",
+            "Put the chestplate back on once a glide ends on the ground",
+            Toggle { on: true };
+        RISE: "Elytra when launched",
+            "Put the elytra on when a wind charge or Wind Burst throws you up. Press jump in the air to open it",
+            Toggle { on: true };
+        SWITCH: "Switch delay",
+            "Milliseconds between switching to the item and putting it on, rolled fresh inside this range",
+            Range { min: 0.0, max: 500.0, low: 0.0, high: 50.0, decimals: 0, log: false };
+        FEEDBACK: "Feedback",
+            "Say over the hotbar when it drops you and when you are missing an item",
+            Toggle { on: true };
+    }
+
+    EscapeWeb / escape_web: Movement, Normal,
+        "On a key press, washes away the cobwebs you are in with a water bucket from your hotbar, then scoops the water back up" {
+        KEY: "Key",
+            "Escapes once per press, with no screen open. The module stays on and waits for it",
+            Key { default: Bound::Unbound };
+        MODE: "Mode",
+            "Bucket pours a water bucket on the webs, which does not work in the Nether",
+            Enum<EscapeMode> { default: EscapeMode::Bucket };
+        RESCOOP: "Rescoop",
+            "Pick the water back up once the webs are gone",
+            Toggle { on: true };
+        ROTATE: "Rotate",
+            "Legit turns your camera to the water. Silent turns only the look sent to the server. Snap sends the look at once",
+            Enum<ThrowRotate> { default: ThrowRotate::Silent };
+        TURN: "Turn speed",
+            "Degrees per second the aim may travel, rolled fresh inside this range for every escape",
+            Range { min: 90.0, max: 1800.0, low: 350.0, high: 500.0, decimals: 0, log: false } if ESCAPE_WEB_TURN;
+        LOOK_BACK: "Look back",
+            "Turn the camera back to where you were looking once you are out",
+            Toggle { on: true } if ESCAPE_WEB_LEGIT;
+        SWITCH: "Switch delay",
+            "Milliseconds between switching to the bucket and pouring it, rolled fresh inside this range",
+            Range { min: 0.0, max: 500.0, low: 0.0, high: 50.0, decimals: 0, log: false };
+        BACK: "Swap back delay",
+            "Milliseconds after the escape before the item you held comes back, rolled fresh inside this range",
+            Range { min: 50.0, max: 1000.0, low: 50.0, high: 100.0, decimals: 0, log: false };
+        SWAP_BACK: "Swap back",
+            "Go back to the item you were holding once you are out",
+            Toggle { on: true };
+        FEEDBACK: "Feedback",
+            "Say over the hotbar why a press did nothing",
+            Toggle { on: true };
+    }
+
     BoatFly / boat_fly: Movement, Blatant,
         "Flies the boat you steer where the keys point, with jump to climb and sprint to sink" {
         SPEED: "Speed",
@@ -2441,6 +2636,9 @@ modules! {
         PARKOUR: "Parkour",
             "Let .goto and .follow plan sprint jumps across gaps",
             Toggle { on: true };
+        HARD_PARKOUR: "Hard parkour",
+            "With Parkour on, a wider jump search where the build has one; searches take longer",
+            Toggle { on: false } if HARD_PARKOUR_SHOW;
         DIG: "Dig",
             "Let .goto and .follow break blocks where that is quicker than walking around",
             Toggle { on: false };
@@ -2586,6 +2784,9 @@ modules! {
         PREFIX: "Prefix",
             "What a line starts with to be run here rather than sent. Never /",
             Text { max_len: 4, default: ".", expand: false, hint: "." };
+        DROP_SPEED: "Drop speed",
+            "Stacks .drop throws each tick. 1 is the slowest; more is faster than a hand",
+            Slider { min: 1.0, max: 45.0, value: 1.0, decimals: 0 };
     }
 
     LoginManager / login_manager: Misc, Legit,
@@ -2748,6 +2949,25 @@ modules! {
         ONLY_ON_GROUND: "Only on ground",
             "Only apply while standing on a block",
             Toggle { on: false };
+    }
+
+    ClientSpoof / client_spoof: Misc, Normal,
+        "Changes the client name servers see, and fakes loading their resource packs" {
+        BRAND: "Brand",
+            "The client name sent to the server as you join, such as vanilla or fabric. Empty sends vanilla. Changes apply on the next join",
+            Text { max_len: 60, default: "vanilla", expand: false, hint: "vanilla" };
+        FAKE_PACKS: "Fake resource packs",
+            "Tell the server its resource packs loaded, without loading or asking about them",
+            Toggle { on: true };
+        LOAD_TIME: "Load time",
+            "Milliseconds a pack seems to take to load, rolled inside this range for each one. 0 is instant",
+            Range { min: 0.0, max: 15000.0, low: 2500.0, high: 4000.0, decimals: 0, log: false } if CLIENT_SPOOF_PACKS;
+        SCALE: "Scale by size",
+            "Shorten the load time for packs smaller than Full size. Asks the pack's host how big it is, without downloading it",
+            Toggle { on: true } if CLIENT_SPOOF_PACKS;
+        FULL_SIZE: "Full size",
+            "Megabytes that take the whole load time. At 50, a 10 MB pack takes a fifth of it. Vanilla refuses packs over 250",
+            Slider { min: 1.0, max: 250.0, value: 50.0, decimals: 0 } if CLIENT_SPOOF_SCALE;
     }
 
     UiUtils / ui_utils: Misc, Blatant,

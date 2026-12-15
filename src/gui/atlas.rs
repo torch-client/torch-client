@@ -4,7 +4,7 @@ use std::path::Path;
 use image::RgbaImage;
 
 use crate::items::dispatch::ModelTree;
-use crate::items::icons::{ItemIcons, bake_item_icons};
+use crate::items::icons::{ItemIcons, PACK_WIDTH, bake_item_icons};
 use crate::text::{Font, UNIHEX_LAYER_SIDE};
 
 pub const SERVER_ICON_PX: u32 = 64;
@@ -138,6 +138,7 @@ pub struct Sprite {
 pub struct AtlasPixels {
     pub rgba: RgbaImage,
     pub unihex: Vec<u8>,
+    pub icon_pages: RgbaImage,
 }
 
 pub struct GuiAtlas {
@@ -146,7 +147,8 @@ pub struct GuiAtlas {
     pixels: std::sync::Mutex<Option<AtlasPixels>>,
     sprites: HashMap<String, Sprite>,
     sheets: HashMap<String, Region>,
-    items: HashMap<String, Vec<(u32, Region)>>,
+    items: HashMap<String, Vec<(u32, Region, bool)>>,
+    icon_page_h: u32,
     item_trees: std::collections::HashMap<String, ModelTree>,
     font_origin: (u32, u32),
     server_icons: ReservedGrid,
@@ -168,12 +170,23 @@ impl GuiAtlas {
     }
 
     pub fn item_for_size(&self, id: &str, target_px: f32) -> Option<Region> {
-        let tiers = self.items.get(id)?;
-        tiers
+        self.item_tier(id, target_px, false).map(|(r, _)| r)
+    }
+
+    pub fn item_tier(&self, id: &str, target_px: f32, paged: bool) -> Option<(Region, bool)> {
+        let mut last = None;
+        for &(size, r, in_pages) in self
+            .items
+            .get(id)?
             .iter()
-            .find(|(size, _)| *size as f32 + 0.5 >= target_px)
-            .or_else(|| tiers.last())
-            .map(|(_, r)| *r)
+            .filter(|(.., in_pages)| paged || !in_pages)
+        {
+            if size as f32 + 0.5 >= target_px {
+                return Some((r, in_pages));
+            }
+            last = Some((r, in_pages));
+        }
+        last
     }
 
     pub fn item_tree(&self, id: &str) -> Option<&ModelTree> {
@@ -244,10 +257,12 @@ impl GuiAtlas {
             pixels: std::sync::Mutex::new(Some(AtlasPixels {
                 rgba: image,
                 unihex: font_pixels.unihex,
+                icon_pages: RgbaImage::new(0, 0),
             })),
             sprites: HashMap::new(),
             sheets: HashMap::new(),
             items: HashMap::new(),
+            icon_page_h: 0,
             item_trees: std::collections::HashMap::new(),
             font_origin: (0, 0),
             server_icons: SERVER_ICON_GRID,
@@ -280,6 +295,14 @@ impl GuiAtlas {
         (self.width, self.height)
     }
 
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(dead_code, reason = "the pages are uploaded on the web only")
+    )]
+    pub fn icon_page_h(&self) -> u32 {
+        self.icon_page_h
+    }
+
     pub fn take_pixels(&self) -> Option<AtlasPixels> {
         self.pixels
             .lock()
@@ -288,13 +311,38 @@ impl GuiAtlas {
     }
 
     pub fn unihex_uvs(&self, u0: f32, v0: f32, u1: f32, v1: f32) -> ([f32; 2], [f32; 2]) {
-        use crate::gui::draw::{UNIHEX_U_INSET, UNIHEX_U_SPAN, UNIHEX_UV_BIAS};
         let side = UNIHEX_LAYER_SIDE as f32;
-        let layer = ((v0 + v1) * 0.5 / side).floor();
-        let u = |px: f32| UNIHEX_UV_BIAS + layer + UNIHEX_U_INSET + px / side * UNIHEX_U_SPAN;
-        let v = |py: f32| (py - layer * side) / side;
-        ([u(u0), v(v0)], [u(u1), v(v1)])
+        layer_uvs(
+            crate::gui::draw::UNIHEX_UV_BIAS,
+            side,
+            side,
+            [u0, v0, u1, v1],
+        )
     }
+
+    pub fn icon_page_uvs(&self, u0: f32, v0: f32, u1: f32, v1: f32) -> ([f32; 2], [f32; 2]) {
+        let page_h = self.icon_page_h.max(1) as f32;
+        let ([a0, b0], [a1, b1]) = layer_uvs(
+            crate::gui::draw::ICON_UV_BIAS,
+            PACK_WIDTH as f32,
+            page_h,
+            [u0, v0, u1, v1],
+        );
+        ([-a0, b0], [-a1, b1])
+    }
+}
+
+fn layer_uvs(
+    bias: f32,
+    side: f32,
+    layer_h: f32,
+    [u0, v0, u1, v1]: [f32; 4],
+) -> ([f32; 2], [f32; 2]) {
+    use crate::gui::draw::{UNIHEX_U_INSET, UNIHEX_U_SPAN};
+    let layer = ((v0 + v1) * 0.5 / layer_h).floor();
+    let u = |px: f32| bias + layer + UNIHEX_U_INSET + px / side * UNIHEX_U_SPAN;
+    let v = |py: f32| (py - layer * layer_h) / layer_h;
+    ([u(u0), v(v0)], [u(u1), v(v1)])
 }
 
 struct Sheet {
@@ -1041,6 +1089,7 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
     let icons: ItemIcons = bake_item_icons(assets);
     let icon_map = icons.map;
     let item_trees = icons.trees;
+    let (icon_pages, icon_page_h) = (icons.pages, icons.page_h);
     entries.push(Entry {
         kind: Kind::Items,
         key: String::new(),
@@ -1052,7 +1101,11 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
     order.sort_by_key(|&i| std::cmp::Reverse(entries[i].image.height()));
 
     const WIDTH: u32 = 2048;
-    const MAX_SIDE: u32 = 4096;
+    const MAX_SIDE: u32 = if cfg!(target_arch = "wasm32") {
+        2048
+    } else {
+        4096
+    };
     const PAD: u32 = 1;
     let mut placements: Vec<Region> = vec![
         Region {
@@ -1063,42 +1116,33 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         };
         entries.len()
     ];
-    let mut shelf_of = vec![0usize; entries.len()];
-    let mut shelves: Vec<u32> = Vec::new();
-    let (mut sx, mut shelf_h) = (0u32, 0u32);
-    for &i in &order {
-        let (w, h) = (entries[i].image.width(), entries[i].image.height());
-        if sx + w > WIDTH {
-            shelves.push(shelf_h);
-            sx = 0;
-            shelf_h = 0;
-        }
-        shelf_of[i] = shelves.len();
-        placements[i] = Region { x: sx, y: 0, w, h };
-        sx += w + PAD;
-        shelf_h = shelf_h.max(h);
-    }
-    shelves.push(shelf_h);
+    #[cfg(target_arch = "wasm32")]
+    let (width, height) = pack_web(&entries, &order, &mut placements, WIDTH, PAD);
+    #[cfg(not(target_arch = "wasm32"))]
+    let (width, height) = {
+        let mut shelf_of = vec![0usize; entries.len()];
+        let shelves = shelve_entries(&entries, &order, WIDTH, PAD, &mut placements, &mut shelf_of);
 
-    let total = shelves.iter().sum::<u32>() + PAD * (shelves.len() as u32 - 1);
-    let tallest = shelves.iter().copied().max().unwrap_or(0);
-    let columns = total.div_ceil(MAX_SIDE).max(1);
-    let mut stacked = stack_shelves(&shelves, PAD, total.div_ceil(columns).max(tallest));
-    if stacked.1 > columns {
-        stacked = stack_shelves(&shelves, PAD, MAX_SIDE.max(tallest));
-    }
-    let (shelf_at, columns, stacked_height) = stacked;
-    for (i, placement) in placements.iter_mut().enumerate() {
-        let (column, top) = shelf_at[shelf_of[i]];
-        placement.x += column * WIDTH;
-        placement.y = top;
-    }
-    let width = columns * WIDTH;
-    let height = stacked_height.max(64);
+        let total = shelves.iter().sum::<u32>() + PAD * (shelves.len() as u32 - 1);
+        let tallest = shelves.iter().copied().max().unwrap_or(0);
+        let columns = total.div_ceil(MAX_SIDE).max(1);
+        let mut stacked = stack_shelves(&shelves, PAD, total.div_ceil(columns).max(tallest));
+        if stacked.1 > columns {
+            stacked = stack_shelves(&shelves, PAD, MAX_SIDE.max(tallest));
+        }
+        let (shelf_at, columns, stacked_height) = stacked;
+        for (i, placement) in placements.iter_mut().enumerate() {
+            let (column, top) = shelf_at[shelf_of[i]];
+            placement.x += column * WIDTH;
+            placement.y = top;
+        }
+        (columns * WIDTH, stacked_height)
+    };
+    let height = height.max(64);
     if width.max(height) > MAX_SIDE {
         crate::log_warn!(
             "atlas",
-            "gui atlas {width}×{height} is over {MAX_SIDE}, the 2D texture size a phone GPU may stop at"
+            "gui atlas {width}×{height} is over {MAX_SIDE}, the 2D texture size this build keeps to"
         );
     }
 
@@ -1149,17 +1193,21 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
     let items = icon_map
         .into_iter()
         .map(|(id, tiers)| {
+            let count = tiers.len();
             let regions = tiers
                 .into_iter()
                 .map(|(size, rect)| {
+                    let paged = crate::items::icons::paged_tier(count, size);
+                    let origin = if paged { (0, 0) } else { items_origin };
                     (
                         size,
                         Region {
-                            x: items_origin.0 + rect[0],
-                            y: items_origin.1 + rect[1],
+                            x: origin.0 + rect[0],
+                            y: origin.1 + rect[1],
                             w: rect[2],
                             h: rect[3],
                         },
+                        paged,
                     )
                 })
                 .collect::<Vec<_>>();
@@ -1184,10 +1232,12 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         pixels: std::sync::Mutex::new(Some(AtlasPixels {
             rgba: image,
             unihex,
+            icon_pages,
         })),
         sprites,
         sheets,
         items,
+        icon_page_h,
         item_trees,
         font_origin,
         server_icons,
@@ -1271,6 +1321,85 @@ fn read_scaling(png_path: &Path, w: u32, h: u32) -> Scaling {
         }
         _ => Scaling::Stretch,
     }
+}
+
+fn shelve_entries(
+    entries: &[Entry],
+    order: &[usize],
+    width: u32,
+    pad: u32,
+    placements: &mut [Region],
+    shelf_of: &mut [usize],
+) -> Vec<u32> {
+    let mut shelves: Vec<u32> = Vec::new();
+    let (mut sx, mut shelf_h) = (0u32, 0u32);
+    for &i in order {
+        let (w, h) = (entries[i].image.width(), entries[i].image.height());
+        if sx + w > width {
+            shelves.push(shelf_h);
+            sx = 0;
+            shelf_h = 0;
+        }
+        shelf_of[i] = shelves.len();
+        placements[i] = Region { x: sx, y: 0, w, h };
+        sx += w + pad;
+        shelf_h = shelf_h.max(h);
+    }
+    shelves.push(shelf_h);
+    shelves
+}
+
+#[cfg(target_arch = "wasm32")]
+fn pack_web(
+    entries: &[Entry],
+    order: &[usize],
+    placements: &mut [Region],
+    width: u32,
+    pad: u32,
+) -> (u32, u32) {
+    let find = |kind: fn(&Kind) -> bool| entries.iter().position(|e| kind(&e.kind));
+    let items = find(|k| matches!(k, Kind::Items));
+    let font = find(|k| matches!(k, Kind::Font));
+    let size = |i: Option<usize>| {
+        i.map_or((0, 0), |i| {
+            (entries[i].image.width(), entries[i].image.height())
+        })
+    };
+    let (items_w, items_h) = size(items);
+    let (font_w, font_h) = size(font);
+
+    let top = if items_h > 0 { items_h + pad } else { 0 };
+    let left = if font_w > 0 { font_w + pad } else { 0 };
+    if let Some(i) = items {
+        placements[i] = Region {
+            x: 0,
+            y: 0,
+            w: items_w,
+            h: items_h,
+        };
+    }
+    if let Some(i) = font {
+        placements[i] = Region {
+            x: 0,
+            y: top,
+            w: font_w,
+            h: font_h,
+        };
+    }
+
+    let rest: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&i| Some(i) != items && Some(i) != font)
+        .collect();
+    let mut shelf_of = vec![0usize; entries.len()];
+    let shelves = shelve_entries(entries, &rest, width - left, pad, placements, &mut shelf_of);
+    let (shelf_at, _, stacked) = stack_shelves(&shelves, pad, u32::MAX);
+    for &i in &rest {
+        placements[i].x += left;
+        placements[i].y = top + shelf_at[shelf_of[i]].1;
+    }
+    (width, top + stacked.max(font_h))
 }
 
 fn stack_shelves(shelves: &[u32], pad: u32, limit: u32) -> (Vec<(u32, u32)>, u32, u32) {

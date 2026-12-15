@@ -574,10 +574,10 @@ fn problem_at(file: &str, at: Position, message: impl Into<String>) -> Problem {
     }
 }
 
-struct Ctx<'t> {
-    file: &'t str,
-    text: &'t str,
-    problems: Vec<Problem>,
+pub(crate) struct Ctx<'t> {
+    pub(crate) file: &'t str,
+    pub(crate) text: &'t str,
+    pub(crate) problems: Vec<Problem>,
 }
 
 impl Ctx<'_> {
@@ -585,12 +585,17 @@ impl Ctx<'_> {
         Position::of(self.text, offset)
     }
 
-    fn report(&mut self, offset: usize, message: impl Into<String>) {
+    pub(crate) fn report(&mut self, offset: usize, message: impl Into<String>) {
         self.problems
             .push(Problem::at(self.file, self.text, offset, message));
     }
 
-    fn report_hint(&mut self, offset: usize, message: impl Into<String>, hint: impl Into<String>) {
+    pub(crate) fn report_hint(
+        &mut self,
+        offset: usize,
+        message: impl Into<String>,
+        hint: impl Into<String>,
+    ) {
         self.problems
             .push(Problem::at(self.file, self.text, offset, message).hint(hint));
     }
@@ -601,28 +606,28 @@ impl Ctx<'_> {
 }
 
 #[derive(Clone, Debug)]
-struct Spanned<T> {
-    value: T,
-    span: Range<usize>,
+pub(crate) struct Spanned<T> {
+    pub(crate) value: T,
+    pub(crate) span: Range<usize>,
 }
 
 #[derive(Clone, Copy)]
-struct Entry<'a> {
-    key: &'a str,
-    at: usize,
-    item: &'a Item,
+pub(crate) struct Entry<'a> {
+    pub(crate) key: &'a str,
+    pub(crate) at: usize,
+    pub(crate) item: &'a Item,
 }
 
 impl<'a> Entry<'a> {
-    fn span(&self) -> Range<usize> {
+    pub(crate) fn span(&self) -> Range<usize> {
         self.item.span().unwrap_or(self.at..self.at)
     }
 
-    fn wrong(&self, cx: &mut Ctx<'_>, what: &str) {
+    pub(crate) fn wrong(&self, cx: &mut Ctx<'_>, what: &str) {
         cx.report(self.span().start, format!("`{}` must be {what}", self.key));
     }
 
-    fn string(self, cx: &mut Ctx<'_>) -> Option<Spanned<String>> {
+    pub(crate) fn string(self, cx: &mut Ctx<'_>) -> Option<Spanned<String>> {
         match self.item.as_str() {
             Some(s) => Some(Spanned {
                 value: s.to_owned(),
@@ -643,7 +648,7 @@ impl<'a> Entry<'a> {
         value
     }
 
-    fn integer(self, cx: &mut Ctx<'_>, range: RangeInclusive<i64>) -> Option<i64> {
+    pub(crate) fn integer(self, cx: &mut Ctx<'_>, range: RangeInclusive<i64>) -> Option<i64> {
         let Some(value) = self.item.as_integer() else {
             self.wrong(cx, "an integer");
             return None;
@@ -698,7 +703,7 @@ impl<'a> Entry<'a> {
         Some(n.value)
     }
 
-    fn strings(self, cx: &mut Ctx<'_>) -> Option<Vec<Spanned<String>>> {
+    pub(crate) fn strings(self, cx: &mut Ctx<'_>) -> Option<Vec<Spanned<String>>> {
         let Some(array) = self.item.as_array() else {
             self.wrong(cx, "a list of strings");
             return None;
@@ -755,7 +760,7 @@ impl<'a> Entry<'a> {
         ok.then_some(out)
     }
 
-    fn numbers<const N: usize>(self, cx: &mut Ctx<'_>) -> Option<[f64; N]> {
+    pub(crate) fn numbers<const N: usize>(self, cx: &mut Ctx<'_>) -> Option<[f64; N]> {
         let array = self.item.as_array().filter(|a| a.len() == N);
         let Some(array) = array else {
             self.wrong(cx, &format!("a list of {N} numbers"));
@@ -798,7 +803,7 @@ impl<'a> Entry<'a> {
         Some(literal)
     }
 
-    fn table(self, cx: &mut Ctx<'_>) -> Option<(&'a dyn TableLike, usize)> {
+    pub(crate) fn table(self, cx: &mut Ctx<'_>) -> Option<(&'a dyn TableLike, usize)> {
         match self.item.as_table_like() {
             Some(table) => Some((table, self.item.span().map_or(self.at, |s| s.start))),
             None => {
@@ -831,7 +836,7 @@ impl<'a> Entry<'a> {
     }
 }
 
-struct Fields<'a> {
+pub(crate) struct Fields<'a> {
     table: &'a dyn TableLike,
     at: usize,
     what: String,
@@ -839,7 +844,7 @@ struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
-    fn new(table: &'a dyn TableLike, at: usize, what: impl Into<String>) -> Fields<'a> {
+    pub(crate) fn new(table: &'a dyn TableLike, at: usize, what: impl Into<String>) -> Fields<'a> {
         Fields {
             table,
             at,
@@ -848,7 +853,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn get(&mut self, key: &str) -> Option<Entry<'a>> {
+    pub(crate) fn get(&mut self, key: &str) -> Option<Entry<'a>> {
         let table: &'a dyn TableLike = self.table;
         let (k, item) = table.get_key_value(key)?;
         let key = k.get();
@@ -860,7 +865,7 @@ impl<'a> Fields<'a> {
         Some(Entry { key, at, item })
     }
 
-    fn need(&mut self, cx: &mut Ctx<'_>, key: &str) -> Option<Entry<'a>> {
+    pub(crate) fn need(&mut self, cx: &mut Ctx<'_>, key: &str) -> Option<Entry<'a>> {
         let entry = self.get(key);
         if entry.is_none() {
             cx.report(self.at, format!("{} needs `{key}`", self.what));
@@ -868,7 +873,7 @@ impl<'a> Fields<'a> {
         entry
     }
 
-    fn finish(self, cx: &mut Ctx<'_>) {
+    pub(crate) fn finish(self, cx: &mut Ctx<'_>) {
         for (key, _) in self.table.iter() {
             if !self.taken.contains(&key) {
                 let at = self
@@ -882,7 +887,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-fn is_id(s: &str) -> bool {
+pub(crate) fn is_id(s: &str) -> bool {
     let mut bytes = s.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_lowercase())
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
@@ -2757,6 +2762,7 @@ items = ["shadows", "exposure"]
     #[test]
     fn newer_formats_and_apis_are_refused() {
         assert!(only(&EXAMPLE.replace("format = 1", "format = 2")).contains("formats up to 1"));
+        assert!(only(&EXAMPLE.replace("api = \"1.0\"", "api = \"1.1\"")).contains("API 1.1"));
         assert!(only(&EXAMPLE.replace("api = \"1.0\"", "api = \"1.3\"")).contains("API 1.3"));
         assert!(
             only(&EXAMPLE.replace("api = \"1.0\"", "api = \"one\"")).contains("not an API version")

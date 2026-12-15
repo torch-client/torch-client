@@ -329,7 +329,7 @@ fn take_buffers<'a>(
     };
     let normals = f32x3(mesh.remove_attribute(Mesh::ATTRIBUTE_NORMAL));
     let mut painter = Painter::with_buffers(atlas, frame, bufs);
-    painter.unihex_enabled = false;
+    painter.gui_textures = false;
     Some((painter, normals))
 }
 

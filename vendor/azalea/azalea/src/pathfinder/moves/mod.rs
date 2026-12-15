@@ -71,6 +71,7 @@ pub struct ExecuteCtx<'s, 'w1, 'w2, 'w3, 'w4, 'w5, 'w6, 'a> {
     pub start: BlockPos,
     pub position: Vec3,
     pub physics: &'a azalea_entity::Physics,
+    pub swimming: bool,
     pub is_currently_mining: bool,
     pub can_mine: bool,
     pub world: Arc<RwLock<World>>,
@@ -94,6 +95,7 @@ pub struct ExecutorIntent {
     pub sneak: bool,
     pub mine: Option<BlockPos>,
     pub place: Option<BlockPos>,
+    pub hold: bool,
     walk: WalkDirection,
     walk_world: Option<(f64, f64)>,
 }
@@ -219,6 +221,12 @@ impl ExecuteCtx<'_, '_, '_, '_, '_, '_, '_, '_> {
             intent.place = Some(cell);
         }
         true
+    }
+
+    pub fn hold(&mut self) {
+        if let Some(intent) = self.intent.as_deref_mut() {
+            intent.hold = true;
+        }
     }
 
     pub fn jump(&mut self) {

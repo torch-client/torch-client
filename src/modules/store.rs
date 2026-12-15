@@ -2,12 +2,15 @@ use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::registry::{
-    COUNT, Kind, MODULES, Mode, ModuleDef, ModuleIx, Options, SETTING_COUNT, SETTINGS, Show, handle,
+    COUNT, Id, Kind, MODULES, Mode, ModuleDef, ModuleIx, Options, SETTING_COUNT, SETTINGS, Show,
+    handle,
 };
 use super::value::{self, Value};
 use crate::gui::keybinds::Bound;
 
 const WORDS: usize = COUNT.div_ceil(64);
+
+const ON_BY_DEFAULT: &[Id] = &[Id::Commands];
 
 pub struct Store {
     enabled: [AtomicU64; WORDS],
@@ -111,7 +114,7 @@ impl Store {
             }
         }
 
-        Store {
+        let s = Store {
             enabled: [const { AtomicU64::new(0) }; WORDS],
             values: std::array::from_fn(|i| AtomicU64::new(value::default_bits(SETTINGS[i].kind))),
             texts: SETTINGS
@@ -129,7 +132,11 @@ impl Store {
             favorites: Mutex::new(Vec::new()),
             #[cfg(lua_mods)]
             scripts: std::sync::RwLock::new(ScriptPart::from_registry()),
+        };
+        for id in ON_BY_DEFAULT {
+            s.set_enabled(*id, true);
         }
+        s
     }
 
     fn favorites_lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
@@ -450,7 +457,6 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::registry::Id;
 
     #[test]
     fn toggle_counter_sees_a_round_trip() {

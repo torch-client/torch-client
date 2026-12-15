@@ -43,7 +43,8 @@ async fn run_client(
             use azalea::app::PluginGroup;
             let group = azalea::DefaultPlugins
                 .build()
-                .disable::<bevy::log::LogPlugin>();
+                .disable::<bevy::log::LogPlugin>()
+                .disable::<azalea::brand::BrandPlugin>();
             #[cfg(feature = "online_mode")]
             let group = group.disable::<azalea::chat_signing::ChatSigningPlugin>();
             let group = if std::env::var_os("MC_SCHEDULE_AMBIGUITY").is_some() {
@@ -88,6 +89,7 @@ async fn run_client(
         .add_plugins(PacketRelayPlugin)
         .add_plugins(ProtocolPlugin)
         .add_plugins(crate::client::dialogs::ConfigRelayPlugin)
+        .add_plugins(crate::client::brand::BrandPlugin)
         .add_plugins(crate::client::server_packs::ServerPackPlugin)
         .add_plugins(crate::client::server_screens::CodeOfConductPlugin)
         .add_plugins(BotHeartbeatPlugin)
@@ -182,6 +184,8 @@ impl azalea::app::Plugin for PacketRelayPlugin {
     fn build(&self, app: &mut azalea::app::App) {
         azalea::connection::set_game_packet_observer(relay_packet);
         app.add_observer(on_transfer);
+        #[cfg(fight_log)]
+        app.add_observer(crate::modules::fight_log::sent);
         app.add_systems(azalea::app::Last, carry_cookies);
         app.add_systems(azalea::app::Update, leave_before_game);
         app.add_systems(azalea::app::Update, crate::client::level_load::publish);
@@ -522,6 +526,16 @@ pub(crate) fn start_local(name: String) -> Result<(), String> {
     start(name, None, true)
 }
 
+#[cfg(feature = "replay")]
+pub(crate) fn start_replay() -> Result<(), String> {
+    start(crate::replay::VIEWER_NAME.to_owned(), None, true)
+}
+
+#[cfg(feature = "replay")]
+pub(crate) fn reset_for_replay_seek() {
+    reset_side_tables(false);
+}
+
 fn start(
     address: String,
     transfer: Option<Box<crate::session::Transfer>>,
@@ -562,6 +576,8 @@ fn start(
         }
         s.session.status = Some(crate::lang::trf!("client.status.connecting", address).into());
         s.session.current_address = (!local).then(|| address.clone());
+        #[cfg(feature = "replay")]
+        crate::replay::record::note_target((!local).then_some(address.as_str()));
         match carried {
             Some((server_packs, pack_address)) => {
                 let policy = pack_address
@@ -993,6 +1009,12 @@ async fn handle_event(
 }
 
 fn reset_session_side_tables(blocking: bool) {
+    #[cfg(feature = "replay")]
+    crate::replay::session_ended();
+    reset_side_tables(blocking);
+}
+
+fn reset_side_tables(blocking: bool) {
     azalea::registry::unknown::reset();
     crate::blockentities::transient_blocks::clear();
     crate::client::tracking::set_post_effects(Vec::new());
@@ -1001,6 +1023,8 @@ fn reset_session_side_tables(blocking: bool) {
     crate::modules::sound_esp::disconnected();
     crate::modules::basefinder::disconnected();
     crate::modules::auto_totem::disconnected();
+    #[cfg(fight_log)]
+    crate::modules::fight_log::disconnected();
     crate::modules::message_aura::disconnected();
     #[cfg(feature = "click_gui")]
     crate::modules::locate::disconnected();

@@ -135,6 +135,8 @@
   "modules.crystal_aura.PLACE_DELAY.tip": "Миллисекунды между установками, каждый раз случайно в этом диапазоне",
   "modules.crystal_aura.PLACE_RANGE.name": "Радиус установки",
   "modules.crystal_aura.PLACE_RANGE.tip": "Блоков от глаз до блока, по которому кликают. «Строго» ограничивает 4.5, дальностью до блока в выживании",
+  "modules.crystal_aura.OBSIDIAN.name": "Ставить обсидиан",
+  "modules.crystal_aura.OBSIDIAN.tip": "Если рядом нет блока, кристалл на котором достаточно ранит цель, ставит обсидиан с панели для следующего кристалла",
   "modules.crystal_aura.BREAK.name": "Взрывать",
   "modules.crystal_aura.BREAK.tip": "Бьёт кристаллы, которые достаточно ранят цель",
   "modules.crystal_aura.BREAK_DELAY.name": "Задержка взрыва",

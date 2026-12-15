@@ -41,6 +41,8 @@ pub(crate) fn handle_packet(
     #[cfg(lua_mods)]
     crate::modules::script::packet(packet);
     crate::modules::sound_esp::packet(packet);
+    #[cfg(fight_log)]
+    crate::modules::fight_log::packet(world, packet);
     crate::modules::new_chunks::packet(world, packet);
     crate::modules::coord_logger::packet(shared, packet);
     #[cfg(lua_mods)]

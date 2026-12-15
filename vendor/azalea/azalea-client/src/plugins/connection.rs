@@ -127,6 +127,8 @@ pub fn read_packets(ecs: &mut World) {
                         Some(translator) => translator.inbound(state, raw_packet),
                         None => raw_packet,
                     };
+                    #[cfg(feature = "packet-record")]
+                    azalea_protocol::packet_trace::note_frame(state, &raw_packet);
                     let raw_packet = Arc::<[u8]>::from(raw_packet);
                     if matches!(state, ConnectionProtocol::Game) {
                         if raw_packet.len() == 1 && Some(raw_packet[0]) == bundle_delimiter {

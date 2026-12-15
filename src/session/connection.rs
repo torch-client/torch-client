@@ -52,6 +52,8 @@ pub struct SessionState {
     #[cfg(feature = "ui_utils")]
     pub ui_utils: crate::modules::ui_utils::SessionUi,
     pub inventory_tweaks: crate::modules::inventory_tweaks::SessionTweaks,
+    #[cfg(feature = "click_gui")]
+    pub drop_items: Option<crate::modules::drop_items::Job>,
     pub hotbar_selected: u8,
     pub health: f32,
     pub health_display: HealthDisplay,
@@ -143,8 +145,11 @@ pub struct SessionState {
     pub kill_aura: Option<CameraAim>,
     pub auto_bow: Option<CameraAim>,
     pub safe_anchor: Option<CameraAim>,
+    pub auto_cart: Option<CameraAim>,
+    pub auto_web: Option<CameraAim>,
     pub auto_wind_charge: Option<CameraAim>,
     pub pearl_catch: Option<CameraAim>,
+    pub escape_web: Option<CameraAim>,
     pub route_look: Option<CameraAim>,
     pub ore_miner_look: Option<CameraAim>,
     pub builder_look: Option<CameraAim>,

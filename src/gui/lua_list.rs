@@ -35,6 +35,10 @@ pub struct LuaListState {
     file_for: u64,
     file_error: Option<String>,
     canvas_press: Option<CanvasPress>,
+    #[cfg(feature = "mobile_ui")]
+    touches: Vec<bevy::math::Vec2>,
+    #[cfg(feature = "mobile_ui")]
+    pinch: Option<(bevy::math::Vec2, f32)>,
     tap: Tap,
 }
 
@@ -69,9 +73,19 @@ fn read_dropped(paths: &[PathBuf]) -> Result<(String, Vec<u8>), String> {
 }
 
 impl LuaListState {
+    #[cfg(feature = "mobile_ui")]
+    pub(crate) fn set_touches(&mut self, touches: impl Iterator<Item = bevy::math::Vec2>) {
+        self.touches.clear();
+        self.touches.extend(touches);
+    }
+
     pub fn close(&mut self) {
         self.drag = None;
         self.canvas_press = None;
+        #[cfg(feature = "mobile_ui")]
+        {
+            self.pinch = None;
+        }
         if let Some(list) = self.list.take() {
             script::ui_closed(list.serial);
         }
@@ -374,7 +388,10 @@ fn draw_file(
 }
 
 const BACKDROP: u32 = 0xFF_10_12_14;
+#[cfg(not(feature = "mobile_ui"))]
 const DRAG_SLOP: f32 = 3.0;
+#[cfg(feature = "mobile_ui")]
+const DRAG_SLOP: f32 = 6.0;
 const ZOOM_STEP: f64 = 1.25;
 
 #[derive(Clone, Copy)]
@@ -382,6 +399,9 @@ pub struct CanvasPress {
     start: bevy::math::Vec2,
     last: bevy::math::Vec2,
     drag: bool,
+    #[cfg_attr(not(feature = "mobile_ui"), allow(dead_code))]
+    since: f32,
+    held: bool,
 }
 
 fn draw_canvas(
@@ -397,6 +417,10 @@ fn draw_canvas(
     if over.is_some() {
         st.canvas_press = None;
     }
+    #[cfg(feature = "mobile_ui")]
+    let pinching = over.is_none() && st.touches.len() >= 2;
+    #[cfg(not(feature = "mobile_ui"))]
+    let pinching = false;
     let cam = {
         let mut cam = script::CANVAS_CAMERA
             .lock()
@@ -404,23 +428,52 @@ fn draw_canvas(
         cam.vw = ctx.vw;
         cam.vh = ctx.vh;
         cam.mouse = ctx.mouse().map(|m| [m.x, m.y]);
+        #[cfg(feature = "mobile_ui")]
+        {
+            if pinching {
+                let (a, b) = (st.touches[0], st.touches[1]);
+                let (mid, spread) = ((a + b) * 0.5, a.distance(b).max(1.0));
+                if let Some((last_mid, last_spread)) = st.pinch {
+                    let before = cam.canvas_at(last_mid.x, last_mid.y);
+                    let zoomed = cam.scale * f64::from(spread / last_spread);
+                    cam.scale =
+                        zoomed.clamp(*script::Camera::SCALE.start(), *script::Camera::SCALE.end());
+                    let after = cam.canvas_at(mid.x, mid.y);
+                    cam.x += before[0] - after[0];
+                    cam.y += before[1] - after[1];
+                }
+                st.pinch = Some((mid, spread));
+            } else {
+                st.pinch = None;
+            }
+        }
         if let Some(m) = ctx.mouse().filter(|_| over.is_none()) {
             if input.left_click {
                 st.canvas_press = Some(CanvasPress {
                     start: m,
                     last: m,
                     drag: false,
+                    since: input.time,
+                    held: false,
                 });
             }
             if let Some(press) = &mut st.canvas_press
                 && input.left_down
             {
-                press.drag |= press.start.distance(m) > DRAG_SLOP;
-                if press.drag {
+                press.drag |= pinching || press.start.distance(m) > DRAG_SLOP;
+                if press.drag && !pinching {
                     cam.x -= f64::from(m.x - press.last.x) / cam.scale;
                     cam.y -= f64::from(m.y - press.last.y) / cam.scale;
                 }
                 press.last = m;
+                #[cfg(feature = "mobile_ui")]
+                if !press.drag
+                    && !press.held
+                    && input.time - press.since >= crate::gui::render::LONG_PRESS_SECS
+                {
+                    press.held = true;
+                    clicks.push((UiButton::Right, press.start));
+                }
             }
             if input.right_click {
                 clicks.push((UiButton::Right, m));
@@ -441,6 +494,7 @@ fn draw_canvas(
         if input.left_release || !input.left_down {
             if let Some(press) = st.canvas_press.take()
                 && !press.drag
+                && !press.held
             {
                 clicks.push((UiButton::Left, press.start));
             }

@@ -29,7 +29,7 @@ use super::auto_mine::shared::{
     STALL_TICKS, aim_at, best_tool, gate, present, sees, select_tool, state_at,
 };
 use super::registry::pathfinder as setting;
-use super::sent::{Look, WALK_KEYS, keys_toward, look_at, view_vector};
+use super::sent::{Look, WALK_KEYS, keys_toward, look_at, view_vector, walk_of};
 use super::{store, turn};
 use crate::modules::chat_math::{GREEN, RED, say};
 use crate::renderer::world_draw::{self, Node};
@@ -531,6 +531,78 @@ static RUN: Mutex<Run> = Mutex::new(Run {
 
 static PARKOUR: AtomicBool = AtomicBool::new(false);
 
+struct SprintKeys {
+    down: Option<bool>,
+    changes: u32,
+    ticks: u32,
+}
+
+impl SprintKeys {
+    const NEW: SprintKeys = SprintKeys {
+        down: None,
+        changes: 0,
+        ticks: 0,
+    };
+}
+
+static SPRINT_KEYS: Mutex<SprintKeys> = Mutex::new(SprintKeys::NEW);
+
+fn sprint_keys() -> std::sync::MutexGuard<'static, SprintKeys> {
+    SPRINT_KEYS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn note_sprint_key(bot: &Client, keys: u8) {
+    if !GOING.load(Relaxed) || !crate::diag::debug_on("pathfinder") {
+        return;
+    }
+    let down = walk_of(keys).1.is_some();
+    let changed = {
+        let mut s = sprint_keys();
+        s.ticks += 1;
+        let changed = s.down.is_some_and(|d| d != down);
+        s.down = Some(down);
+        if changed {
+            s.changes += 1;
+        }
+        changed
+    };
+    if changed {
+        let intent = bot
+            .component::<ExecutorIntent>()
+            .ok()
+            .map(|i| *i)
+            .unwrap_or_default();
+        let sprinting = bot.component::<Sprinting>().is_ok_and(|s| **s);
+        let edge = bot.component::<ExecutingPath>().ok().map(|p| {
+            (
+                p.last_reached_node,
+                p.path.front().map(|e| e.movement.target),
+            )
+        });
+        crate::log_debug!(
+            "pathfinder",
+            "sprint key {} keys={keys:#04x} wants={} sprinting={sprinting} walk={:?} point={} edge={edge:?}",
+            if down { "down" } else { "up" },
+            intent.sprint,
+            intent.world_dir,
+            intent.look_target.is_some()
+        );
+    }
+}
+
+fn report_sprint_keys() {
+    let s = std::mem::replace(&mut *sprint_keys(), SprintKeys::NEW);
+    if s.ticks > 0 {
+        crate::log_debug!(
+            "pathfinder",
+            "route sprint key: {} changes in {} ticks, {:.1} per 100 ticks",
+            s.changes,
+            s.ticks,
+            s.changes as f64 * 100.0 / s.ticks as f64
+        );
+    }
+}
+
 static MINING: AtomicBool = AtomicBool::new(false);
 
 static MINE_FAILED: AtomicBool = AtomicBool::new(false);
@@ -704,9 +776,12 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
                 (Some(r), Some(feet), Some(eye)) if on_ground => preaim(r, &intent, feet, eye[1]),
                 _ => None,
             };
+            let swim_y = (in_water && intent.sprint)
+                .then(|| intent.look_target.map(|t| t.y))
+                .flatten();
             let ahead = pre.or_else(|| {
                 (!intent.jump && !intent.sneak && !(intent.sprint && PARKOUR.load(Relaxed)))
-                    .then(|| eye.and_then(|eye| look_ahead(bot, eye[1])))
+                    .then(|| eye.and_then(|eye| look_ahead(bot, swim_y.unwrap_or(eye[1]))))
                     .flatten()
             });
             (ahead.or(intent.look_target), false, true)
@@ -737,14 +812,19 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
     };
     publish_look(shared, want.map(|(_, aim)| aim));
 
-    let facing = match (intent.look_target, eye) {
+    let point_err = match (intent.look_target, eye) {
         (Some(t), Some(eye)) => {
             let (dx, dz) = (t.x - eye[0], t.z - eye[2]);
-            dx * dx + dz * dz < NEAR_POINT * NEAR_POINT
-                || wrap_degrees(look_at(eye, [t.x, t.y, t.z]).yaw - camera.yaw).abs() <= WALK_ERR
+            if dx * dx + dz * dz < NEAR_POINT * NEAR_POINT {
+                0.0
+            } else {
+                wrap_degrees(look_at(eye, [t.x, t.y, t.z]).yaw - camera.yaw).abs()
+            }
         }
-        _ => true,
+        _ => 0.0,
     };
+    let facing = point_err <= WALK_ERR;
+    let sprinting = bot.component::<Sprinting>().is_ok_and(|s| **s);
     let coast = match (intent.look_target, feet) {
         (Some(t), Some(feet)) if !intent.jump => {
             coasts_in(feet, t, velocity, friction_below(bot, feet))
@@ -759,7 +839,7 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
     {
         keys |= keys_toward(dx, dz, sent.yaw).unwrap_or(0);
     }
-    if intent.sprint && facing && keys & WALK_KEYS != 0 {
+    if sprint_key(keys, sprinting, intent.sprint, facing) {
         keys |= MOVE_SPRINT;
     }
     if intent.jump && (!intent.sprint || facing || in_water) {
@@ -767,6 +847,18 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
     }
     if intent.sneak {
         keys |= MOVE_SNEAK;
+    }
+    if let Some(feet) = feet
+        && on_ground
+        && !in_water
+        && sprinting
+        && keys & MOVE_FORWARD != 0
+        && !intent.sneak
+        && intent.mine.is_none()
+        && intent.place.is_none()
+        && step_up_jump(bot, feet, velocity, sent.yaw)
+    {
+        keys |= MOVE_JUMP;
     }
     let air = bot
         .component::<azalea::entity::metadata::AirSupply>()
@@ -782,7 +874,6 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
         )),
         _ => None,
     };
-    let sprinting = bot.component::<Sprinting>().is_ok_and(|s| **s);
     let take_off = match (&front, feet) {
         (Some(r), Some(f)) => on_ground && !in_water && player_pos_to_block_pos(f) == r.start,
         _ => false,
@@ -796,6 +887,13 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
     keys
 }
 
+fn sprint_key(walk: u8, sprinting: bool, wants: bool, facing: bool) -> bool {
+    if walk & WALK_KEYS == 0 {
+        return false;
+    }
+    (sprinting && walk & MOVE_FORWARD != 0) || (wants && facing)
+}
+
 fn coasts_in(feet: Vec3, t: Vec3, velocity: Vec3, friction: f64) -> bool {
     let (ox, oz) = (feet.x - t.x, feet.z - t.z);
     if ox * ox + oz * oz >= NEAR_POINT * NEAR_POINT {
@@ -804,6 +902,77 @@ fn coasts_in(feet: Vec3, t: Vec3, velocity: Vec3, friction: f64) -> bool {
     let scale = 0.4 / (1.0 - friction).max(1e-3);
     let (px, pz) = (ox + velocity.x * scale, oz + velocity.z * scale);
     px * px + pz * pz < COAST_WITHIN * COAST_WITHIN
+}
+
+const SPRINT_ACCEL: f64 = 0.13 * 0.98;
+const SPRINT_JUMP_BOOST: f64 = 0.2;
+const SPRINT_AIR_ACCEL: f64 = 0.026 * 0.98;
+const GROUND_DRAG: f64 = 0.6 * 0.91;
+const HALF_WIDTH: f64 = 0.3;
+const STEP_UP_MARGIN: f64 = 0.02;
+const STEP_UP_YAW_ERR: f32 = 8.0;
+
+fn step_up_jump(bot: &Client, feet: Vec3, velocity: Vec3, yaw: f32) -> bool {
+    use azalea::pathfinder::world::{is_block_state_passable, is_block_state_solid};
+    use azalea::physics::collision::BlockWithShape;
+    let (a, b) = {
+        let Ok(path) = bot.component::<ExecutingPath>() else {
+            return false;
+        };
+        let mut nodes = path.path.iter().map(|e| e.movement.target);
+        let (Some(a), Some(b)) = (nodes.next(), nodes.next()) else {
+            return false;
+        };
+        (a, b)
+    };
+    let (dx, dz) = (b.x - a.x, b.z - a.z);
+    if b.y != a.y + 1 || dx.abs() + dz.abs() != 1 || (feet.y - a.y as f64).abs() > 1e-6 {
+        return false;
+    }
+    let (ax, az) = (dx as f64, dz as f64);
+    let face = (a.x as f64 + 0.5 + 0.5 * ax) * ax.abs() + (a.z as f64 + 0.5 + 0.5 * az) * az.abs();
+    let along = (face - (feet.x * ax.abs() + feet.z * az.abs())) * (ax + az);
+    if !(1.0..2.0).contains(&along) {
+        return false;
+    }
+    let v_along = velocity.x * ax + velocity.z * az;
+    let jump_tick = v_along + SPRINT_JUMP_BOOST + SPRINT_ACCEL;
+    let second_tick = jump_tick * GROUND_DRAG + SPRINT_AIR_ACCEL;
+    let room = along - HALF_WIDTH - jump_tick - second_tick;
+    if room < STEP_UP_MARGIN || room >= STEP_UP_MARGIN + v_along + SPRINT_ACCEL {
+        return false;
+    }
+    let side = (feet.x - (a.x as f64 + 0.5)) * az.abs() + (feet.z - (a.z as f64 + 0.5)) * ax.abs();
+    let v_side = velocity.x * az.abs() + velocity.z * ax.abs();
+    let r = yaw.to_radians();
+    let facing = -(r.sin() as f64) * ax + (r.cos() as f64) * az;
+    let at =
+        |p: BlockPos, dy: i32| state_at(bot, BlockPos::new(p.x, p.y + dy, p.z)).unwrap_or_default();
+    let before = BlockPos::new(a.x - dx, a.y, a.z - dz);
+    let land = BlockPos::new(b.x + dx, b.y, b.z + dz);
+    let why = if v_along < 0.1 {
+        Some("slow")
+    } else if side.abs() > 0.15 {
+        Some("off the line")
+    } else if v_side.abs() > 0.05 {
+        Some("moving sideways")
+    } else if facing < (STEP_UP_YAW_ERR.to_radians() as f64).cos() {
+        Some("facing off the line")
+    } else if (friction_below(bot, feet) - 0.6).abs() > 1e-6 {
+        Some("floor friction")
+    } else if !at(b, -1).is_collision_shape_full() {
+        Some("step not a full block")
+    } else if !is_block_state_solid(at(land, -1))
+        || !is_block_state_passable(at(land, 0))
+        || !is_block_state_passable(at(land, 1))
+    {
+        Some("no landing past the step")
+    } else if !at(before, 2).is_collision_shape_empty() || !at(a, 2).is_collision_shape_empty() {
+        Some("head room")
+    } else {
+        None
+    };
+    why.is_none()
 }
 
 fn friction_below(bot: &Client, feet: Vec3) -> f64 {
@@ -854,13 +1023,14 @@ fn route_front(bot: &Client) -> Option<RouteFront> {
         .get(1)
         .map(|e| e.movement.target)
         .filter(|&t| hops::is_hop(target, t));
-    Some(RouteFront {
+    let front = RouteFront {
         start,
         target,
         hop: hops::is_hop(start, target),
         next_hop,
         ticks: path.ticks_since_last_node_reached,
-    })
+    };
+    Some(front)
 }
 
 fn preaim(r: &RouteFront, intent: &ExecutorIntent, feet: Vec3, eye_y: f64) -> Option<Vec3> {
@@ -1015,6 +1185,7 @@ pub fn reset() {
     hops::clear();
     set_travel(Travel::Idle);
     *run() = Run::default();
+    *sprint_keys() = SprintKeys::NEW;
     world_draw::clear(OWNER);
 }
 
@@ -1022,6 +1193,82 @@ fn following() -> Option<String> {
     match &run().target {
         Some(Target::Player(f)) => Some(f.name.clone()),
         _ => None,
+    }
+}
+
+pub(in crate::modules) mod timeline {
+    use std::sync::Mutex;
+
+    use azalea::Client;
+    use azalea::Vec3;
+    use azalea::pathfinder::ExecutingPath;
+
+    use crate::platform::time::Instant;
+
+    struct Clock {
+        at: Instant,
+        feet: Vec3,
+        path_seen: bool,
+    }
+
+    static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
+
+    fn on() -> bool {
+        crate::diag::debug_on("pathfinder")
+    }
+
+    fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
+        CLOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(in crate::modules) fn start(feet: Vec3) {
+        if on() {
+            *clock() = Some(Clock {
+                at: Instant::now(),
+                feet,
+                path_seen: false,
+            });
+            crate::log_debug!("pathfinder", "goto timeline: requested");
+        }
+    }
+
+    pub(in crate::modules) fn ms() -> Option<f64> {
+        if !on() {
+            return None;
+        }
+        clock().as_ref().map(|c| c.at.elapsed().as_secs_f64() * 1e3)
+    }
+
+    pub(in crate::modules) fn note(what: &str) {
+        if let Some(ms) = ms() {
+            crate::log_debug!("pathfinder", "goto timeline: {what} at {ms:.0} ms");
+        }
+    }
+
+    pub(in crate::modules) fn tick(bot: &Client, feet: Vec3) {
+        if !on() {
+            return;
+        }
+        let mut c = clock();
+        let Some(clock) = c.as_mut() else {
+            return;
+        };
+        let ms = clock.at.elapsed().as_secs_f64() * 1e3;
+        if !clock.path_seen
+            && bot
+                .component::<ExecutingPath>()
+                .is_ok_and(|p| !p.path.is_empty())
+        {
+            clock.path_seen = true;
+            crate::log_debug!("pathfinder", "goto timeline: first path at {ms:.0} ms");
+        }
+        let (dx, dz) = (feet.x - clock.feet.x, feet.z - clock.feet.z);
+        if dx * dx + dz * dz >= 0.05 * 0.05 {
+            crate::log_debug!("pathfinder", "goto timeline: first movement at {ms:.0} ms");
+            *c = None;
+        }
     }
 }
 
@@ -1090,9 +1337,10 @@ fn find_player(bot: &Client, name: &str) -> Option<(Uuid, String)> {
                 e != me && p.0.name.eq_ignore_ascii_case(name)
             },
         )
-        .ok()??;
-    let profile = found.get_component::<GameProfileComponent>()?;
-    Some((profile.0.uuid, profile.0.name.clone()))
+        .ok()
+        .flatten();
+    let profile = found?.get_component::<GameProfileComponent>()?.0.clone();
+    Some((profile.uuid, profile.name))
 }
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {
@@ -1187,6 +1435,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     } else {
         tick_follow(bot, shared, feet)
     };
+    timeline::tick(bot, feet);
     if let Some(goal) = goal {
         draw_route(bot, goal);
     }
@@ -1230,7 +1479,9 @@ fn start(bot: &Client, shared: &SharedMutex, req: Request, feet: Vec3) -> bool {
                 goal: QuietGoal::Block(goal),
                 opts,
             };
+            timeline::start(feet);
             route.send(bot);
+            timeline::note("goal sent");
             begin(Target::Block(route), false, parkour);
             draw(goal, goal, &[]);
             stopped(shared);
@@ -1320,6 +1571,7 @@ fn keep_or_finish(shared: &SharedMutex) -> bool {
 }
 
 fn begin(target: Target, quiet: bool, parkour: bool) {
+    report_sprint_keys();
     clear_mine(true);
     placing::clear(true);
     hops::begin_route();
@@ -1471,14 +1723,16 @@ fn tick_follow(bot: &Client, shared: &SharedMutex, feet: Vec3) -> Option<BlockPo
 fn finish(shared: &SharedMutex, note: Option<(&str, u32)>) {
     let quiet = run().quiet;
     end();
-    if let Some((text, color)) = note
-        && !quiet
-    {
-        say(shared, color, text);
+    if let Some((text, color)) = note {
+        crate::log_info!("pathfinder", "route ended: {text}");
+        if !quiet {
+            say(shared, color, text);
+        }
     }
 }
 
 fn end() {
+    report_sprint_keys();
     GOING.store(false, Relaxed);
     IDLE.store(false, Relaxed);
     BUSY.store(false, Relaxed);
@@ -1953,5 +2207,16 @@ mod tests {
             }
             .empty()
         );
+    }
+
+    #[test]
+    fn a_running_sprint_keeps_its_key_while_forward_is_held() {
+        assert!(sprint_key(MOVE_FORWARD, true, false, false));
+        assert!(sprint_key(MOVE_FORWARD | MOVE_LEFT, true, false, false));
+        assert!(!sprint_key(MOVE_LEFT, true, true, false));
+        assert!(!sprint_key(0, true, true, true));
+        assert!(sprint_key(MOVE_FORWARD, false, true, true));
+        assert!(!sprint_key(MOVE_FORWARD, false, true, false));
+        assert!(!sprint_key(MOVE_FORWARD, false, false, true));
     }
 }

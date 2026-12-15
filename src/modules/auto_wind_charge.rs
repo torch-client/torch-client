@@ -166,7 +166,13 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
 
     let camera = throws::camera_look(shared);
-    if tapped && run.job.is_none() && !super::pearl_catch::busy() && wanted(bot, s, now) {
+    if tapped
+        && run.job.is_none()
+        && !super::pearl_catch::busy()
+        && !super::escape_web::busy()
+        && !super::elytra_swap::busy()
+        && wanted(bot, s, now)
+    {
         run.aimer.start(s.range(setting::TURN));
         run.job = Some(Job {
             starts: now + delay_ticks(s.range(setting::DELAY)),

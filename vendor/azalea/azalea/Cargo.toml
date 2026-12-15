@@ -60,6 +60,7 @@ packet-event = ["azalea-client/packet-event"]
 multiversion = ["azalea-client/multiversion"]
 packet-trace = ["azalea-client/packet-trace"]
 packet-trace-recv = ["azalea-client/packet-trace-recv"]
+packet-record = ["azalea-client/packet-record"]
 online-mode = ["azalea-client/online-mode"]
 
 [[example]]

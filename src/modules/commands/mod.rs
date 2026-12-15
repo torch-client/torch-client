@@ -168,6 +168,7 @@ mod on {
                     shared,
                 };
                 (b.run)(&mut call);
+                crate::modules::flush_changed();
                 let Call {
                     out, send, edit, ..
                 } = call;

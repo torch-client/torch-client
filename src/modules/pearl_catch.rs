@@ -127,6 +127,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     if pressed
         && run.job.is_none()
         && !super::auto_wind_charge::busy()
+        && !super::escape_web::busy()
+        && !super::elytra_swap::busy()
         && !super::auto_mace::swinging()
     {
         run.aimer.start(s.range(setting::TURN));

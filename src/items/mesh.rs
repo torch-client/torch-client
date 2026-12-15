@@ -7,8 +7,9 @@ use crate::blockentities::render::skull;
 use crate::entities::quads::QUAD_INDICES;
 
 use super::icons::{
-    LAYERS, Part, Synthetic, banner_quads, chest_quads, cube_quads, model_quads, parts_of, rgb_of,
-    rigid_quads, shield_quads, skull_quads, tint_at, transform_quads,
+    LAYERS, Part, Synthetic, banner_quads, chest_quads, copper_golem_statue_quads, cube_quads,
+    decorated_pot_quads, model_quads, parts_of, rgb_of, rigid_quads, shield_quads, skull_quads,
+    tint_at, transform_quads,
 };
 use super::model::{
     Assets, DIR_SHADE, DOWN, DisplayTransforms, EAST, NORTH, Resolved, SOUTH, Tex, UP, WEST,
@@ -157,6 +158,12 @@ impl ItemMeshes {
                 }
                 Some(Synthetic::Rigid(layer, texture, local)) => {
                     rigid_quads(assets, *layer, texture, *local, &mut quads);
+                }
+                Some(Synthetic::DecoratedPot(local)) => {
+                    decorated_pot_quads(assets, *local, &mut quads);
+                }
+                Some(Synthetic::CopperGolemStatue(layer, texture, local)) => {
+                    copper_golem_statue_quads(assets, *layer, texture, *local, &mut quads);
                 }
                 Some(Synthetic::Cube(explicit)) => {
                     let path = explicit
@@ -569,6 +576,44 @@ mod tests {
             )
             .expect("skeleton_skull");
         assert_eq!(mesh.vertices.len(), 6 * 4);
+    }
+
+    #[test]
+    fn pot_and_statue_get_synthetic_geometry() {
+        let Some(meshes) = meshes() else { return };
+        for id in [
+            "decorated_pot",
+            "copper_golem_statue",
+            "exposed_copper_golem_statue",
+            "waxed_oxidized_copper_golem_statue",
+        ] {
+            let mesh = meshes
+                .build(
+                    id,
+                    "thirdperson_righthand",
+                    &ItemUse::NONE,
+                    &ItemWorld::default(),
+                )
+                .unwrap_or_else(|| panic!("{id}"));
+            assert!(!mesh.generated, "{id}");
+            assert!(!mesh.vertices.is_empty(), "{id}");
+            assert_eq!(mesh.indices.len(), mesh.vertices.len() / 4 * 6, "{id}");
+            assert!(
+                mesh.display
+                    .get(DisplayContext::ThirdPersonRightHand)
+                    .is_some(),
+                "{id}",
+            );
+            for v in &mesh.vertices {
+                assert!(v.pos.iter().all(|c| c.is_finite()), "{id} {:?}", v.pos);
+                assert!(v.uv.iter().all(|c| c.is_finite()), "{id} {:?}", v.uv);
+                assert!(
+                    v.normal.iter().all(|c| c.is_finite()),
+                    "{id} {:?}",
+                    v.normal
+                );
+            }
+        }
     }
 
     #[test]

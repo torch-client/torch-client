@@ -7,6 +7,13 @@ pub struct VehicleLook {
     pub boat_yaw: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingLook {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub glide: bool,
+}
+
 pub static SESSION_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub struct Transfer {
@@ -23,7 +30,7 @@ pub struct Transfer {
 pub struct SharedState {
     pub camera_yaw: f32,
     pub camera_pitch: f32,
-    pub pending_look: Option<(f32, f32)>,
+    pub pending_look: Option<PendingLook>,
     pub move_flags: u8,
     pub move_keys: u8,
     pub hand_move_keys: u8,

@@ -34,6 +34,7 @@ mod profile;
 mod render;
 mod run;
 mod state;
+mod touch;
 mod web;
 
 pub use author::{
@@ -50,6 +51,7 @@ pub use install::{
     note as install_note, set_note as set_install_note,
 };
 pub use perm::notice as permission_notice;
+pub use touch::{TOUCH_SIZE, TouchButton, is_touch_slot, touch_buttons, touch_press};
 
 pub const EXPLORE_URL: &str = "https://torchclient.com/mods";
 
@@ -999,7 +1001,12 @@ fn flush(bot: &Client, shared: &SharedMutex) -> Option<(f32, f32)> {
         s.session.hotbar_target = Some(slot);
     }
     if let Some((yaw, pitch)) = act.look {
-        s.pending_look = Some(crate::modules::sent::Look { yaw, pitch }.camera());
+        let (yaw, pitch) = crate::modules::sent::Look { yaw, pitch }.camera();
+        s.pending_look = Some(crate::session::PendingLook {
+            yaw,
+            pitch,
+            glide: true,
+        });
     }
     act.look
 }

@@ -25,7 +25,13 @@ use super::raster::{self, Quad};
 pub const FLAT_ICON: u32 = 16;
 pub const MODEL_ICON: u32 = 64;
 const MODEL_ICON_TIERS: [u32; 4] = [FLAT_ICON, FLAT_ICON * 2, FLAT_ICON * 3, MODEL_ICON];
-const PACK_WIDTH: u32 = 2048;
+pub const PACK_WIDTH: u32 = 2048;
+
+pub const ICON_PAGES: bool = cfg!(target_arch = "wasm32");
+
+pub fn paged_tier(tiers: usize, size: u32) -> bool {
+    ICON_PAGES && tiers > 1 && size > FLAT_ICON
+}
 
 pub fn model_tier(target_px: f32) -> u32 {
     MODEL_ICON_TIERS
@@ -38,6 +44,8 @@ pub struct ItemIcons {
     pub image: RgbaImage,
     pub map: HashMap<String, Vec<(u32, [u32; 4])>>,
     pub trees: HashMap<String, ModelTree>,
+    pub pages: RgbaImage,
+    pub page_h: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -87,6 +95,8 @@ pub(super) enum Synthetic {
     Banner(u8, Mat4),
     Shield(Mat4),
     Rigid(fn() -> geom::LayerDef, String, Mat4),
+    DecoratedPot(Mat4),
+    CopperGolemStatue(fn() -> geom::LayerDef, String, Mat4),
     Cube(Option<String>),
 }
 
@@ -225,6 +235,27 @@ pub(super) fn collect_parts(
                         format!("entity/shulker/{}", texture),
                         local,
                     )
+                }
+                "decorated_pot" => Synthetic::DecoratedPot(local),
+                "copper_golem_statue" => {
+                    let pose = inner
+                        .and_then(|m| m.get("pose"))
+                        .and_then(Json::as_str)
+                        .unwrap_or("standing");
+                    let layer = match pose {
+                        "sitting" => models::copper_golem_sitting,
+                        "running" => models::copper_golem_running,
+                        "star" => models::copper_golem_star,
+                        _ => crate::entities::models::monsters::copper_golem::layer,
+                    };
+                    let texture = inner
+                        .and_then(|m| m.get("texture"))
+                        .and_then(Json::as_str)
+                        .map(strip_namespace)
+                        .unwrap_or("textures/entity/copper_golem/copper_golem.png");
+                    let texture = texture.strip_prefix("textures/").unwrap_or(texture);
+                    let texture = texture.strip_suffix(".png").unwrap_or(texture);
+                    Synthetic::CopperGolemStatue(layer, texture.to_string(), local)
                 }
                 _ => Synthetic::Cube(None),
             };
@@ -592,6 +623,39 @@ pub(super) fn rigid_quads(
     }
 }
 
+pub(super) fn decorated_pot_quads(assets: &Assets, local: Mat4, out: &mut Vec<Quad>) {
+    if let Some(tex) = assets.texture("entity/decorated_pot/decorated_pot_base") {
+        baked_quads(&geom::bake(&models::decorated_pot_base()), local, &tex, out);
+    }
+    if let Some(tex) = assets.texture("entity/decorated_pot/decorated_pot_side") {
+        for side in 0..4 {
+            baked_quads(
+                &geom::bake(&models::decorated_pot_side(side)),
+                local,
+                &tex,
+                out,
+            );
+        }
+    }
+}
+
+pub(super) fn copper_golem_statue_quads(
+    assets: &Assets,
+    layer: fn() -> geom::LayerDef,
+    texture: &str,
+    local: Mat4,
+    out: &mut Vec<Quad>,
+) {
+    if let Some(tex) = assets.texture(texture) {
+        let baked = geom::bake(&layer());
+        let mut states = baked.rest_pose();
+        let root = &mut states[baked.id("root")];
+        root.y = 0.0;
+        root.z_rot = std::f32::consts::PI;
+        posed_quads(&baked, &states, local, &tex, out);
+    }
+}
+
 fn mask_pairs(layers: &[BannerLayer]) -> impl Iterator<Item = (&str, u8)> {
     layers.iter().map(|layer| (&*layer.asset, layer.color))
 }
@@ -840,6 +904,20 @@ fn bake_one(
                     transform.get_or_insert(model.gui.unwrap_or(block_gui));
                 }
             }
+            Some(Synthetic::DecoratedPot(local)) => {
+                let before = quads.len();
+                decorated_pot_quads(assets, *local, &mut quads);
+                if quads.len() > before {
+                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
+                }
+            }
+            Some(Synthetic::CopperGolemStatue(layer, texture, local)) => {
+                let before = quads.len();
+                copper_golem_statue_quads(assets, *layer, texture, *local, &mut quads);
+                if quads.len() > before {
+                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
+                }
+            }
             Some(Synthetic::Cube(explicit)) => {
                 let path = explicit
                     .clone()
@@ -999,20 +1077,29 @@ pub fn bake_item_icons(assets: &Path) -> ItemIcons {
         .iter()
         .map(|(images, ..)| vec![[0u32; 4]; images.len()])
         .collect();
-    let (mut sx, mut sy, mut shelf_h) = (0u32, 0u32, 0u32);
-    for &(i, t) in &order {
-        let s = results[i].0[t].0;
-        if sx + s > PACK_WIDTH {
-            sx = 0;
-            sy += shelf_h;
-            shelf_h = 0;
-        }
-        rects[i][t] = [sx, sy, s, s];
-        sx += s;
-        shelf_h = shelf_h.max(s);
-    }
+    let (paged, order): (Vec<(usize, usize)>, Vec<(usize, usize)>) = order
+        .into_iter()
+        .partition(|&(i, t)| paged_tier(results[i].0.len(), results[i].0[t].0));
+    let size_of = |&(i, t): &(usize, usize)| results[i].0[t].0;
 
-    let mut image = RgbaImage::new(PACK_WIDTH, (sy + shelf_h).max(1));
+    let sizes: Vec<u32> = order.iter().map(size_of).collect();
+    let (at, _, height) = shelve(&sizes, u32::MAX);
+    for ((&(i, t), [x, y]), s) in order.iter().zip(at).zip(sizes) {
+        rects[i][t] = [x, y, s, s];
+    }
+    let mut image = RgbaImage::new(PACK_WIDTH, height.max(1));
+
+    let page_sizes: Vec<u32> = paged.iter().map(size_of).collect();
+    let (page_h, page_count) = page_shape(&page_sizes);
+    let (at, ..) = shelve(&page_sizes, page_h);
+    for ((&(i, t), [x, y]), &s) in paged.iter().zip(at).zip(&page_sizes) {
+        rects[i][t] = [x, y, s, s];
+    }
+    let mut pages = RgbaImage::new(
+        if page_h == 0 { 0 } else { PACK_WIDTH },
+        page_h * page_count,
+    );
+
     let mut map = HashMap::with_capacity(ids.len());
     let mut dispatch_counts: HashMap<&'static str, u32> = HashMap::new();
     let mut source_counts: HashMap<&'static str, u32> = HashMap::new();
@@ -1022,9 +1109,14 @@ pub fn bake_item_icons(assets: &Path) -> ItemIcons {
         let mut tiers = Vec::with_capacity(images.len());
         for (t, (size, icon)) in images.iter().enumerate() {
             let [x, y, w, h] = rects[index][t];
+            let target = if paged_tier(images.len(), *size) {
+                &mut pages
+            } else {
+                &mut image
+            };
             for py in 0..h {
                 for px in 0..w {
-                    image.put_pixel(x + px, y + py, *icon.get_pixel(px, py));
+                    target.put_pixel(x + px, y + py, *icon.get_pixel(px, py));
                 }
             }
             tiers.push((*size, [x, y, w, h]));
@@ -1063,8 +1155,63 @@ pub fn bake_item_icons(assets: &Path) -> ItemIcons {
     if !fell_back.is_empty() {
         crate::log_debug!("items", "item icons: no model geometry for {:?}", fell_back);
     }
+    if page_h > 0 {
+        crate::log_info!(
+            "items",
+            "item icons: larger tiers in {page_count} pages of {PACK_WIDTH}x{page_h}"
+        );
+    }
 
-    ItemIcons { image, map, trees }
+    ItemIcons {
+        image,
+        map,
+        trees,
+        pages,
+        page_h,
+    }
+}
+
+fn shelve(sizes: &[u32], page_h: u32) -> (Vec<[u32; 2]>, u32, u32) {
+    let mut at = Vec::with_capacity(sizes.len());
+    let (mut sx, mut sy, mut shelf_h, mut page) = (0u32, 0u32, 0u32, 0u32);
+    for &s in sizes {
+        if sx + s > PACK_WIDTH {
+            sx = 0;
+            sy += shelf_h;
+            shelf_h = 0;
+        }
+        if sx == 0 && sy > 0 && sy.saturating_add(s) > page_h {
+            page += 1;
+            sy = 0;
+        }
+        at.push([sx, page * page_h + sy]);
+        sx += s;
+        shelf_h = shelf_h.max(s);
+    }
+    (at, page + 1, sy + shelf_h)
+}
+
+fn page_shape(sizes: &[u32]) -> (u32, u32) {
+    if sizes.is_empty() {
+        return (0, 0);
+    }
+    let total = shelve(sizes, u32::MAX).2;
+    let mut count = total.div_ceil(PACK_WIDTH).max(2);
+    let mut page_h = total
+        .div_ceil(count)
+        .next_multiple_of(MODEL_ICON)
+        .min(PACK_WIDTH);
+    while shelve(sizes, page_h).1 > count {
+        if page_h < PACK_WIDTH {
+            page_h = (page_h + MODEL_ICON).min(PACK_WIDTH);
+        } else {
+            count += 1;
+        }
+    }
+    if page_h == PACK_WIDTH && count % 6 == 0 {
+        count += 1;
+    }
+    (page_h, count)
 }
 
 #[cfg(test)]
@@ -1144,6 +1291,91 @@ mod tests {
                 matches!(synthetic, Some(Synthetic::Banner(dye, _)) if *dye == index as u8),
                 "{name}_banner resolved to {synthetic:?}",
             );
+        }
+    }
+
+    #[test]
+    fn decorated_pot_and_copper_golem_statue_resolve_to_specials() {
+        let assets = Path::new(ASSETS);
+        if !assets.exists() {
+            eprintln!("assets missing, skipping");
+            return;
+        }
+        let cache = Assets::new(assets);
+        let pot_root = cache
+            .json("items/decorated_pot.json")
+            .and_then(|doc| doc.get("model").cloned())
+            .expect("items/decorated_pot.json");
+        let pot_parts = parts_of(
+            &cache,
+            &pot_root,
+            "gui",
+            &ItemUse::NONE,
+            &ItemWorld::default(),
+        );
+        let pot = pot_parts.first();
+        assert_eq!(pot.map(|p| p.model.as_str()), Some("item/decorated_pot"));
+        let pot_synthetic = pot.and_then(|p| p.synthetic.as_ref());
+        assert!(
+            matches!(pot_synthetic, Some(Synthetic::DecoratedPot(_))),
+            "decorated_pot resolved to {pot_synthetic:?}",
+        );
+        assert!(
+            !matches!(pot_synthetic, Some(Synthetic::Cube(_))),
+            "decorated_pot resolved to {pot_synthetic:?}",
+        );
+        let mut quads = Vec::new();
+        decorated_pot_quads(&cache, Mat4::IDENTITY, &mut quads);
+        assert!(!quads.is_empty(), "decorated_pot produced no quads");
+        for id in [
+            "copper_golem_statue",
+            "exposed_copper_golem_statue",
+            "weathered_copper_golem_statue",
+            "oxidized_copper_golem_statue",
+            "waxed_copper_golem_statue",
+            "waxed_exposed_copper_golem_statue",
+            "waxed_weathered_copper_golem_statue",
+            "waxed_oxidized_copper_golem_statue",
+        ] {
+            let root = cache
+                .json(&format!("items/{id}.json"))
+                .and_then(|doc| doc.get("model").cloned())
+                .unwrap_or_else(|| panic!("no items/{id}.json"));
+            let parts = parts_of(&cache, &root, "gui", &ItemUse::NONE, &ItemWorld::default());
+            let part = parts.first().unwrap_or_else(|| panic!("{id} has no parts"));
+            assert_eq!(part.model, "item/template_copper_golem_statue", "{id}");
+            let Some(Synthetic::CopperGolemStatue(layer, texture, local)) = part.synthetic.as_ref()
+            else {
+                panic!("{id} resolved to {:?}", part.synthetic);
+            };
+            assert!(
+                !matches!(part.synthetic.as_ref(), Some(Synthetic::Cube(_))),
+                "{id} resolved to a cube",
+            );
+            let suffix = ["oxidized", "weathered", "exposed"]
+                .into_iter()
+                .find(|state| id.contains(state))
+                .unwrap_or("");
+            let expected = if suffix.is_empty() {
+                "entity/copper_golem/copper_golem".to_string()
+            } else {
+                format!("entity/copper_golem/copper_golem_{suffix}")
+            };
+            assert_eq!(texture, &expected, "{id}");
+            assert!(cache.texture(texture).is_some(), "{id} texture {texture}");
+            let raised = local.transform_point3(Vec3::new(0.0, 1.5, 0.0));
+            assert!(
+                raised.abs_diff_eq(Vec3::new(0.5, 0.0, 0.5), 1e-6),
+                "{id} transformation dropped: {raised:?}",
+            );
+            let shifted = local.transform_point3(Vec3::new(1.0, 0.0, 0.0));
+            assert!(
+                shifted.abs_diff_eq(Vec3::new(1.5, 1.5, 0.5), 1e-6),
+                "{id} transformation dropped: {shifted:?}",
+            );
+            let mut quads = Vec::new();
+            copper_golem_statue_quads(&cache, *layer, texture, *local, &mut quads);
+            assert!(!quads.is_empty(), "{id} produced no quads");
         }
     }
 

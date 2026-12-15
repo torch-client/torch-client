@@ -165,7 +165,7 @@ fn builtin_children(b: &mut B, shape: Shape, table: &Table) -> (bool, Vec<usize>
             let mut out = Vec::with_capacity(modules.len());
             for m in &modules {
                 let mut settings = Vec::with_capacity(m.settings().len());
-                for d in m.settings() {
+                for d in m.settings().iter().filter(|d| !d.show.never()) {
                     if set {
                         let values = value_nodes(b, d.kind);
                         if !values.is_empty() {
@@ -327,6 +327,13 @@ fn builtin_children(b: &mut B, shape: Shape, table: &Table) -> (bool, Vec<usize>
             out.push(b.lit("stop", true, vec![]));
             out.push(b.arg(tr!("commands.arg.name"), greedy(), true, vec![]));
             (true, out)
+        }
+        Shape::Drop => {
+            use crate::modules::items::LIST;
+            let mut out = vec![b.lit("all", true, vec![])];
+            out.extend(b.lits((0..LIST.count()).map(|i| LIST.label(i)), true, &[]));
+            out.push(b.arg(tr!("commands.arg.name"), greedy(), true, vec![]));
+            (false, out)
         }
         Shape::Login => {
             let password = b.arg(tr!("commands.arg.text"), greedy(), true, vec![]);

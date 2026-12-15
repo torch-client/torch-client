@@ -8,7 +8,7 @@ use serde_json::Value as Json;
 use super::super::commands::ScriptCommand;
 use super::super::registry::{COUNT, Extra, ModuleIx, SETTING_COUNT};
 use super::api::{Api, Ctx, PACKET, intern};
-use super::{ModInfo, ModuleInfo, Shape, perm, run, state};
+use super::{ModInfo, ModuleInfo, Shape, perm, run, state, touch};
 use crate::gui::hud_layout;
 use crate::platform::packfs::{self, Kind};
 use crate::util::pack::Source;
@@ -145,16 +145,19 @@ pub(super) fn all(dir: &Path, disabled: &std::collections::BTreeSet<String>) -> 
             .errors
             .push(format!("[mods] no mod could be started: {e}"));
         hud_layout::set_mod_panels(&[]);
+        touch::set(Vec::new());
         return loaded;
     }
     let defs = std::mem::take(&mut ctx.load.lock().unwrap_or_else(PoisonError::into_inner).defs);
     if defs.is_empty() {
         hud_layout::set_mod_panels(&[]);
+        touch::set(Vec::new());
         return loaded;
     }
 
     let mut panels: Vec<hud_layout::ModPanel> = Vec::new();
     let mut panel_slots: Vec<(usize, &'static str, u8)> = Vec::new();
+    let mut touch_slots: Vec<(usize, super::api::TouchSpec, usize)> = Vec::new();
     for (k, d) in defs.iter().enumerate() {
         for p in &d.panels {
             let slot = hud_layout::LUA_FIRST + panels.len();
@@ -179,6 +182,32 @@ pub(super) fn all(dir: &Path, disabled: &std::collections::BTreeSet<String>) -> 
                 offset: bevy::math::Vec2::new(p.x, p.y),
             });
         }
+        for t in &d.touch {
+            let slot = hud_layout::LUA_FIRST + panels.len();
+            if slot == hud_layout::MOD_PANELS {
+                loaded.errors.push(format!(
+                    "[mods] {}/{}: touch button `{}` not shown; every mod together has {} HUD panels",
+                    d.mod_id,
+                    d.name,
+                    t.text,
+                    hud_layout::MOD_PANELS - hud_layout::LUA_FIRST
+                ));
+                continue;
+            }
+            let n = touch_slots.len() as f32;
+            touch_slots.push((k, *t, slot));
+            panels.push(hud_layout::ModPanel {
+                key: intern(format!("mod:{}/touch.{}", d.mod_id, t.key)),
+                label: intern(format!("{} {} button", d.name, t.text)),
+                w: touch::TOUCH_SIZE,
+                h: touch::TOUCH_SIZE,
+                anchor: hud_layout::Anchor::TopRight,
+                offset: bevy::math::Vec2::new(
+                    6.0 + n * (touch::TOUCH_SIZE + 6.0),
+                    8.0 + touch::TOUCH_SIZE + 6.0,
+                ),
+            });
+        }
     }
 
     let mut slot = SETTING_COUNT;
@@ -186,9 +215,22 @@ pub(super) fn all(dir: &Path, disabled: &std::collections::BTreeSet<String>) -> 
     let mut mod_ids = Vec::with_capacity(defs.len());
     let mut lives = Vec::with_capacity(defs.len());
     let mut mods: Vec<state::Mod> = Vec::new();
+    let mut buttons: Vec<touch::TouchButton> = Vec::with_capacity(touch_slots.len());
     for (k, d) in defs.into_iter().enumerate() {
         let ix = ModuleIx((COUNT + k) as u16);
         let first = slot;
+        buttons.extend(
+            touch_slots
+                .iter()
+                .filter(|(o, ..)| *o == k)
+                .map(|(_, t, at)| touch::TouchButton {
+                    slot: *at,
+                    text: t.text,
+                    module: ix,
+                    key_slot: first + t.key_at,
+                    show_slot: first + t.show_at,
+                }),
+        );
         slot += d.settings.len();
         labels.push(format!("{}/{}", d.mod_id, d.name));
         mod_ids.push(d.mod_id);
@@ -235,6 +277,7 @@ pub(super) fn all(dir: &Path, disabled: &std::collections::BTreeSet<String>) -> 
                 .unwrap_or_else(PoisonError::into_inner)
                 .panels = panel_slots;
             hud_layout::set_mod_panels(&panels);
+            touch::set(buttons);
         }
         Err(e) => {
             loaded
@@ -243,6 +286,7 @@ pub(super) fn all(dir: &Path, disabled: &std::collections::BTreeSet<String>) -> 
             loaded.extras.clear();
             loaded.commands.clear();
             hud_layout::set_mod_panels(&[]);
+            touch::set(Vec::new());
         }
     }
     loaded

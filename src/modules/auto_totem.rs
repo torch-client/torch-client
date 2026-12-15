@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering::Relaxed};
 
 use azalea::Client;
@@ -16,7 +17,7 @@ use azalea_protocol::packets::game::s_player_action::{Action, ServerboundPlayerA
 use azalea_protocol::packets::game::s_set_carried_item::ServerboundSetCarriedItem;
 use azalea_registry::builtin::{EntityKind, ItemKind};
 
-use super::hotbar::{Borrow, Pace};
+use super::hotbar::{Borrow, Pace, stands};
 use super::registry::{Id, auto_totem as setting, options};
 use super::sent::distance;
 use super::store;
@@ -50,12 +51,30 @@ static POPPED: AtomicBool = AtomicBool::new(false);
 
 static HOLD: AtomicI64 = AtomicI64::new(0);
 
+#[derive(Clone)]
+struct Sent {
+    at: i64,
+    slot: u16,
+    instant: Option<ItemStack>,
+}
+
+static SENT: Mutex<Option<Sent>> = Mutex::new(None);
+
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+static STILL: AtomicBool = AtomicBool::new(false);
+static STILL_SINCE: AtomicI64 = AtomicI64::new(0);
+
 static BORROW: Borrow = Borrow::new();
 
 static BACKUP: AtomicI32 = AtomicI32::new(NONE);
 
 pub fn enabled() -> bool {
     store().enabled(Id::AutoTotem)
+}
+
+pub(super) fn standing() -> bool {
+    enabled() && STILL.load(Relaxed)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -93,6 +112,44 @@ pub(crate) fn note_pop() {
 pub(crate) fn disconnected() {
     POPPED.store(false, Relaxed);
     HOLD.store(0, Relaxed);
+    REFUSED.store(false, Relaxed);
+    STILL.store(false, Relaxed);
+    *SENT.lock().unwrap() = None;
+}
+
+fn settle(bot: &Client, now: i64) -> bool {
+    let Some(sent) = SENT.lock().unwrap().clone() else {
+        return false;
+    };
+    let slot = usize::from(sent.slot);
+    let back = bot
+        .component::<Inventory>()
+        .is_ok_and(|inv| inv.inventory_menu.slot(slot).is_some_and(is_totem));
+    if !back && sent.instant.is_some() && now < HOLD.load(Relaxed) {
+        return false;
+    }
+    *SENT.lock().unwrap() = None;
+    if back {
+        HOLD.store(0, Relaxed);
+        if now - sent.at <= SETTLE_TICKS {
+            REFUSED.store(true, Relaxed);
+        }
+        return false;
+    }
+    let Some(totem) = sent.instant else {
+        return false;
+    };
+    let mut ecs = bot.ecs.write();
+    let Some(mut inv) = ecs.get_mut::<Inventory>(bot.entity) else {
+        return false;
+    };
+    match inv.inventory_menu.slot_mut(slot) {
+        Some(stack) if stack.is_empty() => *stack = totem,
+        _ => return false,
+    }
+    inv.sync_player_slots(false);
+    REFUSED.store(true, Relaxed);
+    true
 }
 
 pub(crate) fn instant_refill(
@@ -129,8 +186,12 @@ pub(crate) fn instant_refill(
     {
         stack.split(1);
     }
+    *SENT.lock().unwrap() = None;
     let h = hands_of(&inv);
     if h.offhand {
+        return;
+    }
+    if s.flag(setting::ILLEGIT) && REFUSED.load(Relaxed) {
         return;
     }
 
@@ -140,7 +201,15 @@ pub(crate) fn instant_refill(
         let Some(slot) = h.spare else {
             return;
         };
+        let instant = inv.menu().slot(usize::from(slot)).cloned();
         commands.trigger(swap_click(entity, h.window, slot, OFFHAND));
+        if h.window == 0 {
+            *SENT.lock().unwrap() = Some(Sent {
+                at: now,
+                slot,
+                instant,
+            });
+        }
         HOLD.store(now + SETTLE_TICKS, Relaxed);
     } else if screen == Screen::Hand {
         let Some(slot) = h.hotbar else {
@@ -170,6 +239,7 @@ pub(crate) fn instant_refill(
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {
     BORROW.put_back(bot);
+    let was_still = STILL.swap(false, Relaxed);
     if !enabled() {
         return;
     }
@@ -190,7 +260,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         )
     };
 
-    let Some(h) = hands(bot) else {
+    let Some(mut h) = hands(bot) else {
         return;
     };
     let illegit = s.flag(setting::ILLEGIT);
@@ -203,10 +273,15 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 
     if h.offhand {
         AWAIT.store(0, Relaxed);
+        SENT.lock()
+            .unwrap()
+            .take_if(|sent| now - sent.at > SETTLE_TICKS);
         if !h.held {
             BACKUP.store(NONE, Relaxed);
+            let backup_click =
+                !h.no_slots && screen == Screen::Slots && (illegit || h.cursor_empty);
             if s.flag(setting::MAINHAND)
-                && can_click
+                && backup_click
                 && let Some(slot) = h.spare
                 && in_danger(bot, health)
             {
@@ -216,6 +291,12 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             }
         }
         return;
+    }
+    if settle(bot, now) {
+        match hands(bot) {
+            Some(again) => h = again,
+            None => return,
+        }
     }
     if now < AWAIT.load(Relaxed) || now < HOLD.load(Relaxed) {
         return;
@@ -229,7 +310,26 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let moved = if illegit {
         let source = h.spare.or((h.held && !h.no_slots).then_some(h.held_slot));
         source.is_some_and(|slot| {
+            if REFUSED.load(Relaxed) {
+                if !was_still {
+                    STILL_SINCE.store(now, Relaxed);
+                }
+                STILL.store(true, Relaxed);
+                let speed = bot
+                    .component::<Physics>()
+                    .map_or(0.0, |p| p.velocity.x.hypot(p.velocity.z));
+                if !stands(now - STILL_SINCE.load(Relaxed), speed) {
+                    return false;
+                }
+            }
             click(bot, h.window, slot, OFFHAND);
+            if h.window == 0 {
+                *SENT.lock().unwrap() = Some(Sent {
+                    at: now,
+                    slot,
+                    instant: None,
+                });
+            }
             true
         })
     } else {

@@ -5,6 +5,10 @@ use super::store;
 
 #[cfg(feature = "click_gui")]
 pub fn active() -> bool {
+    #[cfg(feature = "replay")]
+    if crate::replay::active() {
+        return crate::replay::play::free_camera();
+    }
     store().enabled(Id::Freecam)
 }
 

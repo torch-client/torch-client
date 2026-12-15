@@ -225,14 +225,10 @@ impl ElementId {
         if matches!(self, ElementId::Gamemode | ElementId::Flying) {
             return Visibility::Removed;
         }
-        let hidden = if cfg!(feature = "mobile_ui") {
-            matches!(
-                self,
-                ElementId::Coords | ElementId::Direction | ElementId::Tps
-            )
-        } else {
-            matches!(self, ElementId::Ram | ElementId::Tps)
-        };
+        let hidden = matches!(
+            self,
+            ElementId::Coords | ElementId::Direction | ElementId::Fps | ElementId::Tps
+        ) || (!cfg!(feature = "mobile_ui") && matches!(self, ElementId::Ram));
         if hidden {
             Visibility::Hidden
         } else {
@@ -1043,6 +1039,15 @@ impl HudLayout {
     pub fn restore(&mut self, id: ElementId) {
         self.get_mut(id).visibility = Visibility::Shown;
         self.reset(id);
+    }
+
+    pub fn set_shown(&mut self, id: ElementId, on: bool) {
+        match (on, self.get(id).visibility) {
+            (true, Visibility::Removed) => self.restore(id),
+            (true, _) => self.get_mut(id).visibility = Visibility::Shown,
+            (false, Visibility::Removed) => {}
+            (false, _) => self.get_mut(id).visibility = Visibility::Hidden,
+        }
     }
 
     pub fn restore_home(&mut self, home: Home) {

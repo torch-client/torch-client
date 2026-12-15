@@ -389,8 +389,12 @@ impl Font {
                 if page_y.contains_key(file) || unreadable.contains(file) {
                     continue;
                 }
-                let img = match crate::platform::assets::open_image(file) {
-                    Ok(img) => img.to_rgba8(),
+                #[cfg(target_arch = "wasm32")]
+                let img = crate::platform::assets::open_gui_image(file);
+                #[cfg(not(target_arch = "wasm32"))]
+                let img = crate::platform::assets::open_image(file).map(|img| img.to_rgba8());
+                let img = match img {
+                    Ok(img) => img,
                     Err(e) => {
                         crate::log_warn!("font", "font page {}: {e}", file.display());
                         unreadable.push(file.clone());
@@ -491,6 +495,7 @@ impl Font {
             let layers = (rows * 16)
                 .div_ceil(UNIHEX_LAYER_SIDE)
                 .max(UNIHEX_MIN_LAYERS);
+            let layers = if layers % 6 == 0 { layers + 1 } else { layers };
             (UNIHEX_LAYER_SIDE, layers * UNIHEX_LAYER_SIDE)
         };
         let mut unihex_image = vec![0u8; unihex_w as usize * unihex_h as usize];

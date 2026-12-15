@@ -319,7 +319,8 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Command, String> {
         match &mut action {
             Some(Action::CheckShader { json: wanted, .. }) => *wanted = json,
             _ if json => {
-                return Err("`--json` only means something with `--check-shader`.".to_string());
+                let with = "`--check-shader`";
+                return Err(format!("`--json` only means something with {with}."));
             }
             _ => {}
         }

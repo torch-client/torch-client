@@ -1,5 +1,6 @@
-Torch is a Minecraft client rebuilt in Rust.
-It supports 26.2, 26.1 and 1.21.11 servers.
+Torch is a Minecraft client rebuilt from the ground up in Rust. It runs at a higher frame rate and uses less RAM than the vanilla client.
+
+It supports 26.3, 26.2, 26.1 and 1.21.11 servers.
 
 Requirements:
 - 64-bit ARM device

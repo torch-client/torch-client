@@ -193,6 +193,19 @@ pub fn send_position(
 
 #[derive(Clone, Component, Debug, Default, Eq, PartialEq)]
 pub struct LastSentInput(pub ServerboundPlayerInput);
+pub fn player_input(state: &ClientMovementState, jumping: Jumping) -> ServerboundPlayerInput {
+    let dir = state.move_direction;
+    ServerboundPlayerInput {
+        forward: dir.forward(),
+        backward: dir.backward(),
+        left: dir.left(),
+        right: dir.right(),
+        jump: *jumping,
+        shift: state.trying_to_crouch,
+        sprint: state.trying_to_sprint,
+    }
+}
+
 #[allow(clippy::type_complexity)]
 pub fn send_player_input_packet(
     mut query: Query<
@@ -207,16 +220,7 @@ pub fn send_player_input_packet(
     mut commands: Commands,
 ) {
     for (entity, physics_state, jumping, last_sent_input) in query.iter_mut() {
-        let dir = physics_state.move_direction;
-        let input = ServerboundPlayerInput {
-            forward: dir.forward(),
-            backward: dir.backward(),
-            left: dir.left(),
-            right: dir.right(),
-            jump: **jumping,
-            shift: physics_state.trying_to_crouch,
-            sprint: physics_state.trying_to_sprint,
-        };
+        let input = player_input(physics_state, *jumping);
 
         let last_sent_input = last_sent_input.cloned().unwrap_or_default();
 
@@ -264,7 +268,7 @@ pub fn send_sprinting_if_needed(
     }
 }
 
-pub(crate) fn tick_controls(mut query: Query<&mut ClientMovementState, With<HasClientLoaded>>) {
+pub fn tick_controls(mut query: Query<&mut ClientMovementState, With<HasClientLoaded>>) {
     for mut physics_state in query.iter_mut() {
         let mut forward_impulse: f32 = 0.;
         let mut left_impulse: f32 = 0.;
@@ -425,6 +429,10 @@ pub fn local_player_ai_step(
             }
         }
 
+        if physics.is_in_water() && physics_state.trying_to_crouch && !abilities.flying {
+            go_down_in_water(&mut physics);
+        }
+
         if not_controlled_camera {
             physics.x_acceleration *= 0.98;
             physics.z_acceleration *= 0.98;
@@ -440,6 +448,10 @@ pub fn local_player_ai_step(
         physics.x_acceleration = move_vector.x;
         physics.z_acceleration = move_vector.y;
     }
+}
+
+fn go_down_in_water(physics: &mut Physics) {
+    physics.velocity.y -= 0.03999999910593033;
 }
 
 fn is_moving_slowly(crouching: &Crouching, pose: Option<Pose>, is_in_water: bool) -> bool {

@@ -272,8 +272,10 @@ pub fn draw(
     let mut put = |id: ElementId, l: Line| lines[id.index()] = Some(l);
 
     let gamemode = gamemode_name(info.gamemode);
-    let inline_tag =
+    let fixed_tag =
         hud.place(ElementId::Gamemode) == Place::Fixed && hud.shown(ElementId::Gamemode);
+    let inline_tag = fixed_tag && hud.shown(ElementId::Coords);
+    let lone_tag = fixed_tag && !inline_tag;
     if hud.shown(ElementId::Coords) {
         let mut l = line(
             format!(
@@ -409,7 +411,13 @@ pub fn draw(
         let _ = sidebar;
         |_: ElementId| -> Option<(Anchor, Vec2)> { None }
     };
-    let slots = hud.arrange(vw, vh, &sizes, home_at, fixed_at);
+    if lone_tag {
+        sizes[ElementId::Coords.index()] = sizes[ElementId::Gamemode.index()];
+    }
+    let mut slots = hud.arrange(vw, vh, &sizes, home_at, fixed_at);
+    if lone_tag {
+        slots[ElementId::Gamemode.index()] = slots[ElementId::Coords.index()].take();
+    }
     for id in ElementId::ALL {
         let (Some(slot), Some(natural)) = (slots[id.index()], sizes[id.index()]) else {
             continue;
@@ -447,6 +455,9 @@ pub fn draw(
 
     #[cfg(lua_mods)]
     for i in crate::gui::hud_layout::LUA_FIRST..crate::gui::hud_layout::MOD_PANELS {
+        if crate::modules::script::is_touch_slot(i) {
+            continue;
+        }
         let id = ElementId::mod_panel_slot(i);
         hud.draw(p, vw, vh, id, |p| crate::modules::script::draw_panel(p, i));
     }

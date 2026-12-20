@@ -132,7 +132,8 @@
   "clickgui.profiles.loaded": "Loaded %s",
   "clickgui.profiles.renamed": "Renamed to %s",
   "clickgui.profiles.exported": "Copied %s to the clipboard",
+  "clickgui.profiles.downloaded": "Downloaded %s as config.json",
   "clickgui.profiles.imported": "Imported %s",
-  "clickgui.profiles.import_failed": "The clipboard does not hold a profile",
-  "clickgui.profiles.rename_failed": "Copy a new name first, then press Rename"
+  "clickgui.profiles.import_failed": "The selected file is not a valid Torch profile config",
+  "clickgui.profiles.rename_failed": "Enter a non-empty profile name"
 }

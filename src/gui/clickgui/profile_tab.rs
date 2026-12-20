@@ -1,7 +1,9 @@
 use super::kit::Tone;
 use super::mods::{CARD_PAD, ERROR, MODS_W, OK, card};
-use super::{BIND_H, ClickGuiState, Focus, INDENT, TEXT_H, TIP_LINE, Ui, Window, theme};
+use super::{BIND_H, ClickGuiState, FIELD_H, Focus, INDENT, TEXT_H, TIP_LINE, Ui, Window, theme};
+use crate::gui::ScreenCtx;
 use crate::gui::painter::Painter;
+use crate::gui::widgets::TextBox;
 use crate::lang::{tr, trf};
 use crate::modules::profiles;
 use crate::modules::registry::Mode;
@@ -30,6 +32,24 @@ const ROW_GAP: f32 = 4.0;
 
 impl ClickGuiState {
     pub(super) fn profile_window(&mut self, p: &mut Painter, ui: &Ui) {
+        if self.profile_rename.is_some() {
+            self.rename_window(p, ui);
+            return;
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        if let Some((_, bytes)) = crate::platform::upload::take_profile() {
+            match String::from_utf8(bytes)
+                .ok()
+                .and_then(|text| profiles::import(&text))
+            {
+                Some(name) => self.profile_note(true, trf!("clickgui.profiles.imported", name)),
+                None => {
+                    self.profile_note(false, tr!("clickgui.profiles.import_failed").to_string())
+                }
+            }
+        }
+
         let look = self.look;
         let active = self.focus == Focus::On(Window::Config) && self.drag.is_none();
         let Some((x, top, cw, view_h, scroll)) = self.config_shell(
@@ -69,11 +89,7 @@ impl ClickGuiState {
         let shown = saved_active
             .clone()
             .unwrap_or_else(|| tier.label().to_string());
-        let line = trf!(
-            "clickgui.profiles.active_line",
-            shown,
-            profiles::count_on()
-        );
+        let line = trf!("clickgui.profiles.active_line", shown, profiles::count_on());
         cy = self.paragraph(p, ix, cy, iw, &line, look.text_dim());
         if !self.profile_msg.is_empty() {
             let msg = self.profile_msg.clone();
@@ -189,6 +205,74 @@ impl ClickGuiState {
         self.run_profile_act(act);
     }
 
+    fn rename_window(&mut self, p: &mut Painter, ui: &Ui) {
+        let Some((name, mut field)) = self.profile_rename.take() else {
+            return;
+        };
+        let look = self.look;
+        self.band = (0.0, ui.vh);
+        p.fill(0.0, 0.0, ui.vw, ui.vh, 0xA000_0000);
+
+        let w = 170.0_f32.min(ui.vw - 16.0).max(0.0);
+        let h = 52.0;
+        let x = ((ui.vw - w) * 0.5).floor();
+        let y = ((ui.vh - h) * 0.5).floor();
+        p.rounded_rect(x, y, w, h, look.radius, look.panel());
+        p.text_centered(
+            tr!("clickgui.profiles.rename"),
+            ui.vw * 0.5,
+            y + 4.0,
+            look.text_title(),
+            look.shadow,
+        );
+
+        let ctx = ScreenCtx {
+            input: ui.input,
+            vw: ui.vw,
+            vh: ui.vh,
+        };
+        field.update(p, &ctx, x + 7.0, y + 16.0, w - 14.0, FIELD_H);
+
+        let gap = 4.0;
+        let button_w = (w - 14.0 - gap) * 0.5;
+        let by = y + 35.0;
+        let done = self.button(
+            p,
+            ui,
+            x + 7.0,
+            by,
+            button_w,
+            BIND_H,
+            tr!("lua_list.done"),
+            Tone::Primary,
+            true,
+        );
+        let cancel = self.button(
+            p,
+            ui,
+            x + 7.0 + button_w + gap,
+            by,
+            button_w,
+            BIND_H,
+            tr!("lua_list.cancel"),
+            Tone::Plain,
+            true,
+        );
+
+        if done || (field.focused && ui.input.enter) {
+            match profiles::rename(&name, &field.text) {
+                Some(new) => self.profile_note(true, trf!("clickgui.profiles.renamed", new)),
+                None => {
+                    self.profile_note(false, tr!("clickgui.profiles.rename_failed").to_string())
+                }
+            }
+        } else if cancel || ui.input.escape {
+            self.profile_msg.clear();
+        } else {
+            self.profile_rename = Some((name, field));
+        }
+    }
+
     fn profile_note(&mut self, ok: bool, text: String) {
         self.profile_msg = text;
         self.profile_ok = ok;
@@ -203,14 +287,36 @@ impl ClickGuiState {
                 let name = profiles::save_current();
                 self.profile_note(true, trf!("clickgui.profiles.saved_as", name));
             }
-            Act::Import => match profiles::import(&crate::platform::clipboard::get()) {
-                Some(name) => self.profile_note(true, trf!("clickgui.profiles.imported", name)),
-                None => self.profile_note(false, tr!("clickgui.profiles.import_failed").to_string()),
-            },
+            Act::Import => {
+                #[cfg(target_arch = "wasm32")]
+                crate::platform::upload::choose_profile();
+                #[cfg(not(target_arch = "wasm32"))]
+                match profiles::import(&crate::platform::clipboard::get()) {
+                    Some(name) => self.profile_note(true, trf!("clickgui.profiles.imported", name)),
+                    None => {
+                        self.profile_note(false, tr!("clickgui.profiles.import_failed").to_string())
+                    }
+                }
+            }
             Act::Export => {
                 let (name, text) = profiles::export_current();
-                crate::platform::clipboard::set(&text);
-                self.profile_note(true, trf!("clickgui.profiles.exported", name));
+                #[cfg(target_arch = "wasm32")]
+                match crate::platform::download::save(
+                    "config.json",
+                    text.as_bytes(),
+                    "application/json",
+                ) {
+                    Ok(()) => self.profile_note(true, trf!("clickgui.profiles.downloaded", name)),
+                    Err(e) => {
+                        crate::log_warn!("profiles", "could not download config.json: {e}");
+                        self.profile_note(false, e);
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    crate::platform::clipboard::set(&text);
+                    self.profile_note(true, trf!("clickgui.profiles.exported", name));
+                }
             }
             Act::LoadTier(mode) => {
                 profiles::load_tier(mode);
@@ -225,11 +331,12 @@ impl ClickGuiState {
                 let name = profiles::save_tier_copy(mode);
                 self.profile_note(true, trf!("clickgui.profiles.saved_as", name));
             }
-            Act::Rename(name) => match profiles::rename(&name, &crate::platform::clipboard::get())
-            {
-                Some(new) => self.profile_note(true, trf!("clickgui.profiles.renamed", new)),
-                None => self.profile_note(false, tr!("clickgui.profiles.rename_failed").to_string()),
-            },
+            Act::Rename(name) => {
+                let mut field = TextBox::bordered(24, "");
+                field.set_text(&name);
+                field.focus();
+                self.profile_rename = Some((name, field));
+            }
             Act::Delete(name) => {
                 profiles::delete(&name);
                 self.profile_msg.clear();

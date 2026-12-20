@@ -784,6 +784,8 @@ pub struct ClickGuiState {
     #[cfg(lua_mods)]
     profile_ok: bool,
     #[cfg(lua_mods)]
+    profile_rename: Option<(String, TextBox)>,
+    #[cfg(lua_mods)]
     mod_selected: Option<String>,
     #[cfg(lua_mods)]
     mod_detail_h: f32,
@@ -860,6 +862,8 @@ impl Default for ClickGuiState {
             profile_msg: String::new(),
             #[cfg(lua_mods)]
             profile_ok: true,
+            #[cfg(lua_mods)]
+            profile_rename: None,
             #[cfg(lua_mods)]
             mod_selected: None,
             #[cfg(lua_mods)]
@@ -999,6 +1003,11 @@ impl ClickGuiState {
             }
             #[cfg(lua_mods)]
             self.relabel_mod_editor();
+        }
+        #[cfg(lua_mods)]
+        if self.tab == Tab::Profile && self.profile_rename.is_some() {
+            self.profile_window(p, ui);
+            return;
         }
         self.top_bar(p, ui);
         match self.tab {

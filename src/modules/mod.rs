@@ -77,6 +77,8 @@ pub mod pathfinder;
 pub mod pearl_catch;
 #[cfg(feature = "click_gui")]
 pub mod persist;
+#[cfg(feature = "click_gui")]
+pub mod profiles;
 pub mod place;
 pub mod player_esp;
 pub mod reach;

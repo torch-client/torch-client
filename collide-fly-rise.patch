@@ -1,0 +1,146 @@
+From 5b92eaebfed09375a29b0849bdbde4d89f36d8a1 Mon Sep 17 00:00:00 2001
+From: claude <claude@example.com>
+Date: Sun, 20 Dec 2026 12:44:56 +0000
+Subject: [PATCH] Collide fly: Rise-style speed, held height
+
+---
+ lang/en_us/modules.json |  4 +++-
+ src/modules/flight.rs   | 32 ++++++++++++++++++++++----------
+ src/modules/registry.rs | 13 +++++++++----
+ src/play/flight.rs      |  2 +-
+ 4 files changed, 35 insertions(+), 16 deletions(-)
+
+diff --git a/lang/en_us/modules.json b/lang/en_us/modules.json
+index c8b244e..9bc5b96 100644
+--- a/lang/en_us/modules.json
++++ b/lang/en_us/modules.json
+@@ -977,9 +977,11 @@
+     "modules.flight.name": "Flight",
+     "modules.flight.desc": "Flies without the server having granted it, at creative speed",
+     "modules.flight.MODE.name": "Mode",
+-    "modules.flight.MODE.tip": "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight. Collide is Velocity that also reports you as standing on the ground",
++    "modules.flight.MODE.tip": "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight. Collide holds your height, sets your speed outright and reports you as standing on the ground",
+     "modules.flight.SPEED.name": "Speed",
+     "modules.flight.SPEED.tip": "Flying speed, where 0.05 is what creative mode gives you and sprinting doubles it. Velocity moves ten times this a tick, fifteen sprinting",
++    "modules.flight.COLLIDE_SPEED.name": "Collide speed",
++    "modules.flight.COLLIDE_SPEED.tip": "Blocks a tick you move along your keys in Collide mode, set outright with no build-up. Your height is held still",
+     "modules.flight.VERTICAL_SPEED_MATCH.name": "Vertical speed match",
+     "modules.flight.VERTICAL_SPEED_MATCH.tip": "Rise and sink at ten times Speed, as fast as you move across, instead of five",
+     "modules.flight.NO_SNEAK.name": "No sneak",
+diff --git a/src/modules/flight.rs b/src/modules/flight.rs
+index e57b7ea..aec0f7f 100644
+--- a/src/modules/flight.rs
++++ b/src/modules/flight.rs
+@@ -32,11 +32,14 @@ pub struct VelocityFly {
+     pub vertical: f64,
+     pub no_sneak: bool,
+     pub drop: bool,
+-    pub ground: bool,
++    pub collide: bool,
+ }
+ 
+ impl VelocityFly {
+     pub fn air_speed(&self, sprinting: bool) -> f32 {
++        if self.collide {
++            return self.speed;
++        }
+         self.speed * if sprinting { 15.0 } else { 10.0 }
+     }
+ }
+@@ -86,19 +89,28 @@ pub fn poll() -> State {
+         return State::Release;
+     }
+ 
+-    let speed = s.num(setting::SPEED);
++    let collide = fly == FlyMode::Collide;
++    let speed = if collide {
++        s.num(setting::COLLIDE_SPEED)
++    } else {
++        s.num(setting::SPEED)
++    };
+     let velocity = |drop: bool| {
+         State::Velocity(VelocityFly {
+             speed,
+-            vertical: f64::from(speed)
+-                * if s.flag(setting::VERTICAL_SPEED_MATCH) {
+-                    10.0
+-                } else {
+-                    5.0
+-                },
++            vertical: if collide {
++                0.0
++            } else {
++                f64::from(speed)
++                    * if s.flag(setting::VERTICAL_SPEED_MATCH) {
++                        10.0
++                    } else {
++                        5.0
++                    }
++            },
+             no_sneak: s.flag(setting::NO_SNEAK),
+             drop,
+-            ground: fly == FlyMode::Collide,
++            collide,
+         })
+     };
+     let mode = s.choice(setting::ANTI_KICK);
+@@ -142,7 +154,7 @@ pub fn forcing() -> bool {
+ pub fn no_sneak() -> bool {
+     let s = store();
+     s.enabled(Id::Flight)
+-        && s.choice(setting::MODE).velocity_based()
++        && s.choice(setting::MODE) == FlyMode::Velocity
+         && s.flag(setting::NO_SNEAK)
+ }
+ 
+diff --git a/src/modules/registry.rs b/src/modules/registry.rs
+index 20bcc75..9c56a3d 100644
+--- a/src/modules/registry.rs
++++ b/src/modules/registry.rs
+@@ -636,9 +636,11 @@ const BETTER_TOOLTIPS_KEYBIND: Show = Show::is(
+ );
+ const BETTER_TOOLTIPS_MAPS: Show = Show::On(offset_of(better_tooltips::MAPS.0));
+ 
+-const FLIGHT_VELOCITY: Show = Show::is(
++const FLIGHT_VELOCITY: Show = Show::is(flight::MODE.0, &[FlyMode::Velocity as u8]);
++const FLIGHT_COLLIDE: Show = Show::is(flight::MODE.0, &[FlyMode::Collide as u8]);
++const FLIGHT_STANDARD: Show = Show::is(
+     flight::MODE.0,
+-    &[FlyMode::Velocity as u8, FlyMode::Collide as u8],
++    &[FlyMode::Abilities as u8, FlyMode::Velocity as u8],
+ );
+ const FLIGHT_SCROLL: Show = Show::On(offset_of(flight::SCROLL_BOOST.0));
+ const DASH_AUTO: Show = Show::On(offset_of(dash::AUTO_BOOST.0));
+@@ -2275,11 +2277,14 @@ modules! {
+     Flight / flight: Movement, Blatant,
+         "Flies without the server having granted it, at creative speed" {
+         MODE: "Mode",
+-            "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight. Collide is Velocity that also reports you as standing on the ground",
++            "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight. Collide holds your height, sets your speed outright and reports you as standing on the ground",
+             Enum<FlyMode> { default: FlyMode::Abilities };
+         SPEED: "Speed",
+             "Flying speed, where 0.05 is what creative mode gives you and sprinting doubles it. Velocity moves ten times this a tick, fifteen sprinting",
+-            Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 };
++            Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 } if FLIGHT_STANDARD;
++        COLLIDE_SPEED: "Collide speed",
++            "Blocks a tick you move along your keys in Collide mode, set outright with no build-up. Your height is held still",
++            Slider { min: 0.1, max: 10.0, value: 1.0, decimals: 1 } if FLIGHT_COLLIDE;
+         VERTICAL_SPEED_MATCH: "Vertical speed match",
+             "Rise and sink at ten times Speed, as fast as you move across, instead of five",
+             Toggle { on: false } if FLIGHT_VELOCITY;
+diff --git a/src/play/flight.rs b/src/play/flight.rs
+index 1916d76..7692759 100644
+--- a/src/play/flight.rs
++++ b/src/play/flight.rs
+@@ -456,7 +456,7 @@ pub(crate) fn flight_claim_ground(
+     let module::State::Velocity(fly) = demand.0 else {
+         return;
+     };
+-    if !fly.ground || crate::client::tracking::local_vehicle_id().is_some() {
++    if !fly.collide || crate::client::tracking::local_vehicle_id().is_some() {
+         return;
+     }
+     for (entity, mut physics, gamemode) in &mut query {
+-- 
+2.43.0
+

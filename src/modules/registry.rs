@@ -637,6 +637,11 @@ const BETTER_TOOLTIPS_KEYBIND: Show = Show::is(
 const BETTER_TOOLTIPS_MAPS: Show = Show::On(offset_of(better_tooltips::MAPS.0));
 
 const FLIGHT_VELOCITY: Show = Show::is(flight::MODE.0, &[FlyMode::Velocity as u8]);
+const FLIGHT_COLLIDE: Show = Show::is(flight::MODE.0, &[FlyMode::Collide as u8]);
+const FLIGHT_STANDARD: Show = Show::is(
+    flight::MODE.0,
+    &[FlyMode::Abilities as u8, FlyMode::Velocity as u8],
+);
 const FLIGHT_SCROLL: Show = Show::On(offset_of(flight::SCROLL_BOOST.0));
 const DASH_AUTO: Show = Show::On(offset_of(dash::AUTO_BOOST.0));
 const LUNGE_SWAP_SETTLE: Show = Show::is(lunge_swap::CARRIER.0, &[Carrier::Empty as u8]);
@@ -2272,11 +2277,14 @@ modules! {
     Flight / flight: Movement, Blatant,
         "Flies without the server having granted it, at creative speed" {
         MODE: "Mode",
-            "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight",
+            "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight. Collide holds your height, sets your speed outright and reports you as standing on the ground",
             Enum<FlyMode> { default: FlyMode::Abilities };
         SPEED: "Speed",
             "Flying speed, where 0.05 is what creative mode gives you and sprinting doubles it. Velocity moves ten times this a tick, fifteen sprinting",
-            Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 };
+            Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 } if FLIGHT_STANDARD;
+        COLLIDE_SPEED: "Collide speed",
+            "Blocks a tick you move along your keys in Collide mode, set outright with no build-up. Your height is held still",
+            Slider { min: 0.1, max: 10.0, value: 1.0, decimals: 1 } if FLIGHT_COLLIDE;
         VERTICAL_SPEED_MATCH: "Vertical speed match",
             "Rise and sink at ten times Speed, as fast as you move across, instead of five",
             Toggle { on: false } if FLIGHT_VELOCITY;

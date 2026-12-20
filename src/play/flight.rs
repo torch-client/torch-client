@@ -58,6 +58,9 @@ impl Default for FlightDemand {
     }
 }
 
+#[derive(Resource, Default)]
+pub(crate) struct CollideGround(Vec<Entity>);
+
 pub struct FlightPlugin;
 
 impl Plugin for FlightPlugin {
@@ -66,6 +69,7 @@ impl Plugin for FlightPlugin {
             .init_resource::<JustToggledFlight>()
             .init_resource::<FlightDemand>()
             .init_resource::<SunkPosition>()
+            .init_resource::<CollideGround>()
             .add_systems(
                 GameTick,
                 (
@@ -83,6 +87,12 @@ impl Plugin for FlightPlugin {
                         .after(flight_post_travel)
                         .after(azalea::movement::send_sprinting_if_needed)
                         .before(azalea::movement::send_position),
+                    flight_claim_ground
+                        .after(PhysicsSystems)
+                        .after(flight_post_travel)
+                        .after(flight_sink)
+                        .before(azalea::movement::send_position),
+                    flight_restore_ground.after(azalea::movement::send_position),
                     flight_anti_kick
                         .after(azalea::movement::send_position)
                         .before(azalea::pathfinder::PathfinderSystems),
@@ -432,6 +442,46 @@ pub(crate) fn flight_sink(
         **position = lowered;
         sunk.0 = Some((entity, real, lowered.y));
     }
+}
+
+pub(crate) fn flight_claim_ground(
+    mut query: Query<
+        (Entity, &mut Physics, Option<&GameMode>),
+        (With<LocalEntity>, With<HasClientLoaded>),
+    >,
+    demand: Res<FlightDemand>,
+    mut claimed: ResMut<CollideGround>,
+) {
+    claimed.0.clear();
+    let module::State::Velocity(fly) = demand.0 else {
+        return;
+    };
+    if !fly.collide || crate::client::tracking::local_vehicle_id().is_some() {
+        return;
+    }
+    for (entity, mut physics, gamemode) in &mut query {
+        if physics.on_ground() || is_spectator(gamemode) {
+            continue;
+        }
+        physics.set_on_ground(true);
+        claimed.0.push(entity);
+    }
+}
+
+pub(crate) fn flight_restore_ground(
+    mut query: Query<(Entity, &mut Physics), With<LocalEntity>>,
+    mut claimed: ResMut<CollideGround>,
+) {
+    if claimed.0.is_empty() {
+        return;
+    }
+    for (entity, mut physics) in &mut query {
+        if claimed.0.contains(&entity) {
+            physics.set_on_ground(false);
+            physics.set_last_on_ground(false);
+        }
+    }
+    claimed.0.clear();
 }
 
 pub(crate) fn flight_anti_kick(

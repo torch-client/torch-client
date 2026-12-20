@@ -32,10 +32,14 @@ pub struct VelocityFly {
     pub vertical: f64,
     pub no_sneak: bool,
     pub drop: bool,
+    pub collide: bool,
 }
 
 impl VelocityFly {
     pub fn air_speed(&self, sprinting: bool) -> f32 {
+        if self.collide {
+            return self.speed;
+        }
         self.speed * if sprinting { 15.0 } else { 10.0 }
     }
 }
@@ -44,6 +48,13 @@ options! {
     pub enum FlyMode {
         Abilities = "Abilities",
         Velocity = "Velocity",
+        Collide = "Collide",
+    }
+}
+
+impl FlyMode {
+    pub fn velocity_based(self) -> bool {
+        matches!(self, FlyMode::Velocity | FlyMode::Collide)
     }
 }
 
@@ -73,29 +84,39 @@ pub fn poll() -> State {
     }
 
     let fly = s.choice(setting::MODE);
-    if LAST_MODE.swap(fly as u8, Relaxed) != fly as u8 && fly == FlyMode::Velocity {
+    if LAST_MODE.swap(fly as u8, Relaxed) != fly as u8 && fly.velocity_based() {
         idle();
         return State::Release;
     }
 
-    let speed = s.num(setting::SPEED);
+    let collide = fly == FlyMode::Collide;
+    let speed = if collide {
+        s.num(setting::COLLIDE_SPEED)
+    } else {
+        s.num(setting::SPEED)
+    };
     let velocity = |drop: bool| {
         State::Velocity(VelocityFly {
             speed,
-            vertical: f64::from(speed)
-                * if s.flag(setting::VERTICAL_SPEED_MATCH) {
-                    10.0
-                } else {
-                    5.0
+            vertical: if collide {
+                0.0
+            } else {
+                f64::from(speed)
+                    * if s.flag(setting::VERTICAL_SPEED_MATCH) {
+                        10.0
+                    } else {
+                        5.0
+                    }
                 },
             no_sneak: s.flag(setting::NO_SNEAK),
             drop,
+            collide,
         })
     };
     let mode = s.choice(setting::ANTI_KICK);
     if mode == AntiKick::Off {
         idle();
-        return if fly == FlyMode::Velocity {
+        return if fly.velocity_based() {
             velocity(false)
         } else {
             State::On(speed)
@@ -114,7 +135,7 @@ pub fn poll() -> State {
     SINK.store(sink && mode == AntiKick::Packet, Relaxed);
     let drop = window && mode == AntiKick::Drop;
     match fly {
-        FlyMode::Velocity => velocity(drop),
+        FlyMode::Velocity | FlyMode::Collide => velocity(drop),
         FlyMode::Abilities if drop => State::Drop,
         FlyMode::Abilities => State::On(speed),
     }

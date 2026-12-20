@@ -2421,6 +2421,9 @@ modules! {
             Toggle { on: true };
     }
 
+    Sprint / sprint: Movement, Legit,
+        "Always Sprint" {}
+
     NoFall / no_fall: Movement, Blatant,
         "Reports you as standing on the ground while you fall, so the server charges no fall damage" {
         PAUSE_ON_MACE: "Pause on mace",

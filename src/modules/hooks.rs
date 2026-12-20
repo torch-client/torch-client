@@ -5,7 +5,7 @@ use super::{
     aim_assist, auto_anchor, auto_bow, auto_cart, auto_mace, auto_mine, auto_totem, auto_walk,
     auto_web, auto_wind_charge, builder, crystal_aura, crystal_macro, elytra_fly, escape_web,
     farmer, kill_aura, ore_miner, pathfinder, pearl_catch, safe_anchor, scaffold, sneak,
-    sprint_reset,
+    sprint, sprint_reset,
 };
 use crate::session::{SharedMutex, SharedState};
 
@@ -133,6 +133,7 @@ pub fn look_delta(
 
 pub fn shapes_movement() -> bool {
     sneak::enabled()
+        || sprint::enabled()
         || auto_mine::enabled()
         || auto_walk::enabled()
         || builder::fly_keys() != 0
@@ -155,6 +156,9 @@ pub fn move_flags(s: &SharedState, keys: u8) -> u8 {
     flags |= elytra_fly::fly_keys();
     if flags & crate::session::MOVE_SNEAK != 0 && super::flight::no_sneak() {
         flags = flags & !crate::session::MOVE_SNEAK | crate::session::MOVE_DESCEND;
+    }
+    if sprint::enabled() {
+        flags |= sprint::flags(flags);
     }
     flags
 }

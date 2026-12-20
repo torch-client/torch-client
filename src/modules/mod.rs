@@ -94,6 +94,7 @@ pub mod sound_esp;
 pub mod spam;
 pub mod special;
 pub mod speed;
+pub mod sprint;
 pub mod sprint_reset;
 #[cfg(feature = "click_gui")]
 mod store;

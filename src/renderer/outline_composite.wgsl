@@ -57,16 +57,24 @@ fn block_range(p: vec2<i32>) -> vec2<f32> {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = vec2<i32>(in.clip_position.xy);
-    let fill = params.x;
-    let outline_on = params.y;
+    let fill = 0.0;
+    let outline_on = 1.0;
+    let skin_mode = params.z > 0.5;
     let range = block_range(p);
     if range.y < 0.125 {
         discard;
     }
-    if range.x > 0.875 && fill <= 0.0 {
+    if !skin_mode && range.x > 0.875 && fill <= 0.0 {
         discard;
     }
     let hi = vec2<i32>(textureDimensions(glow_texture)) - vec2<i32>(1, 1);
+    if skin_mode {
+        let c = load(p, hi);
+        if c.a < 0.5 {
+            discard;
+        }
+        return c;
+    }
 
     var v_rgb = vec3(0.0);
     var v_a = 0.0;

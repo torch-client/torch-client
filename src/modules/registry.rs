@@ -1,7 +1,7 @@
 use std::ops::Range;
 
-use super::attribute_swap::SwapMode;
 use super::array_list::ListSort;
+use super::attribute_swap::SwapMode;
 use super::auto_armor::ArmorProtection;
 use super::auto_bow::ShootMode;
 use super::auto_eat::EatWhen;
@@ -36,6 +36,7 @@ use super::replay_recorder::ReplayFormat;
 use super::scaffold::{BlockFilter, ScaffoldMode, Tower};
 use super::seed_cracker::CrackMode;
 use super::throws::ThrowRotate;
+use super::viewmodel::ActiveSwingMode;
 use crate::gui::keybinds::Bound;
 use crate::lang::Key;
 use bevy::input::keyboard::KeyCode;
@@ -1498,6 +1499,19 @@ modules! {
             Slider { min: 1.0, max: 100.0, value: 9.0, decimals: 0 } if MACE_KILL_TOTEM;
     }
 
+    ShieldBreaker / shield_breaker: Combat, Blatant,
+        "Swaps to an axe for a hit against a player blocking with a shield" {
+        SWAP_BACK: "Swap back",
+            "Return to the held hotbar slot after the axe hit",
+            Toggle { on: true };
+        DELAY: "Delay",
+            "Ticks to wait before swapping back",
+            Slider { min: 0.0, max: 5.0, value: 0.0, decimals: 0 } if Show::On(offset_of(shield_breaker::SWAP_BACK.0));
+        ONLY_PLAYERS: "Only players",
+            "Only swap for players blocking with a shield",
+            Toggle { on: true };
+    }
+
     KillAura / kill_aura: Combat, Blatant,
         "Attacks chosen entities around you" {
         TARGETS: "Targets",
@@ -1954,65 +1968,94 @@ modules! {
 
     Viewmodel / viewmodel: Render, Legit,
         "Moves, turns and resizes the items and hands you see in first person" {
-        MAIN_X: "Main X",
-            "Moves your main hand sideways, positive is right",
-            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
-        MAIN_Y: "Main Y",
-            "Moves your main hand up, negative is down",
-            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
-        MAIN_Z: "Main Z",
-            "Moves your main hand forward, negative is away from you",
-            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
-        MAIN_ROT_X: "Main rotate X",
-            "Tilts your main hand forward or back, in degrees",
-            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
-        MAIN_ROT_Y: "Main rotate Y",
-            "Turns your main hand left or right, in degrees",
-            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
-        MAIN_ROT_Z: "Main rotate Z",
-            "Rolls your main hand, in degrees",
-            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
-        MAIN_SCALE: "Main scale",
+        MAIN_SCALE: "Main hand Scale",
             "Size of the item in your main hand",
-            Slider { min: 0.1, max: 2.0, value: 1.0, decimals: 2 };
-        OFF_X: "Off X",
-            "Moves your off hand sideways, positive is right",
-            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
-        OFF_Y: "Off Y",
-            "Moves your off hand up, negative is down",
-            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
-        OFF_Z: "Off Z",
-            "Moves your off hand forward, negative is away from you",
-            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
-        OFF_ROT_X: "Off rotate X",
-            "Tilts your off hand forward or back, in degrees",
-            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
-        OFF_ROT_Y: "Off rotate Y",
-            "Turns your off hand left or right, in degrees",
-            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
-        OFF_ROT_Z: "Off rotate Z",
-            "Rolls your off hand, in degrees",
-            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
-        OFF_SCALE: "Off scale",
+            Slider { min: 0.1, max: 3.0, value: 1.0, decimals: 2 };
+        MAIN_X: "Main hand Position X",
+            "Moves your main hand sideways, positive is right",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        MAIN_Y: "Main hand Position Y",
+            "Moves your main hand up, negative is down",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        MAIN_Z: "Main hand Position Z",
+            "Moves your main hand forward, negative is away from you",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        MAIN_ROT_X: "Main hand Rotation X (Pitch)",
+            "Tilts your main hand forward or back, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        MAIN_ROT_Y: "Main hand Rotation Y (Yaw)",
+            "Turns your main hand left or right, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        MAIN_ROT_Z: "Main hand Rotation Z (Roll)",
+            "Rolls your main hand, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        OFF_SCALE: "Off hand Scale",
             "Size of the item in your off hand",
-            Slider { min: 0.1, max: 2.0, value: 1.0, decimals: 2 };
-        EMPTY_HAND: "Empty hand",
+            Slider { min: 0.1, max: 3.0, value: 1.0, decimals: 2 };
+        OFF_X: "Off hand Position X",
+            "Moves your off hand sideways, positive is right",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        OFF_Y: "Off hand Position Y",
+            "Moves your off hand up, negative is down",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        OFF_Z: "Off hand Position Z",
+            "Moves your off hand forward, negative is away from you",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        OFF_ROT_X: "Off hand Rotation X (Pitch)",
+            "Tilts your off hand forward or back, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        OFF_ROT_Y: "Off hand Rotation Y (Yaw)",
+            "Turns your off hand left or right, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        OFF_ROT_Z: "Off hand Rotation Z (Roll)",
+            "Rolls your off hand, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        EMPTY_HAND: "Transforms Empty hand",
             "Also move a hand that holds nothing",
+            Toggle { on: false };
+        SWING_MODE: "Swing dynamics Active swing mode",
+            "Default uses the normal swing. Alternative uses a fixed slash pose",
+            Enum<ActiveSwingMode> { default: ActiveSwingMode::Default };
+        SPEED_MODIFIER: "Swing dynamics Speed modifier (ticks)",
+            "Add ticks to your own swing duration after Animations applies its speed scale",
+            Slider { min: -20.0, max: 20.0, value: 0.0, decimals: 0 };
+        MAIN_OFFSET: "Swing dynamics Main hand offset",
+            "Start a main hand swing this far through its animation",
+            Slider { min: 0.0, max: 1.0, value: 0.0, decimals: 2 };
+        OFF_OFFSET: "Swing dynamics Off hand offset",
+            "Start an off hand swing this far through its animation",
+            Slider { min: 0.0, max: 1.0, value: 0.0, decimals: 2 };
+        DISABLE_SWING: "Swing dynamics Disable swing animation",
+            "Stop the first-person hand swing animation",
+            Toggle { on: false };
+        CUSTOM_ANIMATION: "Consumables Enable custom animation",
+            "Scale the eating and drinking motion with the intensity controls",
+            Toggle { on: false };
+        DISABLE_VANILLA_ANIMATION: "Consumables Disable vanilla animation",
+            "When custom animation is off, remove eating and drinking motion",
+            Toggle { on: false };
+        INTENSITY_X: "Consumables Intensity X",
+            "Scale the eating and drinking motion on the X axis",
+            Slider { min: 0.0, max: 3.0, value: 1.0, decimals: 2 };
+        INTENSITY_Y: "Consumables Intensity Y",
+            "Scale the eating and drinking motion on the Y axis",
+            Slider { min: 0.0, max: 3.0, value: 1.0, decimals: 2 };
+        OLD_ANIMATIONS: "Misc Old 1.8 animations",
+            "Use the old sword blocking pose and allow swings while using items",
+            Toggle { on: false };
+        IDLE_SWORD_SLASH: "Misc Idle sword slash pose",
+            "Hold swords in the Alternative slash pose even when not swinging",
+            Toggle { on: false };
+        DISABLE_EQUIP_ANIMATION: "Misc Disable item equip animation",
+            "Keep hands raised fully when switching items",
+            Toggle { on: false };
+        HIDE_HAND_MODELS: "Misc Hide hand models completely",
+            "Hide first-person arm meshes while keeping held items visible",
             Toggle { on: false };
     }
 
     Chams / chams: Render, Legit,
-        "Draws other players through terrain as a solid colour" {
-        COLOR: "Color",
-            "Colour of the fill and the outline",
-            Enum<Tint> { default: Tint::Accent };
-        FILL: "Fill",
-            "How solid the colour is, 0 leaves only the outline",
-            Slider { min: 0.0, max: 100.0, value: 45.0, decimals: 0 };
-        OUTLINE: "Outline",
-            "Draw an edge around each player",
-            Toggle { on: true };
-    }
+        "Shows other players through walls with their normal appearance" {}
 
     VillagerEsp / villager_esp: Render, Legit,
         "Draws villagers through terrain, so you can find them from far away" {

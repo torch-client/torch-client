@@ -1,4 +1,4 @@
-use super::registry::{Id, chams as setting, options};
+use super::registry::{Id, options};
 use super::store;
 
 options! {
@@ -26,21 +26,6 @@ impl Tint {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Config {
-    pub argb: u32,
-    pub fill: f32,
-    pub outline: bool,
-}
-
-pub fn config() -> Option<Config> {
-    let s = store();
-    if !s.enabled(Id::Chams) {
-        return None;
-    }
-    Some(Config {
-        argb: 0xFF00_0000 | s.choice(setting::COLOR).rgb(),
-        fill: (s.num(setting::FILL) / 100.0).clamp(0.0, 1.0),
-        outline: s.flag(setting::OUTLINE),
-    })
+pub fn enabled() -> bool {
+    store().enabled(Id::Chams)
 }

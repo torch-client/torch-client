@@ -1,5 +1,13 @@
-use super::registry::{Id, viewmodel as setting};
+use super::registry::{Id, options, viewmodel as setting};
 use super::store;
+use crate::entities::living::SwingAnimation;
+
+options! {
+    pub enum ActiveSwingMode {
+        Default = "Default",
+        Alternative = "Alternative",
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
@@ -46,4 +54,76 @@ pub fn pose(main_hand: bool, holding: bool) -> Option<Pose> {
             scale: s.num(setting::OFF_SCALE),
         }
     })
+}
+
+pub fn active_swing_mode() -> ActiveSwingMode {
+    let s = store();
+    if s.enabled(Id::Viewmodel) {
+        s.choice(setting::SWING_MODE)
+    } else {
+        ActiveSwingMode::Default
+    }
+}
+
+pub fn speed_modifier(animation: SwingAnimation) -> SwingAnimation {
+    let s = store();
+    if !s.enabled(Id::Viewmodel) {
+        return animation;
+    }
+    let ticks = s.num(setting::SPEED_MODIFIER) as i32;
+    SwingAnimation {
+        duration: (animation.duration + ticks).max(1),
+        ..animation
+    }
+}
+
+pub fn swing_offset(main_hand: bool) -> f32 {
+    let s = store();
+    if !s.enabled(Id::Viewmodel) {
+        return 0.0;
+    }
+    s.num(if main_hand {
+        setting::MAIN_OFFSET
+    } else {
+        setting::OFF_OFFSET
+    })
+}
+
+pub fn disable_swing() -> bool {
+    let s = store();
+    s.enabled(Id::Viewmodel) && s.flag(setting::DISABLE_SWING)
+}
+
+pub fn old_animations() -> bool {
+    let s = store();
+    s.enabled(Id::Viewmodel) && s.flag(setting::OLD_ANIMATIONS)
+}
+
+pub fn idle_sword_slash() -> bool {
+    let s = store();
+    s.enabled(Id::Viewmodel) && s.flag(setting::IDLE_SWORD_SLASH)
+}
+
+pub fn disable_equip_animation() -> bool {
+    let s = store();
+    s.enabled(Id::Viewmodel) && s.flag(setting::DISABLE_EQUIP_ANIMATION)
+}
+
+pub fn hide_hand_models() -> bool {
+    let s = store();
+    s.enabled(Id::Viewmodel) && s.flag(setting::HIDE_HAND_MODELS)
+}
+
+pub fn eat_intensity() -> Option<(f32, f32)> {
+    let s = store();
+    if !s.enabled(Id::Viewmodel) {
+        return Some((1.0, 1.0));
+    }
+    if s.flag(setting::CUSTOM_ANIMATION) {
+        Some((s.num(setting::INTENSITY_X), s.num(setting::INTENSITY_Y)))
+    } else if s.flag(setting::DISABLE_VANILLA_ANIMATION) {
+        None
+    } else {
+        Some((1.0, 1.0))
+    }
 }

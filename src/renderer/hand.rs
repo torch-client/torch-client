@@ -377,20 +377,28 @@ fn swing_arm(c: &mut Chain, attack: f32, invert: f32) {
     apply_item_arm_attack_transform(c, invert, attack);
 }
 
-fn apply_eat_transform(c: &mut Chain, invert: f32, curr_usage_time: f32, use_duration: f32) {
+fn apply_eat_transform(
+    c: &mut Chain,
+    invert: f32,
+    curr_usage_time: f32,
+    use_duration: f32,
+    intensity_x: f32,
+    intensity_y: f32,
+) {
     let scaled_usage_time = curr_usage_time / use_duration;
     if scaled_usage_time < EAT_EXTRA_JIGGLE_CUTOFF {
-        let jiggle = ((curr_usage_time / 4.0 * PI).cos() * EAT_EXTRA_JIGGLE_SCALE).abs();
+        let jiggle =
+            ((curr_usage_time / 4.0 * PI).cos() * EAT_EXTRA_JIGGLE_SCALE).abs() * intensity_y;
         c.translate(0.0, jiggle, 0.0);
     }
     let eat_jiggle = 1.0 - scaled_usage_time.powf(EAT_JIGGLE_EXPONENT);
     c.translate(
-        eat_jiggle * EAT_JIGGLE_X_POS_SCALE * invert,
-        eat_jiggle * EAT_JIGGLE_Y_POS_SCALE,
+        eat_jiggle * EAT_JIGGLE_X_POS_SCALE * invert * intensity_x,
+        eat_jiggle * EAT_JIGGLE_Y_POS_SCALE * intensity_y,
         eat_jiggle * EAT_JIGGLE_Z_POS_SCALE,
     );
-    c.rot_y(invert * eat_jiggle * EAT_JIGGLE_Y_ROT_AMOUNT);
-    c.rot_x(eat_jiggle * EAT_JIGGLE_X_ROT_AMOUNT);
+    c.rot_y(invert * eat_jiggle * EAT_JIGGLE_Y_ROT_AMOUNT * intensity_y);
+    c.rot_x(eat_jiggle * EAT_JIGGLE_X_ROT_AMOUNT * intensity_x);
     c.rot_z(invert * eat_jiggle * EAT_JIGGLE_Z_ROT_AMOUNT);
 }
 
@@ -534,6 +542,29 @@ fn arm_with_item(f: &HandFrame) -> Chain {
     let invert = f.invert();
     apply_view_lag(&mut c, f);
 
+    let sword = f.item.id.ends_with("_sword");
+    let alternative = crate::modules::viewmodel::active_swing_mode()
+        == crate::modules::viewmodel::ActiveSwingMode::Alternative;
+    if (alternative && f.attack > 0.0) || (sword && crate::modules::viewmodel::idle_sword_slash()) {
+        apply_item_arm_transform(&mut c, invert, 0.0);
+        c.rot_x(50.0);
+        c.rot_y(-60.0);
+        c.rot_z(110.0 + 20.0 * (f.attack.sqrt() * PI).sin());
+        return c;
+    }
+
+    if sword && f.using && crate::modules::viewmodel::old_animations() {
+        apply_item_arm_transform(&mut c, invert, f.inverse_arm_height);
+        c.translate(invert * -0.141_421_36, 0.08, 0.141_421_36);
+        c.rot_x(-102.25);
+        c.rot_y(invert * 13.365);
+        c.rot_z(invert * 78.05);
+        if f.attack > 0.0 {
+            apply_hand_swing(&mut c, f, invert);
+        }
+        return c;
+    }
+
     if f.item.id == "crossbow" {
         apply_item_arm_transform(&mut c, invert, f.inverse_arm_height);
         if f.using && !f.item.charged {
@@ -552,6 +583,9 @@ fn arm_with_item(f: &HandFrame) -> Chain {
                 c.rot_y(invert * 10.0);
             }
         }
+        if crate::modules::viewmodel::old_animations() && f.using && f.attack > 0.0 {
+            apply_hand_swing(&mut c, f, invert);
+        }
         return c;
     }
 
@@ -566,7 +600,17 @@ fn arm_with_item(f: &HandFrame) -> Chain {
         match animation {
             UseAnimation::Eat | UseAnimation::Drink => {
                 let duration = use_duration_ticks(f.item.id);
-                apply_eat_transform(&mut c, invert, f.curr_usage_time(duration), duration);
+                if let Some((intensity_x, intensity_y)) = crate::modules::viewmodel::eat_intensity()
+                {
+                    apply_eat_transform(
+                        &mut c,
+                        invert,
+                        f.curr_usage_time(duration),
+                        duration,
+                        intensity_x,
+                        intensity_y,
+                    );
+                }
                 apply_item_arm_transform(&mut c, invert, f.inverse_arm_height);
             }
             UseAnimation::Block => {
@@ -615,6 +659,9 @@ fn arm_with_item(f: &HandFrame) -> Chain {
             | UseAnimation::Spyglass
             | UseAnimation::TootHorn => {}
         }
+        if crate::modules::viewmodel::old_animations() && f.attack > 0.0 {
+            apply_hand_swing(&mut c, f, invert);
+        }
         return c;
     }
 
@@ -627,12 +674,16 @@ fn arm_with_item(f: &HandFrame) -> Chain {
     }
 
     apply_item_arm_transform(&mut c, invert, f.inverse_arm_height);
+    apply_hand_swing(&mut c, f, invert);
+    c
+}
+
+fn apply_hand_swing(c: &mut Chain, f: &HandFrame, invert: f32) {
     match f.swing {
         None | Some(SwingKind::None) => {}
-        Some(SwingKind::Whack) => swing_arm(&mut c, f.attack, invert),
-        Some(SwingKind::Stab) => spear_attack_transform(&mut c, invert, f.attack),
+        Some(SwingKind::Whack) => swing_arm(c, f.attack, invert),
+        Some(SwingKind::Stab) => spear_attack_transform(c, invert, f.attack),
     }
-    c
 }
 
 fn apply_view_lag(c: &mut Chain, f: &HandFrame) {
@@ -1541,7 +1592,8 @@ fn sync_hands(
     }
 
     let selection = which_hands_to_render(sample);
-    let arm_shown = !frame_view.local_body.invisible;
+    let arm_shown =
+        !frame_view.local_body.invisible && !crate::modules::viewmodel::hide_hand_models();
     let map_in_both_hands = rig.hands[Hand::Main.index()].shown.map_id.is_some()
         && rig.hands[Hand::Off.index()].shown.is_empty();
     let swing_off_hand = sample.swing_kind.is_some() && sample.attack_left != sample.main_arm_left;
@@ -1555,20 +1607,32 @@ fn sync_hands(
             continue;
         }
 
+        let mut attack = if (hand == Hand::Off) == swing_off_hand {
+            sample.attack_time
+        } else {
+            0.0
+        };
+        if crate::modules::viewmodel::disable_swing() {
+            attack = 0.0;
+        } else if attack > 0.0 {
+            attack =
+                (attack + crate::modules::viewmodel::swing_offset(hand == Hand::Main)).min(1.0);
+        }
+        let inverse_arm_height = if crate::modules::viewmodel::disable_equip_animation() {
+            0.0
+        } else {
+            item_assets.swap_animation_scale(rig.hands[index].shown.id)
+                * rig.hands[index].ramp.inverse_arm_height(partial)
+        };
         let frame = HandFrame {
             hand,
             main_arm_left: sample.main_arm_left,
             item: rig.hands[index].shown.clone(),
-            attack: if (hand == Hand::Off) == swing_off_hand {
-                sample.attack_time
-            } else {
-                0.0
-            },
+            attack,
             swing: sample
                 .swing_kind
                 .filter(|_| (hand == Hand::Off) == swing_off_hand),
-            inverse_arm_height: item_assets.swap_animation_scale(rig.hands[index].shown.id)
-                * rig.hands[index].ramp.inverse_arm_height(partial),
+            inverse_arm_height,
             using: sample.using_item && sample.using_offhand == (hand == Hand::Off),
             ticks_using: sample.ticks_using_item - 1.0,
             ticks_since_kinetic_hit: sample.ticks_since_kinetic_hit,
@@ -2086,6 +2150,8 @@ mod tests {
             1.0,
             DEFAULT_CONSUME_TICKS,
             DEFAULT_CONSUME_TICKS,
+            1.0,
+            1.0,
         );
         assert!(item_origin(&chain).length() < 1e-6);
 
@@ -2095,6 +2161,8 @@ mod tests {
             1.0,
             DEFAULT_CONSUME_TICKS / 2.0,
             DEFAULT_CONSUME_TICKS,
+            1.0,
+            1.0,
         );
         let origin = item_origin(&mid);
         assert!(origin.x > 0.5, "{origin}");

@@ -94,6 +94,7 @@ pub mod script;
 pub mod seed_cracker;
 pub mod seed_xray;
 pub(crate) mod sent;
+pub mod shield_breaker;
 pub mod sneak;
 pub mod sound_esp;
 pub mod spam;

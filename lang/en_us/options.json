@@ -80,6 +80,8 @@
     "options.FlyMode.Abilities": "Abilities",
     "options.FlyMode.Velocity": "Velocity",
     "options.FlyMode.Collide": "Collide",
+    "options.ActiveSwingMode.Default": "Default",
+    "options.ActiveSwingMode.Alternative": "Alternative",
     "options.AntiKick.Off": "Off",
     "options.AntiKick.Drop": "Drop",
     "options.AntiKick.Packet": "Packet",

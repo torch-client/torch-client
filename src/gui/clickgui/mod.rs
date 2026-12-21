@@ -665,6 +665,8 @@ enum Keys {
     Number,
     Search,
     #[cfg(lua_mods)]
+    ProfileRename,
+    #[cfg(lua_mods)]
     ModEditor,
     Nothing,
 }
@@ -1146,6 +1148,8 @@ impl ClickGuiState {
             }
             Keys::Overlay => self.overlay = None,
             Keys::Field | Keys::Number => self.owner = KeyOwner::None,
+            #[cfg(lua_mods)]
+            Keys::ProfileRename => self.profile_rename = None,
             #[cfg(feature = "module_panel")]
             Keys::Search if self.expanded.is_some() => self.close_sheet(),
             Keys::Search | Keys::Nothing => return false,
@@ -1156,6 +1160,10 @@ impl ClickGuiState {
     }
 
     fn keys(&self) -> Keys {
+        #[cfg(lua_mods)]
+        if self.profile_rename.is_some() {
+            return Keys::ProfileRename;
+        }
         #[cfg(lua_mods)]
         if self.typing() {
             return Keys::ModEditor;
@@ -1397,6 +1405,16 @@ impl ClickGuiState {
         self.field.browser_keyboard =
             tapped || (self.field.browser_keyboard && crate::platform::keyboard::has_focus());
         let owns_keyboard = matches!(self.keys(), Keys::Number | Keys::Overlay)
+            || {
+                #[cfg(lua_mods)]
+                {
+                    matches!(self.keys(), Keys::ProfileRename)
+                }
+                #[cfg(not(lua_mods))]
+                {
+                    false
+                }
+            }
             || (self.field.browser_keyboard && matches!(self.keys(), Keys::Search))
             || (cfg!(target_os = "android") && matches!(self.keys(), Keys::Search | Keys::Field));
         if !owns_keyboard && crate::platform::keyboard::has_focus() {
@@ -1421,6 +1439,8 @@ impl ClickGuiState {
                 }
             }
             Keys::Overlay | Keys::Nothing => {}
+            #[cfg(lua_mods)]
+            Keys::ProfileRename => {}
             #[cfg(lua_mods)]
             Keys::ModEditor => {}
             Keys::Field => {

@@ -2,6 +2,8 @@
 
 pub mod aim_assist;
 pub mod air_place;
+pub mod animations;
+pub mod array_list;
 pub mod attribute_swap;
 pub mod auto_anchor;
 pub mod auto_armor;
@@ -19,6 +21,7 @@ pub mod basefinder;
 pub mod better_tooltips;
 pub mod boat_fly;
 pub mod builder;
+pub mod chams;
 pub mod chat_math;
 pub(crate) mod client_spoof;
 pub mod commands;
@@ -116,6 +119,8 @@ pub mod vclip;
 pub mod velocity;
 #[cfg(feature = "world_download")]
 pub mod world_download;
+pub mod viewmodel;
+pub mod villager_esp;
 pub mod xcarry;
 pub mod zoom;
 

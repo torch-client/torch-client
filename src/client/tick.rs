@@ -2112,6 +2112,7 @@ pub(crate) fn swing_local_player(
     animation: crate::entities::living::SwingAnimation,
     shared: &SharedMutex,
 ) -> bool {
+    let animation = crate::modules::animations::scale(animation);
     let left_arm = shared.lock().unwrap().skin_prefs.main_hand_left != off_hand;
     let (started, snapshot) = {
         let mut anims = anim_states().lock().unwrap();

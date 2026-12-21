@@ -1343,7 +1343,11 @@ fn sync_player_models(
             &mut commands,
         );
         let rig = &mut rigs.entries[slot];
-        super::outline::set_glowing(&mut commands, rig.root, &mut rig.glow, body.outline);
+        let glow = match (body.outline, crate::modules::chams::config()) {
+            (0, Some(chams)) => chams.argb,
+            (outline, _) => outline,
+        };
+        super::outline::set_glowing(&mut commands, rig.root, &mut rig.glow, glow);
     }
 
     for i in 0..rigs.entries.len() {

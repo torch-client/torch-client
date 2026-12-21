@@ -118,6 +118,7 @@ fn setup(
     );
     state.composite = composites.add(GlowCompositeMaterial {
         glow: Handle::default(),
+        params: Vec4::new(0.0, 1.0, 0.0, 0.0),
     });
     commands.spawn((
         Mesh3d(meshes.add(mesh)),
@@ -191,6 +192,18 @@ fn drive_glow_cameras(
     let Ok((glow_entity, mut glow_camera)) = glow.single_mut() else {
         return;
     };
+
+    let want = match crate::modules::chams::config() {
+        Some(chams) => Vec4::new(chams.fill, if chams.outline { 1.0 } else { 0.0 }, 0.0, 0.0),
+        None => Vec4::new(0.0, 1.0, 0.0, 0.0),
+    };
+    if composites
+        .get(&state.composite)
+        .is_some_and(|m| m.params != want)
+        && let Some(mut material) = composites.get_mut(&state.composite)
+    {
+        material.params = want;
+    }
 
     if on
         && let Some(size) = size
@@ -393,6 +406,8 @@ pub struct GlowCompositeMaterial {
     #[texture(0)]
     #[sampler(1)]
     glow: Handle<Image>,
+    #[uniform(2)]
+    params: Vec4,
 }
 
 fn shader() -> ShaderRef {

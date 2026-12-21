@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use super::attribute_swap::SwapMode;
+use super::array_list::ListSort;
 use super::auto_armor::ArmorProtection;
 use super::auto_bow::ShootMode;
 use super::auto_eat::EatWhen;
@@ -11,6 +12,7 @@ use super::auto_web::WebShape;
 use super::auto_wind_charge::WindTrigger;
 use super::better_tooltips::{DEFAULT_DISPLAY as BETTER_TOOLTIPS_DISPLAY, DisplayWhen};
 use super::builder::{BreakMode, BuildMode};
+use super::chams::Tint;
 use super::criticals::CritMode;
 use super::crystal_aura::CrystalSwitch;
 use super::elytra_fly::{ElytraMode, YawLock};
@@ -1941,6 +1943,116 @@ modules! {
         SLOW_LOOK: "Slow look",
             "Turn slower while zoomed, by the zoomed FOV over the normal one, so the mouse moves the crosshair across the same share of the view",
             Toggle { on: true };
+    }
+
+    Animations / animations: Render, Legit,
+        "Changes how fast your own swing animation plays" {
+        SWING_SPEED: "Swing speed",
+            "How fast your hand swings, 1 is vanilla. Lower is slower",
+            Slider { min: 0.1, max: 2.0, value: 0.6, decimals: 2 };
+    }
+
+    Viewmodel / viewmodel: Render, Legit,
+        "Moves, turns and resizes the items and hands you see in first person" {
+        MAIN_X: "Main X",
+            "Moves your main hand sideways, positive is right",
+            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
+        MAIN_Y: "Main Y",
+            "Moves your main hand up, negative is down",
+            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
+        MAIN_Z: "Main Z",
+            "Moves your main hand forward, negative is away from you",
+            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
+        MAIN_ROT_X: "Main rotate X",
+            "Tilts your main hand forward or back, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
+        MAIN_ROT_Y: "Main rotate Y",
+            "Turns your main hand left or right, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
+        MAIN_ROT_Z: "Main rotate Z",
+            "Rolls your main hand, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
+        MAIN_SCALE: "Main scale",
+            "Size of the item in your main hand",
+            Slider { min: 0.1, max: 2.0, value: 1.0, decimals: 2 };
+        OFF_X: "Off X",
+            "Moves your off hand sideways, positive is right",
+            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
+        OFF_Y: "Off Y",
+            "Moves your off hand up, negative is down",
+            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
+        OFF_Z: "Off Z",
+            "Moves your off hand forward, negative is away from you",
+            Slider { min: -2.0, max: 2.0, value: 0.0, decimals: 2 };
+        OFF_ROT_X: "Off rotate X",
+            "Tilts your off hand forward or back, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
+        OFF_ROT_Y: "Off rotate Y",
+            "Turns your off hand left or right, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
+        OFF_ROT_Z: "Off rotate Z",
+            "Rolls your off hand, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 0 };
+        OFF_SCALE: "Off scale",
+            "Size of the item in your off hand",
+            Slider { min: 0.1, max: 2.0, value: 1.0, decimals: 2 };
+        EMPTY_HAND: "Empty hand",
+            "Also move a hand that holds nothing",
+            Toggle { on: false };
+    }
+
+    Chams / chams: Render, Legit,
+        "Draws other players through terrain as a solid colour" {
+        COLOR: "Color",
+            "Colour of the fill and the outline",
+            Enum<Tint> { default: Tint::Accent };
+        FILL: "Fill",
+            "How solid the colour is, 0 leaves only the outline",
+            Slider { min: 0.0, max: 100.0, value: 45.0, decimals: 0 };
+        OUTLINE: "Outline",
+            "Draw an edge around each player",
+            Toggle { on: true };
+    }
+
+    VillagerEsp / villager_esp: Render, Legit,
+        "Draws villagers through terrain, so you can find them from far away" {
+        SHAPE: "Shape",
+            "Lines draws the outline of a shape, Sides fills its faces, Both does each",
+            Enum<Shape> { default: Shape::Both };
+        FILL: "Fill",
+            "How solid the filled faces are, 0 to 255",
+            Slider { min: 0.0, max: 255.0, value: 50.0, decimals: 0 };
+        COLOR: "Color",
+            "Colour of the boxes",
+            Enum<Tint> { default: Tint::Green };
+        TRACERS: "Tracers",
+            "Draw a line from the crosshair to each villager",
+            Toggle { on: false };
+        TRADERS: "Wandering traders",
+            "Also draw wandering traders",
+            Toggle { on: true };
+        ZOMBIES: "Zombie villagers",
+            "Also draw zombie villagers",
+            Toggle { on: false };
+    }
+
+    ArrayList / array_list: Render, Legit,
+        "Lists your enabled modules down the side of the screen" {
+        SORT: "Sort",
+            "Longest name first, or alphabetical",
+            Enum<ListSort> { default: ListSort::Length };
+        BACKGROUND: "Background",
+            "A dark plate behind each name",
+            Toggle { on: true };
+        BAR: "Side bar",
+            "A bar in the accent colour on the edge of each name",
+            Toggle { on: true };
+        LOWERCASE: "Lowercase",
+            "Write the names in lowercase",
+            Toggle { on: false };
+        HIDE_RENDER: "Hide render modules",
+            "Leave out modules from the Render category",
+            Toggle { on: false };
     }
 
     ExtraHud / extra_hud: Render, Legit,

@@ -70,6 +70,19 @@ const PANELS: &[Panel] = &[
         label: Key::of("modmsg.hud_panel.auto_farm"),
         draw: super::farmer::hud::draw,
     },
+    Panel {
+        module: Id::ArrayList,
+        def: ModPanel {
+            key: "mod:builtin.array_list/list",
+            label: "",
+            w: super::array_list::HUD_W,
+            h: super::array_list::HUD_H,
+            anchor: Anchor::TopRight,
+            offset: Vec2::new(-2.0, 2.0),
+        },
+        label: Key::of("modmsg.hud_panel.array_list"),
+        draw: super::array_list::draw,
+    },
 ];
 #[cfg(not(feature = "click_gui"))]
 const PANELS: &[Panel] = &[];

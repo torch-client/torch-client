@@ -2,6 +2,7 @@
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var glow_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var glow_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> params: vec4<f32>;
 
 struct Vertex {
     @location(0) position: vec3<f32>,
@@ -38,7 +39,7 @@ fn sobel(c: vec2<i32>, hi: vec2<i32>) -> vec4<f32> {
     return vec4(rgb, a);
 }
 
-fn block_uniform(p: vec2<i32>) -> bool {
+fn block_range(p: vec2<i32>) -> vec2<f32> {
     let size = vec2<f32>(textureDimensions(glow_texture));
     var lo = 1.0;
     var top = 0.0;
@@ -50,13 +51,19 @@ fn block_uniform(p: vec2<i32>) -> bool {
             top = max(top, a);
         }
     }
-    return top < 0.125 || lo > 0.875;
+    return vec2<f32>(lo, top);
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = vec2<i32>(in.clip_position.xy);
-    if block_uniform(p) {
+    let fill = params.x;
+    let outline_on = params.y;
+    let range = block_range(p);
+    if range.y < 0.125 {
+        discard;
+    }
+    if range.x > 0.875 && fill <= 0.0 {
         discard;
     }
     let hi = vec2<i32>(textureDimensions(glow_texture)) - vec2<i32>(1, 1);
@@ -75,9 +82,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         v_rgb += h_rgb * 0.2;
         v_a += min(0.5 * h_a, 1.0);
     }
-    let alpha = min(0.5 * v_a, 1.0);
-    if alpha <= 0.0 {
+    var out_a = min(0.5 * v_a, 1.0) * outline_on;
+    var out_rgb = srgb_decode(v_rgb * 0.2);
+    if fill > 0.0 {
+        let c = load(p, hi);
+        if c.a > 0.5 {
+            let under = fill * (1.0 - out_a);
+            let total = out_a + under;
+            out_rgb = (out_rgb * out_a + srgb_decode(c.rgb) * under) / max(total, 0.0001);
+            out_a = total;
+        }
+    }
+    if out_a <= 0.0 {
         discard;
     }
-    return vec4(srgb_decode(v_rgb * 0.2), alpha);
+    return vec4(out_rgb, out_a);
 }

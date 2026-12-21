@@ -298,6 +298,7 @@ pub fn which_hands_to_render(s: &AnimSample) -> HandRenderSelection {
 pub(super) struct Chain {
     mats: [Mat4; 2],
     active: usize,
+    item_scale: f32,
 }
 
 impl Chain {
@@ -305,6 +306,7 @@ impl Chain {
         Chain {
             mats: [Mat4::IDENTITY; 2],
             active: 0,
+            item_scale: 1.0,
         }
     }
 
@@ -333,7 +335,8 @@ impl Chain {
     }
 
     pub(super) fn scale(&mut self, x: f32, y: f32, z: f32) {
-        self.mats[self.active] *= Mat4::from_scale(Vec3::new(x, y, z));
+        let k = if self.active == 0 { self.item_scale } else { 1.0 };
+        self.mats[self.active] *= Mat4::from_scale(Vec3::new(x * k, y * k, z * k));
         self.active = 1;
     }
 
@@ -635,6 +638,19 @@ fn arm_with_item(f: &HandFrame) -> Chain {
 fn apply_view_lag(c: &mut Chain, f: &HandFrame) {
     c.rot_x(f.view_lag_x);
     c.rot_y(f.view_lag_y);
+    apply_viewmodel(c, f);
+}
+
+fn apply_viewmodel(c: &mut Chain, f: &HandFrame) {
+    let holding = !f.item.id.is_empty();
+    let Some(pose) = crate::modules::viewmodel::pose(f.hand == Hand::Main, holding) else {
+        return;
+    };
+    c.rot_x(pose.rot[0]);
+    c.rot_y(pose.rot[1]);
+    c.rot_z(pose.rot[2]);
+    c.translate(pose.pos[0], pose.pos[1], pose.pos[2]);
+    c.item_scale = pose.scale;
 }
 
 pub(super) fn apply_display_transform(c: &mut Chain, t: &ItemTransform, left_hand: bool) {

@@ -38,7 +38,10 @@ use crate::{
     connection::RawConnection,
     cookies::{RequestCookieEvent, StoreCookieEvent},
     disconnect::DisconnectEvent,
-    inventory::{ClientsideCloseContainerEvent, MenuOpenedEvent, SetContainerContentEvent},
+    inventory::{
+        ClientsideCloseContainerEvent, CloseContainerEvent, MenuOpenedEvent,
+        SetContainerContentEvent,
+    },
     local_player::{Experience, Hunger, PreviousGameMode, TabList, TabListResource, WorldHolder},
     movement::{KnockbackData, KnockbackEvent},
     packet::{
@@ -1627,6 +1630,17 @@ impl GamePacketHandler<'_> {
     pub fn respawn(&mut self, p: &ClientboundRespawn) {
         debug!("Got respawn packet {p:?}");
         clear_queued_block_updates(self.ecs, self.player);
+
+        as_system::<(Commands, Query<&Inventory>)>(self.ecs, |(mut commands, query)| {
+            if let Ok(inventory) = query.get(self.player)
+                && inventory.container_menu.is_some()
+            {
+                commands.trigger(CloseContainerEvent {
+                    entity: self.player,
+                    id: inventory.id,
+                });
+            }
+        });
 
         as_system::<(
             Commands,

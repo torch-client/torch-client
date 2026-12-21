@@ -1,7 +1,7 @@
-#[cfg(all(singleplayer, not(target_arch = "wasm32")))]
-pub use native::*;
+#[cfg(singleplayer)]
+pub use seeded::*;
 
-#[cfg(not(all(singleplayer, not(target_arch = "wasm32"))))]
+#[cfg(not(singleplayer))]
 mod none {
     use azalea_core::position::BlockPos;
 
@@ -28,13 +28,15 @@ mod none {
     pub(in crate::modules::locate) fn cancel() -> bool {
         false
     }
+
+    pub(in crate::modules::locate) fn disconnected() {}
 }
 
-#[cfg(not(all(singleplayer, not(target_arch = "wasm32"))))]
+#[cfg(not(singleplayer))]
 pub use none::*;
 
-#[cfg(all(singleplayer, not(target_arch = "wasm32")))]
-mod native {
+#[cfg(singleplayer)]
+mod seeded {
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
     use std::time::Duration;
 
@@ -78,7 +80,7 @@ mod native {
     }
 
     pub fn available() -> bool {
-        crate::singleplayer::library_ready()
+        lib::available()
     }
 
     fn dimension_code(d: Dimension) -> u32 {
@@ -129,41 +131,46 @@ mod native {
         drop(st);
         let at = [origin.x, origin.y, origin.z];
         let code = dimension_code(dimension);
-        let spawned = std::thread::Builder::new()
-            .name("locate-open".into())
-            .spawn(move || {
-                drop(old);
-                let locator = match kept {
-                    Some(l) => Ok(l),
-                    None => lib::open(seed).map(Arc::new),
-                };
-                let outcome = locator.and_then(|l| {
-                    let waited = crate::platform::time::Instant::now();
-                    while !l.start(&structure, code, at) {
-                        if waited.elapsed() > BUSY_WAIT {
-                            return Err("the locator is still busy".to_string());
-                        }
-                        std::thread::sleep(Duration::from_millis(50));
+        let run = move || {
+            drop(old);
+            let locator = match kept {
+                Some(l) => Ok(l),
+                None => lib::open(seed).map(Arc::new),
+            };
+            let outcome = locator.and_then(|l| {
+                let waited = crate::platform::time::Instant::now();
+                while !l.start(&structure, code, at) {
+                    if waited.elapsed() > BUSY_WAIT {
+                        return Err("the locator is still busy".to_string());
                     }
-                    Ok(l)
-                });
-                let mut st = state();
-                let Some(job) = st.job.as_mut().filter(|j| j.id == id) else {
-                    if let Ok(l) = &outcome {
-                        l.cancel();
-                        st.locator = Some((seed, Arc::clone(l)));
-                    }
-                    return;
-                };
-                match outcome {
-                    Ok(l) => {
-                        job.phase = Phase::Searching(Arc::clone(&l));
-                        st.locator = Some((seed, l));
-                    }
-                    Err(e) => job.phase = Phase::Failed(e),
+                    std::thread::sleep(Duration::from_millis(50));
                 }
+                Ok(l)
             });
-        if spawned.is_err() {
+            let mut st = state();
+            let Some(job) = st.job.as_mut().filter(|j| j.id == id) else {
+                if let Ok(l) = &outcome {
+                    l.cancel();
+                    st.locator = Some((seed, Arc::clone(l)));
+                }
+                return;
+            };
+            match outcome {
+                Ok(l) => {
+                    job.phase = Phase::Searching(Arc::clone(&l));
+                    st.locator = Some((seed, l));
+                }
+                Err(e) => job.phase = Phase::Failed(e),
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        run();
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::thread::Builder::new()
+            .name("locate-open".into())
+            .spawn(run)
+            .is_err()
+        {
             state().job = None;
             say(shared, RED, crate::lang::tr!("commands.locate.no_thread"));
         }
@@ -189,6 +196,7 @@ mod native {
                 if code == -1 {
                     let e = l.error();
                     st.job = None;
+                    st.locator = None;
                     drop(st);
                     crate::log_warn!("locate", "{e}");
                     say(shared, RED, crate::lang::trf!("commands.locate.failed", e));
@@ -242,5 +250,14 @@ mod native {
             l.cancel();
         }
         true
+    }
+
+    pub(in crate::modules::locate) fn disconnected() {
+        cancel();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let old = state().locator.take();
+            drop(old);
+        }
     }
 }

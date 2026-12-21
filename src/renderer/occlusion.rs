@@ -483,7 +483,7 @@ pub fn update_occlusion(
 
     let moved = state.section != Some(here) || state.smart_cull != smart_cull;
     if state.task.is_none() && (moved || (terrain_changed && terrain_due)) {
-        let radius = gui.options.render_distance as i32 + 1;
+        let radius = gui.options.real_chunks() as i32 + 1;
         let (y_lo, y_hi) = index.y_range();
         let generation = index.generation();
         let grid = std::mem::take(&mut state.spare);

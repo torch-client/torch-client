@@ -37,6 +37,7 @@ pub(super) struct ScreenPass {
     pub(super) pipeline: RenderPipeline,
     pub(super) bind_group: BindGroup,
     pub(super) attachments: Vec<Attachment>,
+    pub(super) viewport: Option<[f32; 4]>,
     pub(super) mipmaps: Vec<(u8, usize)>,
 }
 

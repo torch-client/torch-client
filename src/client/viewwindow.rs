@@ -91,9 +91,11 @@ pub(crate) fn sweep_far_columns(bot: &Client, shared: &SharedMutex, pos: azalea:
         .map(|(col, _)| col)
         .filter(|&col| chunk_distance(col, here) > reach && chunk_distance(col, center) > reach)
         .collect();
-    let dropped: Vec<ChunkPos> = far
+    let dropped = far;
+    #[cfg(feature = "render_lod")]
+    let dropped: Vec<ChunkPos> = dropped
         .into_iter()
-        .filter(|col| !crate::client::worldsync::column_kept_by_lod(col.x, col.z))
+        .filter(|col| !crate::client::chunk_cache::is_cached(col.x, col.z))
         .collect();
     if !dropped.is_empty() {
         let mut guard = partial.write();

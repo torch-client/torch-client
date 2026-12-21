@@ -1,11 +1,13 @@
 "use strict";
 
-const ABI_VERSION = 4;
+const ABI_VERSION = 5;
 
 const POLL_MS = 40;
 
 const STATE_STOPPED = 4;
 const STATE_FAILED = 5;
+
+const LOCATE_PENDING = 0;
 
 const WRITE_MIN = 64 * 1024;
 
@@ -691,11 +693,155 @@ function applyPage(m) {
   }
 }
 
+function allocAligned(len) {
+  const raw = x.tw_alloc(len + 3) >>> 0;
+  if (raw === 0) throw new Error("the world module is out of memory");
+  return (raw + 3) & ~3;
+}
+
+function withText(text, f) {
+  const encoded = encoder.encode(String(text));
+  const ptr = x.tw_alloc(encoded.length) >>> 0;
+  if (ptr === 0) throw new Error("the world module is out of memory");
+  new Uint8Array(memory.buffer, ptr, encoded.length).set(encoded);
+  try {
+    return f(ptr, encoded.length);
+  } finally {
+    x.tw_dealloc(ptr, encoded.length);
+  }
+}
+
+function textOf(f) {
+  const len = f(0, 0) >>> 0;
+  if (len === 0) return "";
+  const ptr = x.tw_alloc(len) >>> 0;
+  if (ptr === 0) return "";
+  try {
+    f(ptr, len);
+    return readString(ptr, len);
+  } finally {
+    x.tw_dealloc(ptr, len);
+  }
+}
+
+function openLocator(config) {
+  const locator = withText(config, (ptr, len) => x.tw_locator_new(ptr, len)) >>> 0;
+  if (locator === 0) throw new Error("the world module refused the locator options");
+  const result = allocAligned(16);
+  let wanted = null;
+  let running = 0;
+  return {
+    message(m) {
+      if (m.t === "locate") {
+        wanted = m;
+        running = 0;
+      } else if (m.t === "cancel") {
+        x.tw_locate_cancel(locator);
+        wanted = null;
+        running = 0;
+      }
+    },
+    poll() {
+      if (wanted) {
+        const { query, dimension, job } = wanted;
+        const { x: ox, y: oy, z: oz } = wanted;
+        const code = withText(query, (ptr, len) => x.tw_locate_start(locator, ptr, len, dimension, ox, oy, oz));
+        if (code !== 0) return;
+        wanted = null;
+        running = job;
+      }
+      if (running === 0) return;
+      const code = x.tw_locate_poll(locator, result);
+      if (code === LOCATE_PENDING) return;
+      if (code < 0) throw new Error(textOf((ptr, len) => x.tw_locator_error(locator, ptr, len)) || "the search failed");
+      const v = view();
+      const at = (i) => v.getInt32(result + i * 4, true);
+      toPage({ t: "located", job: running, code, x: at(0), y: at(1), z: at(2), checked: at(3) });
+      running = 0;
+    },
+  };
+}
+
+function openSurface(config) {
+  const surface = withText(config, (ptr, len) => x.tw_surface_new(ptr, len)) >>> 0;
+  if (surface === 0) throw new Error("the world module refused the surface options");
+  const tile = allocAligned(16);
+  let out = 0;
+  let cap = 0;
+  let waiting = 0;
+  let named = false;
+  return {
+    message(m) {
+      if (m.t !== "tile") return;
+      const points = m.size * m.size;
+      if (points > cap) {
+        out = allocAligned(points * 4);
+        cap = points;
+      }
+      if (x.tw_surface_request(surface, m.x, m.z, m.step, m.size) !== 0) {
+        throw new Error("the world module refused a tile");
+      }
+      waiting++;
+    },
+    poll() {
+      while (waiting > 0) {
+        const code = x.tw_surface_poll(surface, tile, out, cap);
+        if (code === 0) return;
+        if (code < 0) throw new Error(textOf((ptr, len) => x.tw_surface_error(surface, ptr, len)) || "the surface failed");
+        waiting--;
+        if (!named) {
+          named = true;
+          const names = [];
+          for (;;) {
+            const name = textOf((ptr, len) => x.tw_surface_biome(surface, names.length, ptr, len));
+            if (name === "") break;
+            names.push(name);
+          }
+          toPage({ t: "biomes", names });
+        }
+        const v = view();
+        const size = v.getUint32(tile + 12, true);
+        const points = new Uint8Array(memory.buffer, out, size * size * 4).slice().buffer;
+        toPage(
+          {
+            t: "tile",
+            x: v.getInt32(tile, true),
+            z: v.getInt32(tile + 4, true),
+            step: v.getUint32(tile + 8, true),
+            size,
+            points,
+          },
+          [points],
+        );
+      }
+    },
+  };
+}
+
+function runQuery(query, queued) {
+  const guarded = (f) => (arg) => {
+    if (finished) return;
+    try {
+      f(arg);
+    } catch (e) {
+      fatal(e);
+    }
+  };
+  const message = guarded((m) => {
+    if (m && typeof m === "object") query.message(m);
+  });
+  for (const m of queued) message(m);
+  queued.length = 0;
+  self.onmessage = (e) => message(e.data);
+  if (!finished) pollTimer = setInterval(guarded(() => query.poll()), POLL_MS);
+}
+
 async function runControl(start) {
   role = "control";
   label = "main";
   const queued = [];
   self.onmessage = (e) => queued.push(e.data);
+  let query = null;
 
   try {
     const binary = await loadModule(start.cache, start.url);
@@ -723,21 +869,24 @@ async function runControl(start) {
       throw new Error(`the world module speaks version ${abi}, this page expects ${ABI_VERSION}`);
     }
 
-    const statusRaw = x.tw_alloc(16) >>> 0;
-    if (statusRaw === 0) throw new Error("the world could not allocate its status block");
-    statusPtr = statusRaw + ((4 - (statusRaw & 3)) & 3);
-
-    const config = encoder.encode(String(start.config));
-    const configPtr = x.tw_alloc(config.length) >>> 0;
-    if (configPtr === 0) throw new Error("the world could not allocate its configuration");
-    new Uint8Array(memory.buffer, configPtr, config.length).set(config);
-    world = x.tw_start(configPtr, config.length) >>> 0;
-    x.tw_dealloc(configPtr, config.length);
-    if (world === 0) throw new Error("the world refused its configuration");
+    if (start.mode === "locate") {
+      query = openLocator(start.config);
+    } else if (start.mode === "surface") {
+      query = openSurface(start.config);
+    } else {
+      statusPtr = allocAligned(16);
+      world = withText(start.config, (ptr, len) => x.tw_start(ptr, len)) >>> 0;
+      if (world === 0) throw new Error("the world refused its configuration");
+    }
   } catch (e) {
     queued.length = 0;
     self.onmessage = null;
     fatal(e);
+    return;
+  }
+
+  if (query) {
+    runQuery(query, queued);
     return;
   }
 

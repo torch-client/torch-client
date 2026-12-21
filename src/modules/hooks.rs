@@ -2,10 +2,10 @@ use azalea::Client;
 
 use super::turn::{self, Shape};
 use super::{
-    aim_assist, auto_anchor, auto_bow, auto_cart, auto_mace, auto_mine, auto_totem, auto_walk,
-    auto_web, auto_wind_charge, builder, crystal_aura, crystal_macro, elytra_fly, escape_web,
-    farmer, kill_aura, ore_miner, pathfinder, pearl_catch, safe_anchor, scaffold, sneak,
-    sprint_reset,
+    aim_assist, auto_anchor, auto_bow, auto_cart, auto_mace, auto_mine, auto_spear, auto_totem,
+    auto_walk, auto_web, auto_wind_charge, builder, crystal_aura, crystal_macro, elytra_fly,
+    escape_web, farmer, kill_aura, ore_miner, pathfinder, pearl_catch, safe_anchor, scaffold,
+    sneak, sprint_reset, villager_roller,
 };
 use crate::session::{SharedMutex, SharedState};
 
@@ -25,6 +25,7 @@ pub fn shapes_look() -> bool {
         || ore_miner::drives_camera()
         || builder::drives_camera()
         || farmer::drives_camera()
+        || villager_roller::drives_camera()
         || elytra_fly::drives_camera()
 }
 
@@ -43,6 +44,7 @@ pub fn drives_look() -> bool {
         || ore_miner::drives_camera()
         || builder::drives_camera()
         || farmer::drives_camera()
+        || villager_roller::drives_camera()
         || elytra_fly::drives_camera()
         || aim_assist::pulls()
 }
@@ -54,16 +56,6 @@ pub fn look_delta(
     dt: f32,
     hand: (f32, f32),
 ) -> ((f32, f32), (f32, f32)) {
-    let hand = if aim_assist::enabled() {
-        aim_assist::nudge(s, yaw, pitch, dt, hand)
-    } else {
-        hand
-    };
-    let d = if auto_mine::enabled() {
-        auto_mine::look_step(s, yaw, pitch, dt, hand)
-    } else {
-        hand
-    };
     let aims = [
         (
             auto_mace::drives_camera(),
@@ -118,7 +110,23 @@ pub fn look_delta(
             Shape::Capped,
         ),
         (farmer::drives_camera(), s.session.farmer_look, Shape::Eased),
+        (
+            villager_roller::drives_camera(),
+            s.session.villager_roller,
+            Shape::Eased,
+        ),
     ];
+    let turning = aims.iter().any(|(on, aim, _)| *on && aim.is_some());
+    let hand = if aim_assist::enabled() && !turning {
+        aim_assist::nudge(s, yaw, pitch, dt, hand)
+    } else {
+        hand
+    };
+    let d = if auto_mine::enabled() {
+        auto_mine::look_step(s, yaw, pitch, dt, hand)
+    } else {
+        hand
+    };
     let d = aims.into_iter().fold(d, |d, (on, aim, shape)| match aim {
         Some(a) if on => turn::look_toward_by(s, yaw, pitch, dt, d, a.aim, a.turn, shape),
         _ => d,
@@ -244,6 +252,11 @@ fn sent_look_aims(
     }
     if crystal_macro::enabled()
         && let Some(sent) = crystal_macro::steer(bot, yaw, pitch, flags)
+    {
+        return sent;
+    }
+    if auto_spear::enabled()
+        && let Some(sent) = auto_spear::steer(bot, yaw, pitch, flags)
     {
         return sent;
     }

@@ -32,8 +32,6 @@ const GENERAL: usize = 0;
 const ITEMS: usize = 1;
 const MOBS: usize = 2;
 
-const DOTS: [&str; 4] = ["O o o", "o O o", "o o O", "o O o"];
-const DOTS_INTERVAL_MS: u128 = 300;
 const LOADING_PAD_BOTTOM: f32 = 30.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -418,27 +416,9 @@ pub fn draw(
 
 fn loading(p: &mut Painter, ui: &StatsUi, ctx: &ScreenCtx, area_y: f32, area_h: f32) {
     let message = label!("multiplayer.downloadingStats");
-    let widget_h = 3.0 * LINE_HEIGHT;
-    let top = area_y + ((area_h - widget_h - LOADING_PAD_BOTTOM) * 0.5).floor();
-    let center_y = top + (widget_h / 2.0).floor();
-    let w = p.atlas.font.width_str(message);
-    p.text_plain(
-        message,
-        ((ctx.vw - w) / 2.0).floor(),
-        center_y - LINE_HEIGHT,
-        EVEN,
-        true,
-    );
-    let ms = ui.opened.map_or(0, |t| t.elapsed().as_millis());
-    let dots = DOTS[(ms / DOTS_INTERVAL_MS) as usize % DOTS.len()];
-    let w = p.atlas.font.width_str(dots);
-    p.text_plain(
-        dots,
-        ((ctx.vw - w) / 2.0).floor(),
-        center_y + LINE_HEIGHT,
-        NEVER,
-        true,
-    );
+    let top = area_y + ((area_h - widgets::LOADING_DOTS_H - LOADING_PAD_BOTTOM) * 0.5).floor();
+    let ms = ui.opened.map_or(0, |t| t.elapsed().as_millis() as u64);
+    widgets::loading_dots(p, message, ctx.vw / 2.0, top, ms);
 }
 
 fn content(left: f32, top: f32, row_h: f32) -> (f32, f32, f32) {

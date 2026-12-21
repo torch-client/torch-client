@@ -5,6 +5,7 @@ pub use super::extra_hud::Durability;
 
 options! {
     pub enum Sizing {
+        Readable = "Readable",
         Perspective = "Perspective",
         Constant = "Constant",
     }
@@ -82,7 +83,7 @@ mod tests {
 
         s.set_enabled(Id::Nametags, true);
         let cfg = config().expect("on");
-        assert_eq!(cfg.sizing, Sizing::Perspective);
+        assert_eq!(cfg.sizing, Sizing::Readable);
         assert!((cfg.scale - 1.6).abs() < 1e-6);
         assert_eq!(cfg.health, Health::Number);
         assert!(cfg.health.number() && !cfg.health.bar());

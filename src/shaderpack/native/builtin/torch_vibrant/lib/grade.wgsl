@@ -1,11 +1,11 @@
 #import "lib/common.wgsl"
 
-const EXPOSURE: f32 = 0.9330330;
-const SHADOW_GAMMA: f32 = 0.92;
+const EXPOSURE: f32 = 1.0;
+const SHADOW_GAMMA: f32 = 1.0;
 const HIGHLIGHT_GAIN: f32 = 1.08;
-const POST_SATURATION: f32 = 1.18;
+const POST_SATURATION: f32 = 1.04;
 
-const VIBRANCE: f32 = 0.35;
+const VIBRANCE: f32 = 0.15;
 
 const SHADOW_TINT: vec3<f32> = vec3<f32>(0.96, 0.99, 1.06);
 const HIGHLIGHT_TINT: vec3<f32> = vec3<f32>(1.04, 1.00, 0.94);

@@ -103,6 +103,10 @@ fn shade_surface(s: Surface, at: FragmentInfo) -> vec4<f32> {
         return s.color;
     }
     let terrain_lit = is_terrain(s);
+    if terrain_lit && s.material == MATERIAL_LAVA {
+        let glow_color = s.color.rgb * (LAVA_GAIN * (s.custom.a - TAG_TERRAIN));
+        return vec4<f32>(apply_fog(glow_color, at.position, daylight()), s.color.a);
+    }
     let v = -at.position / max(length(at.position), 1e-4);
     let n = select(s.normal, -s.normal, !terrain_lit && !at.front_facing);
     let albedo = s.color.rgb;

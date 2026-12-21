@@ -133,7 +133,7 @@ impl Plugin for WarmupPlugin {
 
 enum Item {
     Terrain(u32),
-    Vignette,
+    Hud(GuiPipelineKind),
     Material(AssetId<Mesh>, UntypedAssetId),
 }
 
@@ -177,7 +177,9 @@ impl WarmupState {
             Item::Terrain(STREAM_SOLID),
             Item::Terrain(STREAM_CUTOUT),
             Item::Terrain(STREAM_WATER),
-            Item::Vignette,
+            Item::Hud(GuiPipelineKind::Vignette),
+            Item::Hud(GuiPipelineKind::Invert),
+            Item::Hud(GuiPipelineKind::InvertSquare),
         ];
         self.entries
             .extend(fixed.into_iter().map(|item| Entry { item, waited: 0 }));
@@ -259,7 +261,7 @@ fn warm(world: &mut World) {
         };
         let outcome = match &entry.item {
             Item::Terrain(stream) => terrain(world, view_key, *stream),
-            Item::Vignette => vignette(world),
+            Item::Hud(kind) => hud(world, *kind),
             Item::Material(mesh, material) => material_pipeline(world, view_key, *mesh, *material),
         };
         match outcome {
@@ -307,7 +309,7 @@ fn terrain(world: &mut World, view_key: MeshPipelineKey, stream: u32) -> Outcome
     )
 }
 
-fn vignette(world: &mut World) -> Outcome {
+fn hud(world: &mut World, kind: GuiPipelineKind) -> Outcome {
     let windows = world.resource::<ExtractedWindows>();
     let Some(format) = windows
         .primary
@@ -324,10 +326,7 @@ fn vignette(world: &mut World) -> Outcome {
             let id = pipelines.specialize(
                 world.resource::<PipelineCache>(),
                 world.resource::<GuiPipeline>(),
-                GuiPipelineKey {
-                    kind: GuiPipelineKind::Vignette,
-                    format,
-                },
+                GuiPipelineKey { kind, format },
             );
             Outcome::Specialized(id)
         },

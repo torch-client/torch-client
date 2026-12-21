@@ -23,11 +23,11 @@ use azalea_core::tick::GameTick;
 use azalea_inventory::ItemStack;
 use azalea_inventory::components::{Enchantments, EquipmentSlotGroup};
 use azalea_protocol::common::movements::MoveFlags;
-use azalea_protocol::packets::game::ServerboundAttack;
 use azalea_protocol::packets::game::s_move_player_pos::ServerboundMovePlayerPos;
 use azalea_protocol::packets::game::s_move_player_pos_rot::ServerboundMovePlayerPosRot;
 use azalea_protocol::packets::game::s_move_player_rot::ServerboundMovePlayerRot;
 use azalea_protocol::packets::game::s_punch::ServerboundPunch;
+use azalea_protocol::packets::game::{ServerboundAttack, ServerboundClientTickEnd};
 use azalea_registry::builtin::{Attribute, BlockKind, ItemKind, MobEffect};
 
 use crate::modules::criticals::{
@@ -276,6 +276,15 @@ fn criticals(
     }
 }
 
+pub(super) fn end_move(commands: &mut Commands, entity: Entity) {
+    if crate::util::wire_before_26_3() {
+        return;
+    }
+    #[cfg(feature = "click_gui")]
+    crate::modules::fake_player::extra_tick_end();
+    commands.trigger(SendGamePacketEvent::new(entity, ServerboundClientTickEnd));
+}
+
 fn send_hops(commands: &mut Commands, entity: Entity, physics: &Physics, at: Vec3, hops: Hops) {
     let flags = MoveFlags {
         on_ground: false,
@@ -289,6 +298,7 @@ fn send_hops(commands: &mut Commands, entity: Entity, physics: &Physics, at: Vec
                 flags,
             },
         ));
+        end_move(commands, entity);
     }
 }
 
@@ -317,6 +327,7 @@ fn one_hit(
                 flags,
             },
         ));
+        end_move(commands, entity);
     };
     for _ in 0..plan.spare {
         commands.trigger(SendGamePacketEvent::new(

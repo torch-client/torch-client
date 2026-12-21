@@ -7,6 +7,7 @@ pub(crate) mod auth;
 pub(crate) mod ban;
 #[cfg(all(feature = "mobile_ui", feature = "asset_download"))]
 pub(crate) mod bedrock_art;
+pub(crate) mod block_tags;
 pub(crate) mod bossbar;
 pub(crate) mod bot;
 pub(crate) mod brand;
@@ -15,6 +16,8 @@ pub(crate) mod chat_sign;
 pub(crate) mod chat_text;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod chat_trace;
+#[cfg(feature = "render_lod")]
+pub(crate) mod chunk_cache;
 pub(crate) mod cooldowns;
 pub(crate) mod dialogs;
 pub(crate) mod envprobe;
@@ -22,8 +25,6 @@ pub(crate) mod hotbar_pop;
 #[cfg(feature = "asset_download")]
 pub(crate) mod language;
 pub(crate) mod level_load;
-#[cfg(feature = "render_lod")]
-pub(crate) mod lod;
 pub(crate) mod mesh_worker;
 pub(crate) mod outbox;
 pub(crate) mod packets;
@@ -59,4 +60,6 @@ pub(crate) mod tracking;
 pub(crate) mod update_checker;
 pub(crate) mod viewwindow;
 pub(crate) mod worker;
+#[cfg(seed_lod)]
+pub(crate) mod world_seed;
 pub(crate) mod worldsync;

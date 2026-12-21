@@ -1248,7 +1248,7 @@ fn sync_player_models(
                     p.anim.sample(partial),
                     WornSkin {
                         #[cfg(feature = "skins")]
-                        state: p.skin.clone(),
+                        state: { p.skin.clone() },
                     },
                     Body::of(&p.body, view.gamemode),
                     cart_passenger_offset(p.cart_ride.as_ref(), partial),

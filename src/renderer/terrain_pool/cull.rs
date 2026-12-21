@@ -85,21 +85,6 @@ impl CullShape {
     }
 
     pub fn keeps(&self, lo: [f32; 3], hi: [f32; 3]) -> bool {
-        self.keeps_measured(lo, hi, lo, hi)
-    }
-
-    #[cfg(feature = "render_lod")]
-    pub fn keeps_section(&self, lo: [f32; 3], hi: [f32; 3], section: [f32; 3]) -> bool {
-        self.keeps_measured(lo, hi, section, section.map(|v| v + 16.0))
-    }
-
-    fn keeps_measured(
-        &self,
-        lo: [f32; 3],
-        hi: [f32; 3],
-        fog_lo: [f32; 3],
-        fog_hi: [f32; 3],
-    ) -> bool {
         if let Some([min, max]) = self.within
             && (0..3).any(|a| hi[a] < min[a] || lo[a] > max[a])
         {
@@ -107,7 +92,7 @@ impl CullShape {
         }
         if let Some([x, y, z, far]) = self.fog {
             let eye = [x, y, z];
-            let d = [0, 1, 2].map(|a| eye[a].max(fog_lo[a]).min(fog_hi[a]) - eye[a]);
+            let d = [0, 1, 2].map(|a| eye[a].max(lo[a]).min(hi[a]) - eye[a]);
             if (d[0] * d[0] + d[2] * d[2]).sqrt().max(d[1].abs()) > far {
                 return false;
             }
@@ -182,10 +167,6 @@ impl CullShape {
 }
 
 fn fog_cull(fog: Option<&DistanceFog>, eye: Vec3) -> Option<[f32; 4]> {
-    #[cfg(feature = "render_lod")]
-    if fog.is_some() {
-        return Some([eye.x, eye.y, eye.z, crate::client::lod::real_radius()]);
-    }
     let fog = fog?;
     let FogFalloff::Linear { end, .. } = fog.falloff else {
         return None;
@@ -366,13 +347,7 @@ impl CullBuffers {
             for &(_, _, slot) in run {
                 let meta = &pools.meta_cpu[slot as usize];
                 let (lo, hi) = meta.render_box(origin);
-                #[cfg(feature = "render_lod")]
-                let keep = view
-                    .shape
-                    .keeps_section(lo, hi, meta.render_box_of([0.0; 3], origin));
-                #[cfg(not(feature = "render_lod"))]
-                let keep = view.shape.keeps(lo, hi);
-                if !keep {
+                if !view.shape.keeps(lo, hi) {
                     continue;
                 }
                 self.water_args.push([
@@ -682,11 +657,7 @@ pub fn finish(app: &mut App) {
         layout: vec![layout.clone()],
         immediate_size: 0,
         shader,
-        shader_defs: if cfg!(feature = "render_lod") {
-            vec!["LOD_REAL_CUT".into()]
-        } else {
-            vec![]
-        },
+        shader_defs: vec![],
         entry_point: Some("main".into()),
         zero_initialize_workgroup_memory: false,
     });
@@ -848,11 +819,7 @@ pub fn prepare_cull(
                 continue;
             }
             let (lo, hi) = meta.render_box(origin);
-            #[cfg(feature = "render_lod")]
-            let keep = shape.keeps_section(lo, hi, meta.render_box_of([0.0; 3], origin));
-            #[cfg(not(feature = "render_lod"))]
-            let keep = shape.keeps(lo, hi);
-            if !keep {
+            if !shape.keeps(lo, hi) {
                 continue;
             }
             if flags == CAMERA_FLAGS {

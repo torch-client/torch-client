@@ -40,9 +40,19 @@ impl Intent {
     }
 }
 
-pub(crate) fn publish(mut intent: ResMut<Intent>, shared: Res<Shared>) {
+pub(crate) fn publish(
+    mut intent: ResMut<Intent>,
+    shared: Res<Shared>,
+    state: Res<crate::gui::GuiState>,
+) {
     #[cfg(lua_mods)]
     crate::modules::script::note_input(intent.move_flags, intent.attack_held, intent.use_held);
+    crate::modules::keystrokes::update(
+        &state.keybinds,
+        intent.move_flags,
+        [intent.attack_held, intent.use_held],
+        [intent.attack_clicked, intent.use_clicked],
+    );
     let mut s = shared.0.lock().unwrap();
     s.hand_move_keys = intent.move_flags;
     s.move_keys = intent.move_flags;

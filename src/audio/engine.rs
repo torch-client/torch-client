@@ -133,7 +133,10 @@ fn run(index_id: &str) {
     if SENDER.set(tx).is_err() {
         return;
     }
-    if super::devices::changed() || RELOAD.load(Ordering::Acquire) {
+    let waiting = super::devices::changed() || RELOAD.load(Ordering::Acquire);
+    #[cfg(voice_chat)]
+    let waiting = waiting || super::live::changed();
+    if waiting {
         wake();
     }
     crate::log_info!(
@@ -151,9 +154,18 @@ fn run(index_id: &str) {
     let mut early_ends: Vec<u64> = Vec::new();
     let mut last_started: u64 = 0;
 
+    #[cfg(voice_chat)]
+    let mut live = super::live::Output::default();
+
     while let Ok(command) = rx.recv() {
         reap_ended(&mut loops, &mut early_ends, last_started);
         if RELOAD.swap(false, Ordering::AcqRel) {
+            if super::store::installed_set(index_id).is_some_and(|set| set != pack.set()) {
+                match Pack::open(index_id) {
+                    Ok(opened) => pack = opened,
+                    Err(e) => crate::log_warn!("audio", "the new sound pack will not open: {e}"),
+                }
+            }
             pack.clear_cache();
             match build_defs(index_id, &pack) {
                 Ok(defs) => {
@@ -171,8 +183,12 @@ fn run(index_id: &str) {
                 stream = Some(opened);
                 handle = opened_handle;
                 loops.retain(|_, voice| voice.reopen(&mut pack, &handle));
+                #[cfg(voice_chat)]
+                live.follow(&handle, true);
             }
         }
+        #[cfg(voice_chat)]
+        live.follow(&handle, false);
         let sound = match command {
             Command::Play(sound) => sound,
             Command::Wake => continue,

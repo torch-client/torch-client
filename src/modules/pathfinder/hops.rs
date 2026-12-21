@@ -187,8 +187,8 @@ mod tests {
 
     #[test]
     fn launch_tolerance_follows_from_the_flight() {
-        let accel = 0.1 * 1.3 * 0.98;
-        let ground = 0.6 * 0.91;
+        let accel: f64 = 0.1 * 1.3 * 0.98;
+        let ground: f64 = 0.6 * 0.91;
         let carried = ground * accel / (1.0 - ground);
         let launch = carried + accel + 0.2;
         assert!((launch - 0.4806).abs() < 1e-3, "{launch}");

@@ -242,10 +242,10 @@ pub const GRASS_TINTED_BLOCKS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy, Default)]
-struct BiomeTint {
-    grass: [u8; 3],
-    foliage: [u8; 3],
-    water: [u8; 3],
+pub(crate) struct BiomeTint {
+    pub(crate) grass: [u8; 3],
+    pub(crate) foliage: [u8; 3],
+    pub(crate) water: [u8; 3],
     dry_foliage: [u8; 3],
 }
 
@@ -1039,7 +1039,7 @@ impl Table {
 
 pub struct Tints {
     ratios: Vec<BiomeRatio>,
-    #[cfg(feature = "shader_support")]
+    #[cfg(any(feature = "shader_support", seed_lod))]
     absolute: Vec<BiomeTint>,
     plains: BiomeTint,
 }
@@ -1088,7 +1088,7 @@ impl Tints {
             .collect();
         Some(Tints {
             ratios,
-            #[cfg(feature = "shader_support")]
+            #[cfg(any(feature = "shader_support", seed_lod))]
             absolute,
             plains,
         })
@@ -1181,6 +1181,15 @@ fn lookup(idx: u8, pick: fn(&BiomeRatio) -> [f32; 3]) -> [f32; 3] {
     with_tints(|t| {
         t.and_then(|t| t.ratios.get(idx as usize))
             .map_or(NEUTRAL, pick)
+    })
+}
+
+#[cfg(seed_lod)]
+pub(crate) fn absolute(idx: u8) -> BiomeTint {
+    with_tints(|t| {
+        t.map_or(BiomeTint::default(), |t| {
+            *t.absolute.get(idx as usize).unwrap_or(&t.plains)
+        })
     })
 }
 

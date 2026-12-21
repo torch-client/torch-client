@@ -76,6 +76,7 @@ const NOTES_CAP: usize = 4096;
 const SOLVES_PER_TICK: usize = 6;
 
 const SETTLE_TICKS: i64 = 10;
+const SIGN_TICKS: u32 = 100;
 
 const PLACE_TRIES: u8 = 3;
 
@@ -663,6 +664,7 @@ struct Run {
     fast_at: i64,
     sight: Sight,
     own: HashMap<BlockPos, i64>,
+    signs: Vec<(BlockPos, u32)>,
     spot: Option<SpotSearch>,
     expect: Option<BlockPos>,
     idle: Idle,
@@ -787,6 +789,7 @@ impl Run {
             fast_at: i64::MIN,
             sight: Sight::new(BlockPos::new(0, i32::MIN, 0)),
             own: HashMap::new(),
+            signs: Vec::new(),
             spot: None,
             expect: None,
             idle: Idle::Checking,
@@ -887,6 +890,11 @@ impl Run {
         self.hopeless.remove(&cell);
         self.placed += 1;
         self.marks(cell).places += 1;
+        if let Expect::Block(want) = expect
+            && crate::session::SignEditKind::from_block(crate::blocks::block_name(want)).is_some()
+        {
+            self.signs.push((cell, SIGN_TICKS));
+        }
         self.settling.push((cell, expect, now + SETTLE_TICKS));
         self.loops.clear();
         if let Some(shot) = shot {
@@ -983,12 +991,33 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         ACTIVE.store(true, Relaxed);
     }
 
-    if ACTIVE.load(Relaxed) {
+    let signs: Vec<BlockPos> = match RUN.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        Some(run) => {
+            run.signs.retain_mut(|(_, left)| {
+                *left = left.saturating_sub(1);
+                *left > 0
+            });
+            run.signs.iter().map(|&(pos, _)| pos).collect()
+        }
+        None => Vec::new(),
+    };
+    if !signs.is_empty() {
         let mut st = shared.lock().unwrap();
-        let asked = st.session.sign_editor_open.take();
-        let open = st.session.sign_edit_open_pos.take();
+        let asked = st
+            .session
+            .sign_editor_open
+            .take_if(|r| signs.contains(&r.pos));
+        let open = st
+            .session
+            .sign_edit_open_pos
+            .take_if(|pos| signs.contains(pos));
         drop(st);
-        let _ = (asked, open);
+        let closed = [asked.as_ref().map(|r| r.pos), open];
+        if closed.iter().any(Option::is_some)
+            && let Some(run) = RUN.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
+        {
+            run.signs.retain(|(pos, _)| !closed.contains(&Some(*pos)));
+        }
     }
     let hand = shared.lock().unwrap().hand_move_keys != 0;
     let gated = gate(shared, s.flag(setting::IN_GUI)).is_none();

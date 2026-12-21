@@ -140,7 +140,21 @@ pub(crate) fn parse_with_options(text: &str, options: &Options, values: &Values)
             (Kind::Value { .. }, value) => defines.define(opt.name.clone(), value),
         }
     }
-    parse(text, &mut defines)
+    let mut props = parse(text, &mut defines);
+    for (key, value) in &mut props.other {
+        if !key.starts_with("size.buffer.") && !key.starts_with("scale.") {
+            continue;
+        }
+        let words: Vec<&str> = value
+            .split_whitespace()
+            .map(|word| match options.get(word) {
+                Some(opt) if matches!(opt.kind, Kind::Value { .. }) => values.get(opt),
+                _ => word,
+            })
+            .collect();
+        *value = words.join(" ");
+    }
+    props
 }
 
 fn from_raw(key: &str) -> bool {
@@ -236,6 +250,22 @@ mod tests {
         let mut defines = Defines::new();
         defines.define("N", "256");
         assert_eq!(parse(text, &mut defines).other["image.a"], "big");
+    }
+
+    #[test]
+    fn a_size_naming_a_value_option_takes_its_value() {
+        let opt = super::super::options::Opt {
+            name: "RES".to_owned(),
+            kind: Kind::Value {
+                values: vec!["1.0".to_owned(), "0.5".to_owned()],
+                default: 1,
+            },
+        };
+        let options = Options::from_list(vec![opt]);
+        let text = "size.buffer.colortex7 = RES RES\nprogram.composite.enabled=RES\n";
+        let props = parse_with_options(text, &options, &Values::default());
+        assert_eq!(props.other["size.buffer.colortex7"], "0.5 0.5");
+        assert_eq!(props.other["program.composite.enabled"], "RES");
     }
 
     #[test]

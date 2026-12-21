@@ -212,6 +212,7 @@ impl SuggestionClient {
                 if self.replies.len() == HELD_REPLIES {
                     self.replies.remove(0);
                 }
+                let suggestions = anchor_selector_reply(&command, suggestions);
                 self.replies.push((command, suggestions));
                 true
             }
@@ -239,6 +240,45 @@ impl SuggestionClient {
         held.into_iter()
             .find_map(|(asked, reply)| narrow_reply(asked, reply, command))
     }
+}
+
+fn anchor_selector_reply(command: &str, reply: Suggestions) -> Suggestions {
+    let input: Vec<char> = command.chars().collect();
+    let Range { start, end } = reply.range;
+    if end != input.len()
+        || input.get(start) != Some(&'@')
+        || reply.list.iter().any(|s| s.text.starts_with('@'))
+    {
+        return reply;
+    }
+    let mut quote = None;
+    let mut option = None;
+    for (i, &c) in input.iter().enumerate().skip(start) {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '[' | ',' | '=') => option = Some(i + 1),
+            _ => {}
+        }
+    }
+    let Some(option) = option else { return reply };
+    let items = reply
+        .list
+        .into_iter()
+        .map(|s| {
+            let from = if matches!(s.text.as_str(), "," | "]") {
+                end
+            } else {
+                option
+            };
+            Suggestion {
+                range: Range::between(from, end),
+                ..s
+            }
+        })
+        .collect();
+    Suggestions::create(&input, items)
 }
 
 fn narrow_reply(asked: &str, reply: &Suggestions, command: &str) -> Option<Suggestions> {

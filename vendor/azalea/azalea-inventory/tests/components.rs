@@ -318,3 +318,17 @@ fn test_sulfur_cube_content_is_a_template() {
     assert_eq!(SulfurCubeContent::azalea_read(&mut cursor).unwrap(), c);
     assert_eq!(cursor.position() as usize, bytes.len());
 }
+
+#[test]
+fn an_unhashable_component_does_not_panic() {
+    use azalea_inventory::components::EncodableDataComponent;
+
+    let mut data = simdnbt::owned::NbtCompound::new();
+    data.insert("", "broken");
+    let c = azalea_inventory::components::EntityData {
+        kind: azalea_registry::builtin::EntityKind::Pig,
+        data,
+    };
+    assert!(get_checksum(&c, &Default::default()).is_err());
+    assert_eq!(c.crc_hash(&Default::default()).0, 0);
+}

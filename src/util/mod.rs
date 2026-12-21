@@ -1,4 +1,5 @@
 pub(crate) mod biome_color;
+pub(crate) mod biome_zoom;
 pub(crate) mod block_model;
 pub(crate) mod bytes;
 pub(crate) mod calendar;
@@ -16,6 +17,7 @@ pub(crate) mod javarandom;
 #[cfg(any(feature = "multi_language", test))]
 #[cfg_attr(not(feature = "multi_language"), allow(dead_code))]
 pub(crate) mod keyboard_layout;
+pub(crate) mod lead;
 pub(crate) mod level_events;
 pub(crate) mod map_color;
 pub(crate) mod minecart_lerp;

@@ -80,5 +80,7 @@ fn announce(shared: &crate::session::SharedMutex, result: Result<String, String>
             events: None,
             tag,
             original: None,
+            from: crate::session::ChatFrom::Client,
+            mention: false,
         });
 }

@@ -412,6 +412,13 @@ impl Material for EntityMaterial {
     }
 }
 
+#[derive(Component)]
+#[cfg_attr(
+    not(lua_mods),
+    allow(dead_code, reason = "only a mod's pictures carry it")
+)]
+pub struct NoPackShadow;
+
 pub struct EntityMaterialPlugin;
 
 impl Plugin for EntityMaterialPlugin {

@@ -180,6 +180,7 @@ pub(crate) fn save_on_session_end() {
     crate::modules::ore_miner::reset();
     crate::modules::builder::reset();
     crate::modules::farmer::reset();
+    crate::modules::villager_roller::reset();
     crate::modules::save();
     #[cfg(feature = "click_gui")]
     crate::gui::clickgui::flush_look();
@@ -202,7 +203,9 @@ fn reset_session_screens(
     state: &mut crate::gui::GuiState,
     #[cfg(feature = "skins")] faces: &mut crate::gui::player_faces::PlayerFaces,
 ) {
-    state.chat.reset_for_session();
+    state
+        .chat
+        .reset_for_session(crate::modules::better_chat::Opts::now().keep_history);
     state.hud = Default::default();
     state.hud_overlays = Default::default();
     state.toasts.clear();
@@ -289,6 +292,7 @@ pub(super) fn apply_gui_nav(
         let death_opening = dead
             && (state.screen == Screen::None
                 || state.screen.is_modal()
+                || state.screen.is_voice_chat()
                 || matches!(
                     state.screen,
                     Screen::Advancements | Screen::Statistics | Screen::GameModeSwitcher
@@ -363,7 +367,15 @@ pub(super) fn apply_gui_nav(
         crate::gui::worlds::session::leave(&mut state, true);
     }
     if let Some(address) = state.connect.take() {
-        match crate::client::bot::start_bot(address) {
+        #[cfg(feature = "lan_discovery")]
+        let started = if std::mem::take(&mut state.connect_lan) {
+            crate::client::bot::start_lan(address)
+        } else {
+            crate::client::bot::start_bot(address)
+        };
+        #[cfg(not(feature = "lan_discovery"))]
+        let started = crate::client::bot::start_bot(address);
+        match started {
             Ok(()) => {
                 state.level_loading.begin_connect();
                 state.nav = Some(Screen::LevelLoading);
@@ -564,18 +576,19 @@ pub(super) fn apply_gui_nav(
         return;
     }
     let is_container_screen = |s: Screen| s.is_modal();
+    let closed_by_server = state.screen.is_container() && container_id == 0;
     if is_container_screen(state.screen)
         && !is_container_screen(next)
-        && next != Screen::Dialog
+        && !matches!(next, Screen::Dialog | Screen::SignEdit)
         && !silent_close
+        && !closed_by_server
     {
-        shared
-            .0
-            .lock()
-            .unwrap()
-            .session
-            .inv_actions
-            .push(InvAction::Close);
+        let close = if state.screen.is_container() {
+            InvAction::CloseWindow(container_id)
+        } else {
+            InvAction::Close
+        };
+        shared.0.lock().unwrap().session.inv_actions.push(close);
     }
     if state.screen == Screen::Dialog && next != Screen::Dialog {
         state.dialog.clear();
@@ -591,19 +604,7 @@ pub(super) fn apply_gui_nav(
         s.session.test_instance_pos = None;
         s.session.test_instance_status.clear();
     }
-    if state.screen == Screen::SignEdit && next != Screen::SignEdit {
-        let mut s = shared.0.lock().unwrap();
-        let rev = s
-            .session
-            .block_entities
-            .get(&state.sign_edit.key())
-            .map(|info| info.rev);
-        let update = state.sign_edit.close(rev);
-        if !silent_sign {
-            s.session.sign_update = Some(update);
-        }
-        s.session.sign_edit_open_pos = None;
-    }
+    state.sign_edit.discard = silent_sign;
     enter_screen(next, &mut state, &shared, &mut windows, &buttons);
 }
 
@@ -860,6 +861,7 @@ pub(super) fn flight_toggle_input(
     }
     let now = time.elapsed_secs();
     crate::modules::auto_wind_charge::tap(now);
+    crate::modules::air_jump::tap();
     let doubled = last_tap.is_some_and(|t| now - t <= FLY_DOUBLE_TAP_SECS);
     if !doubled {
         *last_tap = Some(now);
@@ -1143,6 +1145,7 @@ pub(super) fn remember_window_size(
 pub(super) fn poll_module_binds(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
+    shared: Res<Shared>,
     state: Res<crate::gui::GuiState>,
 ) {
     use crate::gui::keybinds::Bound;
@@ -1155,7 +1158,7 @@ pub(super) fn poll_module_binds(
         state.screen.is_open(),
         state.screen == crate::gui::Screen::LuaList,
     );
-    crate::modules::inventory_tweaks::poll_override(&keys, &buttons);
+    crate::modules::inventory_tweaks::poll_keys(&keys, &buttons);
     if state.screen.is_open() {
         return;
     }
@@ -1187,6 +1190,7 @@ pub(super) fn poll_module_binds(
         };
         if pressed {
             store().toggle(id);
+            crate::modules::commands::key_toggled(&shared.0, id);
         }
     }
 }
@@ -1228,6 +1232,7 @@ pub(super) fn toggle_freecam(
             crate::replay::play::toggle_follow();
         } else {
             crate::modules::freecam::toggle();
+            crate::modules::commands::key_toggled(&shared.0, crate::modules::registry::Id::Freecam);
         }
     }
     let want = crate::modules::freecam::active();
@@ -1716,6 +1721,11 @@ pub(super) fn toggle_screen(
         return;
     }
 
+    #[cfg(voice_chat)]
+    let voice_key = state.keybinds.just(Action::VoiceChat, &keys, &buttons);
+    #[cfg(not(voice_chat))]
+    let voice_key = false;
+
     #[cfg(lua_mods)]
     let lua_escape = close_key && state.screen == Screen::LuaList && state.lua_list.escape();
     #[cfg(not(lua_mods))]
@@ -1742,6 +1752,8 @@ pub(super) fn toggle_screen(
             } else {
                 Some(match state.screen {
                     Screen::Options => state.options_parent,
+                    #[cfg(feature = "render_lod")]
+                    Screen::LodOptions => Screen::VideoSettings,
                     #[cfg(feature = "shader_support")]
                     Screen::ShaderPacks => Screen::VideoSettings,
                     #[cfg(feature = "shader_support")]
@@ -1853,6 +1865,8 @@ pub(super) fn toggle_screen(
         } else {
             None
         }
+    } else if state.screen.is_voice_chat() {
+        (close_key || voice_key).then_some(Screen::None)
     } else if close_key
         && matches!(
             state.screen,
@@ -1908,6 +1922,8 @@ pub(super) fn toggle_screen(
     } else if state.keybinds.just(Action::Advancements, &keys, &buttons) {
         state.advancements.parent = Screen::None;
         Some(Screen::Advancements)
+    } else if voice_key {
+        voice_chat_screen()
     } else if state.keybinds.just(Action::Chat, &keys, &buttons) {
         state.chat.open("");
         Some(Screen::Chat)
@@ -1929,20 +1945,27 @@ pub(super) fn toggle_screen(
     };
 
     let Some(next) = next else { return };
-    if next == Screen::None
-        && !matches!(state.screen, Screen::Chat | Screen::Pause)
-        && !state.screen.is_options()
-        && !state.screen.is_local_overlay()
-    {
-        shared
-            .0
-            .lock()
-            .unwrap()
-            .session
-            .inv_actions
-            .push(InvAction::Close);
+    if next == Screen::None && state.screen.is_modal() {
+        let mut s = shared.0.lock().unwrap();
+        let close = if state.screen.is_container() {
+            InvAction::CloseWindow(s.session.container_id)
+        } else {
+            InvAction::Close
+        };
+        s.session.inv_actions.push(close);
     }
     enter_screen(next, &mut state, &shared, &mut windows, &buttons);
+}
+
+fn voice_chat_screen() -> Option<crate::gui::Screen> {
+    #[cfg(voice_chat)]
+    {
+        Some(crate::gui::Screen::VoiceChat)
+    }
+    #[cfg(not(voice_chat))]
+    {
+        None
+    }
 }
 
 fn is_in_world_game_rules(screen: crate::gui::Screen) -> bool {
@@ -1984,6 +2007,8 @@ fn debug_feedback(session: &mut crate::session::SessionState, key: &str) {
         events: None,
         tag: crate::session::ChatTag::System,
         original: None,
+        from: crate::session::ChatFrom::Client,
+        mention: false,
     });
 }
 

@@ -1,21 +1,25 @@
 #![cfg_attr(not(feature = "click_gui"), allow(dead_code))]
 
 pub mod aim_assist;
+pub mod air_jump;
 pub mod air_place;
 pub mod attribute_swap;
 pub mod auto_anchor;
 pub mod auto_armor;
 pub mod auto_bow;
 pub mod auto_cart;
+pub mod auto_clicker;
 pub mod auto_eat;
 pub mod auto_mace;
 pub mod auto_mine;
 pub mod auto_sell;
+pub mod auto_spear;
 pub mod auto_totem;
 pub mod auto_walk;
 pub mod auto_web;
 pub mod auto_wind_charge;
 pub mod basefinder;
+pub mod better_chat;
 pub mod better_tooltips;
 pub mod boat_fly;
 pub mod builder;
@@ -54,6 +58,7 @@ pub mod hotbar;
 pub mod hud_panels;
 pub mod inventory_tweaks;
 pub mod items;
+pub mod keystrokes;
 pub mod kill_aura;
 mod lead;
 pub mod list;
@@ -66,6 +71,7 @@ pub mod lunge_swap;
 pub mod mace_kill;
 pub mod mass_tpa;
 pub mod message_aura;
+pub mod name_protect;
 pub mod nametags;
 mod nearby;
 pub mod new_chunks;
@@ -101,6 +107,7 @@ mod store;
 #[path = "store_stub.rs"]
 mod store;
 pub mod throws;
+pub mod trajectories;
 pub mod triggerbot;
 mod turn;
 #[cfg(feature = "ui_utils")]
@@ -111,6 +118,7 @@ pub mod ui_utils;
 mod value;
 pub mod vclip;
 pub mod velocity;
+pub mod villager_roller;
 #[cfg(feature = "world_download")]
 pub mod world_download;
 pub mod xcarry;

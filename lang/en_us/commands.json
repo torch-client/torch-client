@@ -69,6 +69,9 @@
   "commands.value.button": "a button",
   "commands.not_number": "`%s` is not a number",
   "commands.state.is": "%1$s is %2$s",
+  "commands.state.toggled": "%1$s %2$s",
+  "commands.state.enabled": "enabled",
+  "commands.state.disabled": "disabled",
   "commands.state.held_back": ", but held back: it needs the %1$s profile and %2$s is in force",
   "commands.module_off": "%s is off",
 

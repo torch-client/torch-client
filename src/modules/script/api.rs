@@ -17,6 +17,8 @@ use crate::platform::time::Instant;
 
 pub(super) const BUDGET: Duration = Duration::from_millis(20);
 
+pub(super) const BUDGET_MAX: Duration = Duration::from_millis(200);
+
 pub(super) const LOAD_BUDGET: Duration = Duration::from_millis(50);
 
 pub(super) const MEMORY: usize = 64 * 1024 * 1024;
@@ -106,7 +108,7 @@ pub(super) fn shown(x: f32, decimals: u8) -> f64 {
     (x as f64 * scale).round() / scale
 }
 
-pub(super) const EVENTS: [&str; 26] = [
+pub(super) const EVENTS: [&str; 28] = [
     "enable",
     "disable",
     "tick",
@@ -133,6 +135,8 @@ pub(super) const EVENTS: [&str; 26] = [
     "chunk",
     "blockchange",
     "leave",
+    "containeropen",
+    "containerclose",
 ];
 pub(super) const ENABLE: usize = 0;
 pub(super) const DISABLE: usize = 1;
@@ -160,6 +164,8 @@ pub(super) const UIKEY: usize = 22;
 pub(super) const CHUNK: usize = 23;
 pub(super) const BLOCKCHANGE: usize = 24;
 pub(super) const LEAVE: usize = 25;
+pub(super) const CONTAINEROPEN: usize = 26;
+pub(super) const CONTAINERCLOSE: usize = 27;
 
 pub(super) fn cancelable(ev: usize) -> bool {
     matches!(ev, CHAT | CHATSEND | ATTACK | USE)
@@ -178,6 +184,8 @@ pub(super) struct Ctx {
     warned: Mutex<HashSet<usize>>,
     epoch: Instant,
     deadline: AtomicU64,
+    budget: AtomicU64,
+    pub limits: Mutex<HashMap<usize, u64>>,
     top: AtomicBool,
     pub timed_out: AtomicBool,
     tripped: AtomicBool,
@@ -555,6 +563,8 @@ impl Ctx {
             warned: Mutex::new(HashSet::new()),
             epoch: Instant::now(),
             deadline: AtomicU64::new(0),
+            budget: AtomicU64::new(BUDGET.as_millis() as u64),
+            limits: Mutex::new(HashMap::new()),
             top: AtomicBool::new(false),
             timed_out: AtomicBool::new(false),
             tripped: AtomicBool::new(false),
@@ -583,11 +593,18 @@ impl Ctx {
         Ok(game.world.clone())
     }
 
-    pub fn arm(&self) {
+    pub fn limit(&self, k: usize) -> u64 {
+        let limits = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        limits.get(&k).copied().unwrap_or(BUDGET.as_millis() as u64)
+    }
+
+    pub fn arm(&self, k: usize) {
+        let ms = self.limit(k);
+        self.budget.store(ms, Relaxed);
         self.timed_out.store(false, Relaxed);
         self.tripped.store(false, Relaxed);
         self.top.store(false, Relaxed);
-        let at = (self.epoch.elapsed() + BUDGET).as_nanos() as u64;
+        let at = (self.epoch.elapsed() + Duration::from_millis(ms)).as_nanos() as u64;
         self.deadline.store(at.max(1), Relaxed);
     }
 
@@ -766,7 +783,10 @@ impl Api {
                         LOAD_BUDGET.as_millis()
                     )
                 } else {
-                    format!("ran for more than {} ms in one call", BUDGET.as_millis())
+                    format!(
+                        "ran for more than {} ms in one call",
+                        clock.budget.load(Relaxed)
+                    )
                 })
             };
             if clock.tripped.load(Relaxed) {
@@ -835,6 +855,7 @@ impl Api {
         torch.raw_set("server", &game.server)?;
         torch.raw_set("world", &game.world)?;
         torch.raw_set("inventory", &game.inventory)?;
+        torch.raw_set("container", super::container::table(&lua, &ctx)?)?;
         torch.raw_set("game", &game.game)?;
         torch.raw_set("input", &game.input)?;
         torch.raw_set("hud", &game.hud)?;
@@ -854,7 +875,7 @@ impl Api {
         torch.raw_set("blocks", blocks)?;
         torch.raw_set("items", items)?;
         torch.raw_set("image", super::image::table(&lua, &ctx)?)?;
-        torch.raw_set("time", super::game::time_table(&lua)?)?;
+        torch.raw_set("time", super::game::time_table(&lua, &ctx)?)?;
         torch.set_readonly(true);
 
         let class = |index: Value| -> mlua::Result<Table> {
@@ -1902,6 +1923,8 @@ mod tests {
             (CHUNK, "chunk"),
             (BLOCKCHANGE, "blockchange"),
             (LEAVE, "leave"),
+            (CONTAINEROPEN, "containeropen"),
+            (CONTAINERCLOSE, "containerclose"),
         ] {
             assert_eq!(EVENTS[ix], name);
         }

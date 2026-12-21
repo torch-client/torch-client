@@ -202,6 +202,25 @@ pub enum Click {
     },
 }
 
+impl PartialEq for Click {
+    fn eq(&self, other: &Click) -> bool {
+        match (self, other) {
+            (Click::OpenUrl(a), Click::OpenUrl(b))
+            | (Click::RunCommand(a), Click::RunCommand(b))
+            | (Click::SuggestCommand(a), Click::SuggestCommand(b))
+            | (Click::CopyToClipboard(a), Click::CopyToClipboard(b)) => a == b,
+            #[cfg(feature = "click_gui")]
+            (Click::Client(a), Click::Client(b)) => a == b,
+            (Click::ChangePage(a), Click::ChangePage(b)) => a == b,
+            (Click::ShowDialog(a), Click::ShowDialog(b)) => Arc::ptr_eq(a, b),
+            (Click::Custom { id: a, payload: x }, Click::Custom { id: b, payload: y }) => {
+                a == b && x == y
+            }
+            _ => false,
+        }
+    }
+}
+
 static SUBMIT_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn queue_submit(shared: &crate::session::SharedMutex, submit: Submit) {

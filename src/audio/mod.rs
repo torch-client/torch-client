@@ -24,6 +24,8 @@ mod voice;
 pub mod devices;
 #[cfg(not(target_arch = "wasm32"))]
 mod engine;
+#[cfg(voice_chat)]
+mod live;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod store;
 
@@ -41,6 +43,8 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) use attributes::{clear_synced, publish_synced};
 pub use category::SoundCategory;
+#[cfg(voice_chat)]
+pub(crate) use live::Live;
 pub use music::{
     MusicFrequency, NowPlaying, jukebox_start, jukebox_stop, now_playing,
     set_minutes_between_songs, set_music_frequency,
@@ -82,7 +86,8 @@ impl Listener {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn init(index_id: &str) {
-    if ready() {
+    if installed() {
+        engine::reload();
         return;
     }
     if !store::installed(index_id) {
@@ -237,7 +242,7 @@ pub fn stop(category: Option<SoundCategory>, name: Option<&str>) {
     engine::stop(category, event.flatten());
 }
 
-fn bus_gain(category: SoundCategory) -> f32 {
+pub(crate) fn bus_gain(category: SoundCategory) -> f32 {
     let master = gain(SoundCategory::Master);
     if category == SoundCategory::Master {
         master
@@ -886,6 +891,22 @@ fn linear_attenuation(offset: [f32; 3], max: f32) -> (f32, [f32; 3]) {
         gain,
         [offset[0] * scale, offset[1] * scale, offset[2] * scale],
     )
+}
+
+#[cfg(voice_chat)]
+pub(crate) fn set_live(live: Option<Arc<dyn Live>>) {
+    live::want(live);
+    engine::wake();
+}
+
+#[cfg(voice_chat)]
+pub(crate) fn ear_gains(at: [f64; 3], range: f32) -> [f32; 2] {
+    let Some(offset) = relative(at) else {
+        return [0.0; 2];
+    };
+    let (gain, pan) = linear_attenuation(offset, range);
+    let side = 0.25 * pan[0] / voice::PAN_RADIUS;
+    [gain * (0.75 - side), gain * (0.75 + side)]
 }
 
 fn with_rng<R>(f: impl FnOnce(&mut crate::util::javarandom::JavaRandom) -> R) -> Option<R> {

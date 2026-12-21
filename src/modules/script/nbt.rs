@@ -14,6 +14,11 @@ const MAX_FILE: u64 = 64 << 20;
 const MAX_INFLATED: u64 = 512 << 20;
 const MAX_READS: usize = 4;
 const MAX_UNPACK: usize = 1 << 24;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_VARINTS: usize = 1 << 26;
+#[cfg(target_arch = "wasm32")]
+const MAX_VARINTS: usize = MAX_UNPACK;
+const NO_CELL: u16 = u16::MAX;
 
 static READING: AtomicUsize = AtomicUsize::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -33,6 +38,7 @@ pub(super) enum JobResult {
     Read(Result<(), String>),
     Captured(Result<bool, String>),
     Loaded(Mutex<Option<Result<super::image::Loaded, String>>>),
+    Picture(Mutex<Option<Result<super::image::DecodedPicture, String>>>),
     Http(super::web::Answer),
 }
 
@@ -84,6 +90,19 @@ impl JobResult {
             JobResult::Loaded(slot) => {
                 match slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
                     Some(Ok(loaded)) => match super::image::adopt(lua, loaded)? {
+                        Ok(image) => {
+                            e.raw_set("image", image)?;
+                            e.raw_set("ok", true)
+                        }
+                        Err(why) => failed(&why),
+                    },
+                    Some(Err(why)) => failed(&why),
+                    None => failed("already delivered"),
+                }
+            }
+            JobResult::Picture(slot) => {
+                match slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                    Some(Ok(decoded)) => match super::image::show_picture(lua, decoded)? {
                         Ok(image) => {
                             e.raw_set("image", image)?;
                             e.raw_set("ok", true)
@@ -443,6 +462,15 @@ impl Indices {
             .map_err(|_| "blocks is an array handle from torch.nbt".to_string())?
             .0
             .clone();
+        Indices::of(data, bits, spanning, count)
+    }
+
+    fn of(
+        data: Arc<Data>,
+        bits: Option<u32>,
+        spanning: bool,
+        count: usize,
+    ) -> Result<Indices, String> {
         match (data.as_ref(), bits) {
             (Data::Long(longs), Some(b)) => each_entry(longs, b, count, spanning, 0..0, |_| {})?,
             (Data::Long(_), None) => return Err("a long array needs bits".into()),
@@ -645,7 +673,15 @@ impl UserData for Array {
                 Ok(t)
             },
         );
-        methods.add_method("varints", |lua, a, count: usize| {
+        methods.add_method(
+            "cells",
+            |_, a, (buf, at, spec): (mlua::Buffer, usize, Table)| {
+                cells(&a.0, &buf, at, &spec)
+                    .map_err(|e| Error::runtime(format!("array:cells: {e}")))
+            },
+        );
+        type VarintArgs = (usize, Option<usize>, Option<mlua::AnyUserData>);
+        methods.add_method("varints", |lua, a, (count, from, out): VarintArgs| {
             let Data::Byte(bytes) = a.0.as_ref() else {
                 return Err(Error::runtime(format!(
                     "array:varints works on a byte array, not a {} array",
@@ -657,9 +693,28 @@ impl UserData for Array {
                     "array:varints: at most {MAX_UNPACK} entries"
                 )));
             }
-            let out =
-                varints(bytes, count).map_err(|e| Error::runtime(format!("array:varints: {e}")))?;
-            array(lua, Data::Unpacked(out))
+            let fail = |e: String| Error::runtime(format!("array:varints: {e}"));
+            let start = from.unwrap_or(1).max(1) - 1;
+            if let Some(ud) = out {
+                let mut held = ud.borrow_mut::<Array>()?;
+                let Data::Unpacked(v) = Arc::make_mut(&mut held.0) else {
+                    return Err(fail("the handle to add to is not an unpacked array".into()));
+                };
+                if v.len().saturating_add(count) > MAX_VARINTS {
+                    return Err(fail(format!("at most {MAX_VARINTS} entries in one handle")));
+                }
+                let next = varints(bytes, start, count, v).map_err(fail)?;
+                drop(held);
+                return Ok((Value::UserData(ud), next + 1));
+            }
+            let room = if from.is_some() {
+                bytes.len().saturating_sub(start).min(MAX_VARINTS)
+            } else {
+                count
+            };
+            let mut v = Vec::with_capacity(room);
+            let next = varints(bytes, start, count, &mut v).map_err(fail)?;
+            Ok((array(lua, Data::Unpacked(v))?, next + 1))
         });
         methods.add_method(
             "histogram",
@@ -771,15 +826,87 @@ impl UserData for Array {
     }
 }
 
-fn varints(bytes: &[i8], count: usize) -> Result<Vec<u32>, String> {
-    let mut out = Vec::with_capacity(count);
-    let mut it = bytes.iter().map(|&b| b as u8);
-    while out.len() < count {
+fn cells(data: &Arc<Data>, buf: &mlua::Buffer, at: usize, spec: &Table) -> Result<usize, String> {
+    let int3 = |name: &str| -> Result<[usize; 3], String> {
+        let t: Table = spec
+            .raw_get(name)
+            .map_err(|_| format!("{name} is {{ x, y, z }}"))?;
+        let axis = |a: &str| {
+            t.raw_get::<usize>(a)
+                .map_err(|_| format!("{name}.{a} is a whole number, 0 or more"))
+        };
+        Ok([axis("x")?, axis("y")?, axis("z")?])
+    };
+    let volume = |d: [usize; 3]| {
+        d[0].checked_mul(d[1])
+            .and_then(|v| v.checked_mul(d[2]))
+            .ok_or("too many cells")
+    };
+    let (size, from, dims) = (int3("size")?, int3("from")?, int3("dims")?);
+    if (0..3).any(|a| from[a].checked_add(dims[a]).is_none_or(|end| end > size[a])) {
+        return Err("the box reaches past size".into());
+    }
+    let n = volume(dims)?;
+    if n > MAX_UNPACK {
+        return Err(format!("at most {MAX_UNPACK} cells in one call"));
+    }
+    if at.checked_add(n * 2).is_none_or(|end| end > buf.len()) {
+        return Err(format!(
+            "{n} cells from byte {at} do not fit the buffer's {} bytes",
+            buf.len()
+        ));
+    }
+    let bits = spec
+        .raw_get::<Option<u32>>("bits")
+        .map_err(|e| e.to_string())?;
+    let spanning = spec
+        .raw_get::<Option<bool>>("spanning")
+        .map_err(|e| e.to_string())?
+        .unwrap_or(true);
+    let indices = Indices::of(data.clone(), bits, spanning, volume(size)?)?;
+
+    let map: Table = spec
+        .raw_get("map")
+        .map_err(|_| "map is a table of index to index".to_string())?;
+    let mut to: Vec<u16> = Vec::new();
+    for pair in map.pairs::<usize, u16>() {
+        let (k, v) = pair.map_err(|e| format!("map: {e}"))?;
+        if k > usize::from(u16::MAX) || v == NO_CELL {
+            return Err(format!("map: {k} to {v} is past the 65535 an entry holds"));
+        }
+        if to.len() <= k {
+            to.resize(k + 1, NO_CELL);
+        }
+        to[k] = v;
+    }
+
+    let mut out: Vec<u8> = Vec::with_capacity(n * 2);
+    let mut unmapped = 0;
+    for y in from[1]..from[1] + dims[1] {
+        for z in from[2]..from[2] + dims[2] {
+            let first = (y * size[2] + z) * size[0] + from[0];
+            indices.each(first..first + dims[0], |v| {
+                let cell = to.get(v as usize).copied().unwrap_or(NO_CELL);
+                unmapped += usize::from(cell == NO_CELL);
+                out.extend_from_slice(&cell.to_le_bytes());
+            });
+        }
+    }
+    buf.write_bytes(at, &out);
+    Ok(unmapped)
+}
+
+fn varints(bytes: &[i8], start: usize, count: usize, out: &mut Vec<u32>) -> Result<usize, String> {
+    let end = out.len() + count;
+    let mut next = start;
+    while out.len() < end {
         let (mut value, mut shift) = (0u32, 0u32);
         loop {
-            let b = it
-                .next()
-                .ok_or_else(|| format!("ends after {} of {count} entries", out.len()))?;
+            let b = *bytes
+                .get(next)
+                .ok_or_else(|| format!("ends after {} of {end} entries", out.len()))?
+                as u8;
+            next += 1;
             if shift > 28 {
                 return Err(format!("entry {} is longer than 5 bytes", out.len() + 1));
             }
@@ -791,7 +918,7 @@ fn varints(bytes: &[i8], count: usize) -> Result<Vec<u32>, String> {
         }
         out.push(value);
     }
-    Ok(out)
+    Ok(next)
 }
 
 fn read_file(path: PathBuf) -> Result<NbtCompound, String> {
@@ -993,8 +1120,42 @@ mod tests {
     #[test]
     fn varints_read_one_and_two_bytes() {
         let bytes = [0x05i8, 0x80u8 as i8, 0x01, 0x7f];
-        assert_eq!(varints(&bytes, 3).unwrap(), vec![5, 128, 127]);
-        assert!(varints(&bytes, 4).is_err());
+        let mut out = Vec::new();
+        assert_eq!(varints(&bytes, 0, 3, &mut out).unwrap(), 4);
+        assert_eq!(out, vec![5, 128, 127]);
+        assert!(varints(&bytes, 0, 4, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn varints_resume_where_they_stopped() {
+        let bytes = [0x05i8, 0x80u8 as i8, 0x01, 0x7f];
+        let mut out = Vec::new();
+        let next = varints(&bytes, 0, 2, &mut out).unwrap();
+        assert_eq!(next, 3);
+        assert_eq!(varints(&bytes, next, 1, &mut out).unwrap(), 4);
+        assert_eq!(out, vec![5, 128, 127]);
+    }
+
+    #[test]
+    fn cells_copy_a_mapped_box() {
+        let lua = mlua::Lua::new();
+        let data = Arc::new(Data::Unpacked((0..12).collect()));
+        let spec: mlua::Table = lua
+            .load(
+                "return { size = { x = 3, y = 2, z = 2 }, from = { x = 1, y = 0, z = 1 }, dims = { x = 2, y = 2, z = 1 }, \
+                 map = { [4] = 40, [5] = 50, [11] = 110 } }",
+            )
+            .eval()
+            .unwrap();
+        let buf = lua.create_buffer([0u8; 10]).unwrap();
+        assert_eq!(super::cells(&data, &buf, 2, &spec).unwrap(), 1);
+        let got: Vec<u16> = buf
+            .to_vec()
+            .chunks(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(got, vec![0, 40, 50, u16::MAX, 110]);
+        assert!(super::cells(&data, &buf, 4, &spec).is_err());
     }
 
     #[test]

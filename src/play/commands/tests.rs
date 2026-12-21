@@ -267,6 +267,40 @@ fn coordinates_complete_the_remaining_axes() {
 }
 
 #[test]
+fn coordinates_complete_after_a_space() {
+    let offered = |value: &str| texts(&complete(value).suggestions);
+    assert_eq!(offered("/teleport 10 "), ["10 ~", "10 ~ ~"]);
+    assert_eq!(offered("/teleport 10 20 "), ["10 20 ~"]);
+    assert_eq!(offered("/teleport ^ "), ["^ ^", "^ ^ ^"]);
+    assert!(offered("/teleport 10 20 30").is_empty());
+    assert!(offered("/teleport  ").is_empty());
+}
+
+#[test]
+fn coordinates_complete_to_the_block_looked_at() {
+    let source = Source {
+        crosshair: Some(crate::session::CrosshairBlock {
+            pos: [10, 64, -5],
+            at: [10.5, 64.125, -4.251],
+        }),
+        ..Source::default()
+    };
+    let offered = |tree: &CommandTree, value: &str| {
+        let cursor = value.chars().count();
+        texts(
+            &update_command_info(Some(tree), value, cursor, &source, Options::CHAT, None)
+                .suggestions,
+        )
+    };
+    let block = tree();
+    assert_eq!(offered(&block, "/teleport "), ["10", "10 64", "10 64 -5"]);
+    assert_eq!(offered(&block, "/teleport 3 "), ["3 64", "3 64 -5"]);
+    assert_eq!(offered(&block, "/teleport ^"), ["^ ^", "^ ^ ^"]);
+    let exact = teleport_tree();
+    assert_eq!(offered(&exact, "/tp Steve 3"), ["3 64.13", "3 64.13 -4.25"]);
+}
+
+#[test]
 fn a_word_that_is_not_a_coordinate_offers_nothing() {
     assert!(complete("/teleport Steve").suggestions.is_empty());
     assert!(complete("/teleport 1 nope").suggestions.is_empty());
@@ -289,7 +323,7 @@ fn local_coordinates_complete_with_carets() {
 fn teleport_completes_its_second_argument() {
     let source = Source {
         player_names: vec!["Steve".to_string()],
-        custom_completions: Vec::new(),
+        ..Source::default()
     };
     let complete = |value: &str| {
         update_command_info(
@@ -464,6 +498,41 @@ fn requests_are_not_repeated() {
     client.accept(second.0, Suggestions::default());
     assert!(client.request("/team join red").is_none());
     assert!(client.request("/team join re").is_some());
+}
+
+#[test]
+fn selector_replies_keep_the_selector() {
+    let applied = |command: &str, start: usize, text: &str| {
+        let mut client = SuggestionClient::default();
+        let (id, _) = client.request(command).unwrap();
+        let range = Range::between(start, command.len());
+        let entry = Suggestion {
+            range,
+            text: text.to_string(),
+            tooltip: None,
+        };
+        assert!(client.accept(
+            id,
+            Suggestions {
+                range,
+                list: vec![entry]
+            }
+        ));
+        client.reply_for(command).unwrap().list[0].apply(&chars(command))
+    };
+    assert_eq!(applied("/kill @e[ty", 6, "type="), "/kill @e[type=");
+    assert_eq!(applied("/kill @e[", 6, "type="), "/kill @e[type=");
+    assert_eq!(
+        applied("/kill @e[type=co", 6, "minecraft:cow"),
+        "/kill @e[type=minecraft:cow"
+    );
+    assert_eq!(applied("/kill @e[type=cow", 6, "]"), "/kill @e[type=cow]");
+    assert_eq!(
+        applied("/kill @e[type=cow,li", 6, "limit="),
+        "/kill @e[type=cow,limit="
+    );
+    assert_eq!(applied("/kill @e[ty", 9, "type="), "/kill @e[type=");
+    assert_eq!(applied("/kill @e[ty", 6, "@e[type="), "/kill @e[type=");
 }
 
 #[test]

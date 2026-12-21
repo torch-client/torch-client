@@ -163,12 +163,28 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     let breaking = breaking_overlays(bot, local, &remote);
     let targeted_entity = living_target(bot, crosshair.as_ref());
     let crosshair_entity = picked_entity(bot, crosshair.as_ref());
+    let crosshair_entity_type = match &crosshair {
+        Some(HitResult::Entity(hit)) => bot
+            .entity_component::<azalea::entity::EntityKindComponent>(hit.entity)
+            .ok()
+            .map(|kind| kind.0.to_str()),
+        _ => None,
+    };
+    let crosshair_block = match &crosshair {
+        Some(HitResult::Block(h)) if !h.miss => Some(crate::session::CrosshairBlock {
+            pos: [h.block_pos.x, h.block_pos.y, h.block_pos.z],
+            at: [h.location.x, h.location.y, h.location.z],
+        }),
+        _ => None,
+    };
 
     let (attack_held, attack_clicked, use_held, use_clicked, pick, attack_strength) = {
         let mut s = shared.lock().unwrap();
         s.session.targeted_block = target;
         s.session.targeted_entity = targeted_entity;
         s.session.crosshair_entity = crosshair_entity;
+        s.session.crosshair_entity_type = crosshair_entity_type;
+        s.session.crosshair_block = crosshair_block;
         let attack_strength = s.session.attack_strength;
         s.session.breaking = breaking;
         if let Some(spawn) = mining_particle {
@@ -193,6 +209,14 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
             )
         }
     };
+
+    let (attack_held, attack_clicked, use_held, use_clicked) = crate::modules::auto_clicker::press(
+        shared,
+        attack_held,
+        attack_clicked,
+        use_held,
+        use_clicked,
+    );
 
     let (attack_held, attack_clicked, use_held, use_clicked) =
         crate::modules::auto_mine::pick_gate(attack_held, attack_clicked, use_held, use_clicked);
@@ -231,6 +255,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     let attack_held = attack_held && !crate::modules::auto_eat::eating();
     let (use_held, use_clicked) =
         crate::modules::auto_cart::use_gate(bot, shared, use_held, use_clicked);
+    let (use_held, use_clicked) =
+        crate::modules::auto_spear::use_gate(bot, shared, use_held, use_clicked);
     #[cfg(feature = "mobile_ui")]
     let attack_entity = attack_clicked || (attack_held && attack_strength >= 1.0 && !hands_busy);
     #[cfg(not(feature = "mobile_ui"))]
@@ -247,6 +273,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     crate::modules::new_chunks::tick(shared);
     crate::modules::coord_logger::tick();
     crate::modules::gamemode_notifier::tick(bot);
+    crate::modules::name_protect::tick(shared);
     crate::modules::logout_spots::tick(shared);
 
     crate::modules::aim_assist::tick(bot, shared);
@@ -277,6 +304,9 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     let attack_held = crate::modules::ore_miner::tick(bot, shared, hit.as_ref()) || attack_held;
     let attack_held = crate::modules::builder::tick(bot, shared, hit.as_ref()) || attack_held;
     let attack_held = crate::modules::farmer::tick(bot, shared, hit.as_ref()) || attack_held;
+    let attack_held =
+        crate::modules::villager_roller::tick(bot, shared, hit.as_ref()) || attack_held;
+    let use_clicked = crate::modules::villager_roller::take_click() || use_clicked;
 
     crate::modules::auto_wind_charge::tick(bot, shared);
     crate::modules::pearl_catch::tick(bot, shared);
@@ -624,6 +654,7 @@ fn freecam_click(bot: &Client) -> FreecamClick {
         || crate::modules::ore_miner::enabled()
         || crate::modules::builder::enabled()
         || crate::modules::farmer::enabled()
+        || crate::modules::villager_roller::enabled()
         || crate::modules::pathfinder::mining()
         || crate::modules::pathfinder::placing()
     {
@@ -2438,6 +2469,31 @@ pub(crate) fn module_use_on(
     consume_held_item(bot, hand);
     item_used(shared, hand);
     swing_hand(bot, shared, hand);
+}
+
+pub(crate) fn module_use_on_after_attack(
+    bot: &Client,
+    shared: &SharedMutex,
+    hit: &BlockHitResult,
+    hand: InteractionHand,
+) {
+    use azalea_protocol::packets::game::s_use_item_on::ServerboundUseItemOn;
+
+    let Some(seq) = next_sequence(bot) else {
+        return;
+    };
+    crate::client::outbox::send_after_attack(
+        bot,
+        ServerboundUseItemOn {
+            hand: hand.packet(),
+            block_hit: hit.into(),
+            seq,
+        },
+    );
+    consume_held_item(bot, hand);
+    item_used(shared, hand);
+    let animation = hand_animation(bot, hand, false);
+    crate::client::tick::swing_local_player(hand == InteractionHand::Off, animation, shared);
 }
 
 pub(crate) fn module_click_block(bot: &Client, shared: &SharedMutex, hit: &BlockHitResult) {

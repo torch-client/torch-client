@@ -415,6 +415,7 @@ impl Field {
                 Source {
                     player_names: s.session.player_names.clone(),
                     custom_completions: s.session.custom_completions.clone(),
+                    crosshair: s.session.crosshair_block,
                 },
             )
         };

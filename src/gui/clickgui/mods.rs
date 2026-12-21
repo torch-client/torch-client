@@ -4,7 +4,7 @@ use super::{
     TAB_MODS, TIP_LINE, Tab, Ui, Window, kit,
 };
 use crate::gui::painter::Painter;
-use crate::lang::{tr, trf, trn};
+use crate::lang::{Key, tr, trf, trn};
 use crate::modules::registry::{self, COUNT, ModuleIx, SETTING_COUNT};
 use crate::modules::script::{self, Verdict};
 
@@ -58,6 +58,7 @@ enum Act {
 }
 
 pub(super) const MODS_W: f32 = 330.0;
+pub(super) const CHAT_NOTE: Key = Key::of("clickgui.mods.chat_note");
 const TILE_MIN_W: f32 = 100.0;
 const TILE_H: f32 = 2.0 * CARD_PAD + 3.0 * TIP_LINE;
 const TILE_GAP: f32 = 4.0;
@@ -672,6 +673,9 @@ impl ClickGuiState {
             cy += 3.0;
         }
         self.mod_drop = drop;
+        if installs > 0 {
+            cy = self.paragraph(p, cx, cy, cw, CHAT_NOTE.get(), look.text_dim());
+        }
 
         cy += 2.0;
         let half = ((cw - 4.0) * 0.5).floor();

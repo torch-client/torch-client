@@ -253,6 +253,12 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-symbols
+          path: dist/symbols/*.so
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'torch-client/torch-client' && !cancelled() && !failure()
     needs: [version, linux, linux-arm, windows, web, android]
@@ -263,7 +269,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: "!macos-*"
+          pattern: "!{macos-*,android-symbols}"
           merge-multiple: true
 
       - env:

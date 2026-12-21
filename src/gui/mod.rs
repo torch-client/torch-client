@@ -29,6 +29,7 @@ pub mod container;
 pub mod creative;
 pub mod credits;
 pub mod death;
+pub(crate) mod debug_location;
 pub mod dialog;
 pub mod disconnected;
 pub mod draw;
@@ -45,6 +46,8 @@ pub mod hud;
 pub mod hud_editor;
 pub mod hud_layout;
 pub mod keybinds;
+#[cfg(feature = "lan_discovery")]
+pub mod lan;
 #[cfg(feature = "asset_download")]
 pub mod language;
 pub mod level_loading;
@@ -107,6 +110,8 @@ pub mod tooltip;
 pub mod tutorial;
 #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
 pub mod updatecheck;
+#[cfg(voice_chat)]
+pub mod voice_chat;
 pub mod waypoint_style;
 pub mod widgets;
 pub mod winscreen;
@@ -196,6 +201,8 @@ pub enum Screen {
     WorldOptions,
     Options,
     VideoSettings,
+    #[cfg(feature = "render_lod")]
+    LodOptions,
     Controls,
     MouseSettings,
     #[cfg(feature = "gamepad")]
@@ -257,11 +264,24 @@ pub enum Screen {
 
     #[cfg(lua_mods)]
     LuaList,
+    #[cfg(voice_chat)]
+    VoiceChat,
 }
 
 impl Screen {
     pub fn is_open(self) -> bool {
         self != Screen::None
+    }
+
+    pub fn is_voice_chat(self) -> bool {
+        #[cfg(voice_chat)]
+        {
+            self == Screen::VoiceChat
+        }
+        #[cfg(not(voice_chat))]
+        {
+            false
+        }
     }
 
     pub fn is_modal(self) -> bool {
@@ -332,7 +352,8 @@ impl Screen {
         if matches!(
             self,
             Screen::Dialog | Screen::Advancements | Screen::Statistics | Screen::GameModeSwitcher
-        ) {
+        ) || self.is_voice_chat()
+        {
             return true;
         }
         #[cfg(lua_mods)]
@@ -376,6 +397,10 @@ impl Screen {
         }
         #[cfg(feature = "gamepad")]
         if self == Screen::GamepadSettings {
+            return true;
+        }
+        #[cfg(feature = "render_lod")]
+        if self == Screen::LodOptions {
             return true;
         }
         #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -450,7 +475,7 @@ impl Screen {
     }
 
     pub fn tab_navigates(self) -> bool {
-        if self.is_options() {
+        if self.is_options() || self.is_voice_chat() {
             return true;
         }
         #[cfg(feature = "replay")]
@@ -610,61 +635,9 @@ impl TouchSneak {
 
 crate::util::named_cycle::named_cycle!(TouchSneak);
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum LodQuality {
-    Lowest,
-    Low,
-    #[default]
-    Medium,
-    High,
-    Extreme,
-}
-
-impl LodQuality {
-    pub const ALL: [LodQuality; 5] = [
-        LodQuality::Lowest,
-        LodQuality::Low,
-        LodQuality::Medium,
-        LodQuality::High,
-        LodQuality::Extreme,
-    ];
-
-    #[cfg(feature = "render_lod")]
-    pub fn caption(self) -> &'static str {
-        match self {
-            LodQuality::Lowest => crate::lang::tr!("options_screen.lod.detail.lowest"),
-            LodQuality::Low => crate::lang::tr!("options_screen.lod.detail.low"),
-            LodQuality::Medium => crate::lang::tr!("options_screen.lod.detail.medium"),
-            LodQuality::High => crate::lang::tr!("options_screen.lod.detail.high"),
-            LodQuality::Extreme => crate::lang::tr!("options_screen.lod.detail.extreme"),
-        }
-    }
-
-    pub fn serialized_name(self) -> &'static str {
-        match self {
-            LodQuality::Lowest => "lowest",
-            LodQuality::Low => "low",
-            LodQuality::Medium => "medium",
-            LodQuality::High => "high",
-            LodQuality::Extreme => "extreme",
-        }
-    }
-
-    #[cfg(feature = "render_lod")]
-    pub fn curve(self) -> (f64, i32) {
-        match self {
-            LodQuality::Lowest => (2.0, 4),
-            LodQuality::Low => (2.0, 8),
-            LodQuality::Medium => (2.0, 12),
-            LodQuality::High => (2.2, 16),
-            LodQuality::Extreme => (2.2, 20),
-        }
-    }
-}
-
-crate::util::named_cycle::named_cycle!(LodQuality);
-
-pub const LOD_DISTANCE_DEFAULT: u32 = 256;
+pub const LOD_CHUNKS_MAX: u32 = 32;
+pub const LOD_SEED_CHUNKS_MAX: u32 = 128;
+const LOD_SEED_CHUNKS_DEFAULT: u32 = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub struct GuiOptions {
@@ -714,8 +687,9 @@ pub struct GuiOptions {
     pub keyboard_suggestions: bool,
     pub detect_mouse: bool,
     pub mouse_hides_controls: bool,
-    pub lod_distance: u32,
-    pub lod_quality: LodQuality,
+    pub lod_enabled: bool,
+    pub lod_chunks: u32,
+    pub lod_seed_chunks: u32,
     pub allow_signed_chat: bool,
     pub always_show_op_items: bool,
     pub log_everything: bool,
@@ -733,6 +707,8 @@ pub struct GuiOptions {
     pub music_toast: now_playing::MusicToast,
     #[cfg(feature = "audio")]
     pub sound_device: Option<&'static str>,
+    #[cfg(voice_chat)]
+    pub voice_chat: bool,
 }
 
 #[cfg(feature = "audio")]
@@ -1123,6 +1099,31 @@ impl GuiOptions {
         GuiOptions::from_stored(None)
     }
 
+    pub fn real_chunks(&self) -> u32 {
+        let kept = if cfg!(feature = "render_lod") && self.lod_enabled {
+            self.lod_chunks
+        } else {
+            0
+        };
+        self.render_distance + kept
+    }
+
+    pub fn view_chunks(&self) -> u32 {
+        #[cfg(seed_lod)]
+        return self.real_chunks() + crate::renderer::lod::chunks();
+        #[cfg(not(seed_lod))]
+        self.real_chunks()
+    }
+
+    #[cfg(feature = "render_lod")]
+    pub fn cache_radius(&self) -> u32 {
+        if self.lod_enabled && self.lod_chunks > 0 {
+            self.real_chunks()
+        } else {
+            0
+        }
+    }
+
     fn from_stored(stored: Option<&serde_json::Value>) -> Self {
         let value = |key: &str| stored.and_then(|json| json.get(key).cloned());
         let effect_scale = |key: &str, default: u32| {
@@ -1300,13 +1301,17 @@ impl GuiOptions {
             mouse_hides_controls: value("mouseHidesControls")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
-            lod_distance: value("lodDistance")
+            lod_enabled: value("lodEnabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            lod_chunks: value("lodChunks")
                 .and_then(|v| v.as_u64())
-                .map(|v| v as u32)
-                .unwrap_or(LOD_DISTANCE_DEFAULT),
-            lod_quality: value("lodQuality")
-                .and_then(|v| v.as_str().and_then(LodQuality::from_serialized_name))
-                .unwrap_or_default(),
+                .map_or(0, |v| v.min(LOD_CHUNKS_MAX.into()) as u32),
+            lod_seed_chunks: value("lodSeedChunks")
+                .and_then(|v| v.as_u64())
+                .map_or(LOD_SEED_CHUNKS_DEFAULT, |v| {
+                    v.min(LOD_SEED_CHUNKS_MAX.into()) as u32
+                }),
             allow_signed_chat: value("allowSignedChat")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
@@ -1363,6 +1368,10 @@ impl GuiOptions {
                     .filter(|name| !name.is_empty())
                     .map(|name| crate::util::intern(name.to_owned()))
             }),
+            #[cfg(voice_chat)]
+            voice_chat: value("voiceChat")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         }
     }
 }
@@ -1542,8 +1551,9 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "improvedTransparency": options.improved_transparency,
         "touchMovement": options.touch_movement.serialized_name(),
         "touchSneak": options.touch_sneak.serialized_name(),
-        "lodDistance": options.lod_distance,
-        "lodQuality": options.lod_quality.serialized_name(),
+        "lodEnabled": options.lod_enabled,
+        "lodChunks": options.lod_chunks,
+        "lodSeedChunks": options.lod_seed_chunks,
         "allowSignedChat": options.allow_signed_chat,
         "alwaysShowOpItems": options.always_show_op_items,
         (LOG_EVERYTHING_KEY): options.log_everything,
@@ -1611,6 +1621,8 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
             "soundDevice".to_owned(),
             serde_json::json!(options.sound_device.unwrap_or("")),
         );
+        #[cfg(voice_chat)]
+        map.insert("voiceChat".to_owned(), options.voice_chat.into());
     }
     json
 }
@@ -1680,6 +1692,7 @@ pub struct GuiState {
     pub video_scroll_drag: Option<f32>,
     pub game_scroll: f32,
     pub game_scroll_drag: Option<f32>,
+    pub confirm_reset_all: bool,
     #[cfg(feature = "asset_download")]
     pub confirm_clear_assets: bool,
     #[cfg(feature = "asset_download")]
@@ -1702,6 +1715,8 @@ pub struct GuiState {
     pub worlds: worlds::State,
     #[cfg(feature = "shader_support")]
     pub shaderpacks: shaderpacks::State,
+    #[cfg(seed_lod)]
+    pub lod_seed: options::LodSeed,
     #[cfg(resource_packs)]
     pub resourcepacks: resourcepacks::State,
     #[cfg(explore_modrinth)]
@@ -1710,6 +1725,8 @@ pub struct GuiState {
     pub server_pack_parent: Screen,
     pub disconnect_reason: Option<Vec<crate::text::Span>>,
     pub connect: Option<String>,
+    #[cfg(feature = "lan_discovery")]
+    pub connect_lan: bool,
     pub hud: hud::HudInfo,
     pub hud_overlays: hud::HudOverlays,
     pub toasts: toast::Toasts,
@@ -1799,6 +1816,7 @@ pub struct Snapshot {
     pub hotbar: std::sync::Arc<[SlotStack]>,
     pub hotbar_pop: [f32; 10],
     pub armor: std::sync::Arc<[SlotStack]>,
+    pub extra_hud: crate::modules::extra_hud::widgets::Readout,
     pub carried: SlotStack,
     pub creative_cursor: Option<crate::session::CreativeAnswer>,
     pub saved_hotbars: Option<std::sync::Arc<crate::play::saved_hotbars::Published>>,

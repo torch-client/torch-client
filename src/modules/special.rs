@@ -27,7 +27,10 @@ fn remove_substring(spans: Vec<Span>, needle: &str) -> Vec<Span> {
         cut[from..to].fill(true);
         start = to;
     }
+    cut_spans(spans, &cut)
+}
 
+pub(super) fn cut_spans(spans: Vec<Span>, cut: &[bool]) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::with_capacity(spans.len());
     let mut offset = 0;
     for span in spans {

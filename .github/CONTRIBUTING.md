@@ -67,6 +67,7 @@ tools/build_web.sh --features webgpu
 | `small_audio` | off | Browser and Android only. A 236 file sound set. The Android build turns this on itself. |
 | `native_shaders` | off | The client's own shader pack format. Turns on `shader_support`. |
 | `animated_textures` | off | Animated block textures (water, lava, fire, portals). In the desktop presets. |
+| `lan_discovery` | off | Lists worlds opened to LAN on the multiplayer screen. Desktop only, in the desktop presets. |
 | `singleplayer` | off | Singleplayer worlds, run by the torch-world library in the same process. Android packs the library into the APK. Turns on `asset_download`. |
 | `seed_cracker` | off | Recovers a world's seed. Turns on `click_gui`. |
 | `ui_utils` | off | UI Utils' container buttons. Turns on `click_gui`. |

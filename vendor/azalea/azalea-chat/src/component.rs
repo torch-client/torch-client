@@ -393,21 +393,30 @@ impl FormattedText {
             let translate = translate.string()?.into();
             if let Some(with) = compound.get("with") {
                 let mut with_array = Vec::new();
-                let with_list = with.list()?;
-                if with_list.empty() {
-                } else if let Some(with) = with_list.strings() {
+                let with_list = with.list();
+                if let Some(with) = with.int_array() {
+                    with_array.extend(with.into_iter().map(PrimitiveOrComponent::Integer));
+                } else if let Some(with) = with.long_array() {
+                    with_array.extend(with.into_iter().map(PrimitiveOrComponent::Long));
+                } else if let Some(with) = with.byte_array() {
+                    with_array.extend(
+                        with.iter()
+                            .map(|&b| PrimitiveOrComponent::Short(i16::from(b as i8))),
+                    );
+                } else if with_list.as_ref()?.empty() {
+                } else if let Some(with) = with_list.as_ref()?.strings() {
                     for item in with {
                         with_array.push(PrimitiveOrComponent::String(item.to_string()));
                     }
-                } else if let Some(with) = with_list.ints() {
+                } else if let Some(with) = with_list.as_ref()?.ints() {
                     for item in with {
                         with_array.push(PrimitiveOrComponent::Integer(item));
                     }
-                } else if let Some(with) = with_list.longs() {
+                } else if let Some(with) = with_list.as_ref()?.longs() {
                     for item in with {
                         with_array.push(PrimitiveOrComponent::Long(item));
                     }
-                } else if let Some(with) = with_list.compounds() {
+                } else if let Some(with) = with_list.as_ref()?.compounds() {
                     for item in with {
                         if let Some(primitive) = item.get("") {
                             if let Some(b) = primitive.byte() {
@@ -460,6 +469,12 @@ impl FormattedText {
             }
         } else if let Some(tag) = compound.get("") {
             return FormattedText::from_nbt_tag(tag);
+        } else if let Some(id) = compound.get("keybind").and_then(|t| t.string()) {
+            let id = id.to_string();
+            component = match azalea_language::keybind(&id) {
+                Some(name) => FormattedText::Text(TextComponent::new(name)),
+                None => FormattedText::Translatable(TranslatableComponent::new(id, Vec::new())),
+            };
         } else {
             let named = |key: &str| {
                 compound
@@ -467,7 +482,7 @@ impl FormattedText {
                     .and_then(|t| t.string())
                     .map(|s| s.to_string())
             };
-            let text = named("keybind").or_else(|| named("selector")).unwrap_or_default();
+            let text = named("selector").unwrap_or_default();
             trace!("unresolved text component kind, drawn as {text:?}");
             component = FormattedText::Text(TextComponent::new(text));
         }
@@ -642,6 +657,29 @@ mod tests {
                         TextComponent::new("unused")
                             .with_style(Style::new().color(Some(TextColor::parse("red").unwrap())))
                     ))
+                ]
+            ))
+        );
+    }
+
+    #[cfg(all(feature = "azalea-buf", feature = "simdnbt"))]
+    #[test]
+    fn translation_args_as_an_int_array() {
+        use simdnbt::owned::{BaseNbt, NbtCompound, NbtTag};
+
+        let nbt = NbtCompound::from_values(vec![
+            ("translate".into(), NbtTag::String("sleep.players_sleeping".into())),
+            ("with".into(), NbtTag::IntArray(vec![1, 27])),
+        ]);
+        let mut bytes = Vec::new();
+        BaseNbt::write_unnamed(&nbt.into(), &mut bytes);
+        assert_eq!(
+            FormattedText::azalea_read(&mut Cursor::new(&bytes)).unwrap(),
+            FormattedText::Translatable(TranslatableComponent::new(
+                "sleep.players_sleeping".to_owned(),
+                vec![
+                    PrimitiveOrComponent::Integer(1),
+                    PrimitiveOrComponent::Integer(27),
                 ]
             ))
         );

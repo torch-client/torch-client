@@ -50,6 +50,8 @@ mod shaderpack;
 mod singleplayer;
 mod text;
 mod util;
+#[cfg(voice_chat)]
+mod voice_chat;
 
 #[cfg(feature = "alloc_diag")]
 #[global_allocator]
@@ -620,7 +622,7 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     azalea_world::chunk::set_decode_failure_hook(client::worldsync::chunk_decode_failed);
     gui::tooltip::install_chat_lookup();
     #[cfg(feature = "render_lod")]
-    client::lod::cache::install();
+    client::chunk_cache::install();
     #[cfg(feature = "click_gui")]
     crate::modules::fake_player::install();
     #[cfg(feature = "replay")]

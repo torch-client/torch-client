@@ -44,12 +44,9 @@ public final class CrashReport extends Activity {
     private static final int LOG_LINES = 1000;
     private static final int GAME_LOG_LINES = 300;
     private static final int CRASH_LINES = 200;
-    private static final String RELEASES_URL = "https://github.com/torch-client/torch-client/releases/latest";
-    private static final String OPENGL_APK = "torch-client-android-arm64-opengl.apk";
     private static final String NEW_ISSUE_URL = "https://github.com/torch-client/torch-client/issues/new?template=2-crash.yml";
     private static final int ISSUE_URL_LOG_CHARS = 6000;
 
-    private boolean vulkanCrash;
     private static final int TRACE_CHARS = 100_000;
 
     @Override
@@ -117,7 +114,6 @@ public final class CrashReport extends Activity {
         seen.apply();
         List<String> crash = crashLog();
         List<String> log = gameLog();
-        vulkanCrash = isVulkanCrash(found.toString(), crash, log);
         StringBuilder out = header();
         out.append(found);
         appendSection(out, "crash", crash);
@@ -227,26 +223,6 @@ public final class CrashReport extends Activity {
         } catch (Throwable t) {
             return null;
         }
-    }
-
-    private static boolean isVulkanCrash(String found, List<String> crash, List<String> log) {
-        String[] markers = {"vulkan.", "libvulkan", "libGLES_mali", "libufwriter", "/vulkan/"};
-        StringBuilder text = new StringBuilder(found);
-        for (String line : crash) {
-            text.append('\n').append(line);
-        }
-        String all = text.toString();
-        for (String m : markers) {
-            if (all.contains(m)) {
-                return true;
-            }
-        }
-        for (String line : log) {
-            if (line.contains("Surface::configure") || line.contains("Invalid surface")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private boolean isOpenGlBuild() {
@@ -433,26 +409,6 @@ public final class CrashReport extends Activity {
         hint.setTextColor(Color.LTGRAY);
         hint.setPadding(0, pad / 2, 0, pad / 2);
         root.addView(hint);
-
-        if (vulkanCrash && !isOpenGlBuild()) {
-            TextView gl = new TextView(this);
-            gl.setText("This crash came from your phone's graphics driver (Vulkan). "
-                + "Try the OpenGL version: download " + OPENGL_APK + " from the releases page "
-                + "and install it. It replaces this one and keeps your worlds and settings.");
-            gl.setTextColor(Color.rgb(255, 200, 80));
-            gl.setPadding(0, 0, 0, pad / 2);
-            root.addView(gl);
-            Button open = button("Open the releases page", v -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASES_URL)));
-                } catch (Throwable t) {
-                    Toast.makeText(this, RELEASES_URL, Toast.LENGTH_LONG).show();
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = pad / 2;
-            root.addView(open, lp);
-        }
 
         TextView body = new TextView(this);
         body.setText(report);

@@ -94,7 +94,7 @@ pub fn notice(perm: &str, id: &str) -> String {
             super::fs::QUOTA >> 20
         ),
         Some(WEB) => "Sends and receives web data, what it sees of your game included. Blocked until you allow \
-                      the hosts named on its card."
+                      the hosts named on its card, which may be any website."
             .to_string(),
         _ => String::new(),
     }

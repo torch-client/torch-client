@@ -429,24 +429,55 @@ pub(crate) fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<(), St
 
     let parent = path.parent();
     if let Some(parent) = parent {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create the folder {}: {e}", parent.display()))?;
     }
     let part = path.with_extension("part");
     let written = std::fs::File::create(&part)
+        .map_err(|e| format!("could not create {}: {e}", part.display()))
         .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
+            file.write_all(bytes)
+                .and_then(|()| file.sync_all())
+                .map_err(|e| {
+                    format!(
+                        "could not write {} bytes to {}: {e}",
+                        bytes.len(),
+                        part.display()
+                    )
+                })
         })
-        .and_then(|()| std::fs::rename(&part, path));
+        .and_then(|()| {
+            rename_retrying(&part, path).map_err(|e| {
+                format!(
+                    "could not rename {} to {}: {e}",
+                    part.display(),
+                    path.display()
+                )
+            })
+        });
     if let Err(e) = written {
         let _ = std::fs::remove_file(&part);
-        return Err(e.to_string());
+        return Err(e);
     }
     #[cfg(unix)]
     if let Some(dir) = parent.and_then(|p| std::fs::File::open(p).ok()) {
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn rename_retrying(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    for _ in 0..50 {
+        match std::fs::rename(from, to) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+    std::fs::rename(from, to)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -657,7 +688,7 @@ pub(crate) struct Download {
     sound_total: AtomicU64,
     sound_active: AtomicBool,
     sound_skip: AtomicBool,
-    #[cfg(all(feature = "audio", not(feature = "small_audio")))]
+    #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
     sound_small: AtomicBool,
     singleplayer: AtomicBool,
 }
@@ -674,7 +705,7 @@ pub(crate) fn download() -> &'static Download {
         sound_total: AtomicU64::new(0),
         sound_active: AtomicBool::new(false),
         sound_skip: AtomicBool::new(false),
-        #[cfg(all(feature = "audio", not(feature = "small_audio")))]
+        #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
         sound_small: AtomicBool::new(false),
         singleplayer: AtomicBool::new(false),
     })
@@ -698,6 +729,14 @@ static RESTART_PENDING: AtomicBool = AtomicBool::new(false);
 static SOUNDS_FETCHED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+static SOUNDS_UPGRADE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+pub(crate) fn sounds_upgrade() -> bool {
+    SOUNDS_UPGRADE.load(Ordering::Relaxed)
+}
+
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 static SOUNDS_SKIPPED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -711,9 +750,19 @@ pub(crate) fn check_missing() -> bool {
         return false;
     }
     let index = MOUNTED_INDEX.lock().unwrap().clone();
-    #[cfg_attr(not(singleplayer), allow(unused_mut))]
+    #[cfg_attr(not(any(singleplayer, feature = "audio")), allow(unused_mut))]
     let mut missing =
         (WANTED.load(Ordering::Relaxed) | wanted_sounds()) & !present(index.as_deref());
+    #[cfg(feature = "audio")]
+    {
+        let upgrade = index.as_deref().is_some_and(|id| {
+            crate::audio::store::installed_set(id) == Some(crate::audio::store::Set::Small)
+        });
+        SOUNDS_UPGRADE.store(upgrade, Ordering::Relaxed);
+        if upgrade {
+            missing |= piece::SOUNDS;
+        }
+    }
     #[cfg(singleplayer)]
     if !crate::singleplayer::worldgen_data::available() {
         missing |= piece::SINGLEPLAYER;
@@ -732,6 +781,8 @@ pub(crate) fn check_missing() -> bool {
 #[cfg(singleplayer)]
 pub(crate) fn offer_singleplayer() {
     MISSING.store(piece::SINGLEPLAYER, Ordering::Relaxed);
+    #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+    SOUNDS_UPGRADE.store(false, Ordering::Relaxed);
     download().rewind();
 }
 
@@ -939,9 +990,9 @@ impl Download {
         self.sound_done.store(0, Ordering::Relaxed);
         self.sound_total.store(0, Ordering::Relaxed);
         self.sound_skip.store(!sounds, Ordering::Relaxed);
-        #[cfg(all(feature = "audio", not(feature = "small_audio")))]
+        #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
         self.sound_small.store(small_sounds, Ordering::Relaxed);
-        #[cfg(not(all(feature = "audio", not(feature = "small_audio"))))]
+        #[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
         let _ = small_sounds;
         self.singleplayer
             .store(FETCHES_SINGLEPLAYER && singleplayer, Ordering::Relaxed);
@@ -1013,6 +1064,15 @@ impl Download {
 
     #[cfg(not(target_arch = "wasm32"))]
     async fn repair(&'static self, version: &str, missing: u8) -> Result<bool, Failure> {
+        #[cfg(feature = "audio")]
+        let missing = if sounds_upgrade() && self.sound_skip.load(Ordering::Relaxed) {
+            missing & !piece::SOUNDS
+        } else {
+            missing
+        };
+        if missing == 0 {
+            return Ok(true);
+        }
         let mounted = MOUNTED_INDEX.lock().unwrap().clone();
         self.set(Stage::Asking);
         let manifest = get_json(VERSION_MANIFEST).await?;
@@ -1423,8 +1483,14 @@ impl Download {
 
     #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
     async fn install_sounds(&self, index_url: &str, index_id: &str) -> Result<bool, Failure> {
-        if crate::audio::store::installed(index_id) {
-            crate::log_debug!("assets", "the sound set for index {index_id} is installed");
+        use crate::audio::store::Set;
+        if let Some(installed) = crate::audio::store::installed_set(index_id)
+            && (installed == Set::Full || self.sound_set() == Set::Small)
+        {
+            crate::log_debug!(
+                "assets",
+                "the sound set for index {index_id} is installed ({installed:?})"
+            );
             return Ok(true);
         }
         if self.sound_skip.load(Ordering::Relaxed) {
@@ -1438,11 +1504,11 @@ impl Download {
 
     #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
     fn sound_set(&self) -> crate::audio::store::Set {
-        #[cfg(not(feature = "small_audio"))]
-        if !self.sound_small.load(Ordering::Relaxed) {
-            return crate::audio::store::Set::Full;
+        if self.sound_small.load(Ordering::Relaxed) {
+            crate::audio::store::Set::Small
+        } else {
+            crate::audio::store::Set::Full
         }
-        crate::audio::store::Set::Small
     }
 
     #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]

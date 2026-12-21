@@ -234,6 +234,8 @@ impl Plugin for GuiPlugin {
             crate::audio::set_music_frequency(options.music_frequency);
             crate::audio::devices::set_device(options.sound_device);
         }
+        #[cfg(voice_chat)]
+        crate::voice_chat::set_enabled(options.voice_chat);
         app.init_resource::<GuiFrames>().add_plugins(
             bevy::render::extract_resource::ExtractResourcePlugin::<GuiTextures>::default(),
         );
@@ -896,8 +898,16 @@ pub(crate) fn collect_input(
             )
         )
     };
+    let field_keys = crate::platform::keyboard::take_screen_keys();
+    let field_digit = |action: keybinds::Action| {
+        !elsewhere
+            && creative_search_focused
+            && numeric(action)
+            && matches!(binds.bound(action), keybinds::Bound::Key(code) if field_keys.contains(code))
+    };
     for (i, action) in keybinds::HOTBAR.into_iter().enumerate() {
-        input.hotbar_keys[i] = slot_key(action) && !(search_eats(action) && !numeric(action));
+        input.hotbar_keys[i] =
+            (slot_key(action) && !(search_eats(action) && !numeric(action))) || field_digit(action);
     }
 
     for ev in key_events.read() {

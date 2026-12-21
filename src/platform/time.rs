@@ -70,6 +70,12 @@ pub(crate) fn local_secs(secs: i64) -> i64 {
     ((i64::from(local.high) << 32) | i64::from(local.low)) / STEPS - TO_1601
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn local_secs(secs: i64) -> i64 {
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(secs as f64 * 1000.0));
+    secs - (date.get_timezone_offset() * 60.0) as i64
+}
+
 pub(crate) fn unix_ms() -> u64 {
     unix_time().as_millis() as u64
 }

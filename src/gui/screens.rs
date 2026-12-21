@@ -53,6 +53,7 @@ pub fn draw(
                 s.session.hotbar_pop.map(|pop| f32::from(pop) - partial)
             },
             armor: s.session.armor_stacks.clone(),
+            extra_hud: s.session.extra_hud.clone(),
             carried: s.session.carried.clone(),
             creative_cursor: s.session.creative_cursor.take(),
             saved_hotbars: s.session.saved_hotbars.clone(),
@@ -218,7 +219,11 @@ pub fn draw(
         state.ghost.fill(menu, &display, &snap.menu_slots);
     }
 
-    let chat_incoming = std::mem::take(&mut snap.chat_incoming);
+    let mut chat_incoming = std::mem::take(&mut snap.chat_incoming);
+    crate::modules::better_chat::mark_mentions(&mut chat_incoming);
+    chat_incoming
+        .iter_mut()
+        .for_each(crate::modules::name_protect::chat);
     let chat_error = snap.chat_error.take();
 
     let in_menu = state.in_menu();
@@ -348,10 +353,12 @@ pub fn draw(
                 )
             };
         }
-        if placed {
-            elements.draw(p, ctx.vw, ctx.vh, ElementId::Chat, |p| draw_chat!(p));
-        } else {
-            draw_chat!(p);
+        {
+            if placed {
+                elements.draw(p, ctx.vw, ctx.vh, ElementId::Chat, |p| draw_chat!(p));
+            } else {
+                draw_chat!(p);
+            }
         }
     }
     if in_menu && editing {
@@ -491,6 +498,12 @@ pub fn draw(
         Screen::ExportAssets => {
             backdrop(p, state, &ctx);
             crate::gui::assetexport::draw(p, state, &ctx);
+            None
+        }
+        #[cfg(feature = "render_lod")]
+        Screen::LodOptions => {
+            backdrop(p, state, &ctx);
+            options::draw_lod(p, state, &ctx, shared);
             None
         }
         Screen::ExportLog => {
@@ -736,7 +749,7 @@ pub fn draw(
             if state.clickgui_over_menu() {
                 crate::gui::menu::background(p, ctx.vw, ctx.vh);
             }
-            crate::gui::clickgui::draw(p, &mut state.clickgui, &ctx);
+            crate::gui::clickgui::draw(p, &mut state.clickgui, &state.keybinds, &ctx);
             if state.clickgui.take_close() {
                 state.nav = Some(state.clickgui_parent);
             }
@@ -816,6 +829,14 @@ pub fn draw(
                 crate::gui::advancements::draw(p, &mut state.advancements, &ctx, &snap, shared)
             {
                 state.nav = Some(next);
+            }
+            None
+        }
+        #[cfg(voice_chat)]
+        Screen::VoiceChat => {
+            dim_background(p, ctx.vw, ctx.vh);
+            if crate::gui::voice_chat::draw(p, &mut state.options, &ctx) {
+                state.nav = Some(Screen::None);
             }
             None
         }
@@ -1187,15 +1208,16 @@ fn draw_hud(
     crate::gui::screen_effects::draw_portal(p, screen_effects, vw, vh);
     crate::gui::screen_effects::draw_confusion(p, screen_effects, vw, vh);
 
-    p.sprite(
-        "hud/crosshair",
-        ((vw - 15.0) / 2.0).floor(),
-        ((vh - 15.0) / 2.0).floor(),
-        15.0,
-        15.0,
-    );
-
-    draw_attack_indicator(p, vw, vh, snap);
+    p.inverted(|p| {
+        p.sprite(
+            "hud/crosshair",
+            ((vw - 15.0) / 2.0).floor(),
+            ((vh - 15.0) / 2.0).floor(),
+            15.0,
+            15.0,
+        );
+        draw_attack_indicator(p, vw, vh, snap);
+    });
 
     elements.draw(p, vw, vh, ElementId::Hotbar, |p| {
         draw_hotbar_cluster(p, vw, vh, snap, main_hand_left, hearts);
@@ -1537,6 +1559,12 @@ fn draw_debug_element(
     info: &hud::HudInfo,
     d: &hud::DebugInfo,
 ) {
+    if d.page == hud::DebugPage::Location && !hud.editing() {
+        if hud.shown(ElementId::Debug) {
+            crate::gui::debug_location::draw(p, ctx, info.yaw, d.location.as_deref());
+        }
+        return;
+    }
     hud.draw(p, ctx.vw, ctx.vh, ElementId::Debug, |p| {
         hud::draw_debug(p, ctx, info, d)
     });

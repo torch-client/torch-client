@@ -45,6 +45,8 @@ pub(crate) fn handle_packet(
     crate::modules::fight_log::packet(world, packet);
     crate::modules::new_chunks::packet(world, packet);
     crate::modules::coord_logger::packet(shared, packet);
+    #[cfg(voice_chat)]
+    crate::voice_chat::packet(packet);
     #[cfg(lua_mods)]
     if let ClientboundGamePacket::TagQuery(p) = packet {
         crate::modules::script::tag_query(p);
@@ -92,6 +94,7 @@ pub(crate) fn handle_packet(
         unsecure_server_warning(shared, p.enforces_secure_chat);
         crate::client::tick::request_attack_ticker_reset();
     }
+    crate::play::inventory_bridge::log_server_answer(packet);
     if let ClientboundGamePacket::Respawn(p) = packet {
         crate::client::tracking::set_camera_entity(None);
         let mut s = shared.lock().unwrap();
@@ -102,6 +105,7 @@ pub(crate) fn handle_packet(
         s.session.server_info.hashed_seed = Some(p.common.seed);
         s.session.server_info.flat = Some(p.common.is_flat);
         s.session.health_epoch = s.session.health_epoch.wrapping_add(1);
+        s.session.horse = None;
         s.session.death_cause = None;
         s.session.remote_breaking.clear();
         s.session.item_pickups.clear();
@@ -144,6 +148,13 @@ pub(crate) fn handle_packet(
     }
     if matches!(packet, ClientboundGamePacket::PlayerPosition(_)) {
         crate::modules::elytra_fly::note_teleport();
+        crate::modules::auto_spear::note_teleport();
+    }
+    if matches!(
+        packet,
+        ClientboundGamePacket::PlayerPosition(_) | ClientboundGamePacket::MoveVehicle(_)
+    ) {
+        crate::modules::extra_hud::widgets::note_teleport();
     }
     if let ClientboundGamePacket::PlayerPosition(p) = packet
         && !p.relative.x
@@ -273,6 +284,8 @@ fn demo_event(shared: &SharedMutex, param: f32) {
             events: None,
             tag: crate::session::ChatTag::System,
             original: None,
+            from: crate::session::ChatFrom::Client,
+            mention: false,
         });
     }
 }
@@ -1112,7 +1125,6 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
                 .reduced_debug_info = Some(on);
         }
         ClientboundGamePacket::OpenSignEditor(p) => {
-            use crate::blockentities::feed::{BlockEntityData, SignFace};
             use crate::session::SignEditKind;
             let world_block = world
                 .shared
@@ -1123,8 +1135,9 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
                 .get()
                 .filter(|(pos, _)| *pos == p.pos)
                 .map(|(_, state)| crate::blocks::block_name(state));
-            let mut s = shared.lock().unwrap();
             let key = [p.pos.x, p.pos.y, p.pos.z];
+            let sign = blockentities::feed::sign_at(key);
+            let mut s = shared.lock().unwrap();
             let entry = s.session.block_entities.get(&key);
             let Some((kind, wood)) = entry
                 .and_then(|info| SignEditKind::from_block(&info.state.block))
@@ -1138,16 +1151,15 @@ fn session_state(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbound
                 );
                 return;
             };
-            let face = entry
-                .and_then(|info| match &*info.data {
-                    BlockEntityData::Sign(sign) => Some(if p.is_front_text {
-                        sign.front.clone()
+            let face = sign
+                .map(|sign| {
+                    if p.is_front_text {
+                        sign.front
                     } else {
-                        sign.back.clone()
-                    }),
-                    _ => None,
+                        sign.back
+                    }
                 })
-                .unwrap_or_else(SignFace::default);
+                .unwrap_or_default();
             s.session.sign_editor_open = Some(crate::session::SignEditRequest {
                 pos: p.pos,
                 front: p.is_front_text,
@@ -1694,7 +1706,7 @@ fn level_lifecycle(world: &WorldHolder, shared: &SharedMutex, packet: &Clientbou
     match packet {
         ClientboundGamePacket::ForgetLevelChunk(p) => {
             #[cfg(feature = "render_lod")]
-            if crate::client::lod::cache::is_cached(p.pos.x, p.pos.z) {
+            if crate::client::chunk_cache::is_cached(p.pos.x, p.pos.z) {
                 return;
             }
             worldsync::forget_chunk(world, shared, p.pos.x, p.pos.z);

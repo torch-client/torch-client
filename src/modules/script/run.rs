@@ -163,6 +163,7 @@ pub(super) struct Runtime {
     epoch: u64,
     parked: Option<u64>,
     queued: Vec<Pending>,
+    container: super::container::Watch,
 }
 
 fn types_password(line: &str) -> bool {
@@ -232,6 +233,7 @@ impl Runtime {
             epoch: 0,
             parked: None,
             queued: Vec::new(),
+            container: Default::default(),
         })
     }
 
@@ -285,11 +287,12 @@ impl Runtime {
             snap,
         );
         old.recycle();
-        self.ctx
-            .game
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .placed = false;
+        {
+            let mut g = self.ctx.game.lock().unwrap_or_else(PoisonError::into_inner);
+            g.placed = false;
+            g.clicks = 0;
+            g.block_entities = None;
+        }
         self.with_bot(bot, |rt| {
             if bits & RESCAN != 0 {
                 rt.rescan();
@@ -324,6 +327,17 @@ impl Runtime {
                         },
                         |_, _| true,
                     );
+                }
+            }
+            if rt.lists[api::CONTAINEROPEN].is_empty() && rt.lists[api::CONTAINERCLOSE].is_empty() {
+                rt.container = Default::default();
+            } else {
+                let (closed, opened) = rt.container.poll(bot);
+                if let Some(id) = closed {
+                    rt.dispatch(api::CONTAINERCLOSE, |_, e| e.raw_set("id", id), |_, _| true);
+                }
+                if let Some(open) = opened {
+                    rt.dispatch(api::CONTAINEROPEN, |_, e| open.fill(e), |_, _| true);
                 }
             }
             for (name, raw) in &commands {
@@ -657,6 +671,7 @@ impl Runtime {
         }
         self.dispatch(api::LEAVE, |_, _| Ok(()), |_, _| true);
         self.stop_all(true);
+        self.container = Default::default();
         self.parked = Some(self.epoch);
         WANTS.fetch_or(RESCAN, Relaxed);
     }
@@ -701,6 +716,7 @@ impl Runtime {
             self.call(k, DISABLE, e);
         }
         super::render::drop_owner(k);
+        super::image::drop_owner(k);
         super::ghost::drop_owner(k);
         super::build::drop_owner(k);
     }
@@ -717,6 +733,7 @@ impl Runtime {
         game::close_ui_of(k);
         game::release_scroll(k);
         super::render::drop_owner(k);
+        super::image::drop_owner(k);
         super::ghost::drop_owner(k);
         super::build::drop_owner(k);
     }
@@ -852,7 +869,7 @@ impl Runtime {
         let lua = &self.apis[live.api];
         let ctx = &lua.ctx;
         ctx.current.store(k, Relaxed);
-        ctx.arm();
+        ctx.arm(k);
         let result = lua.xpcall.call::<(bool, Value)>((f, &lua.msgh, &live.m, e));
         ctx.disarm();
         ctx.current.store(NONE, Relaxed);

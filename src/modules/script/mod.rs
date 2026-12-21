@@ -17,6 +17,7 @@ mod buf;
 pub mod build;
 mod capture;
 mod chunk;
+mod container;
 mod fs;
 mod game;
 pub mod ghost;

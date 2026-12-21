@@ -66,6 +66,7 @@ pub(crate) fn charge_started(
 
 pub(crate) fn kinetic_hit(entity_id: i32) {
     let id = if entity_id == local_entity_id() {
+        crate::modules::auto_spear::landed();
         LOCAL_ANIM_ID
     } else {
         entity_id

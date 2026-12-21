@@ -177,7 +177,7 @@ fn update_border(
         border.min_z(partial),
         border.max_z(partial),
     ];
-    let rd = f64::from(gui.options.render_distance * 16);
+    let rd = f64::from(gui.options.view_chunks() * 16);
     let cam = view.camera_world;
     if !view.in_world || !in_range(cam, bounds, rd) {
         visibility.set_if_neq(Visibility::Hidden);

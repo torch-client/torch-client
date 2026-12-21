@@ -37,12 +37,7 @@ fn save(logins: &Logins) {
 }
 
 fn server(shared: &SharedMutex) -> Result<String, String> {
-    let s = shared.lock().unwrap();
-    let address = s
-        .session
-        .current_address
-        .as_ref()
-        .map(|a| a.trim().to_lowercase());
+    let address = shared.lock().unwrap().session.server_key();
     address.ok_or_else(|| tr!("commands.server.offline").to_string())
 }
 

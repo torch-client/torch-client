@@ -83,6 +83,7 @@ pub struct SignEditState {
     field: TextBox,
     opened_at: Instant,
     preview: Option<SignPreview>,
+    pub discard: bool,
     next_gen: u64,
 }
 
@@ -101,6 +102,7 @@ impl Default for SignEditState {
             field: TextBox::new(MAX_CHARS, ""),
             opened_at: Instant::now(),
             preview: None,
+            discard: false,
             next_gen: 0,
         }
     }
@@ -108,6 +110,7 @@ impl Default for SignEditState {
 
 impl SignEditState {
     pub fn open(&mut self, req: SignEditRequest) {
+        self.discard = false;
         self.pos = req.pos;
         self.front = req.front;
         self.kind = req.kind;
@@ -123,12 +126,7 @@ impl SignEditState {
             },
             SignEditKind::Hanging => Background::Hanging(hanging_sprite(req.wood)),
         };
-        self.opening = std::array::from_fn(|i| {
-            req.face.lines[i]
-                .iter()
-                .map(|span| span.text.as_str())
-                .collect()
-        });
+        self.opening = req.face.replies.clone();
         self.lines = self.opening.clone();
         self.face = req.face;
         self.line = 0;

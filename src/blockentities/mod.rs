@@ -5,6 +5,8 @@ pub mod models;
 pub mod render;
 pub mod sim;
 pub mod text;
+#[cfg(lua_mods)]
+mod undrawn;
 
 use bevy::platform::collections::HashMap;
 use std::sync::Arc;

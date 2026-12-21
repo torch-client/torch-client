@@ -240,6 +240,16 @@ fn multipart_or_condition_matches_any_term() {
 }
 
 #[test]
+fn legacy_normal_variant_is_dropped() {
+    let parse = |text: &str| StateDef::parse(&Json::parse(text).unwrap());
+    assert!(parse(r#"{"variants":{"normal":{"model":"stone"}}}"#).is_none());
+    let mixed =
+        parse(r#"{"variants":{"normal":{"model":"a"},"snowy=true":{"model":"b"}}}"#).unwrap();
+    assert!(mixed.covers(&props(&[("snowy", "true")])));
+    assert!(!mixed.covers(&props(&[("snowy", "false")])));
+}
+
+#[test]
 fn negated_and_alternative_terms_parse() {
     let def = StateDef::parse(
         &Json::parse(
@@ -545,7 +555,8 @@ fn a_full_opaque_cube_occludes_and_glass_does_not() {
 #[test]
 fn base_opacity_matches_the_block_atlas() {
     atlas_once();
-    let sprites = super::registry().sprites();
+    let registry = super::registry();
+    let sprites = registry.sprites();
     let dir = crate::textures_dir().to_string_lossy().into_owned();
     let textures = crate::renderer::Textures::blocks(&dir);
     assert!(!textures.block.is_empty());

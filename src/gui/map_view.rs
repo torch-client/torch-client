@@ -147,9 +147,11 @@ mod tests {
         for id in [0, 1, -1, i32::MAX, i32::MIN, 4096] {
             assert_eq!(map_of_key(map_key(id)), Some(id));
         }
+        use crate::gui::painter::{ATLAS_TEXTURE, INVERT_TEXTURE, VIGNETTE_TEXTURE};
         for key in [
-            crate::gui::painter::ATLAS_TEXTURE,
-            crate::gui::painter::VIGNETTE_TEXTURE,
+            ATLAS_TEXTURE,
+            VIGNETTE_TEXTURE,
+            INVERT_TEXTURE,
             1,
             2,
             1 << 40,

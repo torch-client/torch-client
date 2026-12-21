@@ -3,19 +3,38 @@ pub(crate) struct Flight {
     pub eye_drop: f64,
     pub gravity: f64,
     pub drag: f64,
+    pub falls_first: bool,
 }
 
 pub(crate) const ARROW: Flight = Flight {
     eye_drop: 0.1_f32 as f64,
     gravity: 0.05,
     drag: 0.99_f32 as f64,
+    falls_first: false,
 };
 
 pub(crate) const ROCKET: Flight = Flight {
     eye_drop: 0.15_f32 as f64,
     gravity: 0.0,
     drag: 1.0,
+    falls_first: false,
 };
+
+pub(crate) const WIND_CHARGE: Flight = Flight {
+    eye_drop: 0.0,
+    gravity: 0.0,
+    drag: 1.0,
+    falls_first: false,
+};
+
+pub(crate) const fn thrown(gravity: f64) -> Flight {
+    Flight {
+        eye_drop: 0.1_f32 as f64,
+        gravity,
+        drag: 0.99_f32 as f64,
+        falls_first: true,
+    }
+}
 
 pub(crate) const CROSSBOW_ARROW: f64 = 3.15_f32 as f64;
 
@@ -54,6 +73,14 @@ impl Flight {
     }
 
     pub fn step(&self, pos: [f64; 3], vel: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+        if self.falls_first {
+            let vel = [
+                vel[0] * self.drag,
+                (vel[1] - self.gravity) * self.drag,
+                vel[2] * self.drag,
+            ];
+            return ([pos[0] + vel[0], pos[1] + vel[1], pos[2] + vel[2]], vel);
+        }
         (
             [pos[0] + vel[0], pos[1] + vel[1], pos[2] + vel[2]],
             [
@@ -97,6 +124,14 @@ mod tests {
         let (pos, vel) = ARROW.step([0.0, 0.0, 0.0], [1.0, 1.0, 0.0]);
         assert_eq!(pos, [1.0, 1.0, 0.0]);
         assert_eq!(vel, [ARROW.drag, ARROW.drag - ARROW.gravity, 0.0]);
+    }
+
+    #[test]
+    fn a_throw_falls_then_drags_then_moves() {
+        let snowball = thrown(0.03);
+        let (pos, vel) = snowball.step([0.0, 0.0, 0.0], [1.0, 1.0, 0.0]);
+        assert_eq!(vel, [snowball.drag, (1.0 - 0.03) * snowball.drag, 0.0]);
+        assert_eq!(pos, vel);
     }
 
     #[test]

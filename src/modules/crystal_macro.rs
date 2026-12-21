@@ -2,14 +2,16 @@ use std::sync::Mutex;
 
 use azalea::Client;
 use azalea::attack::AttackQueued;
-use azalea::entity::{EntityKindComponent, Physics};
+use azalea::entity::{EntityKindComponent, Physics, Position};
 use azalea_core::aabb::Aabb;
 use azalea_core::entity_id::MinecraftEntityId;
 use azalea_core::hit_result::{BlockHitResult, HitResult};
-use azalea_core::position::Vec3;
+use azalea_core::position::{BlockPos, Vec3};
 use azalea_registry::builtin::{BlockKind, EntityKind};
 
-use super::crystal_aura::{ENTITY_REACH, aim_in_reach, sees_box};
+use super::crystal_aura::{
+    BLOCK_REACH, CrystalReplace, ENTITY_REACH, aim_in_reach, click_on, sees_box,
+};
 use super::registry::{Id, crystal_macro as setting};
 use super::sent::{Look, box_distance, look_at, sent_view};
 use super::turn::{self, Shape, SilentTurn};
@@ -119,6 +121,7 @@ pub fn tick(
     run.target = None;
     run.aim = None;
 
+    let replace = s.choice(setting::REPLACE);
     match crosshair {
         Some(HitResult::Entity(e)) => {
             if !bot
@@ -143,11 +146,20 @@ pub fn tick(
                 run.last_hit = Some((id, now));
                 run.pending = None;
                 run.next_break = now + delay_ticks(s.range(setting::BREAK_DELAY));
+                if replace == CrystalReplace::SameTick {
+                    place_through(bot, shared, &mut run, e.entity, id, now, true);
+                }
+            } else if !fresh && replace != CrystalReplace::Legit {
+                place_through(bot, shared, &mut run, e.entity, id, now, false);
             }
             true
         }
         Some(HitResult::Block(hit)) if !hit.miss => {
-            if !can_place(bot, hit) {
+            let ignore = run
+                .last_hit
+                .filter(|&(_, at)| replace != CrystalReplace::Legit && now - at < RETRY_TICKS)
+                .map(|(id, _)| id);
+            if !can_place(bot, hit, ignore) {
                 return false;
             }
             let waiting = run
@@ -257,12 +269,69 @@ fn silent_break(
             crate::play::interaction::note_entity_attack(bot);
             run.last_hit = Some((id, now));
             run.pending = None;
+            if s.choice(setting::REPLACE) == CrystalReplace::SameTick {
+                place_through(bot, shared, run, entity, id, now, true);
+            }
         }
+    } else if !fresh && s.choice(setting::REPLACE) != CrystalReplace::Legit {
+        place_through(bot, shared, run, entity, id, now, false);
     }
     true
 }
 
-fn can_place(bot: &Client, hit: &BlockHitResult) -> bool {
+fn place_through(
+    bot: &Client,
+    shared: &SharedMutex,
+    run: &mut Run,
+    crystal: azalea::ecs::entity::Entity,
+    id: i32,
+    now: i64,
+    after_attack: bool,
+) {
+    if now < run.next_place {
+        return;
+    }
+    let Ok(pos) = bot.entity_component::<Position>(crystal) else {
+        return;
+    };
+    let base = BlockPos::new(
+        pos.x.floor() as i32,
+        pos.y.floor() as i32 - 1,
+        pos.z.floor() as i32,
+    );
+    let Some((eye, look)) = sent_view(bot) else {
+        return;
+    };
+    let hit = {
+        let Ok(world) = bot.world() else {
+            return;
+        };
+        click_on(&world.read(), eye, look, base, f64::from(BLOCK_REACH))
+    };
+    let Some(hit) = hit else {
+        return;
+    };
+    let waiting = run
+        .pending
+        .is_some_and(|(at_base, at)| at_base == base && now - at < PENDING_TICKS);
+    if waiting || !can_place(bot, &hit, Some(id)) {
+        return;
+    }
+    if after_attack {
+        crate::play::interaction::module_use_on_after_attack(
+            bot,
+            shared,
+            &hit,
+            InteractionHand::Main,
+        );
+    } else {
+        module_use_on(bot, shared, &hit, InteractionHand::Main);
+    }
+    run.pending = Some((base, now));
+    run.next_place = now + delay_ticks(store().range(setting::PLACE_DELAY));
+}
+
+fn can_place(bot: &Client, hit: &BlockHitResult, ignore: Option<i32>) -> bool {
     let above = hit.block_pos.up(1);
     {
         let Ok(world) = bot.world() else {
@@ -294,7 +363,7 @@ fn can_place(bot: &Client, hit: &BlockHitResult) -> bool {
     }
     let mut blocked = false;
     super::nearby::each(bot, |e| {
-        blocked |= e.physics.bounding_box.intersects_aabb(&cells);
+        blocked |= Some(e.id) != ignore && e.physics.bounding_box.intersects_aabb(&cells);
     });
     !blocked
 }

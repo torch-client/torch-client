@@ -113,6 +113,8 @@ pub enum GuiPipelineKind {
     Gui,
     Blit,
     Vignette,
+    Invert,
+    InvertSquare,
     BlurDown,
     BlurUp,
     FsrUpscale,
@@ -193,6 +195,31 @@ impl SpecializedRenderPipeline for GuiPipeline {
                     )),
                     glint_def(),
                 ),
+                GuiPipelineKind::Invert => (
+                    "gui_invert",
+                    &self.shaders.gui,
+                    self.gui_layout.clone(),
+                    "vertex",
+                    "invert_fragment",
+                    vec![gui_vertex_layout()],
+                    Some(crate::renderer::blend(
+                        F::OneMinusDst,
+                        F::OneMinusSrcAlpha,
+                        F::Zero,
+                        F::One,
+                    )),
+                    glint_def(),
+                ),
+                GuiPipelineKind::InvertSquare => (
+                    "gui_invert_square",
+                    &self.shaders.gui,
+                    self.gui_layout.clone(),
+                    "vertex",
+                    "invert_square_fragment",
+                    vec![gui_vertex_layout()],
+                    Some(crate::renderer::blend(F::Zero, F::Dst, F::Zero, F::One)),
+                    glint_def(),
+                ),
                 GuiPipelineKind::Blit | GuiPipelineKind::BlurDown | GuiPipelineKind::BlurUp => (
                     match key.kind {
                         GuiPipelineKind::BlurDown => "gui_blur_down",
@@ -263,6 +290,7 @@ struct WindowPass {
     blit: Option<CachedRenderPipelineId>,
     gui: Option<CachedRenderPipelineId>,
     vignette: Option<CachedRenderPipelineId>,
+    invert: Option<(CachedRenderPipelineId, CachedRenderPipelineId)>,
     blur: Option<BlurPipelines>,
     fsr: Option<FsrPipelines>,
 }
@@ -704,6 +732,17 @@ fn plan_gui_passes(
             .any(|r| r.window == window && r.texture == super::painter::VIGNETTE_TEXTURE)
             .then(|| specialize(GuiPipelineKind::Vignette, format))
             .flatten();
+        let invert = if pool
+            .ranges
+            .iter()
+            .any(|r| r.window == window && r.texture == super::painter::INVERT_TEXTURE)
+        {
+            let invert = specialize(GuiPipelineKind::Invert, format);
+            let square = specialize(GuiPipelineKind::InvertSquare, format);
+            invert.zip(square)
+        } else {
+            None
+        };
         let blur = if wants_blit && blur_wanted {
             match (
                 specialize(GuiPipelineKind::BlurDown, BLUR_FORMAT),
@@ -749,6 +788,7 @@ fn plan_gui_passes(
             blit,
             gui,
             vignette,
+            invert,
             blur,
             fsr,
         });
@@ -800,6 +840,9 @@ fn clear_uncovered_windows(
         if camera || plan.0.iter().any(|pass| pass.window == *id) {
             continue;
         }
+        if !window.needs_initial_present {
+            continue;
+        }
         let Some(view) = &window.swap_chain_texture_view else {
             continue;
         };
@@ -823,7 +866,29 @@ fn clear_uncovered_windows(
     }
 }
 
-fn submit_commands(mut flush: FlushCommands) {
+fn submit_commands(
+    mut flush: FlushCommands,
+    plan: Res<GuiPlan>,
+    windows: Res<ExtractedWindows>,
+    mut sent: Local<[u32; 3]>,
+) {
+    if cfg!(target_os = "android") {
+        let (kind, what) = if !plan.0.is_empty() {
+            (0, "interface")
+        } else if windows
+            .values()
+            .any(|w| w.needs_initial_present && w.swap_chain_texture_view.is_some())
+        {
+            (1, "initial present, no interface yet")
+        } else {
+            (2, "nothing to present")
+        };
+        sent[kind] = sent[kind].saturating_add(1);
+        let count = sent[kind];
+        if count <= 3 || (count <= 1024 && count.is_power_of_two()) {
+            crate::log_info!("render", "submitting frame: {what}, number {count}");
+        }
+    }
     flush.flush();
 }
 
@@ -927,6 +992,11 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
             let vignette = pass
                 .vignette
                 .and_then(|id| pipeline_cache.get_render_pipeline(id));
+            let invert = pass.invert.and_then(|(invert, square)| {
+                pipeline_cache
+                    .get_render_pipeline(invert)
+                    .zip(pipeline_cache.get_render_pipeline(square))
+            });
             for range in &pool.ranges {
                 if range.window != pass.window || range.index_count == 0 {
                     continue;
@@ -944,6 +1014,24 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
                             0..1,
                         );
                         render_pass.set_render_pipeline(pipeline);
+                    }
+                    continue;
+                }
+                if range.texture == crate::gui::painter::INVERT_TEXTURE {
+                    if bound != atlas {
+                        render_pass.set_bind_group(0, group, &[]);
+                        bound = atlas;
+                    }
+                    let indices = range.first_index..range.first_index + range.index_count;
+                    if let Some((invert, square)) = invert {
+                        render_pass.set_render_pipeline(invert);
+                        render_pass.draw_indexed(indices.clone(), range.base_vertex, 0..1);
+                        render_pass.set_render_pipeline(square);
+                        render_pass.draw_indexed(indices.clone(), range.base_vertex, 0..1);
+                        render_pass.draw_indexed(indices, range.base_vertex, 0..1);
+                        render_pass.set_render_pipeline(pipeline);
+                    } else {
+                        render_pass.draw_indexed(indices, range.base_vertex, 0..1);
                     }
                     continue;
                 }

@@ -15,6 +15,7 @@ pub(super) struct Pack {
     pub(super) images: CustomTextures,
     pub(super) alpha_tests: std::collections::HashMap<String, Option<AlphaTest>>,
     pub(super) blends: std::collections::HashMap<String, super::Blend>,
+    pub(super) viewports: std::collections::HashMap<String, super::PassViewport>,
     pub(super) folder: String,
     pub(super) custom_images: Vec<crate::shaderpack::customimages::CustomImage>,
     pub(super) buffers: Vec<crate::shaderpack::customimages::BufferObject>,

@@ -124,3 +124,24 @@ fn vignette_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let src = srgb_encode(texel.rgb) * srgb_encode(in.color.rgb);
     return vec4(1.0 - srgb_decode(1.0 - src), 0.0);
 }
+
+@fragment
+fn invert_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let texel = textureSampleLevel(atlas_texture, atlas_sampler, in.uv, 0.0);
+    if texel.a == 0.0 {
+        discard;
+    }
+    let src = texel.rgb * in.color.rgb;
+    let level = dot(srgb_encode(src), vec3(1.0 / 3.0));
+    return vec4(src, 1.0 - srgb_decode(vec3(1.0 - level)).x);
+}
+
+@fragment
+fn invert_square_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let texel = textureSampleLevel(atlas_texture, atlas_sampler, in.uv, 0.0);
+    let src = texel.rgb * in.color.rgb;
+    if texel.a == 0.0 || min(src.r, min(src.g, src.b)) < 0.95 {
+        discard;
+    }
+    return vec4(0.0);
+}

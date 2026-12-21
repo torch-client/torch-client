@@ -178,11 +178,28 @@ fn fit_images_to_device(
     }
 }
 
+#[cfg(target_os = "android")]
+fn disable_occlusion_culling(
+    mut support: ResMut<bevy::render::batching::gpu_preprocessing::GpuPreprocessingSupport>,
+) {
+    use bevy::render::batching::gpu_preprocessing::GpuPreprocessingMode;
+    support.max_supported_mode = support.min(GpuPreprocessingMode::PreprocessingOnly);
+}
+
 pub struct GpuGuardPlugin;
 
 impl Plugin for GpuGuardPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(RenderErrorHandler(on_render_error))
             .add_systems(PostUpdate, fit_images_to_device.after(AssetEventSystems));
+        #[cfg(target_os = "android")]
+        if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            use bevy::render::batching::gpu_preprocessing::GpuPreprocessingSupport;
+            render_app.add_systems(
+                bevy::render::RenderStartup,
+                disable_occlusion_culling
+                    .after(bevy::render::init_gpu_resource::<GpuPreprocessingSupport>),
+            );
+        }
     }
 }

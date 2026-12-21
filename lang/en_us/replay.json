@@ -1,6 +1,7 @@
 {
     "replay.title": "Replays",
     "replay.saved": "Saved replay %1$s (%2$s MB)",
+    "replay.next_join": "ReplayRecorder: not recording yet. Recording starts the next time you join with the module on; rejoin to start now",
     "replay.record_failed": "The replay could not be saved: %s",
     "replay.watch": "Watch",
     "replay.open_folder": "Open Folder",

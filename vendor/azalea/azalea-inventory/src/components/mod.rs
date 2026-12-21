@@ -59,7 +59,10 @@ where
         self.azalea_write(buf)
     }
     fn crc_hash(&self, registries: &RegistryHolder) -> Checksum {
-        get_checksum(self, registries).expect("serializing data components should always succeed")
+        get_checksum(self, registries).unwrap_or_else(|_| {
+            tracing::warn!("couldn't hash {}, sent as 0", std::any::type_name::<T>());
+            Checksum::default()
+        })
     }
     fn clone(&self) -> Box<dyn EncodableDataComponent> {
         let cloned = self.clone();

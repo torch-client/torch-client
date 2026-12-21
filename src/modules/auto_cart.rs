@@ -16,21 +16,23 @@ use super::auto_bow::solve::{Shot, solve};
 use super::crystal_aura::{self, Body, Me, Rules, Scene, click_on};
 use super::feedback::Feedback;
 use super::hotbar::{Restore, held_or_first, stands};
+use super::lead::{Path, forecast};
 use super::outline::{Box3, Outline, block_box};
 use super::place::{self, Fired, Want};
 use super::registry::{Id, auto_cart as setting};
 use super::sent::{
-    Look, box_distance, centre, distance, outline_trace, ray_entry, sent_view, view_vector,
+    Look, box_distance, centre, cos_toward, distance, outline_trace, ray_entry, sent_view,
+    view_vector,
 };
 use super::turn::SilentTurn;
-use super::{Edge, Phase, Store, delay_ticks, roll, store};
+use super::{Edge, MS_PER_TICK, Phase, Store, delay_ticks, roll, store};
 use crate::play::interaction::{
     has_ammo, is_using_item, module_use_item, module_use_on, use_ticks,
 };
 use crate::play::inventory_bridge::swap_with_hotbar;
 use crate::play::placement::replaceable;
 use crate::session::{CameraAim, InteractionHand, SharedMutex};
-use crate::util::combat::{TNT_MINECART_MAX_POWER, TNT_MINECART_POWER};
+use crate::util::combat::{self, TNT_MINECART_MAX_POWER, TNT_MINECART_POWER};
 use crate::util::projectile::{self, ARROW};
 
 const DRAW: i32 = projectile::MIN_DRAW + 1;
@@ -38,6 +40,9 @@ const FLIGHT: f64 = 7.0;
 const SHOT_WAIT: i64 = 14;
 const BLAST_REACH: f64 = 2.0 * TNT_MINECART_POWER as f64;
 const RANGE_SLACK: f64 = 1.5;
+const SWING_REACH: f64 = 4.0;
+const SWING_GROW: f64 = 0.3;
+const SELF_GAP: f64 = 1.0;
 const PLAN_REACH: f64 = REACH - 0.2;
 const NEAR_SHOT: f64 = 8.0;
 const WAIT_TICKS: i64 = 20;
@@ -57,6 +62,21 @@ const CART_LIFT: f64 = 0.0625;
 const CART_HEIGHT: f64 = 0.7;
 const CART_HALF: f64 = 0.49;
 const FAR: f64 = 256.0;
+const SHIELDS: [&str; 9] = [
+    "obsidian",
+    "crying_obsidian",
+    "cobblestone",
+    "cobbled_deepslate",
+    "stone",
+    "deepslate",
+    "netherrack",
+    "end_stone",
+    "dirt",
+];
+const SHIELD_GAIN: f32 = 2.0;
+const SHIELD_WEIGHS: usize = 6;
+const SHIELD_TICKS: i64 = HOLD_TICKS;
+const MOST_LEAD: i64 = 40;
 const OWNER: &str = "auto_cart";
 const BOX_ARGB: u32 = 0x2DFF_4040;
 
@@ -90,6 +110,7 @@ struct Run {
     drawing: bool,
     last_eye: Option<[f64; 3]>,
     shot: Option<(i32, i64)>,
+    shielded: Option<i64>,
     feedback: Feedback,
     next_why: i64,
     outline: Outline,
@@ -117,6 +138,7 @@ impl Run {
         drawing: false,
         last_eye: None,
         shot: None,
+        shielded: None,
         feedback: Feedback::NEW,
         next_why: 0,
         outline: Outline::new(OWNER, false),
@@ -155,6 +177,7 @@ impl Run {
 enum Spot {
     Rail(BlockPos),
     Cart(i32),
+    Shield(BlockPos),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -187,7 +210,8 @@ fn imprisons() -> bool {
 }
 
 pub fn drives_camera() -> bool {
-    enabled() && imprisons() && super::auto_web::drives_camera()
+    enabled()
+        && (store().flag(setting::CAMERA) || (imprisons() && super::auto_web::drives_camera()))
 }
 
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
@@ -290,6 +314,7 @@ struct Stock {
     rail: Option<u8>,
     cart: Option<u8>,
     bow: Option<u8>,
+    shield: Option<u8>,
 }
 
 impl Stock {
@@ -306,6 +331,9 @@ impl Stock {
             rail: held_or_first(selected, |i| item(i) == "rail"),
             cart: held_or_first(selected, |i| item(i) == "tnt_minecart"),
             bow: held_or_first(selected, flame),
+            shield: SHIELDS
+                .iter()
+                .find_map(|&name| held_or_first(selected, |i| item(i) == name)),
         }
     }
 }
@@ -351,17 +379,38 @@ enum Plan {
         cart: Cart,
         aim: Option<[f64; 3]>,
         lands: bool,
+        shield: Option<Shield>,
     },
     Cart {
         cell: BlockPos,
         aim: [f64; 3],
         hit: Option<BlockHitResult>,
+        shield: Option<Shield>,
     },
     Rail {
         cell: BlockPos,
         aim: [f64; 3],
         ready: bool,
+        shield: Option<Shield>,
     },
+}
+
+impl Plan {
+    fn shield(&self) -> Option<Shield> {
+        match self {
+            Plan::Idle => None,
+            Plan::Shoot { shield, .. } | Plan::Cart { shield, .. } | Plan::Rail { shield, .. } => {
+                *shield
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Shield {
+    cell: BlockPos,
+    aim: [f64; 3],
+    ready: bool,
 }
 
 fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -> Button {
@@ -414,7 +463,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         ..rules
     };
     let mut scene = Scene::gather(bot, &me, &wide, reach);
-    let slack = if matches!(run.spot, Some(Spot::Rail(_))) {
+    let slack = if matches!(run.spot, Some(Spot::Rail(_) | Spot::Shield(_))) {
         RANGE_SLACK
     } else {
         0.0
@@ -437,6 +486,10 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     if scene.targets.is_empty() {
         return no_target(run);
     }
+    let speeds: Vec<(i32, [f64; 3])> = scene
+        .bodies()
+        .map(|(id, body, _)| (id, super::lead::track(id, body.feet).speed()))
+        .collect();
     let shooting =
         drawn.is_some() || run.expect.is_some() || matches!(run.spot, Some(Spot::Cart(_)));
     if s.flag(setting::REFILL)
@@ -497,7 +550,22 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             .slot(InteractionHand::Main.menu_slot(slot))
             .cloned()
     });
+    let may_shield = s.flag(setting::SHIELD)
+        && drawn.is_none()
+        && run.shielded.is_none_or(|at| now - at >= SHIELD_TICKS);
+    let shields = stock.shield.filter(|_| may_shield).and_then(|slot| {
+        let inv = bot.component::<Inventory>().ok()?;
+        inv.inventory_menu
+            .slot(InteractionHand::Main.menu_slot(slot))
+            .cloned()
+    });
     let on_ground = bot.component::<Physics>().is_ok_and(|p| p.on_ground());
+    let predict = s.flag(setting::PREDICT);
+    let ping = if predict {
+        super::auto_web::ping_ticks(bot)
+    } else {
+        0
+    };
     let hold = run.sent.is_some_and(|(_, at)| {
         now - at < ARRIVE_TICKS
             || (now - at < HOLD_TICKS
@@ -513,9 +581,13 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             return give_up(run);
         };
         let w = world.read();
+        let shield = shields.as_ref();
+        let now_only: &[(f64, Scene)] = &[];
         let shot = Search {
             w: &w,
             scene: &scene,
+            present: &scene,
+            futures: now_only,
             me: &me,
             rules: &rules,
             view,
@@ -523,6 +595,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             on_ground,
             drawn,
             reach,
+            shield,
         }
         .shot(carts);
         match shot {
@@ -535,9 +608,33 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             None if !close => Plan::Idle,
             None => {
                 scene.keep_within(me.body.feet, rail_range);
+                let futures = if predict {
+                    let rate = if run.turn > 0.0 {
+                        run.turn
+                    } else {
+                        mean(s.range(setting::TURN))
+                    };
+                    let clicks = 2.0 * mean(s.range(setting::DELAY)) / MS_PER_TICK;
+                    let lead = |feet: [f64; 3]| {
+                        let off = view
+                            .and_then(|(eye, look)| cos_toward(view_vector(look), eye, feet))
+                            .map_or(0.0, |c| c.acos().to_degrees());
+                        let turn = (off as f32 / (rate / 1000.0 * MS_PER_TICK)).ceil();
+                        let draw = draw_for(distance(me.eye, feet));
+                        let ticks =
+                            ping + (turn + clicks).round() as i64 + i64::from(draw) + FLIGHT as i64;
+                        ticks.clamp(0, MOST_LEAD) as usize
+                    };
+                    ahead(&w, &scene, &speeds, lead)
+                } else {
+                    Vec::new()
+                };
+                let likeliest = futures.first().map_or(&scene, |(_, f)| f);
                 let search = Search {
                     w: &w,
-                    scene: &scene,
+                    scene: likeliest,
+                    present: &scene,
+                    futures: &futures,
                     me: &me,
                     rules: &rules,
                     view,
@@ -545,6 +642,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     on_ground,
                     drawn,
                     reach,
+                    shield,
                 };
                 let plan = rails
                     .as_ref()
@@ -586,6 +684,41 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         _ => plan,
     };
 
+    if let Some(shield) = plan.shield() {
+        run.face(
+            s,
+            Spot::Shield(shield.cell),
+            block_box(shield.cell),
+            Some(shield.aim),
+        );
+        if feedback {
+            run.feedback
+                .status(shared, now, crate::lang::tr!("modmsg.auto_cart.shield"));
+        }
+        if let Some(slot) = stock.shield
+            && shield.ready
+            && now >= run.next
+        {
+            if slot != me.selected {
+                run.take_slot(bot, me.selected, slot, now);
+            }
+            if place::fire(
+                bot,
+                shared,
+                &Want {
+                    cell: shield.cell,
+                    state: None,
+                },
+                REACH,
+            ) == Fired::Placed
+            {
+                run.shielded = Some(now);
+                run.next = now + delay_ticks(s.range(setting::DELAY));
+            }
+        }
+        return Button::Busy;
+    }
+
     match plan {
         Plan::Idle => {
             if asking {
@@ -602,7 +735,9 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
             give_up(run)
         }
-        Plan::Shoot { cart, aim, lands } => {
+        Plan::Shoot {
+            cart, aim, lands, ..
+        } => {
             run.good = now;
             run.face(s, Spot::Cart(cart.id), (cart.body.min, cart.body.max), aim);
             if let Some(ticks) = drawn {
@@ -618,6 +753,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 }
                 run.next = now + SHOT_WAIT;
                 run.shot = Some((cart.id, now));
+                run.shielded = None;
                 if feedback {
                     run.feedback
                         .event(shared, now, crate::lang::tr!("modmsg.auto_cart.shot"));
@@ -651,7 +787,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             run.next = now + RETRY_TICKS;
             Button::Busy
         }
-        Plan::Cart { cell, aim, hit } => {
+        Plan::Cart { cell, aim, hit, .. } => {
             run.face(s, Spot::Rail(cell), block_box(cell), Some(aim));
             let waiting = run
                 .sent
@@ -684,7 +820,9 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
             Button::Busy
         }
-        Plan::Rail { cell, aim, ready } => {
+        Plan::Rail {
+            cell, aim, ready, ..
+        } => {
             run.face(s, Spot::Rail(cell), block_box(cell), Some(aim));
             if feedback {
                 run.feedback
@@ -712,6 +850,8 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
 struct Search<'a> {
     w: &'a World,
     scene: &'a Scene,
+    present: &'a Scene,
+    futures: &'a [(f64, Scene)],
     me: &'a Me,
     rules: &'a Rules,
     view: Option<([f64; 3], Look)>,
@@ -719,13 +859,16 @@ struct Search<'a> {
     on_ground: bool,
     drawn: Option<i32>,
     reach: f64,
+    shield: Option<&'a ItemStack>,
 }
 
 impl Search<'_> {
     fn shot(&self, carts: Vec<Cart>) -> Option<Plan> {
-        let mut best: Option<(f32, Cart, Option<(i32, Look)>)> = None;
+        let mut best: Option<(f32, Cart, Option<(i32, Look)>, Option<Shield>)> = None;
         for cart in carts {
-            if box_distance(self.me.eye, cart.body.min, cart.body.max) > self.reach {
+            if box_distance(self.me.eye, cart.body.min, cart.body.max) > self.reach
+                || gap(&self.me.body, &cart.body) < SELF_GAP
+            {
                 continue;
             }
             let target = centre(cart.body.min, cart.body.max);
@@ -738,14 +881,13 @@ impl Search<'_> {
                 target,
             );
             let beat = best.as_ref().map_or(0.0, |b| b.0);
-            if let Some(d) = self
-                .scene
-                .weigh(self.w, self.me, &rules, cart.body.feet, None, beat)
+            if let Some((d, shield)) =
+                self.guarded(&rules, cart.body.feet, &cart, solved, None, beat)
             {
-                best = Some((d, cart, solved));
+                best = Some((d, cart, solved, shield));
             }
         }
-        let (_, cart, solved) = best?;
+        let (_, cart, solved, shield) = best?;
         let aim = solved.map(|(_, look)| {
             let dir = view_vector(look);
             std::array::from_fn(|i| self.me.eye[i] + dir[i] * FAR)
@@ -757,15 +899,169 @@ impl Search<'_> {
         let lands = ripe
             && self
                 .view
-                .is_some_and(|(eye, look)| self.meets(&self.arrow(eye, draw), look, &cart));
-        Some(Plan::Shoot { cart, aim, lands })
+                .is_some_and(|(eye, look)| self.meets(&self.arrow(eye, draw), look, &cart, None));
+        Some(Plan::Shoot {
+            cart,
+            aim,
+            lands,
+            shield,
+        })
+    }
+
+    fn guarded(
+        &self,
+        rules: &Rules,
+        center: [f64; 3],
+        cart: &Cart,
+        arrow: Option<(i32, Look)>,
+        click: Option<[f64; 3]>,
+        beat: f32,
+    ) -> Option<(f32, Option<Shield>)> {
+        let plain = self.scene.weigh(self.w, self.me, rules, center, None, beat);
+        if let Some(shield) = self.shield_for(rules, center, cart, arrow, click)
+            && let Some(d) =
+                self.scene
+                    .weigh_shielded(self.w, self.me, rules, center, shield.cell, beat)
+        {
+            return Some((d, Some(shield)));
+        }
+        plain.map(|d| (d, None))
+    }
+
+    fn worth(&self, rules: &Rules, center: [f64; 3]) -> bool {
+        let rules = if self.shield.is_some() {
+            Rules {
+                max_self: f32::INFINITY,
+                anti_suicide: false,
+                ..*rules
+            }
+        } else {
+            *rules
+        };
+        self.scene
+            .weigh(self.w, self.me, &rules, center, None, 0.0)
+            .is_some()
+    }
+
+    fn shield_for(
+        &self,
+        rules: &Rules,
+        center: [f64; 3],
+        cart: &Cart,
+        arrow: Option<(i32, Look)>,
+        click: Option<[f64; 3]>,
+    ) -> Option<Shield> {
+        let stack = self.shield?;
+        let body = &self.me.body;
+        let to = Vec3::new(center[0], center[1], center[2]);
+        let (mut rays, mut count) = (Vec::new(), 0u32);
+        combat::seen_points(body.min, body.max, |from| {
+            count += 1;
+            if combat::clear(&self.w.chunks, from, to) {
+                rays.push(from);
+            }
+        });
+        if rays.is_empty() {
+            return None;
+        }
+        let before = self
+            .me
+            .blast(rules, center, rays.len() as f32 / count as f32);
+        let home = BlockPos::new(
+            center[0].floor() as i32,
+            center[1].floor() as i32,
+            center[2].floor() as i32,
+        );
+        let around = PLAN_REACH.ceil() as i32 + 1;
+        let at = self.me.eye.map(|v| v.floor() as i32);
+        let mut crossed: Vec<(BlockPos, u32)> = Vec::new();
+        for &from in &rays {
+            let (a, b) = ([from.x, from.y, from.z], [to.x, to.y, to.z]);
+            let lo: [i32; 3] =
+                std::array::from_fn(|i| (a[i].min(b[i]).floor() as i32).max(at[i] - around));
+            let hi: [i32; 3] =
+                std::array::from_fn(|i| (a[i].max(b[i]).floor() as i32).min(at[i] + around));
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        let cell = BlockPos::new(x, y, z);
+                        if cell == home || !combat::crosses_cell(from, to, cell) {
+                            continue;
+                        }
+                        match crossed.iter_mut().find(|c| c.0 == cell) {
+                            Some(c) => c.1 += 1,
+                            None => crossed.push((cell, 1)),
+                        }
+                    }
+                }
+            }
+        }
+        crossed.sort_by(|a, b| b.1.cmp(&a.1));
+        let eye = Vec3::new(self.me.eye[0], self.me.eye[1], self.me.eye[2]);
+        let mut best: Option<(f32, Shield)> = None;
+        let mut weighed = 0;
+        for (cell, _) in crossed {
+            if weighed == SHIELD_WEIGHS {
+                break;
+            }
+            let empty = self
+                .w
+                .get_block_state(cell)
+                .and_then(|st| replaceable(st, BlockKind::Obsidian))
+                == Some(true);
+            if !empty
+                || self.scene.occupied(self.me, cell)
+                || click
+                    .is_some_and(|p| combat::crosses_cell(eye, Vec3::new(p[0], p[1], p[2]), cell))
+                || arrow.is_some_and(|(draw, look)| {
+                    !self.meets(&self.arrow(self.me.eye, draw), look, cart, Some(cell))
+                })
+            {
+                continue;
+            }
+            let clicks = place::candidates(
+                self.w,
+                self.me.eye,
+                PLAN_REACH,
+                stack,
+                &Want { cell, state: None },
+                true,
+            );
+            let Some(first) = clicks.first() else {
+                continue;
+            };
+            weighed += 1;
+            let seen = combat::seen_percent_with(&self.w.chunks, center, body.min, body.max, cell);
+            let after = self.me.blast(rules, center, seen);
+            if best.as_ref().is_none_or(|b| after < b.0) {
+                let at = first.hit.location;
+                let ready = lands_on(self.w, self.view, &clicks);
+                best = Some((
+                    after,
+                    Shield {
+                        cell,
+                        aim: [at.x, at.y, at.z],
+                        ready,
+                    },
+                ));
+            }
+        }
+        best.filter(|(after, _)| before - after >= SHIELD_GAIN)
+            .map(|(_, shield)| shield)
     }
 
     fn least_draw(&self, cart: &Cart) -> i32 {
-        let far = distance(self.me.eye, centre(cart.body.min, cart.body.max));
-        (DRAW..projectile::MAX_DRAW)
-            .find(|&draw| projectile::bow_speed(draw) * FLIGHT >= far)
-            .unwrap_or(projectile::MAX_DRAW)
+        draw_for(distance(self.me.eye, centre(cart.body.min, cart.body.max)))
+    }
+
+    fn expected(&self, center: [f64; 3]) -> f32 {
+        if self.futures.is_empty() {
+            return self.scene.bound(self.rules, center);
+        }
+        self.futures
+            .iter()
+            .map(|(weight, scene)| *weight as f32 * scene.bound(self.rules, center))
+            .sum()
     }
 
     fn solve(&self, cart: &Cart) -> Option<(i32, Look)> {
@@ -775,7 +1071,7 @@ impl Search<'_> {
         (from..=from.max(projectile::MAX_DRAW)).find_map(|draw| {
             let arrow = self.arrow(self.me.eye, draw);
             let look = solve(&arrow, target)?;
-            self.meets(&arrow, look, cart).then_some((draw, look))
+            self.meets(&arrow, look, cart, None).then_some((draw, look))
         })
     }
 
@@ -819,7 +1115,15 @@ impl Search<'_> {
 
     fn cells(&self) -> Vec<(bool, BlockPos)> {
         let mut cells: Vec<(bool, BlockPos)> = Vec::new();
-        for feet in self.scene.feet() {
+        let feet: Vec<[f64; 3]> = if self.futures.is_empty() {
+            self.scene.feet().collect()
+        } else {
+            self.futures
+                .iter()
+                .flat_map(|(_, scene)| scene.feet())
+                .collect()
+        };
+        for feet in feet {
             let at = feet.map(|v| v.floor() as i32);
             let around = (-REUSE_UP..=REUSE_UP).flat_map(|dy| {
                 (-REUSE..=REUSE).flat_map(move |dx| (-REUSE..=REUSE).map(move |dz| [dx, dy, dz]))
@@ -858,7 +1162,7 @@ impl Search<'_> {
         }
     }
 
-    fn meets(&self, shot: &Shot, look: Look, cart: &Cart) -> bool {
+    fn meets(&self, shot: &Shot, look: Look, cart: &Cart, extra: Option<BlockPos>) -> bool {
         let (min, max) = (cart.body.min, cart.body.max);
         for (k, a, b) in shot.flight.segments(shot.origin, shot.launch(look)) {
             let len = distance(a, b);
@@ -872,10 +1176,15 @@ impl Search<'_> {
             let dir: [f64; 3] = std::array::from_fn(|i| (b[i] - a[i]) / len);
             let hit = ray_entry(a, dir, len, min.map(|v| v - grow), max.map(|v| v + grow));
             let to = hit.unwrap_or(len);
-            if self
-                .scene
-                .first_entity(a, dir, to, grow, Some(cart.id))
-                .is_some()
+            let walled = extra.is_some_and(|cell| {
+                let (lo, hi) = block_box(cell);
+                ray_entry(a, dir, to, lo, hi).is_some()
+            });
+            if walled
+                || self
+                    .scene
+                    .first_entity(a, dir, to, grow, Some(cart.id))
+                    .is_some()
                 || !self.open(a, dir, to)
             {
                 return false;
@@ -906,6 +1215,27 @@ impl Search<'_> {
         .miss
     }
 
+    fn in_swing(&self, cart: &Cart) -> bool {
+        let to = centre(self.me.body.min, self.me.body.max);
+        let (lo, hi) = (
+            cart.body.min.map(|v| v - SWING_GROW),
+            cart.body.max.map(|v| v + SWING_GROW),
+        );
+        self.present.bodies().any(|(_, body, _)| {
+            let eye = [
+                body.feet[0],
+                body.feet[1] + (body.max[1] - body.min[1]) * 0.9,
+                body.feet[2],
+            ];
+            let len = distance(eye, to);
+            if len > SWING_REACH || len < 1e-6 {
+                return false;
+            }
+            let dir = std::array::from_fn(|i| (to[i] - eye[i]) / len);
+            ray_entry(eye, dir, len, lo, hi).is_some()
+        })
+    }
+
     fn spot(&self, rails: &ItemStack, last: Option<Spot>) -> Option<Plan> {
         let mut cells: Vec<(bool, bool, f32, BlockPos)> = self
             .cells()
@@ -914,7 +1244,7 @@ impl Search<'_> {
                 (
                     railed,
                     last == Some(Spot::Rail(cell)),
-                    self.scene.bound(self.rules, on_rail(cell)),
+                    self.expected(on_rail(cell)),
                     cell,
                 )
             })
@@ -926,16 +1256,15 @@ impl Search<'_> {
             .take(WEIGHS)
             .find_map(|(railed, _, _, cell)| {
                 let cart = cart_on(cell);
-                let (draw, _) = self.solve(&cart)?;
-                let target = centre(cart.body.min, cart.body.max);
-                self.scene.weigh(
-                    self.w,
-                    self.me,
-                    &self.powered(draw, target),
-                    on_rail(cell),
-                    None,
-                    0.0,
-                )?;
+                if self.in_swing(&cart) || gap(&self.me.body, &cart.body) < SELF_GAP {
+                    return None;
+                }
+                let solved = self.solve(&cart)?;
+                let rules = self.powered(solved.0, centre(cart.body.min, cart.body.max));
+                let center = on_rail(cell);
+                if !self.worth(&rules, center) {
+                    return None;
+                }
                 if railed {
                     let aim = on_rail(cell);
                     let past =
@@ -946,10 +1275,17 @@ impl Search<'_> {
                     {
                         return None;
                     }
+                    let (_, shield) =
+                        self.guarded(&rules, center, &cart, Some(solved), Some(aim), 0.0)?;
                     let hit = self
                         .view
                         .and_then(|(eye, look)| click_on(self.w, eye, look, cell, REACH));
-                    return Some(Plan::Cart { cell, aim, hit });
+                    return Some(Plan::Cart {
+                        cell,
+                        aim,
+                        hit,
+                        shield,
+                    });
                 }
                 let clicks = place::candidates(
                     self.w,
@@ -960,13 +1296,78 @@ impl Search<'_> {
                     true,
                 );
                 let at = clicks.first()?.hit.location;
+                let aim = [at.x, at.y, at.z];
+                let (_, shield) =
+                    self.guarded(&rules, center, &cart, Some(solved), Some(aim), 0.0)?;
                 Some(Plan::Rail {
                     cell,
-                    aim: [at.x, at.y, at.z],
+                    aim,
                     ready: lands_on(self.w, self.view, &clicks),
+                    shield,
                 })
             })
     }
+}
+
+fn gap(a: &Body, b: &Body) -> f64 {
+    let d: [f64; 3] =
+        std::array::from_fn(|i| (a.min[i] - b.max[i]).max(b.min[i] - a.max[i]).max(0.0));
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+fn draw_for(far: f64) -> i32 {
+    (DRAW..projectile::MAX_DRAW)
+        .find(|&draw| projectile::bow_speed(draw) * FLIGHT >= far)
+        .unwrap_or(projectile::MAX_DRAW)
+}
+
+fn mean((lo, hi): (f32, f32)) -> f32 {
+    (lo + hi) * 0.5
+}
+
+fn ahead(
+    w: &World,
+    scene: &Scene,
+    speeds: &[(i32, [f64; 3])],
+    lead: impl Fn([f64; 3]) -> usize,
+) -> Vec<(f64, Scene)> {
+    let walked: Vec<(i32, Vec<Path>, usize)> = scene
+        .bodies()
+        .map(|(id, body, on_ground)| {
+            let speed = speeds.iter().find(|s| s.0 == id).map_or([0.0; 3], |s| s.1);
+            let ticks = lead(body.feet);
+            (
+                id,
+                forecast(w, (body.min, body.max), speed, on_ground, ticks),
+                ticks,
+            )
+        })
+        .collect();
+    let guesses = walked
+        .iter()
+        .map(|(_, paths, _)| paths.len())
+        .max()
+        .unwrap_or(0);
+    (0..guesses)
+        .map(|k| {
+            let weight = walked
+                .iter()
+                .find(|(_, paths, _)| paths.len() > 1)
+                .map_or(1.0, |(_, paths, _)| paths[k].weight);
+            let moved = scene.moved(|id, body| {
+                let Some((_, paths, ticks)) = walked.iter().find(|(i, _, _)| *i == id) else {
+                    return *body;
+                };
+                let (min, max) = paths.get(k).unwrap_or(&paths[0]).boxes[*ticks];
+                Body {
+                    feet: [(min[0] + max[0]) * 0.5, min[1], (min[2] + max[2]) * 0.5],
+                    min,
+                    max,
+                }
+            });
+            (weight, moved)
+        })
+        .collect()
 }
 
 fn on_rail(cell: BlockPos) -> [f64; 3] {

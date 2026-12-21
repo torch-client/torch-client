@@ -76,7 +76,7 @@ pub(super) fn compile_program(
     let fragment =
         transform::transform(&fragment_glsl, transform::Stage::Fragment, &shared, &target);
 
-    let layout = pipeline::describe_program(pipeline::Program::Draw {
+    let mut layout = pipeline::describe_program(pipeline::Program::Draw {
         vertex: &vertex.interface,
         fragment: &fragment.interface,
     });
@@ -101,14 +101,23 @@ pub(super) fn compile_program(
             "{name} reads vertex attributes this client does not have (locations {locations:?})"
         ));
     }
-    let textures = texture_sources(pack, name, kind, &layout)?;
 
     let defines: Vec<(&str, &str)> = pack.environment.iter().collect();
-    let vertex_wgsl = backend::to_wgsl(&vertex.source, backend::ShaderStage::Vertex, &defines)
-        .map_err(|e| format!("{name}.vsh: {e}"))?;
-    let fragment_wgsl =
-        backend::to_wgsl(&fragment.source, backend::ShaderStage::Fragment, &defines)
-            .map_err(|e| format!("{name}.fsh: {e}"))?;
+    let (vertex_wgsl, mut used) = backend::to_wgsl_used(
+        &vertex.source,
+        backend::ShaderStage::Vertex,
+        &defines,
+        PACK_SET,
+    )
+    .map_err(|e| format!("{name}.vsh: {e}"))?;
+    let (fragment_wgsl, reached) = backend::to_wgsl_used(
+        &fragment.source,
+        backend::ShaderStage::Fragment,
+        &defines,
+        PACK_SET,
+    )
+    .map_err(|e| format!("{name}.fsh: {e}"))?;
+    used.extend(reached);
     let fragment_linear = if is_final {
         let linear = transform::transform(
             &fragment_glsl,
@@ -119,10 +128,15 @@ pub(super) fn compile_program(
                 ..target
             },
         );
-        Some(
-            backend::to_wgsl(&linear.source, backend::ShaderStage::Fragment, &defines)
-                .map_err(|e| format!("{name}.fsh (linear): {e}"))?,
+        let (wgsl, reached) = backend::to_wgsl_used(
+            &linear.source,
+            backend::ShaderStage::Fragment,
+            &defines,
+            PACK_SET,
         )
+        .map_err(|e| format!("{name}.fsh (linear): {e}"))?;
+        used.extend(reached);
+        Some(wgsl)
     } else {
         None
     };
@@ -135,10 +149,21 @@ pub(super) fn compile_program(
         let mut defines = defines.clone();
         defines.push((transform::ALPHA_TEST_DEFINE, &threshold));
         defines.push((transform::ALPHA_OP_DEFINE, test.function.operator()));
-        let wgsl = backend::to_wgsl(&fragment.source, backend::ShaderStage::Fragment, &defines)
-            .map_err(|e| format!("{name}.fsh (alpha test): {e}"))?;
+        let (wgsl, reached) = backend::to_wgsl_used(
+            &fragment.source,
+            backend::ShaderStage::Fragment,
+            &defines,
+            PACK_SET,
+        )
+        .map_err(|e| format!("{name}.fsh (alpha test): {e}"))?;
+        used.extend(reached);
         fragment_tests.push((*test, wgsl));
     }
+    prune_samplers(&mut layout, &used);
+    if cfg!(gl_backend) {
+        texture_budget(name, kind, &layout)?;
+    }
+    let textures = texture_sources(pack, name, kind, &layout)?;
 
     Ok((
         Program {
@@ -149,6 +174,7 @@ pub(super) fn compile_program(
             fragment_tests,
             alpha_override: pack.alpha_tests.get(name).copied(),
             blend: pack.blends.get(name).cloned().unwrap_or_default(),
+            viewport: pack.viewports.get(name).copied(),
             fragment_linear,
             compute: None,
             compute_used: None,
@@ -193,8 +219,13 @@ pub(super) fn compile_compute(pack: &mut Pack, name: &str) -> Result<(Program, S
     undeclared_buffer(pack, name, &layout)?;
     let textures = texture_sources(pack, name, ProgramKind::Compute, &layout)?;
     let defines: Vec<(&str, &str)> = pack.environment.iter().collect();
-    let wgsl = backend::to_wgsl(&out.source, backend::ShaderStage::Compute, &defines)
-        .map_err(|e| format!("{name}.csh: {e}"))?;
+    let (wgsl, _) = backend::to_wgsl_used(
+        &out.source,
+        backend::ShaderStage::Compute,
+        &defines,
+        PACK_SET,
+    )
+    .map_err(|e| format!("{name}.csh: {e}"))?;
     let used = used_bindings(&wgsl);
     let compute_parity = (!shared.images.is_empty() && transform::parity_only(&glsl))
         .then(|| {
@@ -204,8 +235,13 @@ pub(super) fn compile_compute(pack: &mut Pack, name: &str) -> Result<(Program, S
                     ..target
                 };
                 let out = transform::transform(&glsl, transform::Stage::Compute, &shared, &target);
-                let wgsl =
-                    backend::to_wgsl(&out.source, backend::ShaderStage::Compute, &defines).ok()?;
+                let (wgsl, _) = backend::to_wgsl_used(
+                    &out.source,
+                    backend::ShaderStage::Compute,
+                    &defines,
+                    PACK_SET,
+                )
+                .ok()?;
                 let used = used_bindings(&wgsl)?;
                 Some((wgsl, used))
             };
@@ -222,6 +258,7 @@ pub(super) fn compile_compute(pack: &mut Pack, name: &str) -> Result<(Program, S
             fragment_tests: Vec::new(),
             alpha_override: None,
             blend: super::Blend::default(),
+            viewport: None,
             fragment_linear: None,
             compute: Some(wgsl),
             compute_used: used,
@@ -278,20 +315,35 @@ fn used_bindings(wgsl: &str) -> Option<Vec<u32>> {
     )
     .validate(&module)
     .ok()?;
-    let entry = info.get_entry_point(0);
-    let mut used: Vec<u32> = module
-        .global_variables
+    Some(backend::reached(&module, &info, PACK_SET))
+}
+
+fn prune_samplers(layout: &mut Layout, used: &[u32]) {
+    layout.bindings.retain(|b| match b {
+        Binding::Texture { binding, .. } => used.contains(binding) || used.contains(&(binding + 1)),
+        Binding::Sampler { binding, .. } => used.contains(binding),
+        _ => true,
+    });
+}
+
+fn texture_budget(name: &str, kind: ProgramKind, layout: &Layout) -> Result<(), String> {
+    const SLOTS: usize = 16;
+    const TERRAIN: usize = 4;
+    let budget = match kind {
+        ProgramKind::Geometry | ProgramKind::Shadow => SLOTS - TERRAIN,
+        _ => SLOTS,
+    };
+    let count = layout
+        .bindings
         .iter()
-        .filter(|(handle, _)| !entry[*handle].is_empty())
-        .filter_map(|(_, var)| {
-            var.binding
-                .as_ref()
-                .filter(|b| b.group == PACK_SET)
-                .map(|b| b.binding)
-        })
-        .collect();
-    used.sort_unstable();
-    Some(used)
+        .filter(|b| matches!(b, Binding::Texture { .. }))
+        .count();
+    if count > budget {
+        return Err(format!(
+            "{name} reads {count} textures, and this graphics backend allows it {budget}; a lower pack profile may read fewer"
+        ));
+    }
+    Ok(())
 }
 
 fn texture_sources(

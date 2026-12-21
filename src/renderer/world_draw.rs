@@ -54,6 +54,19 @@ pub struct Label {
     pub range: f32,
 }
 
+#[cfg(lua_mods)]
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub id: u64,
+    pub picture: Arc<super::world_images::Picture>,
+    pub pos: [f64; 3],
+    pub size: [f32; 2],
+    pub rotation: [f32; 3],
+    pub full_bright: bool,
+    pub alpha: f32,
+    pub range: f32,
+}
+
 struct Layer<T> {
     owners: BTreeMap<&'static str, Arc<Vec<T>>>,
     merged: Option<Arc<Vec<T>>>,
@@ -90,6 +103,8 @@ impl<T: Clone> Layer<T> {
 
 static SCENE: Mutex<Layer<Node>> = Mutex::new(Layer::new());
 static LABELS: Mutex<Layer<Label>> = Mutex::new(Layer::new());
+#[cfg(lua_mods)]
+static IMAGES: Mutex<Layer<Image>> = Mutex::new(Layer::new());
 
 fn lock<T>(m: &'static Mutex<Layer<T>>) -> MutexGuard<'static, Layer<T>> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -102,6 +117,18 @@ pub fn set(owner: &'static str, nodes: Vec<Node>) {
 pub fn clear(owner: &'static str) {
     set(owner, Vec::new());
     set_labels(owner, Vec::new());
+    #[cfg(lua_mods)]
+    set_images(owner, Vec::new());
+}
+
+#[cfg(lua_mods)]
+pub fn set_images(owner: &'static str, images: Vec<Image>) {
+    lock(&IMAGES).set(owner, images);
+}
+
+#[cfg(lua_mods)]
+pub fn images() -> Option<Arc<Vec<Image>>> {
+    lock(&IMAGES).merged.clone()
 }
 
 pub fn scene() -> Option<Arc<Vec<Node>>> {

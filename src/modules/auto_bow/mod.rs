@@ -11,7 +11,7 @@ use self::solve::Shot;
 use super::outline::{Box3, Outline};
 use super::registry::{Id, auto_bow as setting, options};
 use super::sent::{Look, box_distance, centre, cos_toward, ray_entry, sent_view, view_vector};
-use super::{Edge, Phase, Store, delay_ticks, roll, store};
+use super::{Edge, Phase, delay_ticks, roll, store};
 use crate::session::{CameraAim, SharedMutex};
 use crate::util::projectile::{self, ARROW, ROCKET};
 
@@ -182,7 +182,22 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
             | (_, State::Drawing | State::Loaded)
             | (ShootMode::Release, State::Loading { .. })
     );
-    let Some(target) = engaged.then(|| pick(bot, s, &me, run.target)).flatten() else {
+    let aimable = || {
+        let (range, fov) = (
+            f64::from(s.num(setting::RANGE)),
+            f64::from(s.num(setting::FOV)),
+        );
+        pick(
+            bot,
+            me.eye,
+            me.camera,
+            range,
+            fov,
+            s.flag(setting::THROUGH_WALLS),
+            run.target,
+        )
+    };
+    let Some(target) = engaged.then(aimable).flatten() else {
         stop(shared, &mut run);
         return decide(mode, state, false, hand, || false, || false);
     };
@@ -263,7 +278,7 @@ fn aim_point(t: &Target) -> [f64; 3] {
     centre(t.bounds.0, t.bounds.1)
 }
 
-fn inflate((min, max): Box3, m: f64) -> Box3 {
+pub(super) fn inflate((min, max): Box3, m: f64) -> Box3 {
     (
         [min[0] - m, min[1] - m, min[2] - m],
         [max[0] + m, max[1] + m, max[2] + m],
@@ -340,15 +355,22 @@ fn publish(shared: &SharedMutex, aim: Option<CameraAim>) {
     AIMING.store(aim.is_some(), Relaxed);
 }
 
-struct Target {
-    id: i32,
-    bounds: Box3,
+pub(super) struct Target {
+    pub(super) id: i32,
+    pub(super) bounds: Box3,
 }
 
-fn pick(bot: &Client, s: &Store, me: &Me, held: Option<i32>) -> Option<Target> {
-    let range = s.num(setting::RANGE) as f64;
-    let cos_limit = (s.num(setting::FOV) as f64 * 0.5).to_radians().cos();
-    let forward = view_vector(me.camera);
+pub(super) fn pick(
+    bot: &Client,
+    eye: [f64; 3],
+    camera: Look,
+    range: f64,
+    fov: f64,
+    walls: bool,
+    held: Option<i32>,
+) -> Option<Target> {
+    let cos_limit = (fov * 0.5).to_radians().cos();
+    let forward = view_vector(camera);
     let mut found: Vec<(f64, Target)> = Vec::new();
     super::nearby::each(bot, |e| {
         if !e.health.is_some_and(|h| h > 0.0)
@@ -359,10 +381,10 @@ fn pick(bot: &Client, s: &Store, me: &Me, held: Option<i32>) -> Option<Target> {
         }
         let b = &e.physics.bounding_box;
         let bounds = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
-        if box_distance(me.eye, bounds.0, bounds.1) > range {
+        if box_distance(eye, bounds.0, bounds.1) > range {
             return;
         }
-        match cos_toward(forward, me.eye, centre(bounds.0, bounds.1)) {
+        match cos_toward(forward, eye, centre(bounds.0, bounds.1)) {
             Some(cos) if cos >= cos_limit => found.push((cos, Target { id: e.id, bounds })),
             _ => {}
         }
@@ -371,11 +393,10 @@ fn pick(bot: &Client, s: &Store, me: &Me, held: Option<i32>) -> Option<Target> {
     if let Some(i) = found.iter().position(|(_, t)| Some(t.id) == held) {
         found[..=i].rotate_right(1);
     }
-    let walls = s.flag(setting::THROUGH_WALLS);
     found
         .into_iter()
         .map(|(_, t)| t)
-        .find(|t| walls || super::aim_assist::visible(bot, me.eye, aim_point(t)))
+        .find(|t| walls || super::aim_assist::visible(bot, eye, aim_point(t)))
 }
 
 struct Me {

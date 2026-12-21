@@ -21,6 +21,8 @@ const BUTTON_PAD: f32 = 3.0;
 const BUTTON_GAP: f32 = 2.0;
 const FIELD_H: f32 = 20.0;
 const PROMPT_MAX: usize = 256;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+const PATH_MAX: usize = 4096;
 const FOOT_H: f32 = 13.0;
 const DETAIL_GAP: f32 = 8.0;
 const GLYPH_H: f32 = 8.0;
@@ -34,6 +36,8 @@ pub struct LuaListState {
     field_for: u64,
     file_for: u64,
     file_error: Option<String>,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    path_open: bool,
     canvas_press: Option<CanvasPress>,
     #[cfg(feature = "mobile_ui")]
     touches: Vec<bevy::math::Vec2>,
@@ -72,6 +76,22 @@ fn read_dropped(paths: &[PathBuf]) -> Result<(String, Vec<u8>), String> {
         .map_err(|e| crate::lang::trf!("lua_list.file.unreadable", name, e))
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn typed_path(text: &str) -> PathBuf {
+    let text = text.trim();
+    let bare = ['"', '\'']
+        .iter()
+        .find_map(|&q| text.strip_prefix(q)?.strip_suffix(q))
+        .unwrap_or(text);
+    if let Some(rest) = bare.strip_prefix('~')
+        && (rest.is_empty() || rest.starts_with(std::path::is_separator))
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        return PathBuf::from(home).join(rest.trim_start_matches(std::path::is_separator));
+    }
+    PathBuf::from(bare)
+}
+
 impl LuaListState {
     #[cfg(feature = "mobile_ui")]
     pub(crate) fn set_touches(&mut self, touches: impl Iterator<Item = bevy::math::Vec2>) {
@@ -92,12 +112,31 @@ impl LuaListState {
     }
 
     pub fn windowed(&self) -> bool {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if self.typing_path() {
+            return false;
+        }
         self.list
             .as_ref()
             .is_some_and(|l| matches!(l.form, UiForm::Rows | UiForm::File(_)))
     }
 
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn typing_path(&self) -> bool {
+        self.path_open
+            && self
+                .list
+                .as_ref()
+                .is_some_and(|l| l.serial == self.file_for && matches!(l.form, UiForm::File(_)))
+    }
+
     pub fn escape(&mut self) -> bool {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if self.typing_path() {
+            self.path_open = false;
+            release_field(self);
+            return true;
+        }
         let Some(list) = self
             .list
             .as_ref()
@@ -160,6 +199,7 @@ fn draw_prompt(
     serial: u64,
     title: &str,
     default: &str,
+    ok: &str,
     cancel: bool,
 ) -> Option<Option<String>> {
     if st.field_for != serial {
@@ -197,16 +237,7 @@ fn draw_prompt(
         .update(p, ctx, x + PAD, fy, panel_w - 2.0 * PAD, FIELD_H);
     let by = fy + FIELD_H + PAD;
     let right = x + panel_w - PAD;
-    let (done_w, done) = card_button(
-        p,
-        look,
-        ctx,
-        &st.tap,
-        right,
-        by,
-        crate::lang::tr!("lua_list.done"),
-        Tone::Primary,
-    );
+    let (done_w, done) = card_button(p, look, ctx, &st.tap, right, by, ok, Tone::Primary);
     if ctx.input.enter || done {
         return Some(Some(st.field.text.clone()));
     }
@@ -271,12 +302,16 @@ fn draw_file(
     if st.file_for != list.serial {
         st.file_for = list.serial;
         st.file_error = None;
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            st.path_open = false;
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = crate::platform::upload::take_mod_file();
     }
 
     let dropped = crate::gui::drops::take(crate::gui::drops::Owner::LuaFile);
-    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+    #[cfg_attr(target_os = "android", allow(unused_mut))]
     let mut file = (!dropped.is_empty()).then(|| read_dropped(&dropped));
     #[cfg(target_arch = "wasm32")]
     {
@@ -284,6 +319,39 @@ fn draw_file(
         if let Some(chosen) = crate::platform::upload::take_mod_file() {
             file = Some(Ok(chosen));
         }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if st.path_open {
+        let title = tr!("lua_list.file.path_title");
+        let answer = draw_prompt(
+            p,
+            st,
+            look,
+            ctx,
+            list.serial,
+            title,
+            "",
+            tr!("lua_list.ok"),
+            true,
+        );
+        let typed = match answer {
+            Some(Some(text)) if text.trim().is_empty() => None,
+            Some(Some(text)) => Some(typed_path(&text)),
+            Some(None) => {
+                st.path_open = false;
+                release_field(st);
+                return;
+            }
+            None => None,
+        };
+        if let Some(path) = typed {
+            file = Some(read_dropped(&[path]));
+        }
+        if file.is_none() {
+            return;
+        }
+        st.path_open = false;
+        release_field(st);
     }
     match file {
         Some(Ok((name, bytes))) => match script::ui_file(list.serial, &name, &bytes) {
@@ -379,7 +447,27 @@ fn draw_file(
     {
         crate::platform::upload::choose_mod_file(&ask.accept);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if card_button(
+        p,
+        look,
+        ctx,
+        &st.tap,
+        right - cancel_w - BUTTON_GAP,
+        by,
+        tr!("lua_list.file.path"),
+        Tone::Primary,
+    )
+    .1
+    {
+        if st.field_for != list.serial {
+            st.field = TextBox::bordered(PATH_MAX, "");
+            st.field_for = list.serial;
+        }
+        st.field.focus();
+        st.path_open = true;
+    }
+    #[cfg(target_os = "android")]
     let _ = cancel_w;
     if cancel {
         st.list = None;
@@ -528,6 +616,7 @@ fn draw_canvas(
             list.serial,
             &over.title,
             &over.default,
+            crate::lang::tr!("lua_list.done"),
             true,
         )
     {
@@ -554,9 +643,17 @@ pub fn draw(p: &mut Painter, st: &mut LuaListState, look: Look, ctx: &ScreenCtx)
     match &list.form {
         UiForm::Rows => {}
         UiForm::Prompt(default) => {
-            if let Some(answer) =
-                draw_prompt(p, st, look, ctx, list.serial, &list.title, default, false)
-            {
+            if let Some(answer) = draw_prompt(
+                p,
+                st,
+                look,
+                ctx,
+                list.serial,
+                &list.title,
+                default,
+                crate::lang::tr!("lua_list.done"),
+                false,
+            ) {
                 st.list = None;
                 script::ui_prompt(list.serial, answer);
             }

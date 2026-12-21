@@ -1,4 +1,4 @@
-use crate::session::{ChatEntry, ChatTag, SessionState, SharedMutex};
+use crate::session::{ChatEntry, ChatFrom, ChatTag, SessionState, SharedMutex};
 use crate::text::{Span, Style};
 
 pub(super) fn show_local(session: &mut SessionState, text: &str) {
@@ -38,5 +38,7 @@ pub(super) fn show_local_events(
         events,
         tag: ChatTag::System,
         original: None,
+        from: ChatFrom::Client,
+        mention: false,
     });
 }

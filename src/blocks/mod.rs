@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::RwLock;
 
+use crate::items::json::Json;
 use crate::items::model::Assets;
 use crate::renderer::Sprites;
 
@@ -40,7 +41,7 @@ pub(crate) fn state_is_air(state: azalea::block::BlockState) -> bool {
 type ModelKey = (String, Rot);
 
 pub struct Blocks {
-    defs: HashMap<String, StateDef>,
+    defs: HashMap<String, Vec<StateDef>>,
     models: RwLock<HashMap<ModelKey, Arc<BakedModel>>>,
     baked: RwLock<HashMap<u16, Arc<BakedBlock>>>,
     sprites: Sprites,
@@ -96,15 +97,21 @@ impl Blocks {
             let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let Some(json) = assets.json(&format!("blockstates/{}.json", name)) else {
-                crate::log_warn!("blocks", "{name}.json did not parse");
-                continue;
-            };
-            match StateDef::parse(&json) {
-                Some(def) => {
-                    defs.insert(name.to_string(), def);
+            let mut layers = Vec::new();
+            let stack =
+                crate::platform::assets::read_stack(root.join(format!("blockstates/{name}.json")));
+            for text in stack.iter().rev() {
+                let Some(json) = Json::parse(text) else {
+                    crate::log_warn!("blocks", "{name}.json did not parse");
+                    continue;
+                };
+                match StateDef::parse(&json) {
+                    Some(def) => layers.push(def),
+                    None => crate::log_warn!("blocks", "{name}.json has no variants/multipart"),
                 }
-                None => crate::log_warn!("blocks", "{name}.json has no variants/multipart"),
+            }
+            if !layers.is_empty() {
+                defs.insert(name.to_string(), layers);
             }
         }
         crate::log_info!(
@@ -154,8 +161,15 @@ impl Blocks {
     }
 
     fn build(&self, name: &str, props: &HashMap<&str, &str>) -> BakedBlock {
-        let Some(def) = self.defs.get(name) else {
+        let Some(layers) = self.defs.get(name) else {
             self.missing_defs.fetch_add(1, Ordering::Relaxed);
+            return BakedBlock::default();
+        };
+        let Some(def) = layers
+            .iter()
+            .find(|def| def.covers(props))
+            .or(layers.first())
+        else {
             return BakedBlock::default();
         };
         let mut out = BakedBlock::default();
@@ -198,7 +212,7 @@ impl Blocks {
 
     #[cfg(test)]
     pub fn definition_for_test(&self, name: &str) -> Option<&StateDef> {
-        self.defs.get(name)
+        self.defs.get(name).and_then(|layers| layers.first())
     }
 
     #[cfg(test)]

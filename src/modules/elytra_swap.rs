@@ -15,7 +15,7 @@ use bevy::input::mouse::MouseButton;
 use super::auto_totem::{Landing, landing};
 use super::feedback::Feedback;
 use super::hotbar::Restore;
-use super::lead::Track;
+use super::lead::track;
 use super::registry::{Id, auto_mace, elytra_swap as setting};
 use super::sent::box_distance;
 use super::throws::Armed;
@@ -62,7 +62,6 @@ struct Run {
     sent: Option<(Wear, i64)>,
     flew: bool,
     ground: Option<i64>,
-    tracks: Vec<Track>,
     miss: Option<(i32, f64)>,
     feedback: Feedback,
 }
@@ -74,7 +73,6 @@ impl Run {
         sent: None,
         flew: false,
         ground: None,
-        tracks: Vec::new(),
         miss: None,
         feedback: Feedback::NEW,
     };
@@ -212,7 +210,6 @@ fn decide(
         run.sent = None;
     }
     if !kit.glider || on_ground {
-        run.tracks.clear();
         run.miss = None;
     }
     if run.sent.is_some()
@@ -285,7 +282,6 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, job: Job, now: i64) -
     if job.armed.throw(bot, shared) {
         run.sent = Some((job.to, now + super::auto_web::ping_ticks(bot) + ANSWER));
         run.flew = false;
-        run.tracks.clear();
         run.miss = None;
     }
     None
@@ -315,7 +311,6 @@ fn plan(bot: &Client, s: &Store, run: &mut Run, vel: [f64; 3], gliding: bool) ->
     let reach = s.num(auto_mace::RANGE) as f64 - SLACK;
 
     let mut best: Option<(i32, f64)> = None;
-    let mut tracks = Vec::with_capacity(run.tracks.len());
     super::nearby::each(bot, |e| {
         if !e.health.is_some_and(|h| h > 0.0)
             || !super::entities::kind_enabled(e.kind)
@@ -326,11 +321,7 @@ fn plan(bot: &Client, s: &Store, run: &mut Run, vel: [f64; 3], gliding: bool) ->
         let b = &e.physics.bounding_box;
         let (min, max) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
         let at = [(min[0] + max[0]) * 0.5, min[1], (min[2] + max[2]) * 0.5];
-        let track = match run.tracks.iter().find(|t| t.id == e.id) {
-            Some(track) => track.then(at),
-            None => Track::new(e.id, at),
-        };
-        tracks.push(track);
+        let track = track(e.id, at);
         let mut speed = track.speed();
         if !e.world.get::<FallFlying>(e.entity).is_some_and(|f| **f) {
             speed[1] = 0.0;
@@ -342,7 +333,6 @@ fn plan(bot: &Client, s: &Store, run: &mut Run, vel: [f64; 3], gliding: bool) ->
             best = Some((e.id, miss));
         }
     });
-    run.tracks = tracks;
 
     let last = std::mem::replace(&mut run.miss, best);
     best.is_some_and(|(id, miss)| {

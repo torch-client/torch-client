@@ -189,6 +189,9 @@ const BENCHMARK_IN_WORLD: Key = Key::of("options_screen.benchmark.in_world");
 const BENCHMARK_SHADER_PACK: Key = Key::of("options_screen.benchmark.shader_pack");
 
 const RESET_ALL: Key = Key::of("options_screen.reset_all");
+const RESET_ALL_TITLE: Key = Key::of("options_screen.reset_all.title");
+const RESET_ALL_MESSAGE: Key = Key::of("options_screen.reset_all.message");
+const RESET_ALL_YES: Key = Key::of("options_screen.reset_all.yes");
 
 const MANAGE_STORAGE: Key = Key::of("options_screen.manage_storage");
 const MANAGE_STORAGE_TITLE: Key = Key::of("options_screen.manage_storage.title");
@@ -330,21 +333,6 @@ const Y_DISPLAY_ROW_2: f32 = Y_DISPLAY_ROW_1 + ROW_H;
 const Y_DISPLAY_ROW_3: f32 = Y_DISPLAY_ROW_2 + ROW_H;
 const Y_DISPLAY_ROW_4: f32 = Y_DISPLAY_ROW_3 + ROW_H;
 const Y_DISPLAY_ROW_5: f32 = Y_DISPLAY_ROW_4 + ROW_H;
-#[cfg(feature = "render_lod")]
-const Y_LOD_HEADER: f32 = Y_DISPLAY_ROW_5 + ROW_H;
-#[cfg(feature = "render_lod")]
-const Y_LOD_HINT: f32 = Y_LOD_HEADER + HEADER_PAD_TOP + HEADER_H;
-#[cfg(feature = "render_lod")]
-const LOD_HINT_H: f32 = LOD_HINT.len() as f32 * (LINE_HEIGHT + 1.0) - 1.0 + 4.0;
-#[cfg(feature = "render_lod")]
-const Y_LOD_ROW_0: f32 = Y_LOD_HINT + LOD_HINT_H;
-#[cfg(feature = "render_lod")]
-const Y_LOD_ROW_1: f32 = Y_LOD_ROW_0 + ROW_H;
-#[cfg(feature = "render_lod")]
-const Y_LOD_ROW_2: f32 = Y_LOD_ROW_1 + ROW_H;
-#[cfg(feature = "render_lod")]
-const Y_QUALITY_HEADER: f32 = Y_LOD_ROW_2 + ROW_H;
-#[cfg(not(feature = "render_lod"))]
 const Y_QUALITY_HEADER: f32 = Y_DISPLAY_ROW_5 + ROW_H;
 const Y_QUALITY_ROW_0: f32 = Y_QUALITY_HEADER + HEADER_PAD_TOP + HEADER_H;
 const Y_QUALITY_ROW_1: f32 = Y_QUALITY_ROW_0 + ROW_H;
@@ -362,7 +350,15 @@ const Y_LEAVES_ROW: f32 = Y_ABOVE_LEAVES_ROW + ROW_H;
 
 const Y_CHUNK_FADE_ROW: f32 = Y_LEAVES_ROW + ROW_H;
 
+#[cfg(all(feature = "render_lod", not(feature = "builtin_shaders")))]
+const Y_CLOUDS_ROW: f32 = Y_QUALITY_ROW_2;
+#[cfg(all(feature = "render_lod", feature = "builtin_shaders"))]
+const Y_CLOUDS_ROW: f32 = Y_CHUNK_FADE_ROW + ROW_H;
+
+#[cfg(not(all(feature = "render_lod", feature = "builtin_shaders")))]
 const Y_QUALITY_GRID_LAST: f32 = Y_CHUNK_FADE_ROW;
+#[cfg(all(feature = "render_lod", feature = "builtin_shaders"))]
+const Y_QUALITY_GRID_LAST: f32 = Y_CLOUDS_ROW;
 
 #[cfg(feature = "render_scale")]
 const Y_RENDER_SCALE_ROW: f32 = Y_QUALITY_GRID_LAST + ROW_H;
@@ -718,22 +714,18 @@ fn render_distance_label(value: i32) -> String {
 }
 
 #[cfg(feature = "render_lod")]
-const LOD_HEADER: Key = Key::of("options_screen.lod.header");
+const LOD_OPTIONS: Key = Key::of("options_screen.lod.options");
+#[cfg(feature = "render_lod")]
+const LOD: Key = Key::of("options_screen.lod.enabled");
+#[cfg(feature = "render_lod")]
+const LOD_CHUNKS: Key = Key::of("options_screen.lod.chunks");
+#[cfg(seed_lod)]
+const LOD_SEED_CHUNKS: Key = Key::of("options_screen.lod.seed_chunks");
+#[cfg(seed_lod)]
+const LOD_SEED_CHUNKS_SLIDER_ID: u32 = 39;
 
 #[cfg(feature = "render_lod")]
-const LOD_HINT: [Key; 2] = [
-    Key::of("options_screen.lod.hint_1"),
-    Key::of("options_screen.lod.hint_2"),
-];
-
-#[cfg(feature = "render_lod")]
-const LOD_DISTANCE: Key = Key::of("options_screen.lod.distance");
-
-#[cfg(feature = "render_lod")]
-const LOD_DISTANCE_SLIDER_ID: u32 = 32;
-
-#[cfg(feature = "render_lod")]
-const LOD_QUALITY_SLIDER_ID: u32 = 33;
+const LOD_CHUNKS_SLIDER_ID: u32 = 32;
 
 const DAMAGE_TILT_SLIDER_ID: u32 = 34;
 
@@ -756,116 +748,6 @@ const RENDER_SCALE_SLIDER_ID: u32 = 35;
 fn render_scale_label(step: i32) -> String {
     let percent = crate::gui::render_scale_percent(step.max(0) as u32);
     percent_value(RENDER_SCALE.get(), percent as i32)
-}
-
-#[cfg(feature = "render_lod")]
-const LOD_DISTANCE_STOPS: [u32; 44] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
-    28, 29, 30, 31, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096,
-];
-
-#[cfg(feature = "render_lod")]
-fn lod_distance_stop(chunks: u32) -> i32 {
-    LOD_DISTANCE_STOPS
-        .iter()
-        .position(|&s| s >= chunks)
-        .unwrap_or(LOD_DISTANCE_STOPS.len() - 1) as i32
-}
-
-#[cfg(feature = "render_lod")]
-fn lod_render_distance_label(value: i32) -> String {
-    crate::lang::trf!(
-        "options_screen.lod.real_blocks",
-        render_distance_label(value)
-    )
-}
-
-#[cfg(feature = "render_lod")]
-fn lod_distance_label(stop: i32, render_distance: u32) -> String {
-    let lod_chunks = LOD_DISTANCE_STOPS[(stop.max(0) as usize).min(LOD_DISTANCE_STOPS.len() - 1)];
-    let floor = render_distance + 1;
-    if lod_chunks >= floor {
-        generic_value(LOD_DISTANCE.get(), &chunks(lod_chunks))
-    } else {
-        crate::lang::trf!(
-            "options_screen.lod.distance_floor",
-            generic_value(LOD_DISTANCE.get(), &chunks(floor))
-        )
-    }
-}
-
-#[cfg(feature = "render_lod")]
-fn lod_quality_label(index: i32) -> String {
-    let q = crate::gui::LodQuality::ALL
-        [(index.max(0) as usize).min(crate::gui::LodQuality::ALL.len() - 1)];
-    crate::lang::trf!("options_screen.lod.quality", q.caption())
-}
-
-#[cfg(feature = "render_lod")]
-fn draw_lod_group(
-    p: &mut Painter,
-    ctx: &ScreenCtx,
-    state: &mut GuiState,
-    cell: &dyn Fn(f32, f32) -> (f32, f32),
-    header: &dyn Fn(&mut Painter, f32, f32, &str),
-) {
-    header(p, Y_LOD_HEADER, HEADER_PAD_TOP, LOD_HEADER.get());
-
-    let (x, y) = cell(0.0, Y_LOD_HINT);
-    for (i, line) in LOD_HINT.iter().enumerate() {
-        p.text_plain(
-            line.get(),
-            x,
-            y + i as f32 * (LINE_HEIGHT + 1.0),
-            0xA0A0A0,
-            true,
-        );
-    }
-
-    let (x, y) = cell(0.0, Y_LOD_ROW_1);
-    let stop = lod_distance_stop(state.options.lod_distance);
-    let render_distance = state.options.render_distance;
-    let picked = Slider {
-        id: LOD_DISTANCE_SLIDER_ID,
-        x,
-        y,
-        w: BIG_W,
-        h: WIDGET_HEIGHT,
-        min: 0,
-        max: LOD_DISTANCE_STOPS.len() as i32 - 1,
-        value: stop,
-        label: |v| lod_distance_label(v, render_distance),
-    }
-    .draw(p, ctx)
-    .clamp(0, LOD_DISTANCE_STOPS.len() as i32 - 1);
-    if picked != stop {
-        state.options.lod_distance = LOD_DISTANCE_STOPS[picked as usize];
-        crate::gui::save_options(&state.options);
-    }
-
-    let (x, y) = cell(0.0, Y_LOD_ROW_2);
-    let all = crate::gui::LodQuality::ALL;
-    let current = all
-        .iter()
-        .position(|q| *q == state.options.lod_quality)
-        .unwrap_or(0) as i32;
-    let picked = Slider {
-        id: LOD_QUALITY_SLIDER_ID,
-        x,
-        y,
-        w: BIG_W,
-        h: WIDGET_HEIGHT,
-        min: 0,
-        max: all.len() as i32 - 1,
-        value: current,
-        label: lod_quality_label,
-    }
-    .draw(p, ctx)
-    .clamp(0, all.len() as i32 - 1);
-    if picked != current {
-        state.options.lod_quality = all[picked as usize];
-        crate::gui::save_options(&state.options);
-    }
 }
 
 fn brightness_label(value: i32) -> String {
@@ -909,7 +791,14 @@ fn gui_scale_label(value: i32) -> String {
     }
 }
 
-fn toggle(p: &mut Painter, ctx: &ScreenCtx, x: f32, y: f32, label: &str, value: &mut bool) -> bool {
+pub(in crate::gui) fn toggle(
+    p: &mut Painter,
+    ctx: &ScreenCtx,
+    x: f32,
+    y: f32,
+    label: &str,
+    value: &mut bool,
+) -> bool {
     let caption = generic_value(label, if *value { tr::on() } else { tr::off() });
 
     if !Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &caption).draw(p, ctx) {
@@ -1029,9 +918,9 @@ const VIDEO_KEYS: &[&str] = &[
     "playerShadows",
     "entityShadows",
     #[cfg(feature = "render_lod")]
-    "lodDistance",
+    "lodEnabled",
     #[cfg(feature = "render_lod")]
-    "lodQuality",
+    "lodChunks",
 ];
 
 const GAME_KEYS: &[&str] = &[
@@ -1173,6 +1062,7 @@ fn open_page(state: &mut GuiState, screen: Screen) {
     state.video_scroll_drag = None;
     state.game_scroll = 0.0;
     state.game_scroll_drag = None;
+    state.confirm_reset_all = false;
     #[cfg(feature = "asset_download")]
     {
         state.confirm_clear_assets = false;
@@ -1291,6 +1181,10 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
         draw_clear_assets(p, state, ctx);
         return;
     }
+    if state.confirm_reset_all {
+        draw_reset_all(p, state, ctx);
+        return;
+    }
 
     draw_title(p, ctx, MANAGE_STORAGE_TITLE.get());
 
@@ -1336,21 +1230,7 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
 
     let (x, y) = cell(0);
     if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, RESET_ALL.get()).draw(p, ctx) {
-        reset_video_options(&mut state.options);
-        #[cfg(feature = "hud_editor")]
-        reset_hud_toggles(state);
-        reset_game_options(&mut state.options);
-        reset_mouse_options(&mut state.options);
-        #[cfg(feature = "audio")]
-        {
-            reset_audio_options(&mut state.options);
-            crate::audio::set_volumes(&state.options.volumes);
-            crate::audio::set_subtitles(state.options.show_subtitles);
-            crate::audio::set_minutes_between_songs(state.options.music_frequency);
-            crate::audio::devices::set_device(state.options.sound_device);
-        }
-        state.keybinds.reset_all();
-        crate::gui::save_options(&state.options);
+        state.confirm_reset_all = true;
     }
 
     {
@@ -1764,41 +1644,19 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     header(p, Y_QUALITY_HEADER, HEADER_PAD_TOP, tr::quality_header());
 
-    #[cfg(feature = "render_lod")]
-    let (x, y) = cell(0.0, Y_LOD_ROW_0);
-    #[cfg(not(feature = "render_lod"))]
     let (x, y) = cell(0.0, Y_QUALITY_ROW_0);
-    let render_distance = Slider {
-        id: RENDER_DISTANCE_SLIDER_ID,
-        x,
-        y,
-        #[cfg(feature = "render_lod")]
-        w: BIG_W,
-        #[cfg(not(feature = "render_lod"))]
-        w: COLUMN_W,
-        h: WIDGET_HEIGHT,
-        min: RENDER_DISTANCE_MIN,
-        max: RENDER_DISTANCE_MAX,
-        value: state.options.render_distance as i32,
-        #[cfg(feature = "render_lod")]
-        label: lod_render_distance_label,
-        #[cfg(not(feature = "render_lod"))]
-        label: render_distance_label,
-    };
-    if render_distance.draw_into(p, ctx, &mut state.options.render_distance) {
-        crate::gui::save_options(&state.options);
-    }
+    opt_slider!(p, ctx, state; x, y, RENDER_DISTANCE_SLIDER_ID, render_distance,
+        RENDER_DISTANCE_MIN, RENDER_DISTANCE_MAX, render_distance_label);
 
     #[cfg(feature = "render_lod")]
-    draw_lod_group(p, ctx, state, &cell, &header);
-
-    let clouds_label = generic_value(tr::clouds(), state.options.clouds.caption());
-    let (x, y) = cell(1.0, Y_QUALITY_ROW_0);
-    let clouds = Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &clouds_label);
-    if clouds.draw(p, ctx) {
-        state.options.clouds = state.options.clouds.next();
-        crate::gui::save_options(&state.options);
+    {
+        let (x, y) = cell(1.0, Y_QUALITY_ROW_0);
+        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, LOD_OPTIONS.get()).draw(p, ctx) {
+            state.nav = Some(Screen::LodOptions);
+        }
     }
+    #[cfg(not(feature = "render_lod"))]
+    draw_clouds(p, ctx, state, cell(1.0, Y_QUALITY_ROW_0));
 
     let (x, y) = cell(0.0, Y_QUALITY_ROW_1);
     if toggle(
@@ -1826,6 +1684,9 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     ) {
         crate::gui::save_options(&state.options);
     }
+
+    #[cfg(feature = "render_lod")]
+    draw_clouds(p, ctx, state, cell(1.0, Y_CLOUDS_ROW));
 
     let particles_label = generic_value(tr::particles(), state.options.particles.caption());
     let (x, y) = cell(0.0, Y_QUALITY_ROW_3);
@@ -1988,6 +1849,133 @@ const BIND_NAME_GAP: f32 = 8.0;
 const COLLISION_COLOR: u32 = 0xFFFF_FF00;
 const COLLISION_W: f32 = 3.0;
 
+fn draw_clouds(p: &mut Painter, ctx: &ScreenCtx, state: &mut GuiState, (x, y): (f32, f32)) {
+    let clouds_label = generic_value(tr::clouds(), state.options.clouds.caption());
+    let clouds = Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &clouds_label);
+    if clouds.draw(p, ctx) {
+        state.options.clouds = state.options.clouds.next();
+        crate::gui::save_options(&state.options);
+    }
+}
+
+#[cfg(feature = "render_lod")]
+fn more_chunks(key: Key, value: i32) -> String {
+    generic_value(key.get(), &chunks(format_args!("+{value}")))
+}
+
+#[cfg(seed_lod)]
+pub struct LodSeed {
+    field: crate::gui::widgets::TextBox,
+    key: Option<crate::client::world_seed::Key>,
+    stored: String,
+}
+
+#[cfg(seed_lod)]
+impl Default for LodSeed {
+    fn default() -> Self {
+        LodSeed {
+            field: crate::gui::widgets::TextBox::bordered(64, "").plain(),
+            key: None,
+            stored: String::new(),
+        }
+    }
+}
+
+#[cfg(seed_lod)]
+fn draw_lod_seed(
+    p: &mut Painter,
+    st: &mut LodSeed,
+    ctx: &ScreenCtx,
+    shared: &crate::session::SharedMutex,
+    y: f32,
+) {
+    use crate::client::world_seed::{self, Source};
+    let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
+    let key = world_seed::key(shared);
+    let local = crate::singleplayer::backend::is_local();
+    if !crate::singleplayer::locate::available() {
+        p.text_centered(
+            crate::lang::tr!("options_screen.lod.no_library"),
+            ctx.vw / 2.0,
+            y,
+            0xA0A0A0,
+            true,
+        );
+        return;
+    }
+    if key.server.is_empty() && !local {
+        p.text_centered(
+            crate::lang::tr!("options_screen.lod.offline"),
+            ctx.vw / 2.0,
+            y,
+            0xA0A0A0,
+            true,
+        );
+        return;
+    }
+    if st.key.as_ref() != Some(&key) {
+        st.stored = world_seed::typed(&key);
+        st.field.set_text(&st.stored);
+        st.key = Some(key.clone());
+    }
+    let source = world_seed::resolve(&key, &st.field.text);
+    let mut status_y = y;
+    if !matches!(source, Some((_, Source::World))) {
+        let hint = crate::lang::tr!("options_screen.lod.seed_hint");
+        if st.field.placeholder != hint {
+            st.field.placeholder = hint.to_owned();
+        }
+        st.field
+            .update(p, ctx, left, y, COLUMN_STEP + COLUMN_W, WIDGET_HEIGHT);
+        if st.field.text != st.stored {
+            st.stored.clone_from(&st.field.text);
+            world_seed::remember(&key, &st.stored);
+            crate::renderer::lod::seed_changed();
+        }
+        status_y += ROW_H;
+    }
+    const GREY: u32 = 0xA0A0A0;
+    let (text, color) = match source {
+        Some((_, Source::World)) => (crate::lang::tr!("options_screen.lod.seed_world"), GREY),
+        Some((seed, _)) if world_seed::matches(&key, seed) == Some(false) => {
+            (crate::lang::tr!("options_screen.lod.seed_wrong"), 0xFF5555)
+        }
+        #[cfg(feature = "click_gui")]
+        Some((_, Source::Found)) => (crate::lang::tr!("options_screen.lod.seed_found"), GREY),
+        Some((seed, _)) if world_seed::matches(&key, seed) == Some(true) => {
+            (crate::lang::tr!("options_screen.lod.seed_right"), 0x55FF55)
+        }
+        Some(_) => (crate::lang::tr!("options_screen.lod.seed_unchecked"), GREY),
+        None => (crate::lang::tr!("options_screen.lod.seed_none"), GREY),
+    };
+    p.text_centered(text, ctx.vw / 2.0, status_y, color, true);
+}
+
+#[cfg(feature = "render_lod")]
+pub fn draw_lod(
+    p: &mut Painter,
+    state: &mut GuiState,
+    ctx: &ScreenCtx,
+    #[cfg_attr(not(seed_lod), allow(unused_variables))] shared: &crate::session::SharedMutex,
+) {
+    draw_title(p, ctx, LOD_OPTIONS.get());
+    let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
+    let rows = if cfg!(seed_lod) { 3.0 } else { 1.0 };
+    let y = LAYOUT.content_y(ctx.vh, ROW_H * rows);
+    opt_toggle!(p, ctx, state; left, y, LOD.get(), lod_enabled);
+    opt_slider!(p, ctx, state; left + COLUMN_STEP, y, LOD_CHUNKS_SLIDER_ID, lod_chunks,
+        0, crate::gui::LOD_CHUNKS_MAX as i32, |v| more_chunks(LOD_CHUNKS, v));
+    #[cfg(seed_lod)]
+    {
+        opt_slider!(p, ctx, state; left, y + ROW_H, LOD_SEED_CHUNKS_SLIDER_ID, lod_seed_chunks,
+            0, crate::gui::LOD_SEED_CHUNKS_MAX as i32, |v| more_chunks(LOD_SEED_CHUNKS, v));
+        draw_lod_seed(p, &mut state.lod_seed, ctx, shared, y + ROW_H * 2.0);
+    }
+    if draw_done(p, ctx) {
+        state.nav = Some(Screen::VideoSettings);
+    }
+}
+
 pub fn draw_controls(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     draw_title(p, ctx, tr::controls_title());
 
@@ -2144,7 +2132,7 @@ pub fn draw_controls(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
                     w: RESET_W,
                     h: BIND_ROW_H,
                     label: tr::reset(),
-                    active: !state.keybinds.is_default(*bind) || !collisions.is_empty(),
+                    active: !state.keybinds.is_default(*bind),
                 };
                 if reset.draw(p, list_ctx) {
                     state.keybinds.reset(*bind);
@@ -2490,6 +2478,52 @@ pub(in crate::gui) fn draw_bind_tooltip(
     }
 }
 
+fn reset_all_options(state: &mut GuiState) {
+    reset_video_options(&mut state.options);
+    #[cfg(feature = "hud_editor")]
+    reset_hud_toggles(state);
+    reset_game_options(&mut state.options);
+    reset_mouse_options(&mut state.options);
+    #[cfg(feature = "audio")]
+    {
+        reset_audio_options(&mut state.options);
+        crate::audio::set_volumes(&state.options.volumes);
+        crate::audio::set_subtitles(state.options.show_subtitles);
+        crate::audio::set_minutes_between_songs(state.options.music_frequency);
+        crate::audio::devices::set_device(state.options.sound_device);
+    }
+    #[cfg(voice_chat)]
+    {
+        crate::gui::reset_options(&mut state.options, |key| key == "voiceChat");
+        crate::voice_chat::set_enabled(state.options.voice_chat);
+    }
+    state.keybinds.reset_all();
+    crate::gui::save_options(&state.options);
+}
+
+fn draw_reset_all(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
+    crate::gui::screens::dim_background(p, ctx.vw, ctx.vh);
+    let buttons = [
+        crate::gui::tooltip::translate("gui.cancel", &[]),
+        RESET_ALL_YES.get().to_owned(),
+    ];
+    let chosen = crate::gui::confirmlink::draw_box(
+        p,
+        ctx,
+        RESET_ALL_TITLE.get(),
+        RESET_ALL_MESSAGE.get(),
+        None,
+        &buttons,
+        COLUMN_W,
+    );
+    if chosen == Some(1) {
+        reset_all_options(state);
+    }
+    if chosen.is_some() {
+        state.confirm_reset_all = false;
+    }
+}
+
 #[cfg(feature = "asset_download")]
 fn draw_clear_assets(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     crate::gui::screens::dim_background(p, ctx.vw, ctx.vh);
@@ -2730,6 +2764,37 @@ fn benchmark_blocked(state: &GuiState) -> Option<&'static str> {
 }
 
 #[cfg(feature = "audio")]
+pub(in crate::gui) fn volume_slider(
+    p: &mut Painter,
+    options: &mut crate::gui::GuiOptions,
+    ctx: &ScreenCtx,
+    category: crate::audio::SoundCategory,
+    x: f32,
+    y: f32,
+    w: f32,
+) {
+    let old = options.volumes[category.index()];
+    let slider = Slider {
+        id: VOLUME_SLIDER_ID_BASE + category.index() as u32,
+        x,
+        y,
+        w,
+        h: WIDGET_HEIGHT,
+        min: 0,
+        max: 100,
+        value: old as i32,
+        label: |v| percent_or_off(category.label(), v),
+    };
+    let new = slider.draw(p, ctx).clamp(0, 100) as u32;
+    if new != old {
+        options.volumes[category.index()] = new;
+        crate::gui::save_options(options);
+        crate::audio::set_volumes(&options.volumes);
+        crate::audio::preview(category, new);
+    }
+}
+
+#[cfg(feature = "audio")]
 pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     use crate::audio::category::SoundCategory;
 
@@ -2759,26 +2824,16 @@ pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let clip = p.push_clip(list_x, list_y, list_w, list_h);
     let cell = |column: f32, row_y: f32| (left + column * COLUMN_STEP, top + row_y + ROW_INSET);
 
-    let master = SoundCategory::Master;
     let (x, y) = cell(0.0, Y_AUDIO_MASTER);
-    let master_slider = Slider {
-        id: VOLUME_SLIDER_ID_BASE + master.index() as u32,
+    volume_slider(
+        p,
+        &mut state.options,
+        ctx,
+        SoundCategory::Master,
         x,
         y,
-        w: BIG_W,
-        h: WIDGET_HEIGHT,
-        min: 0,
-        max: 100,
-        value: state.options.volumes[master.index()] as i32,
-        label: |v| percent_or_off(master.label(), v),
-    };
-    let new_master = master_slider.draw(p, ctx).clamp(0, 100) as u32;
-    if new_master != state.options.volumes[master.index()] {
-        state.options.volumes[master.index()] = new_master;
-        crate::gui::save_options(&state.options);
-        crate::audio::set_volumes(&state.options.volumes);
-        crate::audio::preview(master, new_master);
-    }
+        BIG_W,
+    );
 
     let rows = [
         Y_AUDIO_ROW_0,
@@ -2795,24 +2850,7 @@ pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         let row_y = rows[i / 2];
         let column = (i % 2) as f32;
         let (x, y) = cell(column, row_y);
-        let slider = Slider {
-            id: VOLUME_SLIDER_ID_BASE + category.index() as u32,
-            x,
-            y,
-            w: COLUMN_W,
-            h: WIDGET_HEIGHT,
-            min: 0,
-            max: 100,
-            value: state.options.volumes[category.index()] as i32,
-            label: |v| percent_or_off(category.label(), v),
-        };
-        let new_value = slider.draw(p, ctx).clamp(0, 100) as u32;
-        if new_value != state.options.volumes[category.index()] {
-            state.options.volumes[category.index()] = new_value;
-            crate::gui::save_options(&state.options);
-            crate::audio::set_volumes(&state.options.volumes);
-            crate::audio::preview(category, new_value);
-        }
+        volume_slider(p, &mut state.options, ctx, category, x, y, COLUMN_W);
     }
 
     let (x, y) = cell(0.0, Y_AUDIO_SUBTITLES);
@@ -2986,24 +3024,12 @@ mod tests {
         assert_eq!(Y_DISPLAY_ROW_3, 88.0 + TOP);
         assert_eq!(Y_DISPLAY_ROW_4, 113.0 + TOP);
         assert_eq!(Y_DISPLAY_ROW_5, 138.0 + TOP);
-        const LOD_GROUP: f32 = if cfg!(feature = "render_lod") {
-            31.0 + 23.0 + 3.0 * ROW_H
-        } else {
-            0.0
-        };
-        #[cfg(feature = "render_lod")]
-        {
-            assert_eq!(Y_LOD_HEADER, 163.0 + TOP);
-            assert_eq!(Y_LOD_HINT, 194.0 + TOP);
-            assert_eq!(Y_LOD_ROW_0, 217.0 + TOP);
-            assert_eq!(Y_LOD_ROW_1, 242.0 + TOP);
-            assert_eq!(Y_LOD_ROW_2, 267.0 + TOP);
-        }
-        assert_eq!(Y_QUALITY_HEADER, 163.0 + TOP + LOD_GROUP);
-        assert_eq!(Y_QUALITY_ROW_0, 194.0 + TOP + LOD_GROUP);
+        assert_eq!(Y_QUALITY_HEADER, 163.0 + TOP);
+        assert_eq!(Y_QUALITY_ROW_0, 194.0 + TOP);
         const EXTRA_ROWS: f32 = cfg!(feature = "builtin_shaders") as u32 as f32
+            + cfg!(all(feature = "builtin_shaders", feature = "render_lod")) as u32 as f32
             + cfg!(feature = "render_scale") as u32 as f32;
-        assert_eq!(Y_RESET_ROW, 344.0 + TOP + EXTRA_ROWS * ROW_H + LOD_GROUP);
+        assert_eq!(Y_RESET_ROW, 344.0 + TOP + EXTRA_ROWS * ROW_H);
         assert_eq!(VIDEO_CONTENT_H, Y_RESET_ROW + ROW_H);
     }
 
@@ -3028,11 +3054,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(
-        feature = "render_lod",
-        feature = "builtin_shaders",
-        feature = "render_scale"
-    )))]
+    #[cfg(not(any(feature = "builtin_shaders", feature = "render_scale")))]
     fn a_tall_window_has_nothing_to_scroll() {
         let (_, _, _, list_h) = LAYOUT.content_rect(854.0, 480.0);
         assert_eq!(list_h, 414.0);

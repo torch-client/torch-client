@@ -33,18 +33,33 @@ impl ChatTag {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChatFrom {
+    Server,
+    Quiet,
+    Client,
+}
+
 #[derive(Clone)]
 pub struct ChatEntry {
     pub spans: Vec<crate::text::Span>,
     pub events: crate::text::events::Events,
     pub tag: ChatTag,
     pub original: Option<String>,
+    pub from: ChatFrom,
+    pub mention: bool,
 }
 
 #[derive(Clone, PartialEq)]
 pub struct TargetedBlock {
     pub pos: [i32; 3],
     pub boxes: Vec<[f32; 6]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrosshairBlock {
+    pub pos: [i32; 3],
+    pub at: [f64; 3],
 }
 
 #[derive(Clone, PartialEq)]

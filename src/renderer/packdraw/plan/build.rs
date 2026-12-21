@@ -479,6 +479,14 @@ impl PlanResources<'_> {
                 pipeline: pipelines.screen[index].clone()?,
                 bind_group: self.bind_group(index, *flips, 0, false),
                 attachments: self.attachments(&program.draw_buffers, |n| flips.other(n)),
+                viewport: program.viewport.zip(program.draw_buffers.first()).map(
+                    |(viewport, target)| {
+                        viewport.texels(
+                            installed.targets.settings[usize::from(*target)]
+                                .resolve_size(screen_size),
+                        )
+                    },
+                ),
                 mipmaps: rebuilt(program.mipmapped, *flips),
             };
             flips.flip(&program.draw_buffers);

@@ -26,6 +26,7 @@ pub(crate) fn extract_entity_draws(
             Option<&bevy::camera::visibility::RenderLayers>,
             Has<crate::blockentities::BeRigNode>,
             Has<crate::util::particles::ParticleBatch>,
+            Has<crate::renderer::entity_material::NoPackShadow>,
         )>,
     >,
     materials: Extract<Res<Assets<crate::renderer::entity_material::EntityMaterial>>>,
@@ -99,7 +100,18 @@ pub(crate) fn extract_entity_draws(
             .unwrap_or(-1)
     };
     let world = bevy::camera::visibility::RenderLayers::default();
-    for (entity, mesh, material, transform, visible, inherited, layers, block, particle) in &meshes
+    for (
+        entity,
+        mesh,
+        material,
+        transform,
+        visible,
+        inherited,
+        layers,
+        block,
+        particle,
+        no_shadow,
+    ) in &meshes
     {
         if layers.is_some_and(|l| !l.intersects(&world)) {
             continue;
@@ -111,6 +123,7 @@ pub(crate) fn extract_entity_draws(
         };
         let local = local_root.filter(|root| kind == EntityKind::Entity && under(entity, *root));
         let casts = caster_pass.is_some()
+            && !no_shadow
             && match kind {
                 EntityKind::Block => casters.block_entities,
                 EntityKind::Particle => false,

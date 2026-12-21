@@ -2,7 +2,7 @@
 
 use bevy::math::Vec2;
 
-use super::registry::Id;
+use super::registry::{Id, extra_hud, handle};
 use super::store;
 use crate::gui::Snapshot;
 use crate::gui::hud_layout::{Anchor, ElementId, Hud, ModPanel};
@@ -11,6 +11,7 @@ use crate::lang::Key;
 
 pub struct Panel {
     pub module: Id,
+    pub toggle: Option<handle::Toggle>,
     pub def: ModPanel,
     pub label: Key,
     pub draw: fn(&mut Painter, &Snapshot),
@@ -20,6 +21,7 @@ pub struct Panel {
 const PANELS: &[Panel] = &[
     Panel {
         module: Id::ExtraHud,
+        toggle: None,
         def: ModPanel {
             key: "mod:builtin.extra_hud/armor",
             label: "",
@@ -33,6 +35,7 @@ const PANELS: &[Panel] = &[
     },
     Panel {
         module: Id::SeedCracker,
+        toggle: None,
         def: ModPanel {
             key: "mod:builtin.seed_cracker/progress",
             label: "",
@@ -46,6 +49,7 @@ const PANELS: &[Panel] = &[
     },
     Panel {
         module: Id::AutoMine,
+        toggle: None,
         def: ModPanel {
             key: "mod:builtin.auto_mine/progress",
             label: "",
@@ -59,6 +63,7 @@ const PANELS: &[Panel] = &[
     },
     Panel {
         module: Id::AutoFarm,
+        toggle: None,
         def: ModPanel {
             key: "mod:builtin.farmer/progress",
             label: "",
@@ -69,6 +74,76 @@ const PANELS: &[Panel] = &[
         },
         label: Key::of("modmsg.hud_panel.auto_farm"),
         draw: super::farmer::hud::draw,
+    },
+    Panel {
+        module: Id::ExtraHud,
+        toggle: Some(extra_hud::PING),
+        def: ModPanel {
+            key: "mod:builtin.extra_hud/ping",
+            label: "",
+            w: super::extra_hud::widgets::PING_W,
+            h: super::extra_hud::widgets::TEXT_H,
+            anchor: Anchor::TopLeft,
+            offset: Vec2::new(2.0, 2.0),
+        },
+        label: Key::of("modmsg.hud_panel.ping"),
+        draw: super::extra_hud::widgets::draw_ping,
+    },
+    Panel {
+        module: Id::ExtraHud,
+        toggle: Some(extra_hud::CLOCK),
+        def: ModPanel {
+            key: "mod:builtin.extra_hud/clock",
+            label: "",
+            w: super::extra_hud::widgets::CLOCK_W,
+            h: super::extra_hud::widgets::TEXT_H,
+            anchor: Anchor::TopLeft,
+            offset: Vec2::new(80.0, 2.0),
+        },
+        label: Key::of("modmsg.hud_panel.clock"),
+        draw: super::extra_hud::widgets::draw_clock,
+    },
+    Panel {
+        module: Id::ExtraHud,
+        toggle: Some(extra_hud::SPEED),
+        def: ModPanel {
+            key: "mod:builtin.extra_hud/speed",
+            label: "",
+            w: super::extra_hud::widgets::SPEED_W,
+            h: super::extra_hud::widgets::TEXT_H,
+            anchor: Anchor::TopLeft,
+            offset: Vec2::new(2.0, 21.0),
+        },
+        label: Key::of("modmsg.hud_panel.speed"),
+        draw: super::extra_hud::widgets::draw_speed,
+    },
+    Panel {
+        module: Id::ExtraHud,
+        toggle: Some(extra_hud::HELD),
+        def: ModPanel {
+            key: "mod:builtin.extra_hud/held",
+            label: "",
+            w: super::extra_hud::widgets::HELD_W,
+            h: super::extra_hud::widgets::HELD_H,
+            anchor: Anchor::TopLeft,
+            offset: Vec2::new(96.0, 21.0),
+        },
+        label: Key::of("modmsg.hud_panel.held"),
+        draw: super::extra_hud::widgets::draw_held,
+    },
+    Panel {
+        module: Id::Keystrokes,
+        toggle: None,
+        def: ModPanel {
+            key: "mod:builtin.keystrokes/keys",
+            label: "",
+            w: super::keystrokes::WIDTH,
+            h: super::keystrokes::HEIGHT,
+            anchor: Anchor::BottomRight,
+            offset: Vec2::new(2.0, 2.0),
+        },
+        label: Key::of("modmsg.hud_panel.keystrokes"),
+        draw: super::keystrokes::draw,
     },
 ];
 #[cfg(not(feature = "click_gui"))]
@@ -82,7 +157,7 @@ pub struct TextPanel<'p, 'a> {
 
 impl<'p, 'a> TextPanel<'p, 'a> {
     pub const PAD: f32 = 4.0;
-    const BACKGROUND: u32 = 0x9000_0000;
+    pub const BACKGROUND: u32 = 0x9000_0000;
     const BAR_H: f32 = 3.0;
     const BAR_GAP: f32 = 2.0;
     const BAR_BACK: u32 = 0xFF40_4040;
@@ -166,7 +241,7 @@ pub fn def(i: usize) -> Option<ModPanel> {
 pub fn draw(p: &mut Painter, vw: f32, vh: f32, snap: &Snapshot, hud: &mut Hud) {
     let s = store();
     for (i, panel) in PANELS.iter().enumerate() {
-        if s.enabled(panel.module) {
+        if s.enabled(panel.module) && panel.toggle.is_none_or(|t| s.flag(t)) {
             hud.draw(p, vw, vh, ElementId::mod_panel_slot(i), |p| {
                 (panel.draw)(p, snap)
             });

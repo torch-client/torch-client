@@ -14,48 +14,42 @@ const HALF_WIDTH_FALLOFF: f32 = 0.9;
 const QUAD_DEPTH_STEP: f32 = 0.03;
 const FORWARD_SHIFT: f32 = 0.3;
 const FORWARD_SHIFT_PER_UNIT: f32 = 0.02;
-const FIRE_TEXTURES: [&str; 2] = ["block/fire_0#0", "block/fire_1#0"];
+const FIRE_SPRITES: [&str; 2] = ["fire_0", "fire_1"];
 const POOL_SLACK: usize = 8;
 
 #[derive(Component)]
 pub(crate) struct FlameRoot;
 
-#[derive(Component)]
-pub(crate) struct FlameQuads;
-
 struct FlameNode {
-    root: Entity,
-    quads: [Entity; 2],
-    materials: [Handle<EntityMaterial>; 2],
-    key: u32,
+    entity: Entity,
+    material: Handle<EntityMaterial>,
+    key: Option<u32>,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct FlameAssets {
-    meshes: HashMap<u32, [Option<Handle<Mesh>>; 2]>,
+    meshes: HashMap<u32, Option<Handle<Mesh>>>,
+    generation: u32,
     nodes: Vec<FlameNode>,
 }
 
-fn flame_meshes(h: f32) -> [Option<Mesh>; 2] {
-    let mut out = [QuadMesh::new(), QuadMesh::new()];
+fn flame_mesh(h: f32, rects: [[f32; 4]; 2]) -> Option<Mesh> {
+    let mut out = QuadMesh::new();
     let shift = FORWARD_SHIFT - (h as i32) as f32 * FORWARD_SHIFT_PER_UNIT;
     let (mut h, mut r, mut yo, mut zo) = (h, FIRST_HALF_WIDTH, 0.0f32, 0.0f32);
     let mut ss = 0usize;
     while h > 0.0 {
-        let (u0, u1) = if ss / 2 % 2 == 0 {
-            (1.0, 0.0)
-        } else {
-            (0.0, 1.0)
-        };
+        let [a, v0, b, v1] = rects[ss % 2];
+        let (u0, u1) = if ss / 2 % 2 == 0 { (b, a) } else { (a, b) };
         let z = shift + zo;
-        out[ss % 2].quad(
+        out.quad(
             [
                 [-r, -yo, z],
                 [r, -yo, z],
                 [r, QUAD_HEIGHT - yo, z],
                 [-r, QUAD_HEIGHT - yo, z],
             ],
-            [[u1, 1.0], [u0, 1.0], [u0, 0.0], [u1, 0.0]],
+            [[u1, v1], [u0, v1], [u0, v0], [u1, v0]],
             [0.0, 1.0, 0.0],
         );
         h -= QUAD_STEP;
@@ -64,7 +58,7 @@ fn flame_meshes(h: f32) -> [Option<Mesh>; 2] {
         zo -= QUAD_DEPTH_STEP;
         ss += 1;
     }
-    out.map(|quads| (!quads.is_empty()).then(|| quads.finish()))
+    (!out.is_empty()).then(|| out.finish())
 }
 
 pub(crate) struct Burning {
@@ -91,17 +85,16 @@ pub(crate) fn sync_flames(
     lightmap: Res<crate::renderer::systems::LightmapState>,
     origin: Res<crate::renderer::RenderOrigin>,
     mut flames: ResMut<FlameAssets>,
+    atlas: Option<Res<crate::renderer::systems::BlockAtlasHandle>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut entity_images: ResMut<super::EntityImages>,
     mut materials: ResMut<Assets<EntityMaterial>>,
-    mut roots: Query<(&mut Transform, &mut Visibility), (With<FlameRoot>, Without<FlameQuads>)>,
-    mut quads: Query<(&mut Mesh3d, &mut Visibility), (With<FlameQuads>, Without<FlameRoot>)>,
+    mut roots: Query<(&mut Transform, &mut Visibility, &mut Mesh3d), With<FlameRoot>>,
     mut burning: Local<Vec<Burning>>,
 ) {
     crate::prof_span!("render:sync_flames");
     let FlameAssets {
         meshes: flame_meshes_by_key,
+        generation,
         nodes,
     } = &mut *flames;
     let origin = *origin;
@@ -153,15 +146,21 @@ pub(crate) fn sync_flames(
     }
     burning.retain(|b| flame_size(b.bounding_box).is_some());
 
-    let textures = if burning.is_empty() {
-        None
-    } else {
-        let [a, b] = FIRE_TEXTURES.map(|path| entity_images.get(path, &mut images));
-        a.zip(b).map(|(a, b)| [a, b])
-    };
-    let used = if textures.is_some() { burning.len() } else { 0 };
+    let atlas = atlas.filter(|_| !burning.is_empty());
+    let sprites = atlas.and_then(|atlas| {
+        let blocks = crate::blocks::registry();
+        if blocks.generation() != *generation {
+            *generation = blocks.generation();
+            flame_meshes_by_key.clear();
+            nodes.iter_mut().for_each(|node| node.key = None);
+        }
+        let sprites = blocks.sprites();
+        let [a, b] = FIRE_SPRITES.map(|stem| sprites.tile(stem).map(|tile| sprites.uv_rect(tile)));
+        Some((atlas.0.clone(), [a?, b?]))
+    });
+    let used = if sprites.is_some() { burning.len() } else { 0 };
 
-    if let Some(textures) = &textures {
+    if let Some((atlas, rects)) = &sprites {
         let rotation = camera.yaw_rotation();
         let dirs = diffuse_lights(crate::renderer::dimension::current());
         for (i, flame) in burning.iter().enumerate() {
@@ -169,9 +168,9 @@ pub(crate) fn sync_flames(
                 continue;
             };
             let key = h.to_bits();
-            let pair = flame_meshes_by_key
+            let mesh = flame_meshes_by_key
                 .entry(key)
-                .or_insert_with(|| flame_meshes(h).map(|mesh| mesh.map(|mesh| meshes.add(mesh))))
+                .or_insert_with(|| flame_mesh(h, *rects).map(|mesh| meshes.add(mesh)))
                 .clone();
             let lit = Lit {
                 tint: [1.0; 4],
@@ -190,53 +189,44 @@ pub(crate) fn sync_flames(
                 nodes.push(spawn_node(
                     &mut commands,
                     &mut materials,
-                    textures,
-                    &pair,
+                    atlas,
+                    mesh,
                     place,
                     lit,
                     key,
                 ));
                 continue;
             };
-            if let Ok((mut transform, mut vis)) = roots.get_mut(node.root) {
+            if let Ok((mut transform, mut vis, mut slot)) = roots.get_mut(node.entity) {
                 if *transform != place {
                     *transform = place;
                 }
-                vis.set_if_neq(Visibility::Inherited);
-            }
-            if node.key != key {
-                node.key = key;
-                for (entity, mesh) in node.quads.iter().zip(&pair) {
-                    let Ok((mut slot, mut vis)) = quads.get_mut(*entity) else {
-                        continue;
-                    };
-                    match mesh {
-                        Some(mesh) => {
-                            if slot.0 != *mesh {
-                                slot.0 = mesh.clone();
-                            }
-                            vis.set_if_neq(Visibility::Inherited);
-                        }
-                        None => {
-                            vis.set_if_neq(Visibility::Hidden);
-                        }
+                if node.key != Some(key) {
+                    node.key = Some(key);
+                    if let Some(mesh) = &mesh
+                        && slot.0 != *mesh
+                    {
+                        slot.0 = mesh.clone();
                     }
                 }
+                vis.set_if_neq(if mesh.is_some() {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
             }
-            for material in &node.materials {
-                super::relight_unlit(&mut materials, material, lit, LightMode::Cardinal);
-            }
+            super::relight_unlit(&mut materials, &node.material, lit, LightMode::Cardinal);
         }
     }
 
     for node in nodes.iter().skip(used) {
-        if let Ok((_, mut vis)) = roots.get_mut(node.root) {
+        if let Ok((_, mut vis, _)) = roots.get_mut(node.entity) {
             vis.set_if_neq(Visibility::Hidden);
         }
     }
     if nodes.len() > used + POOL_SLACK {
         for node in nodes.drain(used + POOL_SLACK..) {
-            commands.entity(node.root).despawn();
+            commands.entity(node.entity).despawn();
         }
     }
 }
@@ -244,47 +234,37 @@ pub(crate) fn sync_flames(
 fn spawn_node(
     commands: &mut Commands,
     materials: &mut Assets<EntityMaterial>,
-    textures: &[Handle<Image>; 2],
-    pair: &[Option<Handle<Mesh>>; 2],
+    atlas: &Handle<Image>,
+    mesh: Option<Handle<Mesh>>,
     place: Transform,
     lit: Lit,
     key: u32,
 ) -> FlameNode {
-    let materials = textures.clone().map(|texture| {
-        materials.add(EntityMaterial::cutout(
-            Some(texture),
-            super::unlit_light_mode(LightMode::Cardinal),
-            lit,
-        ))
-    });
-    let root = commands
-        .spawn((place, Visibility::Inherited, FlameRoot, Name::new("flame")))
-        .id();
-    let quads = [0, 1].map(|k| {
-        let vis = if pair[k].is_some() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
-        let mut quad = commands.spawn((
-            Mesh3d(pair[k].clone().unwrap_or_default()),
-            MeshMaterial3d(materials[k].clone()),
-            Transform::default(),
-            vis,
-            FlameQuads,
-        ));
-        #[cfg(feature = "builtin_shaders")]
-        quad.insert(bevy::light::NotShadowCaster);
-        let quad = quad.id();
-        commands.entity(root).add_child(quad);
-        quad
-    });
+    let material = materials.add(EntityMaterial::cutout(
+        Some(atlas.clone()),
+        super::unlit_light_mode(LightMode::Cardinal),
+        lit,
+    ));
+    let vis = if mesh.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
+    let mut node = commands.spawn((
+        Mesh3d(mesh.unwrap_or_default()),
+        MeshMaterial3d(material.clone()),
+        place,
+        vis,
+        FlameRoot,
+        Name::new("flame"),
+    ));
+    #[cfg(feature = "builtin_shaders")]
+    node.insert(bevy::light::NotShadowCaster);
     FlameNode {
-        root,
-        quads,
-        materials,
-        key,
+        entity: node.id(),
+        material,
+        key: Some(key),
     }
 }
 
@@ -300,39 +280,48 @@ mod tests {
             .to_vec()
     }
 
+    fn uvs(mesh: &Mesh) -> Vec<[f32; 2]> {
+        match mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.clone(),
+            _ => unreachable!(),
+        }
+    }
+
+    const RECTS: [[f32; 4]; 2] = [[0.0, 0.0, 0.25, 0.5], [0.5, 0.5, 0.75, 1.0]];
+
     #[test]
-    fn a_zombie_flame_is_six_quads_split_between_the_sprites() {
+    fn a_zombie_flame_is_six_quads() {
         let (s, h) = (0.6f32 * WIDTH_SCALE, 1.95f32 / (0.6 * WIDTH_SCALE));
         assert!((s - 0.84).abs() < 1e-6);
-        let [even, odd] = flame_meshes(h);
-        let (even, odd) = (positions(&even.unwrap()), positions(&odd.unwrap()));
-        assert_eq!(even.len(), 12);
-        assert_eq!(odd.len(), 12);
-        assert_eq!([even[0][0], even[0][1]], [-0.5, 0.0]);
-        assert_eq!([even[2][0], even[2][1]], [0.5, 1.4]);
-        assert!((even[0][2] - 0.26).abs() < 1e-6);
-        assert!((odd[0][1] - 0.45).abs() < 1e-6);
-        assert!((odd[1][0] - 0.45).abs() < 1e-6);
-        assert!((odd[0][2] - 0.23).abs() < 1e-6);
+        let quads = positions(&flame_mesh(h, RECTS).unwrap());
+        assert_eq!(quads.len(), 24);
+        assert_eq!([quads[0][0], quads[0][1]], [-0.5, 0.0]);
+        assert_eq!([quads[2][0], quads[2][1]], [0.5, 1.4]);
+        assert!((quads[0][2] - 0.26).abs() < 1e-6);
+        assert!((quads[4][1] - 0.45).abs() < 1e-6);
+        assert!((quads[5][0] - 0.45).abs() < 1e-6);
+        assert!((quads[4][2] - 0.23).abs() < 1e-6);
     }
 
     #[test]
-    fn every_other_pair_of_quads_is_mirrored() {
-        let [even, _] = flame_meshes(1.0);
-        let even = even.unwrap();
-        let uv = |i: usize| match even.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() {
-            bevy::mesh::VertexAttributeValues::Float32x2(v) => v[i],
-            _ => unreachable!(),
-        };
-        assert_eq!(uv(0), [0.0, 1.0]);
-        assert_eq!(uv(4), [1.0, 1.0]);
+    fn quads_alternate_sprites_and_every_other_pair_is_mirrored() {
+        let uv = uvs(&flame_mesh(2.0, RECTS).unwrap());
+        assert_eq!(uv[0], [0.0, 0.5]);
+        assert_eq!(uv[2], [0.25, 0.0]);
+        assert_eq!(uv[4], [0.5, 1.0]);
+        assert_eq!(uv[8], [0.25, 0.5]);
     }
 
     #[test]
-    fn a_short_flame_has_no_second_sprite() {
-        let [even, odd] = flame_meshes(0.3);
-        assert!(even.is_some());
-        assert!(odd.is_none());
+    fn a_short_flame_is_one_fire_0_quad() {
+        let mesh = flame_mesh(0.3, RECTS).unwrap();
+        assert_eq!(positions(&mesh).len(), 4);
+        assert!(uvs(&mesh).iter().all(|[u, v]| *u <= 0.25 && *v <= 0.5));
+    }
+
+    #[test]
+    fn a_flame_with_no_height_has_no_mesh() {
+        assert!(flame_mesh(0.0, RECTS).is_none());
     }
 
     #[test]

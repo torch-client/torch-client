@@ -10,20 +10,15 @@ pub(crate) fn dir() -> PathBuf {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Set {
-    #[cfg(not(feature = "small_audio"))]
     Full,
     Small,
 }
 
 impl Set {
-    #[cfg(not(feature = "small_audio"))]
     const ALL: [Set; 2] = [Set::Full, Set::Small];
-    #[cfg(feature = "small_audio")]
-    const ALL: [Set; 1] = [Set::Small];
 
     fn suffix(self) -> &'static str {
         match self {
-            #[cfg(not(feature = "small_audio"))]
             Set::Full => "",
             Set::Small => ".small",
         }

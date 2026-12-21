@@ -1580,6 +1580,22 @@ impl HeaderFooter {
     }
 }
 
+const LOADING_DOTS: [&str; 4] = ["O o o", "o O o", "o o O", "o O o"];
+const LOADING_DOTS_MS: u64 = 300;
+pub(in crate::gui) const LOADING_DOTS_H: f32 = 2.0 * LINE_HEIGHT + 10.0;
+
+pub(in crate::gui) fn loading_dots(p: &mut Painter, message: &str, center_x: f32, y: f32, ms: u64) {
+    p.text_centered(message, center_x, y + 2.0, 0xFFFFFF, true);
+    let dots = LOADING_DOTS[(ms / LOADING_DOTS_MS) as usize % LOADING_DOTS.len()];
+    p.text_centered(
+        dots,
+        center_x,
+        y + LOADING_DOTS_H - LINE_HEIGHT - 2.0,
+        0x808080,
+        true,
+    );
+}
+
 pub fn centered_x(vw: f32) -> f32 {
     ((vw - WIDGET_WIDTH_BIG) / 2.0).floor()
 }

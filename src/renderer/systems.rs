@@ -112,7 +112,7 @@ fn update_environment(
         dim,
         ticks,
         &layer,
-        gui.options.render_distance as i32,
+        gui.options.view_chunks() as i32,
         delta_ticks,
         || super::lightmap::levels_at(eye).1 as f32,
         crate::client::envprobe::camera_has_precipitation(),
@@ -371,6 +371,14 @@ impl ChunkIndex {
         self.columns.get(&(cx, cz)).is_some_and(|c| c.complete)
     }
 
+    #[cfg(seed_lod)]
+    pub fn complete_columns(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.columns
+            .iter()
+            .filter(|(_, c)| c.complete)
+            .map(|(&key, _)| key)
+    }
+
     pub fn len(&self) -> usize {
         self.columns.values().map(|c| c.sections.len()).sum()
     }
@@ -591,10 +599,16 @@ fn setup(
         };
         let tested = spawn(false);
         let through = spawn(true);
+        let path = (spawn(false), spawn(true));
         commands.insert_resource(super::overlays::WorldDrawOverlay {
             tested,
             through,
             shown: None,
+        });
+        commands.insert_resource(super::overlays::TrajectoryOverlay {
+            tested: path.0,
+            through: path.1,
+            shown: false,
         });
     }
     #[cfg(feature = "click_gui")]
@@ -658,6 +672,8 @@ fn setup(
         Projection::Perspective(PerspectiveProjection {
             fov: VANILLA_FOV_DEGREES.to_radians(),
             near: WORLD_NEAR,
+            #[cfg(seed_lod)]
+            far: 8192.0,
             ..default()
         }),
         DistanceFog {
@@ -1289,10 +1305,25 @@ const NAME_TAG_RANGE_DISCRETE: f32 = 32.0;
 
 const BELOW_NAME_RANGE: f32 = 10.0;
 
-fn nametag_scale(vanilla: f32, mul: f32, constant: bool) -> f32 {
-    let raw = if constant { mul } else { vanilla * mul };
-    raw.clamp(NAME_TAG_MIN_SCALE, NAME_TAG_MAX_SCALE)
+fn nametag_scale(
+    vanilla: f32,
+    distance: f32,
+    mul: f32,
+    sizing: crate::modules::nametags::Sizing,
+) -> f32 {
+    use crate::modules::nametags::Sizing;
+
+    let base = match sizing {
+        Sizing::Readable => (READABLE_NEAR - distance * READABLE_FALLOFF).max(READABLE_FAR),
+        Sizing::Perspective => vanilla,
+        Sizing::Constant => 1.0,
+    };
+    (base * mul).clamp(NAME_TAG_MIN_SCALE, NAME_TAG_MAX_SCALE)
 }
+
+const READABLE_NEAR: f32 = 0.5;
+const READABLE_FAR: f32 = 0.32;
+const READABLE_FALLOFF: f32 = 0.005;
 
 const NAME_TAG_MIN_SCALE: f32 = 0.08;
 const NAME_TAG_MAX_SCALE: f32 = 6.0;
@@ -1409,9 +1440,9 @@ fn dress_player_tag(
     hands: Option<&std::sync::Arc<[crate::session::SlotStack; 2]>>,
 ) {
     use crate::gui::hud::TagGamemode;
-    use crate::modules::nametags::{Health, Sizing};
+    use crate::modules::nametags::Health;
 
-    tag.scale = nametag_scale(tag.scale, cfg.scale, cfg.sizing == Sizing::Constant);
+    tag.scale = nametag_scale(tag.scale, tag.distance, cfg.scale, cfg.sizing);
     tag.health = health.filter(|_| cfg.health != Health::Off);
     tag.max_health = max_health;
     tag.gamemode = match (cfg.gamemode, gamemode) {
@@ -1469,10 +1500,11 @@ fn collect_player_tags(
         };
         tag.discrete = info.discrete;
         if let Some(cfg) = &cfg {
+            let health = info.health;
             dress_player_tag(
                 &mut tag,
                 cfg,
-                info.health,
+                health,
                 info.max_health,
                 info.gamemode,
                 info.armor.as_ref(),
@@ -1635,7 +1667,8 @@ fn collect_hud_info(
         )),
         _ => None,
     };
-    let (status, profiling, active_effects) = if hud_visible || prof.shown {
+    let locating = prof.shown && prof.page == crate::gui::hud::DebugPage::Location && in_world;
+    let (status, profiling, active_effects, located) = if hud_visible || prof.shown {
         let s = {
             crate::prof_span!("hud:lock");
             shared.0.lock().unwrap()
@@ -1661,9 +1694,10 @@ fn collect_hud_info(
             } else {
                 Vec::new()
             },
+            locating.then(|| crate::gui::debug_location::FromSession::read(&s.session)),
         )
     } else {
-        (None, None, Vec::new())
+        (None, None, Vec::new(), None)
     };
     if let Some(projector) = &projector {
         collect_nametags(
@@ -1716,6 +1750,29 @@ fn collect_hud_info(
         0.0
     };
 
+    let last_location = state.hud.debug.take().and_then(|d| d.location);
+    let location = located.map(|session| {
+        crate::prof_span!("hud:location");
+        let eye = if camera_view.free() {
+            view.camera_world.to_array()
+        } else {
+            [pos[0], pos[1] + f64::from(view.eye_height), pos[2]]
+        };
+        let look = crate::modules::sent::Look::from_camera(angles.yaw, angles.pitch);
+        let world = crate::gui::debug_location::FromWorld::read(pos, eye, look, session.zoom_seed)
+            .or_else(|| last_location.map(|l| l.world))
+            .unwrap_or_default();
+        Box::new(crate::gui::debug_location::DebugLocation {
+            pos,
+            yaw: look.yaw,
+            pitch: look.pitch,
+            day_ticks: view.day_ticks,
+            run: view.world_run,
+            session,
+            world,
+        })
+    });
+
     let debug = prof.shown.then(|| {
         let now = Instant::now();
         let stale =
@@ -1741,6 +1798,7 @@ fn collect_hud_info(
             },
             unknown_ids: azalea::registry::unknown::snapshot(),
             worst_packet: azalea::registry::unknown::worst_packet(),
+            location,
         }
     });
 
@@ -2143,6 +2201,35 @@ pub(super) fn enter_screen(
     #[cfg(lua_mods)]
     if state.screen == crate::gui::Screen::LuaList && next != state.screen {
         state.lua_list.close();
+    }
+    if state.screen == crate::gui::Screen::SignEdit && next != state.screen {
+        let discard = std::mem::take(&mut state.sign_edit.discard)
+            || (next.is_menu() && next != crate::gui::Screen::LevelLoading);
+        let mut s = shared.0.lock().unwrap();
+        let rev = s
+            .session
+            .block_entities
+            .get(&state.sign_edit.key())
+            .map(|info| info.rev);
+        let update = state.sign_edit.close(rev);
+        if !discard {
+            s.session.sign_update = Some(update);
+        }
+        s.session.sign_edit_open_pos = None;
+        if s.session.container_id != 0 && !next.is_container() {
+            let id = s.session.container_id;
+            s.session
+                .inv_actions
+                .push(crate::session::InvAction::ForgetWindow(id));
+        }
+    }
+    #[cfg(feature = "lan_discovery")]
+    if next != state.screen {
+        if next == crate::gui::Screen::Multiplayer {
+            state.menu.start_lan();
+        } else {
+            state.menu.stop_lan();
+        }
     }
     let stats_opened = next == crate::gui::Screen::Statistics && state.screen != next;
     state.screen = next;
@@ -2642,11 +2729,7 @@ fn trace_reextracted_meshes(
 
 fn sync_bot_options(s: &mut SharedState, state: &crate::gui::GuiState, camera: &CameraView) {
     #[cfg(feature = "render_lod")]
-    let wanted = state
-        .options
-        .render_distance
-        .max(state.options.lod_distance);
-    #[cfg(not(feature = "render_lod"))]
+    crate::client::chunk_cache::set_radius(state.options.cache_radius());
     let wanted = state.options.render_distance;
     let signing = state.options.allow_signed_chat;
     let effects = state.options.fov_effects as f32 / 100.0;
@@ -3119,13 +3202,14 @@ fn select_debug_page(
     if !held {
         return;
     }
-    const PAGES: [(KeyCode, crate::gui::hud::DebugPage); 7] = [
+    const PAGES: [(KeyCode, crate::gui::hud::DebugPage); 8] = [
         (KeyCode::Digit1, crate::gui::hud::DebugPage::Overview),
         (KeyCode::Digit2, crate::gui::hud::DebugPage::Performance),
         (KeyCode::Digit3, crate::gui::hud::DebugPage::World),
         (KeyCode::Digit4, crate::gui::hud::DebugPage::Network),
         (KeyCode::Digit5, crate::gui::hud::DebugPage::Workers),
         (KeyCode::Digit6, crate::gui::hud::DebugPage::Memory),
+        (KeyCode::Digit7, crate::gui::hud::DebugPage::Location),
         (KeyCode::Digit0, crate::gui::hud::DebugPage::Help),
     ];
     for (key, page) in PAGES {
@@ -3220,7 +3304,7 @@ pub fn run(
     .add_plugins(crate::renderer::esp_material::EspMaterialPlugin)
     .add_plugins(crate::renderer::outline::OutlinePlugin)
     .add_plugins((
-        #[cfg(feature = "render_lod")]
+        #[cfg(seed_lod)]
         crate::renderer::lod::LodPlugin,
     ))
     .add_plugins(crate::renderer::sky::SkyPlugin)
@@ -3434,7 +3518,10 @@ pub fn run(
         .add_systems(Update, {
             #[cfg(feature = "click_gui")]
             {
-                super::overlays::update_player_esp
+                (
+                    super::overlays::update_player_esp,
+                    super::overlays::update_trajectory,
+                )
                     .after(FrameViewSystems)
                     .run_if(in_state(AppState::InGame))
             }
@@ -3449,6 +3536,18 @@ pub fn run(
                 super::ghosts::update_ghosts
                     .after(FrameViewSystems)
                     .run_if(in_state(AppState::InGame))
+            }
+            #[cfg(not(lua_mods))]
+            {
+                || {}
+            }
+        })
+        .add_systems(Update, {
+            #[cfg(lua_mods)]
+            {
+                super::world_images::update_world_images
+                    .after(FrameViewSystems)
+                    .after(update_lightmap)
             }
             #[cfg(not(lua_mods))]
             {

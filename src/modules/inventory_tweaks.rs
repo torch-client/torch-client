@@ -47,6 +47,8 @@ static EDGE: Edge = Edge::new(Id::InventoryTweaks);
 
 static OVERRIDE: AtomicBool = AtomicBool::new(false);
 
+static SORT_PRESSED: AtomicBool = AtomicBool::new(false);
+
 const BUTTON_W: f32 = 50.0;
 const GAP: f32 = 2.0;
 
@@ -105,7 +107,7 @@ pub fn uncapped_bundles() -> bool {
     on() && store().flag(setting::UNCAP_BUNDLE)
 }
 
-pub fn poll_override(keys: &ButtonInput<KeyCode>, buttons: &ButtonInput<MouseButton>) {
+pub fn poll_keys(keys: &ButtonInput<KeyCode>, buttons: &ButtonInput<MouseButton>) {
     let held = on()
         && match store().key(setting::NO_DROP_OVERRIDE) {
             Bound::Unbound => false,
@@ -113,6 +115,13 @@ pub fn poll_override(keys: &ButtonInput<KeyCode>, buttons: &ButtonInput<MouseBut
             Bound::Mouse(button) => buttons.pressed(button),
         };
     OVERRIDE.store(held, Relaxed);
+    let sort = on()
+        && match store().key(setting::SORT_KEY) {
+            Bound::Unbound => false,
+            Bound::Key(code) => keys.just_pressed(code),
+            Bound::Mouse(button) => buttons.just_pressed(button),
+        };
+    SORT_PRESSED.store(sort, Relaxed);
 }
 
 #[derive(Default)]
@@ -158,7 +167,7 @@ impl View {
         }
     }
 
-    fn buttons(self, ctx: &ScreenCtx) -> Option<[Rect; 2]> {
+    fn buttons(self, ctx: &ScreenCtx) -> Option<[Rect; 3]> {
         if self.container == 0 {
             return None;
         }
@@ -167,13 +176,10 @@ impl View {
         let h = WIDGET_HEIGHT;
         Some(if top >= h + GAP {
             let y = top - h - GAP;
-            [
-                (left, y, BUTTON_W, h),
-                (left + BUTTON_W + GAP, y, BUTTON_W, h),
-            ]
+            [0.0, 1.0, 2.0].map(|i: f32| (left + i * (BUTTON_W + GAP), y, BUTTON_W, h))
         } else {
             let x = left + w + GAP;
-            [(x, top, BUTTON_W, h), (x, top + h + GAP, BUTTON_W, h)]
+            [0.0, 1.0, 2.0].map(|i: f32| (x, top + i * (h + GAP), BUTTON_W, h))
         })
     }
 }
@@ -185,6 +191,7 @@ pub fn mask(
     shared: &SharedMutex,
 ) -> Option<GuiInput> {
     let s = store();
+    let sort_key = SORT_PRESSED.swap(false, Relaxed);
     let view = if s.enabled(Id::InventoryTweaks) {
         View::of(state.screen)
     } else {
@@ -202,6 +209,18 @@ pub fn mask(
         None
     };
     if let Some(part) = sort {
+        push(shared, Request::Sort(part));
+    } else if sort_key && !typing(state) {
+        let whole = if view.container == 0 {
+            Part::Player
+        } else {
+            Part::Container
+        };
+        let part = state
+            .slots
+            .hovered
+            .and_then(|i| view.part(i))
+            .unwrap_or(whole);
         push(shared, Request::Sort(part));
     }
     let sort = sort.is_some();
@@ -227,19 +246,29 @@ pub fn mask(
     Some(masked)
 }
 
+fn typing(state: &GuiState) -> bool {
+    #[cfg(feature = "ui_utils")]
+    if state.ui_utils.holds_keyboard() {
+        return true;
+    }
+    state.screen == Screen::Inventory && state.recipe_book.search_focused()
+}
+
 pub fn draw(p: &mut Painter, screen: Screen, ctx: &ScreenCtx, shared: &SharedMutex) {
     let s = store();
     if !s.enabled(Id::InventoryTweaks) || !s.flag(setting::BUTTONS) {
         return;
     }
-    let Some([steal, store_rect]) = View::of(screen).and_then(|v| v.buttons(ctx)) else {
+    let Some([steal, store_rect, sort]) = View::of(screen).and_then(|v| v.buttons(ctx)) else {
         return;
     };
     let steal_label = tr!("modmsg.inventory_tweaks.steal");
     let store_label = tr!("modmsg.inventory_tweaks.store");
+    let sort_label = tr!("modmsg.inventory_tweaks.sort");
     for ((x, y, w, h), label, request) in [
         (steal, steal_label, Request::Steal),
         (store_rect, store_label, Request::Store),
+        (sort, sort_label, Request::Sort(Part::Container)),
     ] {
         if Button::new(x, y, w, h, label).draw(p, ctx) {
             push(shared, request);

@@ -139,6 +139,8 @@ pub static NEXT_TRANSFER: Mutex<Option<ServerCookies>> = Mutex::new(None);
 
 pub static USE_TRANSPORT: atomic::AtomicBool = atomic::AtomicBool::new(false);
 
+pub static LAN_SERVER: atomic::AtomicBool = atomic::AtomicBool::new(false);
+
 async fn create_conn_and_send_intention_packet(
     opts: ConnectOpts,
     intention: ClientIntention,

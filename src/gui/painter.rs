@@ -122,6 +122,8 @@ pub const ATLAS_TEXTURE: u64 = 0;
 
 pub const VIGNETTE_TEXTURE: u64 = u64::MAX;
 
+pub const INVERT_TEXTURE: u64 = u64::MAX - 1;
+
 impl<'a> Painter<'a> {
     pub fn new(atlas: &'a GuiAtlas, frame: u32) -> Self {
         Self::with_buffers(atlas, frame, PainterBuffers::default())
@@ -389,6 +391,12 @@ impl<'a> Painter<'a> {
             [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             color,
         );
+        self.use_texture(ATLAS_TEXTURE);
+    }
+
+    pub fn inverted(&mut self, draw: impl FnOnce(&mut Self)) {
+        self.use_texture(INVERT_TEXTURE);
+        draw(self);
         self.use_texture(ATLAS_TEXTURE);
     }
 

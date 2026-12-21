@@ -2,6 +2,7 @@ use super::args::{Tok, rest};
 use super::table::{Owner, Table};
 use crate::gui::keybinds::Bound;
 use crate::lang::{Key, tr, trf};
+use crate::modules::better_chat;
 use crate::modules::chat_math::{GREEN, RED};
 use crate::modules::registry::{self, Category, Kind, Mode, ModuleDef, SettingDef};
 use crate::modules::{Value, store};
@@ -476,7 +477,10 @@ fn find_mode(name: &str) -> Option<Mode> {
 fn shown(slot: usize, def: &SettingDef) -> Option<String> {
     let s = store();
     Some(match (def.kind, s.value(slot)) {
-        (Kind::Text { .. }, _) => format!("\"{}\"", s.text_at(slot)),
+        (Kind::Text { .. }, _) => {
+            let text = better_chat::followed_name(slot).unwrap_or_else(|| s.text_at(slot));
+            format!("\"{text}\"")
+        }
         (Kind::List { .. }, _) => tr!("commands.value.list").to_string(),
         (Kind::Button { .. }, _) => return None,
         (_, Some(Value::Bool(b))) => on_off(b).to_string(),
@@ -518,10 +522,21 @@ fn number(w: &str) -> Result<f32, String> {
 }
 
 fn state_line(m: &ModuleDef) -> Line {
+    switch_line(m, tr!("commands.state.is"), on_off)
+}
+
+pub(super) fn toggled_line(m: &ModuleDef) -> Line {
+    switch_line(m, tr!("commands.state.toggled"), |on| match on {
+        true => tr!("commands.state.enabled"),
+        false => tr!("commands.state.disabled"),
+    })
+}
+
+fn switch_line(m: &ModuleDef, template: &str, word: fn(bool) -> &'static str) -> Line {
     let s = store();
     let armed = s.armed(m.id);
-    let state = (on_off(armed), if armed { GREEN } else { RED });
-    let mut line = Line::default().fill(tr!("commands.state.is"), &[(m.label(), AQUA), state]);
+    let state = (word(armed), if armed { GREEN } else { RED });
+    let mut line = Line::default().fill(template, &[(m.label(), AQUA), state]);
     if armed && !s.allowed(m.id) {
         let mode = m.mode.label();
         let now = s.profile().label();
@@ -659,7 +674,7 @@ fn set(c: &mut Call) {
             if value.chars().count() > max_len {
                 Err(trf!("commands.set.text_long", label, max_len))
             } else {
-                s.set_text_at(slot, &value);
+                s.set_text_at(slot, better_chat::to_store(slot, &value));
                 Ok(())
             }
         }

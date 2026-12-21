@@ -22,7 +22,7 @@ options! {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct EspFrame {
     pub boxes: Vec<Found>,
     pub slots: Vec<Slot>,
@@ -197,7 +197,10 @@ pub fn tick(bot: &azalea::Client, shared: &crate::session::SharedMutex) {
     LAST_LEN.store(boxes.len(), Relaxed);
 
     let frame = EspFrame { boxes, slots };
-    shared.lock().unwrap().session.esp = Arc::new(frame);
+    let shown = shared.lock().unwrap().session.esp.clone();
+    if *shown != frame {
+        shared.lock().unwrap().session.esp = Arc::new(frame);
+    }
 }
 
 pub(in crate::modules) type Handle = (ChunkPos, Arc<parking_lot::RwLock<azalea_world::Chunk>>);

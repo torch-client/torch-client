@@ -1,3 +1,5 @@
+pub mod widgets;
+
 use std::fmt::Write;
 
 use super::registry::{Id, extra_hud as setting, options};

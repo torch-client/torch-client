@@ -252,7 +252,7 @@ pub fn seed_mismatch(seed: i64) -> bool {
 pub fn disconnected() {
     set_session_seed(None);
     eyes::cancel();
-    engine::cancel();
+    engine::disconnected();
 }
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {

@@ -48,26 +48,31 @@ pub(crate) struct Folders {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn ensure() -> Result<Folders, Error> {
+pub(crate) fn ensure(structures: bool) -> Result<Folders, Error> {
+    let structure = if structures {
+        ensure_set(&STRUCTURE)?
+    } else {
+        target(&STRUCTURE)
+    };
     Ok(Folders {
         worldgen: ensure_set(&WORLDGEN)?,
-        structure: ensure_set(&STRUCTURE)?,
+        structure,
     })
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn ensure() -> Result<Folders, Error> {
+pub(crate) fn ensure(structures: bool) -> Result<Folders, Error> {
     Ok(Folders {
         worldgen: PathBuf::from("/data").join(WORLDGEN.name),
         structure: PathBuf::from("/data").join(STRUCTURE.name),
-        packed: packed()?,
+        packed: packed(if structures { &SETS } else { &SETS[..1] })?,
     })
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn packed() -> Result<Vec<u8>, Error> {
+fn packed(sets: &[&Set]) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
-    for set in SETS {
+    for &set in sets {
         let files = collect(set)?;
         for (relative, bytes) in &files {
             let parts: Vec<&str> = relative
@@ -101,26 +106,19 @@ pub(crate) fn available() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn extracted(set: &Set) -> bool {
     let target = target(set);
-    set.dirs.iter().all(|dir| {
-        let inner = dir
-            .strip_prefix(set.base)
-            .unwrap_or(dir)
-            .trim_start_matches('/');
-        target.join(inner).is_dir()
-    })
+    !incomplete_marker(set).exists()
+        && set.dirs.iter().all(|dir| {
+            let inner = dir
+                .strip_prefix(set.base)
+                .unwrap_or(dir)
+                .trim_start_matches('/');
+            target.join(inner).is_dir()
+        })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn remove_incomplete(set: &Set) -> Result<(), String> {
-    let target = target(set);
-    match std::fs::remove_dir_all(&target) {
-        Ok(()) => {
-            crate::log_info!("worlds", "removed incomplete {}", target.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("{}: {e}", target.display())),
-    }
+fn incomplete_marker(set: &Set) -> PathBuf {
+    root(set).join(format!("{}.incomplete", crate::ASSET_VERSION))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -134,7 +132,6 @@ pub(crate) fn install(entries: &[(String, Vec<u8>)]) -> Result<(), String> {
         if extracted(set) {
             continue;
         }
-        remove_incomplete(set)?;
         let base = format!("{DATA_KEY}{}/", set.base);
         let mut files = Vec::new();
         for &dir in set.dirs {
@@ -190,14 +187,33 @@ fn ensure_set(set: &Set) -> Result<PathBuf, Error> {
         return Ok(target(set));
     }
     let files = collect(set)?;
-    remove_incomplete(set).map_err(Error::Io)?;
-    write_set(set, &files).map_err(Error::Io)
+    write_set(set, &files).map_err(Error::Io)?;
+    Ok(target(set))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf, String> {
+fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     let root = root(set);
-    let target = root.join(crate::ASSET_VERSION);
+    let target = target(set);
+    let marker = incomplete_marker(set);
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+
+    let lock_path = root.join("extract.lock");
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    match lock.lock() {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {}
+        Err(e) => return Err(format!("{}: {e}", lock_path.display())),
+    }
+    if extracted(set) {
+        return Ok(());
+    }
+
     let stale_prefix = format!("{}.tmp-", crate::ASSET_VERSION);
     for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
         if entry
@@ -208,19 +224,10 @@ fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf, String>
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
-    let staged = root.join(format!(
-        "{}.tmp-{}",
-        crate::ASSET_VERSION,
-        std::process::id()
-    ));
-    let written = write_all(&staged, files).and_then(|()| std::fs::rename(&staged, &target));
-    if let Err(e) = written {
-        let _ = std::fs::remove_dir_all(&staged);
-        if target.is_dir() {
-            return Ok(target);
-        }
-        return Err(format!("{}: {e}", target.display()));
-    }
+
+    std::fs::write(&marker, b"").map_err(|e| format!("{}: {e}", marker.display()))?;
+    write_all(&target, files)?;
+    std::fs::remove_file(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
     crate::log_info!(
         "worlds",
         "extracted {} {} files to {}",
@@ -228,7 +235,7 @@ fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf, String>
         set.name,
         target.display()
     );
-    Ok(target)
+    Ok(())
 }
 
 fn collect(set: &Set) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
@@ -255,13 +262,13 @@ fn collect(set: &Set) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_all(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> std::io::Result<()> {
+fn write_all(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     for (relative, bytes) in files {
         let path = dir.join(relative);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        std::fs::write(path, bytes)?;
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
 }

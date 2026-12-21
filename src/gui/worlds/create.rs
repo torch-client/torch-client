@@ -578,6 +578,11 @@ fn create_world(state: &mut GuiState) {
     let mut settings = st.settings.clone();
     settings.name = store::java_trim(&st.name.text).to_owned();
     settings.seed.clone_from(&st.seed.text);
+    if store::parse_seed(&settings.seed).is_none() {
+        let mut random = crate::util::javarandom::JavaRandom::time_seeded();
+        let mut part = || i64::from(random.next_int(1 << 30));
+        settings.seed = ((part() << 34) ^ (part() << 17) ^ part()).to_string();
+    }
     let summary = match store::create(&settings, folder_base(&st.name.text)) {
         Ok(summary) => summary,
         Err(e) => {

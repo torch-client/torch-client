@@ -1,0 +1,7 @@
+{
+  "voice_chat.title": "Voice Chat",
+  "voice_chat.status.absent": "This server has no voice chat",
+  "voice_chat.status.off": "This server has voice chat",
+  "voice_chat.status.connecting": "Connecting to voice chat...",
+  "voice_chat.status.connected": "Connected, listening only"
+}

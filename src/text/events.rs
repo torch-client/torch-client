@@ -4,14 +4,14 @@ use crate::play::dialog::Click;
 use crate::session::SlotStack;
 use crate::text::{Span, Style};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpanEvent {
     pub click: Option<Click>,
     pub hover: Option<Hover>,
     pub insertion: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Hover {
     Lines(Vec<Vec<Span>>),
     Item(SlotStack),

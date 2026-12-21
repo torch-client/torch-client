@@ -2,7 +2,7 @@ use azalea::app::{App, Plugin};
 use azalea::ecs::prelude::*;
 use azalea::entity::metadata::FallFlying;
 use azalea::entity::{
-    HasClientLoaded, LocalEntity, LookDirection, OnClimbable, Physics, PlayerAbilities,
+    Attributes, HasClientLoaded, LocalEntity, LookDirection, OnClimbable, Physics, PlayerAbilities,
     input_vector,
 };
 use azalea::physics::client_movement::ClientMovementState;
@@ -30,12 +30,13 @@ impl Plugin for SpeedPlugin {
 }
 
 #[allow(clippy::type_complexity)]
-fn speed_pre_travel(
+pub(crate) fn speed_pre_travel(
     mut query: Query<
         (
             &mut Physics,
             &LookDirection,
             &OnClimbable,
+            &Attributes,
             Option<&ClientMovementState>,
             Option<&FallFlying>,
             Option<&PlayerAbilities>,
@@ -50,13 +51,17 @@ fn speed_pre_travel(
         return;
     }
 
-    for (mut physics, direction, on_climbable, movement, fall_flying, abilities) in &mut query {
+    for (mut physics, direction, on_climbable, attributes, movement, fall_flying, abilities) in
+        &mut query
+    {
         if fall_flying.is_some_and(|f| **f) || **on_climbable || abilities.is_some_and(|a| a.flying)
         {
             continue;
         }
         let Some(speed) = module::per_tick(
-            movement.is_some_and(|m| m.trying_to_crouch),
+            movement
+                .is_some_and(|m| m.trying_to_crouch)
+                .then(|| attributes.sneaking_speed.calculate()),
             physics.is_in_water() || physics.is_in_lava(),
             physics.on_ground(),
         ) else {

@@ -1,5 +1,7 @@
+pub(crate) mod air_jump;
 pub(crate) mod area_cloud;
 pub(crate) mod arrow_particles;
+pub(crate) mod auto_spear;
 pub(crate) mod commands;
 pub(crate) mod criticals;
 pub(crate) mod dash;

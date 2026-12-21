@@ -37,7 +37,6 @@ static LANG: Reloadable<HashMap<String, String>> = Reloadable::new(load_lang);
 mod lang_renames;
 
 fn load_lang() -> HashMap<String, String> {
-    let mut out = HashMap::new();
     #[cfg_attr(not(feature = "asset_download"), allow(unused_mut))]
     let mut layers =
         crate::platform::assets::read_stack(crate::assets_root().join("lang/en_us.json"));
@@ -48,6 +47,24 @@ fn load_lang() -> HashMap<String, String> {
             crate::assets_root().join(format!("lang/{code}.json")),
         ));
     }
+    parse_lang(layers)
+}
+
+static STOCK_LANG: Reloadable<HashMap<String, String>> = Reloadable::new(load_stock_lang);
+
+fn load_stock_lang() -> HashMap<String, String> {
+    let path = crate::assets_root().join("lang/en_us.json");
+    parse_lang(
+        crate::platform::assets::read_base(&path)
+            .and_then(|bytes| String::from_utf8(bytes.into_owned()).ok())
+            .map(std::borrow::Cow::Owned)
+            .into_iter()
+            .collect(),
+    )
+}
+
+fn parse_lang(layers: Vec<std::borrow::Cow<'static, str>>) -> HashMap<String, String> {
+    let mut out = HashMap::new();
     for text in layers {
         let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&text) else {
             continue;
@@ -67,13 +84,33 @@ fn load_lang() -> HashMap<String, String> {
 
 pub(crate) fn reset_lang() {
     LANG.reset();
+    STOCK_LANG.reset();
+}
+
+thread_local! {
+    static STOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn stock_plain(text: &azalea_chat::FormattedText) -> String {
+    STOCK.set(true);
+    let plain = crate::client::chat_text::to_plain(text);
+    STOCK.set(false);
+    plain
 }
 
 pub(crate) fn install_chat_lookup() {
     fn lookup(key: &str) -> Option<String> {
-        LANG.get().get(key).cloned()
+        let lang = if STOCK.get() {
+            STOCK_LANG.get()
+        } else {
+            LANG.get()
+        };
+        lang.get(key).cloned()
     }
     azalea_language::set_lookup(lookup);
+    azalea_language::set_keybind_lookup(|id| {
+        crate::gui::keybinds::vanilla_default_name(id).map(str::to_owned)
+    });
 }
 
 fn tag_values(name: &str) -> Vec<String> {
@@ -1613,6 +1650,7 @@ mod tests {
     #[test]
     fn enchantments_raise_the_rarity() {
         use azalea_inventory::components as comp;
+        use azalea_registry::DataRegistry as _;
         use azalea_registry::builtin::ItemKind;
 
         let enchanted = azalea_inventory::ItemStack::new(ItemKind::Stick, 1).with_component(

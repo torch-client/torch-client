@@ -97,6 +97,7 @@ pub struct EspMaterialPlugin;
 
 impl Plugin for EspMaterialPlugin {
     fn build(&self, app: &mut App) {
+        bevy::shader::load_shader_library!(app, "esp_common.wgsl");
         embedded_asset!(app, "esp.wgsl");
         app.add_plugins(MaterialPlugin::<EspMaterial>::default());
     }

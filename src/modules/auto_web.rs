@@ -13,7 +13,7 @@ use azalea_world::World;
 use super::feedback::Feedback;
 use super::hotbar::{Restore, held_or_first};
 use super::kill_aura::Priority;
-use super::lead::{Path, Track, forecast};
+use super::lead::{Path, forecast, in_web, track};
 use super::outline::{Box3, Outline, block_box};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, auto_web as setting, options};
@@ -72,7 +72,6 @@ struct Run {
     took: u8,
     worked: i64,
     yielding: i64,
-    motion: Vec<Track>,
     outline: Outline,
     feedback: Feedback,
 }
@@ -92,7 +91,6 @@ impl Run {
         took: 0,
         worked: 0,
         yielding: 0,
-        motion: Vec::new(),
         outline: Outline::new(OWNER, false),
         feedback: Feedback::NEW,
     };
@@ -243,7 +241,6 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         || super::auto_cart::committed()
         || super::eats(bot, shared)
     {
-        run.motion.clear();
         return false;
     }
     let Ok(selected) = bot.selected_hotbar_slot() else {
@@ -416,7 +413,6 @@ fn gather(
 
     let mut victims = Vec::new();
     let mut boxes = Vec::new();
-    let mut motion = Vec::new();
     super::nearby::each(bot, |e| {
         let (min, max) = corners(&e.physics.bounding_box);
         let dist = box_distance(eye, min, max);
@@ -430,11 +426,7 @@ fn gather(
             return;
         }
         let feet = [(min[0] + max[0]) * 0.5, min[1], (min[2] + max[2]) * 0.5];
-        let track = match run.motion.iter().find(|t| t.id == e.id) {
-            Some(track) => track.then(feet),
-            None => Track::new(e.id, feet),
-        };
-        motion.push(track);
+        let track = track(e.id, feet);
         let angle =
             cos_toward(forward, eye, centre(min, max)).map_or(0.0, |c| c.acos().to_degrees());
         if angle > half_fov {
@@ -454,7 +446,6 @@ fn gather(
             },
         });
     });
-    run.motion = motion;
     let target = run.target;
     victims.sort_by(|a, b| {
         (target != Some(a.id))
@@ -524,14 +515,7 @@ fn next_web(bot: &Client, search: &Search, victims: &[Victim]) -> Option<Plan> {
             continue;
         }
         let lead = search.lead(&v.body);
-        let paths = if in_web(&w, &v.body) {
-            vec![Path {
-                weight: 1.0,
-                boxes: vec![v.body; lead + WINDOW + 1],
-            }]
-        } else {
-            forecast(&w, v.body, v.speed, v.on_ground, lead + WINDOW)
-        };
+        let paths = forecast(&w, v.body, v.speed, v.on_ground, lead + WINDOW);
         let then = paths[0].boxes[(search.click_in(&v.body).max(0) as usize).min(lead)];
         let boxes: Vec<Box3> = search
             .boxes
@@ -711,16 +695,6 @@ fn columns(min: [f64; 3], max: [f64; 3]) -> Vec<(i32, i32)> {
     let area = |&(x, z): &(i32, i32)| filled(0, x) * filled(2, z);
     out.sort_by(|a, b| area(b).total_cmp(&area(a)));
     out
-}
-
-fn in_web(w: &World, (min, max): &Box3) -> bool {
-    let (low, high) = (
-        (min[1] + OVERLAP).floor() as i32,
-        (max[1] - OVERLAP).floor() as i32,
-    );
-    columns(*min, *max)
-        .into_iter()
-        .any(|(x, z)| (low..=high).any(|y| is_web(w, BlockPos::new(x, y, z))))
 }
 
 pub(super) fn is_web(w: &World, cell: BlockPos) -> bool {

@@ -51,22 +51,39 @@ pub fn generation() -> u64 {
     0
 }
 
+#[cfg(not(feature = "click_gui"))]
+#[inline(always)]
+pub fn key_toggled(_: &SharedMutex, _: impl Into<crate::modules::registry::ModuleIx>) {}
+
 #[cfg(feature = "click_gui")]
 pub use on::*;
 
 #[cfg(feature = "click_gui")]
 mod on {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-    use super::builtin::{Call, Line, norm, rescued};
+    use super::builtin::{Call, Line, norm, rescued, toggled_line};
     use super::table::{self, Owner};
     use super::tree::Names;
     use super::{SharedMutex, args};
     use crate::lang::{tr, trf};
     use crate::modules::chat_math::show_local_spans;
-    use crate::modules::registry::{self, Id};
+    use crate::modules::registry::{self, Id, ModuleIx};
     use crate::modules::store;
     use crate::play::commands::CommandTree;
+
+    static FEEDBACK: AtomicBool = AtomicBool::new(false);
+
+    pub fn set_feedback(on: bool) {
+        FEEDBACK.store(on, Relaxed);
+    }
+
+    pub fn key_toggled(shared: &SharedMutex, id: impl Into<ModuleIx>) {
+        if FEEDBACK.load(Relaxed) {
+            show(shared, vec![toggled_line(registry::module(id))]);
+        }
+    }
 
     const DEFAULT_PREFIX: &str = ".";
 

@@ -149,6 +149,9 @@ pub(crate) fn pack_frame(
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        if let Some([x, y, width, height]) = pass.viewport {
+            encoder.set_viewport(x, y, width, height, 0.0, 1.0);
+        }
         encoder.set_render_pipeline(&pass.pipeline);
         encoder.set_bind_group(PACK_SET as usize, &pass.bind_group, &[]);
         encoder.draw(0..3, 0..1);

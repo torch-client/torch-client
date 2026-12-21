@@ -34,11 +34,18 @@ pub(super) fn world_frame(
     ready: Ready<'_>,
     render_context: &mut RenderContext,
 ) {
+    #[cfg(feature = "click_gui")]
+    let esp = ready.esp.filter(|_| super::esp::any(world));
+    #[cfg(feature = "click_gui")]
+    let esp_draws = esp.is_some();
+    #[cfg(not(feature = "click_gui"))]
+    let esp_draws = false;
     let Ready {
         install,
         pipelines,
         last,
         sized,
+        ..
     } = ready;
     let (Some(geometry), Some(world_sized)) = (install.geometry.as_ref(), sized.world.as_ref())
     else {
@@ -81,8 +88,13 @@ pub(super) fn world_frame(
             .iter()
             .flat_map(|group| sampled_targets(&group.bindings))
     };
-    let end = (!install.depth_sampled)
-        .then(|| depth_end(built, pipelines, &geometry.entity_frame, entity_passes));
+    let end = (!install.depth_sampled).then(|| {
+        if esp_draws {
+            DepthEnd::Esp
+        } else {
+            depth_end(built, pipelines, &geometry.entity_frame, entity_passes)
+        }
+    });
     let ops = |segment: Segment| SegmentOps {
         open: Some(&open),
         discard_depth: end == Some(DepthEnd::Segment(segment)),
@@ -280,6 +292,23 @@ pub(super) fn world_frame(
         Some(&display),
         ops(Segment::Display),
     );
+    #[cfg(feature = "click_gui")]
+    if let Some(pipelines) = esp {
+        let store = if end == Some(DepthEnd::Esp) {
+            StoreOp::Discard
+        } else {
+            StoreOp::Store
+        };
+        let depth = depth_attachment_ops(&depth.view, LoadOp::Load, store);
+        geometry.esp.record(
+            render_context,
+            world,
+            view,
+            pipelines,
+            view_target.main_texture_view(),
+            depth,
+        );
+    }
     owed.settle_all(render_context, built, sized);
     sized.front.store(walk.front, Ordering::Relaxed);
 }
@@ -289,6 +318,7 @@ enum DepthEnd {
     Opaque,
     Translucent,
     Segment(Segment),
+    Esp,
 }
 
 fn depth_end(

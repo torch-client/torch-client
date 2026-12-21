@@ -64,6 +64,8 @@ pub(super) struct Geometry {
     pub(super) camera: Vec3,
     pub(super) reads_depth: Vec<bool>,
     pub(super) overlay: Overlay,
+    #[cfg(feature = "click_gui")]
+    pub(super) esp: super::esp::Esp,
 }
 
 impl Geometry {
@@ -130,6 +132,8 @@ impl Geometry {
                 .map(|g| g.bindings.iter().any(|b| b.resource == Global::SceneDepth))
                 .collect(),
             overlay: Overlay::new(device, built)?,
+            #[cfg(feature = "click_gui")]
+            esp: super::esp::Esp::new(device),
         })
     }
 }

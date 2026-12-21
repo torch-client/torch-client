@@ -121,7 +121,19 @@ fn restore_counts(kind: DataComponentKind, json: &mut serde_json::Value) {
 }
 
 pub(super) fn read(lua: &Lua, bot: &Client, slot: Slot, raw: bool) -> mlua::Result<Value> {
-    let Some(ItemStack::Present(data)) = live(bot, slot) else {
+    match live(bot, slot) {
+        Some(stack) => read_stack(lua, bot, stack, raw),
+        None => Ok(Value::Nil),
+    }
+}
+
+pub(super) fn read_stack(
+    lua: &Lua,
+    bot: &Client,
+    stack: ItemStack,
+    raw: bool,
+) -> mlua::Result<Value> {
+    let ItemStack::Present(data) = stack else {
         return Ok(Value::Nil);
     };
     with_registries(bot, |registries| {

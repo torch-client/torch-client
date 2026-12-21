@@ -1,4 +1,5 @@
 use super::*;
+use crate::modules::name_protect::{self, Place};
 use crate::renderer::{HumanoidAnim, PendingSection};
 
 #[derive(Default)]
@@ -32,6 +33,7 @@ pub struct SessionState {
     pub hotbar: std::sync::Arc<[SlotStack]>,
     pub armor: crate::renderer::Armor,
     pub armor_stacks: std::sync::Arc<[SlotStack]>,
+    pub extra_hud: crate::modules::extra_hud::widgets::Readout,
     pub head: crate::renderer::HeldItem,
     pub carried: SlotStack,
     pub creative_cursor: Option<CreativeAnswer>,
@@ -137,8 +139,10 @@ pub struct SessionState {
     pub server_info: ServerInfo,
     pub server_packs: crate::client::server_packs::ServerPacks,
     pub targeted_block: Option<TargetedBlock>,
+    pub crosshair_block: Option<super::CrosshairBlock>,
     pub targeted_entity: bool,
     pub crosshair_entity: Option<i32>,
+    pub crosshair_entity_type: Option<&'static str>,
     pub aim_target: Option<i32>,
     pub auto_mine: Option<MineIntent>,
     pub auto_mace: Option<CameraAim>,
@@ -154,6 +158,7 @@ pub struct SessionState {
     pub ore_miner_look: Option<CameraAim>,
     pub builder_look: Option<CameraAim>,
     pub farmer_look: Option<CameraAim>,
+    pub villager_roller: Option<CameraAim>,
     pub attack_strength: f32,
     pub attack_delay: f32,
     pub item_swap: f32,
@@ -222,6 +227,13 @@ pub struct SessionState {
 }
 
 impl SessionState {
+    #[cfg(any(feature = "click_gui", seed_lod))]
+    pub fn server_key(&self) -> Option<String> {
+        self.current_address
+            .as_ref()
+            .map(|a| a.trim().to_lowercase())
+    }
+
     pub fn chunk_pos(&self) -> (i32, i32) {
         let p = self.player_pos;
         (
@@ -238,7 +250,7 @@ impl SessionState {
     }
 
     pub fn set_action_bar(&mut self, spans: Vec<crate::text::Span>) {
-        self.action_bar = Some((spans, false));
+        self.action_bar = Some((name_protect::protect(Place::Screen, spans), false));
     }
 
     pub fn set_now_playing(&mut self, spans: Vec<crate::text::Span>) {
@@ -246,12 +258,12 @@ impl SessionState {
     }
 
     pub fn set_title(&mut self, spans: Vec<crate::text::Span>) {
-        self.title_text = Some(spans);
+        self.title_text = Some(name_protect::protect(Place::Screen, spans));
         self.titles_clear = None;
     }
 
     pub fn set_subtitle(&mut self, spans: Vec<crate::text::Span>) {
-        self.subtitle_text = Some(spans);
+        self.subtitle_text = Some(name_protect::protect(Place::Screen, spans));
     }
 
     pub fn set_title_times(&mut self, fade_in: i32, stay: i32, fade_out: i32) {

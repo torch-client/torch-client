@@ -43,6 +43,12 @@ fn entries() -> Vec<Entry> {
         reason: Key::of("networking.server"),
     });
 
+    #[cfg(voice_chat)]
+    out.push(Entry {
+        hosts: const { &[Host::Described(Key::of("networking.host.voice"))] },
+        reason: Key::of("networking.voice"),
+    });
+
     #[cfg(feature = "online_mode")]
     {
         out.push(Entry {

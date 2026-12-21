@@ -13,6 +13,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #stage { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
   #status {
     position: fixed; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 0.75rem;
@@ -72,7 +73,7 @@
   </div>
   <div id="console"></div>
 </div>
-<canvas id="canvas" hidden></canvas>
+<div id="stage"><canvas id="canvas" hidden></canvas></div>
 
 <script type="module">
   import init, { start_web, take_web_assets, asset_cache_key, ships_assets, seed_mod_file, stored_assets_loaded } from "./torch-client.js";
@@ -112,6 +113,34 @@
     window.addEventListener("resize", hold);
     document.addEventListener("fullscreenchange", hold);
   }
+
+  const stage = document.getElementById("stage");
+  const maxSurface = (() => {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (!gl) return Infinity;
+    const max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return max > 0 ? max : Infinity;
+  })();
+  const fitStage = () => {
+    const w = document.body.clientWidth;
+    const h = document.body.clientHeight;
+    const k = Math.max(w, h) * devicePixelRatio / (maxSurface - 2);
+    if (!(k > 1) || w === 0 || h === 0) {
+      stage.style.width = stage.style.height = stage.style.transform = "";
+      return;
+    }
+    const sw = Math.floor(w / k);
+    const sh = Math.floor(h / k);
+    stage.style.width = `${sw}px`;
+    stage.style.height = `${sh}px`;
+    stage.style.transform = `scale(${w / sw}, ${h / sh})`;
+  };
+  fitStage();
+  new ResizeObserver(fitStage).observe(document.body);
+  const watchRatio = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+    .addEventListener("change", () => { fitStage(); watchRatio(); }, { once: true });
+  watchRatio();
 
   document.getElementById("selectall").addEventListener("click", () => {
     const range = document.createRange();

@@ -135,6 +135,7 @@ pub struct DebugInfo {
     pub pipeline: crate::diag::Counts,
     pub unknown_ids: azalea::registry::unknown::Snapshot,
     pub worst_packet: Option<(String, u64)>,
+    pub location: Option<Box<crate::gui::debug_location::DebugLocation>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -146,6 +147,7 @@ pub enum DebugPage {
     Network,
     Workers,
     Memory,
+    Location,
     Help,
 }
 
@@ -175,7 +177,7 @@ fn rate(n: f64) -> String {
 
 pub const TEXT_COLOR: u32 = crate::text::WHITE;
 
-fn facing_towards(d: Direction) -> &'static str {
+pub(super) fn facing_towards(d: Direction) -> &'static str {
     match d {
         Direction::North => "Towards negative Z",
         Direction::South => "Towards positive Z",
@@ -186,7 +188,7 @@ fn facing_towards(d: Direction) -> &'static str {
     }
 }
 
-fn facing_from_bevy_yaw(yaw: f32) -> Direction {
+pub(super) fn facing_from_bevy_yaw(yaw: f32) -> Direction {
     let idx = (yaw / 90.0 + 0.5).floor() as i32;
     match idx.rem_euclid(4) {
         0 => Direction::North,
@@ -357,6 +359,13 @@ pub fn draw(
             ElementId::Freecam,
             line(crate::lang::tr!("hud.freecam").to_owned(), GREEN, 0.0),
         );
+    }
+
+    if !editing
+        && hud.shown(ElementId::Debug)
+        && info.debug.as_ref().is_some_and(|d| d.location.is_some())
+    {
+        lines = std::array::from_fn(|_| None);
     }
 
     let mut sizes = [None; COUNT];
@@ -696,7 +705,7 @@ fn draw_footnote(p: &mut Painter, text: &str, right_x: f32, top_y: f32) {
 
 fn sections_for<'a>(info: &'a HudInfo, d: &DebugInfo) -> Vec<(&'static str, Vec<Item<'a>>)> {
     match d.page {
-        DebugPage::Overview => overview_sections(info, d),
+        DebugPage::Overview | DebugPage::Location => overview_sections(info, d),
         DebugPage::Performance => vec![("PERFORMANCE", performance_items(info, d))],
         DebugPage::World => vec![("WORLD", world_items(info, d))],
         DebugPage::Network => vec![("NETWORK", network_items(info))],
@@ -714,6 +723,7 @@ fn help_items() -> Vec<Item<'static>> {
         row("F3+4", "Network".to_string()).into(),
         row("F3+5", "Workers".to_string()).into(),
         row("F3+6", "Memory".to_string()).into(),
+        row("F3+7", "Position and target".to_string()).into(),
         row("F3+0", "This page".to_string()).into(),
         Item::Divider,
         row("F3+H", "Advanced tooltips".to_string()).into(),

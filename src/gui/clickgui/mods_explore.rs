@@ -137,6 +137,16 @@ impl ClickGuiState {
 
             if let Some(listing) = &view.listing {
                 self.explore_h.resize(listing.mods.len(), 0.0);
+                if !listing.mods.is_empty() {
+                    cy = self.paragraph(
+                        p,
+                        ix,
+                        cy,
+                        iw,
+                        super::mods::CHAT_NOTE.get(),
+                        look.text_dim(),
+                    ) + 2.0;
+                }
                 for (i, m) in listing.mods.iter().enumerate() {
                     let (under, pressed) = self.remote_card(p, ui, m, i, ix, cy, iw, busy, active);
                     if pressed {

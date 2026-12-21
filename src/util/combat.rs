@@ -44,6 +44,94 @@ pub(crate) fn seen_percent_on_new_block(
     seen_share(chunks, center, min, max, None, center[1])
 }
 
+pub(crate) fn seen_percent_with(
+    chunks: &ChunkStorage,
+    center: [f64; 3],
+    min: [f64; 3],
+    max: [f64; 3],
+    added: BlockPos,
+) -> f32 {
+    let to = Vec3::new(center[0], center[1], center[2]);
+    let (mut hits, mut count) = (0u32, 0u32);
+    seen_points(min, max, |from| {
+        if !crosses_cell(from, to, added) && clear(chunks, from, to) {
+            hits += 1;
+        }
+        count += 1;
+    });
+    if count == 0 {
+        0.0
+    } else {
+        hits as f32 / count as f32
+    }
+}
+
+pub(crate) fn seen_points(min: [f64; 3], max: [f64; 3], mut each: impl FnMut(Vec3)) {
+    let xs = 1.0 / ((max[0] - min[0]) * 2.0 + 1.0);
+    let ys = 1.0 / ((max[1] - min[1]) * 2.0 + 1.0);
+    let zs = 1.0 / ((max[2] - min[2]) * 2.0 + 1.0);
+    if xs < 0.0 || ys < 0.0 || zs < 0.0 {
+        return;
+    }
+    let x_offset = (1.0 - (1.0 / xs).floor() * xs) / 2.0;
+    let z_offset = (1.0 - (1.0 / zs).floor() * zs) / 2.0;
+    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
+    let mut xx = 0.0;
+    while xx <= 1.0 {
+        let mut yy = 0.0;
+        while yy <= 1.0 {
+            let mut zz = 0.0;
+            while zz <= 1.0 {
+                each(Vec3::new(
+                    lerp(xx, min[0], max[0]) + x_offset,
+                    lerp(yy, min[1], max[1]),
+                    lerp(zz, min[2], max[2]) + z_offset,
+                ));
+                zz += zs;
+            }
+            yy += ys;
+        }
+        xx += xs;
+    }
+}
+
+pub(crate) fn clear(chunks: &ChunkStorage, from: Vec3, to: Vec3) -> bool {
+    clip(
+        chunks,
+        ClipContext {
+            from,
+            to,
+            block_shape_type: BlockShapeType::Collider,
+            fluid_pick_type: FluidPickType::None,
+            held_item: azalea_registry::builtin::ItemKind::Air,
+            entity: None,
+        },
+    )
+    .miss
+}
+
+pub(crate) fn crosses_cell(from: Vec3, to: Vec3, cell: BlockPos) -> bool {
+    let (a, b) = ([from.x, from.y, from.z], [to.x, to.y, to.z]);
+    let lo = [f64::from(cell.x), f64::from(cell.y), f64::from(cell.z)];
+    let (mut near, mut far) = (0.0_f64, 1.0_f64);
+    for i in 0..3 {
+        let d = b[i] - a[i];
+        if d.abs() < 1e-12 {
+            if a[i] < lo[i] || a[i] > lo[i] + 1.0 {
+                return false;
+            }
+            continue;
+        }
+        let (t0, t1) = ((lo[i] - a[i]) / d, (lo[i] + 1.0 - a[i]) / d);
+        near = near.max(t0.min(t1));
+        far = far.min(t0.max(t1));
+        if near > far {
+            return false;
+        }
+    }
+    true
+}
+
 fn seen_share(
     chunks: &ChunkStorage,
     center: [f64; 3],
@@ -52,58 +140,18 @@ fn seen_share(
     gone: Option<BlockPos>,
     floor: f64,
 ) -> f32 {
-    let xs = 1.0 / ((max[0] - min[0]) * 2.0 + 1.0);
-    let ys = 1.0 / ((max[1] - min[1]) * 2.0 + 1.0);
-    let zs = 1.0 / ((max[2] - min[2]) * 2.0 + 1.0);
-    if xs < 0.0 || ys < 0.0 || zs < 0.0 {
-        return 0.0;
-    }
-    let x_offset = (1.0 - (1.0 / xs).floor() * xs) / 2.0;
-    let z_offset = (1.0 - (1.0 / zs).floor() * zs) / 2.0;
-    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let to = Vec3::new(center[0], center[1], center[2]);
-
     let (mut hits, mut count) = (0u32, 0u32);
-    let mut xx = 0.0;
-    while xx <= 1.0 {
-        let mut yy = 0.0;
-        while yy <= 1.0 {
-            let mut zz = 0.0;
-            while zz <= 1.0 {
-                let from = Vec3::new(
-                    lerp(xx, min[0], max[0]) + x_offset,
-                    lerp(yy, min[1], max[1]),
-                    lerp(zz, min[2], max[2]) + z_offset,
-                );
-                let end = match gone {
-                    None => Some(to),
-                    Some(cell) => short_of_cell(from, to, cell),
-                };
-                let clear = from.y >= floor
-                    && end.is_none_or(|to| {
-                        clip(
-                            chunks,
-                            ClipContext {
-                                from,
-                                to,
-                                block_shape_type: BlockShapeType::Collider,
-                                fluid_pick_type: FluidPickType::None,
-                                held_item: azalea_registry::builtin::ItemKind::Air,
-                                entity: None,
-                            },
-                        )
-                        .miss
-                    });
-                if clear {
-                    hits += 1;
-                }
-                count += 1;
-                zz += zs;
-            }
-            yy += ys;
+    seen_points(min, max, |from| {
+        let end = match gone {
+            None => Some(to),
+            Some(cell) => short_of_cell(from, to, cell),
+        };
+        if from.y >= floor && end.is_none_or(|to| clear(chunks, from, to)) {
+            hits += 1;
         }
-        xx += xs;
-    }
+        count += 1;
+    });
     if count == 0 {
         0.0
     } else {

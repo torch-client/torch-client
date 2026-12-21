@@ -106,6 +106,54 @@ pub(super) fn alpha_tests(
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PassViewport {
+    scale: f32,
+    offset: [f32; 2],
+}
+
+impl PassViewport {
+    pub(crate) fn texels(self, size: [u32; 2]) -> [f32; 4] {
+        let at = |n: usize| (size[n] as f32 * self.offset[n]).trunc();
+        let extent = |n: usize| (size[n] as f32 * self.scale).trunc().max(1.0);
+        [at(0), at(1), extent(0), extent(1)]
+    }
+}
+
+pub(super) fn viewports(
+    properties: &std::collections::HashMap<String, String>,
+    notes: &mut Vec<String>,
+) -> std::collections::HashMap<String, PassViewport> {
+    let mut out = std::collections::HashMap::new();
+    for (key, value) in properties {
+        let Some(program) = key.strip_prefix("scale.") else {
+            continue;
+        };
+        let parts: Option<Vec<f32>> = value.split_whitespace().map(|v| v.parse().ok()).collect();
+        let viewport = match parts.as_deref() {
+            Some([scale]) => Some(PassViewport {
+                scale: *scale,
+                offset: [0.0; 2],
+            }),
+            Some([scale, x, y, ..]) => Some(PassViewport {
+                scale: *scale,
+                offset: [*x, *y],
+            }),
+            _ => None,
+        }
+        .filter(|v| v.scale > 0.0 && v.offset.iter().all(|o| *o >= 0.0 && o + v.scale <= 1.0));
+        match viewport {
+            Some(viewport) => {
+                out.insert(program.to_owned(), viewport);
+            }
+            None => notes.push(format!(
+                "{key} skipped: {value:?} is not a part of the screen"
+            )),
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Blend {
     pub(crate) program: Option<Option<BlendState>>,

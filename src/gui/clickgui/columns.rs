@@ -140,7 +140,7 @@ impl ClickGuiState {
             }
         }
         if hovered && let Some(cursor) = ui.mouse() {
-            self.tip = Some((m.about(), cursor.x, cursor.y));
+            self.tip = Some((m.about().into(), cursor.x, cursor.y));
         }
         hovered
     }

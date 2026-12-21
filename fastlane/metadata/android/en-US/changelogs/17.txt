@@ -1,0 +1,2 @@
+- New modules: BetterChat, NameProtect, AutoClicker, VillagerRoller, Trajectories, Keystrokes, AirJump, AutoSpear
+- Singleplayer: boats, mob spawning, recipe book clicks

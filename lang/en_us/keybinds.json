@@ -5,5 +5,7 @@
   "keybinds.pause": "Pause Menu",
   "keybinds.web_console": "Web Console (with Debug Key)",
   "keybinds.click_gui": "Click GUI",
-  "keybinds.hud_editor": "Edit HUD"
+  "keybinds.hud_editor": "Edit HUD",
+  "keybinds.category.voice_chat": "Simple Voice Chat",
+  "keybinds.voice_chat": "Voice Chat Menu"
 }

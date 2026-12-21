@@ -96,8 +96,25 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
         }
     }
 
-    let published: Vec<BossBar> = bars.iter().map(|b| b.bar.clone()).collect();
+    let published = published(&bars);
     drop(bars);
+    shared.lock().unwrap().session.boss_bars = Arc::new(published);
+}
+
+fn published(bars: &[Bar]) -> Vec<BossBar> {
+    use crate::modules::name_protect::{Place, protect};
+
+    bars.iter()
+        .map(|b| {
+            let mut bar = b.bar.clone();
+            bar.name = protect(Place::Screen, bar.name);
+            bar
+        })
+        .collect()
+}
+
+pub(crate) fn republish(shared: &SharedMutex) {
+    let published = published(&state().lock().unwrap());
     shared.lock().unwrap().session.boss_bars = Arc::new(published);
 }
 

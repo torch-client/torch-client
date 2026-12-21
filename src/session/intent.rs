@@ -31,6 +31,8 @@ pub enum InvAction {
         enabled: bool,
     },
     Close,
+    CloseWindow(i32),
+    ForgetWindow(i32),
     RunCommand(String),
     SaveHotbar(u8),
     LoadHotbar(u8),

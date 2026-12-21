@@ -95,6 +95,8 @@ pub(super) struct Pipelines {
 pub(super) struct Finals {
     last: RenderPipeline,
     pub(super) overlays: Option<OverlayPipelines>,
+    #[cfg(feature = "click_gui")]
+    esp: Option<super::esp::EspPipelines>,
 }
 
 pub(super) struct Sized {
@@ -115,6 +117,8 @@ pub(super) struct Ready<'a> {
     pub(super) install: &'a Install,
     pub(super) pipelines: &'a Pipelines,
     pub(super) last: &'a RenderPipeline,
+    #[cfg(feature = "click_gui")]
+    pub(super) esp: Option<&'a super::esp::EspPipelines>,
     pub(super) sized: &'a Sized,
 }
 
@@ -122,13 +126,12 @@ impl NativeRender {
     pub(super) fn ready(&self, format: TextureFormat) -> Option<Ready<'_>> {
         let install = self.install.as_deref()?;
         let pipelines = install.pipelines.ready()?;
-        let last = &install
+        let finals = install
             .finals
             .iter()
             .find(|(f, _)| *f == format)?
             .1
-            .ready()?
-            .last;
+            .ready()?;
         let sized = install.sized.as_ref()?;
         if install.draws_world()
             && sized
@@ -142,7 +145,9 @@ impl NativeRender {
         Some(Ready {
             install,
             pipelines,
-            last,
+            last: &finals.last,
+            #[cfg(feature = "click_gui")]
+            esp: finals.esp.as_ref(),
             sized,
         })
     }
@@ -619,6 +624,8 @@ pub(crate) fn prepare_native(
         let layout = pipelines.layouts[index].clone();
         let (device, installed) = (device.clone(), Arc::clone(&install.installed));
         let overlay = install.geometry.as_ref().map(|g| g.overlay.clone());
+        #[cfg(feature = "click_gui")]
+        let esp = install.geometry.as_ref().map(|g| g.esp.layout.clone());
         let building = Building::spawn(move || {
             let pass = &installed.built.passes[index];
             let label = pipeline_label(
@@ -636,6 +643,9 @@ pub(crate) fn prepare_native(
                 ),
                 overlays: overlay
                     .map(|overlay| overlay_pipelines(&device, &installed, &overlay, format)),
+                #[cfg(feature = "click_gui")]
+                esp: esp
+                    .map(|layout| super::esp::esp_pipelines(&device, &installed, &layout, format)),
             }
         });
         install.finals.push((format, building));

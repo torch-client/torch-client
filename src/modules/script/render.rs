@@ -4,11 +4,14 @@ use mlua::{Error, Lua, Table, UserData, UserDataMethods, Value};
 
 use super::api::Ctx;
 use super::game::game_fn;
-use crate::renderer::world_draw::{self, Label, Node, Shape};
+use crate::renderer::world_draw::{self, Image, Label, Node, Shape};
 
 const OWNER: &str = "lua";
 
 const PER_MODULE: usize = 4096;
+const IMAGES_PER_MODULE: usize = 256;
+const IMAGE_RANGE: f64 = 64.0;
+const MAX_IMAGE_SIDE: f64 = 256.0;
 const LINE_WIDTH: f64 = 0.05;
 const MAX_WIDTH: f64 = 1.0;
 const DEFAULT_COLOR: u32 = 0x40FF_FFFF;
@@ -20,6 +23,7 @@ const LABEL_SCALE_MAX: f64 = 8.0;
 enum Item {
     Node(Node),
     Label(Label),
+    Image(Image),
 }
 
 struct Entry {
@@ -67,6 +71,7 @@ pub(super) fn publish() {
     }
     let mut nodes = Vec::with_capacity(s.entries.len());
     let mut labels = Vec::new();
+    let mut images = Vec::new();
     s.entries.retain(|e| match &e.node {
         Some(Item::Node(n)) => {
             nodes.push(*n);
@@ -76,10 +81,17 @@ pub(super) fn publish() {
             labels.push(l.clone());
             true
         }
+        Some(Item::Image(i)) => {
+            if i.picture.alive() {
+                images.push(i.clone());
+            }
+            true
+        }
         None => false,
     });
     world_draw::set(OWNER, nodes);
     world_draw::set_labels(OWNER, labels);
+    world_draw::set_images(OWNER, images);
 }
 
 pub(super) fn drop_owner(owner: usize) {
@@ -116,6 +128,11 @@ impl UserData for Handle {
                     Item::Label(read_label(&spec, Some(l.clone()), "node:set")?)
                 }
                 Some(Item::Node(n)) => Item::Node(read(&spec, Some(*n), "node:set")?),
+                Some(Item::Image(_)) => {
+                    return Err(Error::runtime(
+                        "node:set: an image cannot be changed; remove it and make another",
+                    ));
+                }
                 None => return Ok(false),
             };
             e.node = Some(next);
@@ -324,7 +341,61 @@ fn width_of(spec: &Table, default: f64, what: &str) -> mlua::Result<f64> {
     }
 }
 
-fn add(ctx: &Ctx, what: &str, node: Item) -> mlua::Result<Handle> {
+const IMAGE_FIELDS: [&str; 7] = [
+    "image", "pos", "size", "rotation", "light", "alpha", "range",
+];
+
+fn read_image(spec: &Table, what: &str) -> mlua::Result<Image> {
+    known(spec, &IMAGE_FIELDS, what)?;
+    let bad = |why: String| Error::runtime(format!("{what}: {why}"));
+    let size = |v: Option<Table>| -> mlua::Result<[f32; 2]> {
+        let t = v.ok_or_else(|| bad("an image needs size, { w, h }".into()))?;
+        let side = |name: &str, i: usize| match number_at(&t, name, i)? {
+            Some(n) if n > 0.0 && n <= MAX_IMAGE_SIDE => Ok(n as f32),
+            _ => Err(bad(format!(
+                "size is {{ w, h }}, each above 0 and at most {MAX_IMAGE_SIDE} blocks"
+            ))),
+        };
+        Ok([side("w", 1)?, side("h", 2)?])
+    };
+    let mut rotation = [0.0f32; 3];
+    if let Some(t) = spec.raw_get::<Option<Table>>("rotation")? {
+        for (i, (name, slot)) in ["yaw", "pitch", "roll"]
+            .iter()
+            .zip(&mut rotation)
+            .enumerate()
+        {
+            let n = number_at(&t, name, i + 1)?.unwrap_or(0.0);
+            if !n.is_finite() {
+                return Err(bad(
+                    "rotation is { yaw, pitch, roll } in finite degrees".into()
+                ));
+            }
+            *slot = (n % 360.0) as f32;
+        }
+    }
+    let number = |k: &str, default: f64, max: f64| match spec.raw_get::<Option<f64>>(k)? {
+        None => Ok(default as f32),
+        Some(n) if (0.0..=max).contains(&n) => Ok(n as f32),
+        Some(n) => Err(bad(format!("{k} is 0 to {max}, not {n}"))),
+    };
+    Ok(Image {
+        id: 0,
+        picture: super::image::picture(&spec.raw_get("image")?, what)?,
+        pos: point(spec.raw_get("pos")?, "pos", what)?,
+        size: size(spec.raw_get("size")?)?,
+        rotation,
+        full_bright: match spec.raw_get::<Option<String>>("light")?.as_deref() {
+            None | Some("world") => false,
+            Some("full") => true,
+            Some(other) => return Err(bad(format!("light is `world` or `full`, not `{other}`"))),
+        },
+        alpha: number("alpha", 1.0, 1.0)?,
+        range: number("range", IMAGE_RANGE, 1024.0)?,
+    })
+}
+
+fn add(ctx: &Ctx, what: &str, mut node: Item) -> mlua::Result<Handle> {
     let (k, _) = ctx.caller(what)?;
     let mut s = store();
     let count = s.count(k);
@@ -336,6 +407,9 @@ fn add(ctx: &Ctx, what: &str, node: Item) -> mlua::Result<Handle> {
     *count += 1;
     s.next += 1;
     let id = s.next;
+    if let Item::Image(image) = &mut node {
+        image.id = id;
+    }
     s.entries.push(Entry {
         id,
         owner: k,
@@ -378,6 +452,31 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
         game_fn(lua, ctx, "torch.render.label", |_, ctx, spec: Table| {
             let what = "torch.render.label";
             add(ctx, what, Item::Label(read_label(&spec, None, what)?))
+        })?,
+    )?;
+    t.raw_set(
+        "image",
+        game_fn(lua, ctx, "torch.render.image", |_, ctx, spec: Table| {
+            let what = "torch.render.image";
+            let image = read_image(&spec, what)?;
+            if !image.picture.alive() {
+                return Ok((None, Some("the picture was removed".to_string())));
+            }
+            let (k, _) = ctx.caller(what)?;
+            let held = store()
+                .entries
+                .iter()
+                .filter(|e| e.owner == k && matches!(e.node, Some(Item::Image(_))))
+                .count();
+            if held >= IMAGES_PER_MODULE {
+                return Ok((
+                    None,
+                    Some(format!(
+                        "more than {IMAGES_PER_MODULE} images in one module"
+                    )),
+                ));
+            }
+            Ok((Some(add(ctx, what, Item::Image(image))?), None))
         })?,
     )?;
     t.raw_set("capture", super::capture::function(lua, ctx)?)?;

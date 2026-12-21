@@ -133,7 +133,9 @@ async fn send(socket: &mut Socket, packet: Vec<u8>) -> eyre::Result<()> {
 }
 
 async fn expect(socket: &mut Socket, opcode: u8, step: &'static str) -> eyre::Result<Reader> {
+    let asked = crate::platform::time::Instant::now();
     match crate::platform::time::timeout(STEP_TIMEOUT, reply(socket, opcode, step)).await {
+        Ok(Err(e)) if step == LOGIN_STEP => Err(explain_login_hang_up(e, asked.elapsed())),
         Ok(reply) => reply,
         Err(()) => Err(Silent::at(
             step,
@@ -151,12 +153,7 @@ async fn reply(socket: &mut Socket, opcode: u8, step: &'static str) -> eyre::Res
     loop {
         let message = match socket.recv().await {
             Ok(Some(message)) => message,
-            Ok(None) => {
-                return Err(Silent::at(
-                    step,
-                    format!("the server closed the connection before it would {step}"),
-                ));
-            }
+            Ok(None) => return Err(Silent::hung_up(step)),
             Err(e) => return Err(Silent::at(step, format!("{e:#}"))),
         };
         let payload = match message {
@@ -167,12 +164,7 @@ async fn reply(socket: &mut Socket, opcode: u8, step: &'static str) -> eyre::Res
                     format!("the server closed the connection: {reason}"),
                 ));
             }
-            Frame::Close(None) => {
-                return Err(Silent::at(
-                    step,
-                    format!("the server closed the connection before it would {step}"),
-                ));
-            }
+            Frame::Close(None) => return Err(Silent::hung_up(step)),
             Frame::Text(_) | Frame::Other => continue,
         };
         let mut reader = Reader::new(payload);
@@ -190,12 +182,52 @@ const LOGIN_STEP: &str = "accept the login request";
 struct Silent {
     step: &'static str,
     message: String,
+    hung_up: bool,
 }
 
 impl Silent {
     fn at(step: &'static str, message: String) -> eyre::Report {
-        Self { step, message }.into()
+        Self {
+            step,
+            message,
+            hung_up: false,
+        }
+        .into()
     }
+
+    fn hung_up(step: &'static str) -> eyre::Report {
+        Self {
+            step,
+            message: format!("the server closed the connection before it would {step}"),
+            hung_up: true,
+        }
+        .into()
+    }
+}
+
+const PROXY_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+const HANG_UP_FLOOR: std::time::Duration = std::time::Duration::from_secs(8);
+
+fn explain_login_hang_up(error: eyre::Report, waited: std::time::Duration) -> eyre::Report {
+    let hung_up = error
+        .downcast_ref::<Silent>()
+        .is_some_and(|silent| silent.hung_up);
+    if !hung_up || waited < HANG_UP_FLOOR {
+        return error;
+    }
+    Silent::at(
+        LOGIN_STEP,
+        format!(
+            "the server's Eaglercraft proxy did not finish the login: it hung up {:.0} seconds after \
+             the request without saying why. That is its login timeout running out ({} seconds \
+             unless the server changed it) while the game server behind it never answered. \
+             Some servers do this to every client from 1.20.2 on; a java:// address reaches \
+             the game server without that proxy.",
+            waited.as_secs_f32(),
+            PROXY_LOGIN_TIMEOUT.as_secs()
+        ),
+    )
 }
 
 impl std::fmt::Display for Silent {
@@ -322,5 +354,44 @@ impl Reader {
     fn long_str(&mut self) -> eyre::Result<String> {
         let len = self.u16()? as usize;
         Ok(String::from_utf8_lossy(self.take(len)?).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{LOGIN_STEP, Silent, explain_login_hang_up, login_stalled};
+
+    #[test]
+    fn a_late_hang_up_is_named_as_the_proxy_login_timeout() {
+        let error =
+            explain_login_hang_up(Silent::hung_up(LOGIN_STEP), Duration::from_millis(9_870));
+        let text = error.to_string();
+        assert!(text.contains("did not finish the login"), "{text}");
+        assert!(text.contains("hung up 10 seconds"), "{text}");
+        assert!(
+            login_stalled(&error),
+            "the retry must still see a stalled login"
+        );
+    }
+
+    #[test]
+    fn a_quick_hang_up_is_left_alone() {
+        let error = explain_login_hang_up(Silent::hung_up(LOGIN_STEP), Duration::from_millis(150));
+        assert_eq!(
+            error.to_string(),
+            format!("the server closed the connection before it would {LOGIN_STEP}")
+        );
+    }
+
+    #[test]
+    fn a_close_with_a_reason_is_left_alone() {
+        let message = "the server closed the connection: Server restarting (1001)".to_string();
+        let error = explain_login_hang_up(
+            Silent::at(LOGIN_STEP, message.clone()),
+            Duration::from_secs(10),
+        );
+        assert_eq!(error.to_string(), message);
     }
 }

@@ -12,6 +12,19 @@ use crate::session::{BreakingBlock, Gamemode, SharedState, TargetedBlock};
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FrameViewSystems;
 
+fn local_anim(session: &crate::session::SessionState) -> &crate::renderer::anim::HumanoidAnim {
+    #[cfg(feature = "replay")]
+    if crate::replay::play::following()
+        && let Some(crate::session::Spectate {
+            target: crate::session::SpectateTarget::Player(anim),
+            ..
+        }) = &session.spectate
+    {
+        return anim;
+    }
+    &session.local_anim
+}
+
 #[derive(Resource, Default)]
 pub struct FrameView {
     pub partial: f32,
@@ -202,7 +215,7 @@ impl FrameView {
                 self.block_entities_version = session.block_entities_version;
                 self.block_entities = session.block_entities.clone();
             }
-            self.local = session.local_anim.sample(partial);
+            self.local = local_anim(session).sample(partial);
             if self.breaking != session.breaking {
                 self.breaking = session.breaking.clone();
             }
@@ -242,6 +255,10 @@ impl FrameView {
 
     pub fn world_delta(&self, frame: f32) -> f32 {
         if !self.world_run.frozen {
+            #[cfg(feature = "replay")]
+            if crate::replay::active() {
+                return frame * 0.05 / crate::replay::play::tick_secs();
+            }
             return frame;
         }
         const MAX_DELTA: f64 = 0.25;

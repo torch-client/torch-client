@@ -1,4 +1,6 @@
 {
+  "networking.host.voice": "The voice server",
+  "networking.voice": "Voice chat, when it is on. The server you join picks it.",
   "networking.title": "Networking",
   "networking.host.server": "The server you join",
   "networking.server": "The address you typed or picked.",

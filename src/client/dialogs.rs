@@ -40,6 +40,7 @@ fn known_link_name(kind: KnownLinkKind) -> &'static str {
 
 pub(crate) fn update_tags(tags: &TagMap) {
     crate::client::recipes::set_item_tags(tags);
+    crate::client::block_tags::set(tags);
     let Some(entries) = tags.get(&azalea_registry::identifier::Identifier::new("dialog")) else {
         return;
     };
@@ -94,7 +95,11 @@ fn relay_config_packets(
                 shared.lock().unwrap().session.server_links = links(&p.links);
             }
             ClientboundConfigPacket::UpdateTags(p) => update_tags(&p.tags),
-            ClientboundConfigPacket::CustomPayload(p) => brand(shared, &p.identifier, &p.data),
+            ClientboundConfigPacket::CustomPayload(p) => {
+                #[cfg(voice_chat)]
+                crate::voice_chat::config_payload(&p.identifier.to_string(), &p.data);
+                brand(shared, &p.identifier, &p.data);
+            }
             ClientboundConfigPacket::UpdateEnabledFeatures(p) => {
                 crate::client::tracking::MINECART_IMPROVEMENTS.store(
                     has_minecart_improvements(&p.features),

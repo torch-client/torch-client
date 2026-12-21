@@ -630,6 +630,7 @@ fn esp_mesh(frame: &crate::modules::esp::EspFrame, origin: RenderOrigin) -> Mesh
     }
 
     let mut mesh = empty_esp_mesh();
+    mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(ATTRIBUTE_COLOR, VertexAttributeValues::Unorm8x4(colors));
     mesh.insert_attribute(ATTRIBUTE_PACKED, VertexAttributeValues::Uint32(packed));
@@ -789,6 +790,7 @@ fn world_draw_mesh(
         }
     }
     let mut mesh = empty_esp_mesh();
+    mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(ATTRIBUTE_COLOR, VertexAttributeValues::Unorm8x4(colors));
     mesh.insert_attribute(ATTRIBUTE_PACKED, VertexAttributeValues::Uint32(packed));
@@ -832,6 +834,51 @@ pub(super) fn update_world_draw(
         }
     }
     overlay.shown = scene;
+}
+
+#[cfg(feature = "click_gui")]
+#[derive(Resource)]
+pub(super) struct TrajectoryOverlay {
+    pub(super) tested: (Entity, Handle<Mesh>),
+    pub(super) through: (Entity, Handle<Mesh>),
+    pub(super) shown: bool,
+}
+
+#[cfg(feature = "click_gui")]
+#[allow(clippy::too_many_arguments, reason = "a Bevy system's parameters")]
+pub(super) fn update_trajectory(
+    shared: Res<super::systems::Shared>,
+    view: Res<FrameView>,
+    camera: Res<super::input::CameraView>,
+    gui: Res<crate::gui::GuiState>,
+    origin: Res<RenderOrigin>,
+    mut overlay: ResMut<TrajectoryOverlay>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut targets: Query<&mut Visibility, With<WorldDrawMarker>>,
+) {
+    let accent = gui.clickgui.look().accent();
+    let nodes =
+        crate::modules::trajectories::nodes(&view, &shared.0, camera.first_person(), accent);
+    if nodes.is_empty() && !overlay.shown {
+        return;
+    }
+    overlay.shown = !nodes.is_empty();
+    for (through, (entity, mesh)) in [
+        (false, overlay.tested.clone()),
+        (true, overlay.through.clone()),
+    ] {
+        let any = nodes.iter().any(|n| n.through == through);
+        if let Ok(mut visibility) = targets.get_mut(entity) {
+            *visibility = if any {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+        if any && let Some(mut m) = meshes.get_mut(&mesh) {
+            *m = world_draw_mesh(&nodes, through, *origin);
+        }
+    }
 }
 
 #[cfg(feature = "click_gui")]

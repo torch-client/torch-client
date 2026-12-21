@@ -1,7 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const ABI_VERSION: u32 = 4;
+use super::locate::TwLocateResult;
+#[cfg(seed_lod)]
+use super::locate::{TwSurfacePoint, TwSurfaceTile};
+
+const ABI_VERSION: u32 = 5;
 const NAME: &str = "torch_world";
 
 pub(crate) const TW_STARTING: u32 = 0;
@@ -40,19 +44,6 @@ pub(crate) struct TwLocator {
     _private: [u8; 0],
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default, Debug)]
-pub(crate) struct TwLocateResult {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-    pub chunks_checked: u32,
-}
-
-pub(crate) const TW_LOCATE_PENDING: i32 = 0;
-pub(crate) const TW_LOCATE_FOUND: i32 = 1;
-pub(crate) const TW_LOCATE_NOT_FOUND: i32 = 2;
-
 type LocatorNewFn = unsafe extern "C" fn(*const u8, usize) -> *mut TwLocator;
 type LocateStartFn =
     unsafe extern "C" fn(*mut TwLocator, *const u8, usize, u32, i32, i32, i32) -> i32;
@@ -60,6 +51,26 @@ type LocatePollFn = unsafe extern "C" fn(*mut TwLocator, *mut TwLocateResult) ->
 type LocateCancelFn = unsafe extern "C" fn(*mut TwLocator);
 type LocatorErrorFn = unsafe extern "C" fn(*mut TwLocator, *mut u8, usize) -> usize;
 type LocatorFreeFn = unsafe extern "C" fn(*mut TwLocator);
+
+#[cfg(seed_lod)]
+#[repr(C)]
+pub(crate) struct TwSurface {
+    _private: [u8; 0],
+}
+
+#[cfg(seed_lod)]
+type SurfaceNewFn = unsafe extern "C" fn(*const u8, usize) -> *mut TwSurface;
+#[cfg(seed_lod)]
+type SurfaceRequestFn = unsafe extern "C" fn(*const TwSurface, i32, i32, u32, u32) -> i32;
+#[cfg(seed_lod)]
+type SurfacePollFn =
+    unsafe extern "C" fn(*const TwSurface, *mut TwSurfaceTile, *mut TwSurfacePoint, usize) -> i32;
+#[cfg(seed_lod)]
+type SurfaceErrorFn = unsafe extern "C" fn(*const TwSurface, *mut u8, usize) -> usize;
+#[cfg(seed_lod)]
+type SurfaceBiomeFn = unsafe extern "C" fn(*const TwSurface, u32, *mut u8, usize) -> usize;
+#[cfg(seed_lod)]
+type SurfaceFreeFn = unsafe extern "C" fn(*mut TwSurface);
 
 struct Api {
     start: StartFn,
@@ -77,6 +88,18 @@ struct Api {
     locate_cancel: LocateCancelFn,
     locator_error: LocatorErrorFn,
     locator_free: LocatorFreeFn,
+    #[cfg(seed_lod)]
+    surface_new: SurfaceNewFn,
+    #[cfg(seed_lod)]
+    surface_request: SurfaceRequestFn,
+    #[cfg(seed_lod)]
+    surface_poll: SurfacePollFn,
+    #[cfg(seed_lod)]
+    surface_error: SurfaceErrorFn,
+    #[cfg(seed_lod)]
+    surface_biome: SurfaceBiomeFn,
+    #[cfg(seed_lod)]
+    surface_free: SurfaceFreeFn,
     _library: libloading::Library,
 }
 
@@ -140,6 +163,18 @@ fn open(path: &Path) -> Result<Api, String> {
             locate_cancel: symbol!("tw_locate_cancel", LocateCancelFn),
             locator_error: symbol!("tw_locator_error", LocatorErrorFn),
             locator_free: symbol!("tw_locator_free", LocatorFreeFn),
+            #[cfg(seed_lod)]
+            surface_new: symbol!("tw_surface_new", SurfaceNewFn),
+            #[cfg(seed_lod)]
+            surface_request: symbol!("tw_surface_request", SurfaceRequestFn),
+            #[cfg(seed_lod)]
+            surface_poll: symbol!("tw_surface_poll", SurfacePollFn),
+            #[cfg(seed_lod)]
+            surface_error: symbol!("tw_surface_error", SurfaceErrorFn),
+            #[cfg(seed_lod)]
+            surface_biome: symbol!("tw_surface_biome", SurfaceBiomeFn),
+            #[cfg(seed_lod)]
+            surface_free: symbol!("tw_surface_free", SurfaceFreeFn),
             _library: library,
         })
     }
@@ -307,5 +342,71 @@ impl Locator {
 impl Drop for Locator {
     fn drop(&mut self) {
         unsafe { (self.api.locator_free)(self.ptr.as_ptr()) }
+    }
+}
+
+#[cfg(seed_lod)]
+pub(crate) struct Surface {
+    api: &'static Api,
+    ptr: std::ptr::NonNull<TwSurface>,
+}
+
+#[cfg(seed_lod)]
+unsafe impl Send for Surface {}
+#[cfg(seed_lod)]
+unsafe impl Sync for Surface {}
+
+#[cfg(seed_lod)]
+impl Surface {
+    pub(crate) fn new(options: &str) -> Result<Surface, String> {
+        let api = api()?;
+        let ptr = unsafe { (api.surface_new)(options.as_ptr(), options.len()) };
+        let ptr = std::ptr::NonNull::new(ptr).ok_or("tw_surface_new refused its options")?;
+        Ok(Surface { api, ptr })
+    }
+
+    pub(crate) fn request(&self, tile: TwSurfaceTile) {
+        unsafe {
+            (self.api.surface_request)(self.ptr.as_ptr(), tile.x, tile.z, tile.step, tile.size)
+        };
+    }
+
+    pub(crate) fn poll(
+        &self,
+        cap: usize,
+    ) -> Result<Option<(TwSurfaceTile, Vec<TwSurfacePoint>)>, String> {
+        let mut tile = TwSurfaceTile::default();
+        let mut points = vec![TwSurfacePoint::default(); cap];
+        match unsafe {
+            (self.api.surface_poll)(self.ptr.as_ptr(), &mut tile, points.as_mut_ptr(), cap)
+        } {
+            0 => Ok(None),
+            1 => {
+                points.truncate((tile.size * tile.size) as usize);
+                Ok(Some((tile, points)))
+            }
+            _ => Err(self.error()),
+        }
+    }
+
+    fn error(&self) -> String {
+        let mut buf = [0u8; 512];
+        let len =
+            unsafe { (self.api.surface_error)(self.ptr.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+        String::from_utf8_lossy(&buf[..len.min(buf.len())]).into_owned()
+    }
+
+    pub(crate) fn biome(&self, id: u32) -> Option<String> {
+        let mut buf = [0u8; 128];
+        let len =
+            unsafe { (self.api.surface_biome)(self.ptr.as_ptr(), id, buf.as_mut_ptr(), buf.len()) };
+        (len > 0).then(|| String::from_utf8_lossy(&buf[..len.min(buf.len())]).into_owned())
+    }
+}
+
+#[cfg(seed_lod)]
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe { (self.api.surface_free)(self.ptr.as_ptr()) }
     }
 }

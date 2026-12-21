@@ -33,7 +33,10 @@ impl Body {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::modules) struct Target {
+    pub id: i32,
+    pub on_ground: bool,
     body: Body,
     defense: Defense,
     min: f32,
@@ -124,12 +127,14 @@ const WHY_SPOTS: usize = 12;
 
 const CELL_WEIGHS: usize = 24;
 
+#[derive(Clone)]
 pub(in crate::modules) struct Scene {
     pub targets: Vec<Target>,
     pub crystals: Vec<Crystal>,
     boxes: Vec<Obstacle>,
 }
 
+#[derive(Clone, Copy)]
 struct Obstacle {
     id: i32,
     min: [f64; 3],
@@ -184,13 +189,13 @@ impl Scene {
                 .world
                 .get::<PlayerAbsorption>(e.entity)
                 .map_or(0.0, |a| a.0);
-            targets.push((e.id, body, health + absorption));
+            targets.push((e.id, body, e.physics.on_ground(), health + absorption));
         });
 
         let equipment = crate::client::tracking::equipment().lock().unwrap();
         let targets = targets
             .into_iter()
-            .map(|(id, body, health)| {
+            .map(|(id, body, on_ground, health)| {
                 let worn = equipment.get(&id).map(|e| e.worn).unwrap_or_default();
                 let face = rules.face.is_some_and(|(at_health, at_durability)| {
                     health <= at_health
@@ -199,6 +204,8 @@ impl Scene {
                             .any(|w| w.present && w.durability * 100.0 <= at_durability)
                 });
                 Target {
+                    id,
+                    on_ground,
                     body,
                     defense: Defense::of(&worn, None),
                     min: if face {
@@ -227,6 +234,20 @@ impl Scene {
     ) -> Option<f32> {
         self.weigh_seen(me, rules, center, beat, |body| {
             seen_percent(&w.chunks, center, body.min, body.max, gone)
+        })
+    }
+
+    pub fn weigh_shielded(
+        &self,
+        w: &World,
+        me: &Me,
+        rules: &Rules,
+        center: [f64; 3],
+        added: BlockPos,
+        beat: f32,
+    ) -> Option<f32> {
+        self.weigh_seen(me, rules, center, beat, |body| {
+            combat::seen_percent_with(&w.chunks, center, body.min, body.max, added)
         })
     }
 
@@ -323,6 +344,18 @@ impl Scene {
             Some(own) => Some(Why::Risky(own)),
             None => most.map(Why::Weak),
         }
+    }
+
+    pub fn moved(&self, to: impl Fn(i32, &Body) -> Body) -> Scene {
+        let mut scene = self.clone();
+        for t in &mut scene.targets {
+            t.body = to(t.id, &t.body);
+        }
+        scene
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = (i32, Body, bool)> + '_ {
+        self.targets.iter().map(|t| (t.id, t.body, t.on_ground))
     }
 
     pub fn feet(&self) -> impl Iterator<Item = [f64; 3]> + '_ {

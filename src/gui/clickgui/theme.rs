@@ -124,6 +124,8 @@ pub const TEXT_DIM: u32 = 0x77_77_77;
 pub const TEXT_TITLE_L: u32 = 0x14_14_16;
 pub const TEXT_L: u32 = 0x36_36_3A;
 pub const TEXT_DIM_L: u32 = 0x86_86_8C;
+pub const TEXT_CLASH: u32 = 0xC0_A8_78;
+pub const TEXT_CLASH_L: u32 = 0x7A_5C_24;
 
 pub const ROW_HOVER_L: u32 = 0x1F_00_00_00;
 pub const TRACK_L: u32 = 0xFF_C4_C0_B8;

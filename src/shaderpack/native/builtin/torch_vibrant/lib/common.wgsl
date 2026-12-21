@@ -1,14 +1,15 @@
 const PI: f32 = 3.14159265;
 const TAU: f32 = 6.28318531;
 
-const SUN_GAIN: f32 = 1.60;
-const AMBIENT_GAIN: f32 = 0.31;
+const SUN_GAIN: f32 = 2.00;
+const AMBIENT_GAIN: f32 = 0.60;
 const BLOCK_GAIN: f32 = 2.20;
 const AMBIENT_SHADE_MIX: f32 = 0.55;
 const GROUND_TINT: vec3<f32> = vec3<f32>(0.85, 0.80, 0.68);
 
 const EMISSIVE_GAIN: f32 = 2.60;
 const SSS_GAIN: f32 = 2.20;
+const LAVA_GAIN: f32 = 1.60;
 
 const ROUGH_BLOCK: f32 = 0.86;
 const ROUGH_WATER: f32 = 0.05;

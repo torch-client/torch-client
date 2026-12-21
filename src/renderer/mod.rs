@@ -53,7 +53,7 @@ pub mod item_activation;
 pub mod item_assets;
 pub mod lighter;
 pub mod lightmap;
-#[cfg(feature = "render_lod")]
+#[cfg(seed_lod)]
 pub mod lod;
 pub mod maps;
 mod mesh;
@@ -81,8 +81,6 @@ pub mod ssaa;
 pub mod systems;
 pub mod terrain;
 pub mod terrain_pool;
-#[cfg(feature = "render_lod")]
-pub mod tile_colors;
 pub mod timeline;
 pub mod visgraph;
 #[cfg(target_arch = "wasm32")]
@@ -90,6 +88,8 @@ pub mod warmup;
 pub mod weather;
 pub mod world_border;
 pub mod world_draw;
+#[cfg(lua_mods)]
+pub mod world_images;
 pub mod world_text;
 
 pub use anim::{AnimInput, Armor, HeldItem, HumanoidAnim};

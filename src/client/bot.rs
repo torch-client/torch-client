@@ -75,10 +75,12 @@ async fn run_client(
         .add_plugins(crate::play::piston_push::PistonPushPlugin)
         .add_plugins(no_fall::NoFallPlugin)
         .add_plugins(crate::play::criticals::CriticalsPlugin)
+        .add_plugins(crate::play::auto_spear::AutoSpearPlugin)
         .add_plugins(crate::play::vclip::VClipPlugin)
         .add_plugins(crate::play::dash::DashPlugin)
         .add_plugins(crate::play::riding::RidingPlugin)
         .add_plugins(crate::play::speed::SpeedPlugin)
+        .add_plugins(crate::play::air_jump::AirJumpPlugin)
         .add_plugins(crate::play::velocity::VelocityPlugin)
         .add_plugins(|app: &mut azalea::app::App| {
             app.add_systems(
@@ -459,7 +461,7 @@ pub(crate) fn start_transfer() {
     let transfer = shared.lock().unwrap().transfer.take_if(|t| t.ready);
     let Some(transfer) = transfer else { return };
     let address = crate::platform::address::transfer_name(&transfer.host, transfer.port);
-    if let Err(reason) = start(address, Some(transfer), false) {
+    if let Err(reason) = start(address, Some(transfer), false, false) {
         log_warn!("net", "the transfer was not started: {reason}");
     }
 }
@@ -518,17 +520,22 @@ pub(crate) fn start_bot(address: String) -> Result<(), String> {
         }
         return Err(reason);
     }
-    start(address, None, false)
+    start(address, None, false, false)
+}
+
+#[cfg(feature = "lan_discovery")]
+pub(crate) fn start_lan(address: String) -> Result<(), String> {
+    start(address, None, false, true)
 }
 
 #[cfg(singleplayer)]
 pub(crate) fn start_local(name: String) -> Result<(), String> {
-    start(name, None, true)
+    start(name, None, true, false)
 }
 
 #[cfg(feature = "replay")]
 pub(crate) fn start_replay() -> Result<(), String> {
-    start(crate::replay::VIEWER_NAME.to_owned(), None, true)
+    start(crate::replay::VIEWER_NAME.to_owned(), None, true, false)
 }
 
 #[cfg(feature = "replay")]
@@ -540,6 +547,7 @@ fn start(
     address: String,
     transfer: Option<Box<crate::session::Transfer>>,
     local: bool,
+    lan: bool,
 ) -> Result<(), String> {
     if BOT_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         log_warn!(
@@ -701,6 +709,11 @@ fn start(
             #[cfg(feature = "online_mode")]
             let account = match fetched {
                 Ok(account) => account,
+                Err(reason) if lan => {
+                    log_warn!("net", "joining the LAN world without a session: {reason}");
+                    let name = crate::gui::accountlist::active_username().unwrap_or_else(username);
+                    Account::offline(&name)
+                }
                 Err(reason) => {
                     log_error!("net", "{reason}");
                     if let Some(shared) = SHARED.get() {
@@ -776,12 +789,12 @@ fn start(
                     }
                 };
                 let cookies = azalea::cookies::ServerCookies { map: cookies };
-                if !arm_connection(generation, Some(cookies), false) {
+                if !arm_connection(generation, Some(cookies), false, false) {
                     return;
                 }
                 run_client(account, &resolved, generation, false, false).await
             } else if local {
-                if !arm_connection(generation, None, true) {
+                if !arm_connection(generation, None, true, false) {
                     return;
                 }
                 let resolved = azalea_protocol::address::ResolvedAddr {
@@ -793,7 +806,7 @@ fn start(
                 };
                 run_client(account, &resolved, generation, false, true).await
             } else {
-                if !arm_connection(generation, None, bridged.is_some()) {
+                if !arm_connection(generation, None, bridged.is_some(), lan) {
                     return;
                 }
                 match &bridged {
@@ -828,6 +841,7 @@ fn arm_connection(
     generation: u64,
     cookies: Option<azalea::cookies::ServerCookies>,
     use_transport: bool,
+    lan: bool,
 ) -> bool {
     let Some(shared) = SHARED.get() else {
         return false;
@@ -838,6 +852,7 @@ fn arm_connection(
     }
     *azalea::join::NEXT_TRANSFER.lock() = cookies;
     azalea::join::USE_TRANSPORT.store(use_transport, std::sync::atomic::Ordering::SeqCst);
+    azalea::join::LAN_SERVER.store(lan, std::sync::atomic::Ordering::SeqCst);
     true
 }
 
@@ -1032,6 +1047,8 @@ fn reset_side_tables(blocking: bool) {
     crate::modules::fake_player::disconnected();
     #[cfg(feature = "world_download")]
     crate::modules::world_download::disconnected();
+    #[cfg(voice_chat)]
+    crate::voice_chat::disconnected();
     if blocking {
         reset_chunk_tracking();
     } else {
@@ -1105,6 +1122,7 @@ fn reset_side_tables(blocking: bool) {
     blockentities::feed::reset();
     crate::play::dialog::clear_tags();
     crate::client::recipes::clear_item_tags();
+    crate::client::block_tags::clear();
     crate::client::packets::reset_unsecure_warning();
     crate::client::packets::reset_bad_light_layers();
     tick::reset_movement_warning();

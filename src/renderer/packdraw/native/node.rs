@@ -104,6 +104,7 @@ fn post_only_frame(
         pipelines,
         last,
         sized,
+        ..
     }: Ready<'_>,
     render_context: &mut RenderContext,
 ) {

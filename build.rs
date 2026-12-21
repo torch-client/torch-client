@@ -30,9 +30,22 @@ fn main() {
         println!("cargo::rustc-cfg=lua_mods");
     }
 
+    println!("cargo::rustc-check-cfg=cfg(voice_chat)");
+    if std::env::var_os("CARGO_FEATURE_VOICE_CHAT").is_some() && arch != "wasm32" && os != "android"
+    {
+        println!("cargo::rustc-cfg=voice_chat");
+    }
+
     println!("cargo::rustc-check-cfg=cfg(singleplayer)");
     if std::env::var_os("CARGO_FEATURE_SINGLEPLAYER").is_some() {
         println!("cargo::rustc-cfg=singleplayer");
+    }
+
+    println!("cargo::rustc-check-cfg=cfg(seed_lod)");
+    if std::env::var_os("CARGO_FEATURE_RENDER_LOD").is_some()
+        && std::env::var_os("CARGO_FEATURE_SINGLEPLAYER").is_some()
+    {
+        println!("cargo::rustc-cfg=seed_lod");
     }
 
     println!("cargo::rustc-check-cfg=cfg(self_update)");

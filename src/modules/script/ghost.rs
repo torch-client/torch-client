@@ -637,7 +637,7 @@ fn add(lua: &Lua, ctx: &Ctx, spec: Table) -> mlua::Result<(Handle, Table)> {
         Some(b) if b.fract() == 0.0 && (1.0..=32.0).contains(&b) => Some(b as u32),
         Some(b) => return Err(Error::runtime(format!("{what}: bits is 1 to 32, not {b}"))),
     };
-    let spanning = spec.raw_get::<Option<bool>>("spanning")?.unwrap_or(false);
+    let spanning = spec.raw_get::<Option<bool>>("spanning")?.unwrap_or(true);
     let Some(ud) = spec.raw_get::<Option<AnyUserData>>("blocks")? else {
         return Err(Error::runtime(format!(
             "{what}: blocks is an array handle from torch.nbt"

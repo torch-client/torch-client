@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering::Relaxed};
 
 use azalea::Client;
 use azalea::ecs::entity::Entity as AzEntity;
@@ -118,6 +118,7 @@ pub fn request(r: Request) {
 
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 static METER: Mutex<Meter> = Mutex::new(Meter::NEW);
+static EXTRA_ENDS: AtomicU32 = AtomicU32::new(0);
 static BLASTS: Mutex<Vec<(Vec3, f32)>> = Mutex::new(Vec::new());
 
 fn is_dummy(id: i32) -> bool {
@@ -209,6 +210,12 @@ impl Meter {
             ServerboundGamePacket::MovePlayerStatusOnly(p) => self.moved(None, p.flags.on_ground),
             ServerboundGamePacket::ClientTickEnd(_) => {
                 self.positions = 0;
+                if EXTRA_ENDS
+                    .fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    return true;
+                }
                 self.charge = self.charge.saturating_add(1);
                 let slot = self.slot.unwrap_or(0);
                 let kind = self.kinds[usize::from(slot.min(8))];
@@ -270,6 +277,12 @@ pub fn install() {
     let _ = azalea::packet::game::set_outgoing_game_filter(outgoing);
 }
 
+pub(crate) fn extra_tick_end() {
+    if COUNT.load(Relaxed) > 0 {
+        EXTRA_ENDS.fetch_add(1, Relaxed);
+    }
+}
+
 pub(crate) fn incoming(packet: &ClientboundGamePacket) {
     if COUNT.load(Relaxed) == 0 {
         return;
@@ -292,6 +305,7 @@ pub(crate) fn names() -> Vec<String> {
 
 fn forget() {
     COUNT.store(0, Relaxed);
+    EXTRA_ENDS.store(0, Relaxed);
     *METER.lock().unwrap() = Meter::NEW;
     BLASTS.lock().unwrap().clear();
     NAMES.lock().unwrap().clear();

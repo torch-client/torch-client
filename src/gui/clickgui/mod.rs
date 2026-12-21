@@ -12,10 +12,13 @@ mod panel;
 mod picker;
 pub(crate) mod theme;
 
+use std::borrow::Cow;
+
 use bevy::prelude::Vec2;
 
 use crate::gui::keybinds::Bound;
 use crate::lang::Key;
+use crate::modules::better_chat;
 use crate::modules::list::BitList;
 use crate::modules::registry::{
     Category, Kind, Mode, ModuleIx, SettingDef, module, module_count, option_label,
@@ -217,6 +220,11 @@ const CFG: &[CfgRow] = &[
         label: Key::of("clickgui.config.smooth_rotations"),
         field: |l| &mut l.smooth_rotations,
     },
+    CfgRow::Toggle {
+        name: "Module feedback",
+        label: Key::of("clickgui.config.module_feedback"),
+        field: |l| &mut l.module_feedback,
+    },
     #[cfg(feature = "audio")]
     CfgRow::Toggle {
         name: "UI Sounds",
@@ -253,6 +261,7 @@ pub(crate) struct Look {
     scrim: bool,
     attack_friends: bool,
     smooth_rotations: bool,
+    module_feedback: bool,
     #[cfg(feature = "audio")]
     ui_sounds: bool,
     #[cfg(feature = "audio")]
@@ -278,6 +287,7 @@ impl Default for Look {
             scrim: true,
             attack_friends: false,
             smooth_rotations: true,
+            module_feedback: false,
             #[cfg(feature = "audio")]
             ui_sounds: false,
             #[cfg(feature = "audio")]
@@ -431,6 +441,14 @@ impl Look {
             theme::TEXT_DIM_L
         } else {
             theme::TEXT_DIM
+        }
+    }
+
+    fn text_clash(self) -> u32 {
+        if self.light() {
+            theme::TEXT_CLASH_L
+        } else {
+            theme::TEXT_CLASH
         }
     }
 
@@ -726,6 +744,7 @@ impl Pane<'_> {
 
 struct Ui<'a> {
     pane: Pane<'a>,
+    binds: &'a crate::gui::keybinds::KeyBinds,
     vw: f32,
     vh: f32,
 }
@@ -789,7 +808,7 @@ pub struct ClickGuiState {
     owner: KeyOwner,
     overlay: Option<Overlay>,
     overlay_win: Panel,
-    tip: Option<(&'static str, f32, f32)>,
+    tip: Option<(Cow<'static, str>, f32, f32)>,
     tip_lines: Vec<(usize, usize)>,
     capture_rect: Option<(f32, f32, f32, f32)>,
     placed: bool,
@@ -814,6 +833,7 @@ impl Default for ClickGuiState {
             .map_or((Look::default(), false), |text| Look::from_json(&text));
         crate::modules::friends::set_attack(look.attack_friends);
         crate::renderer::input::set_smooth_rotations(look.smooth_rotations);
+        crate::modules::commands::set_feedback(look.module_feedback);
         crate::modules::friends::load();
         ClickGuiState {
             look,
@@ -879,7 +899,12 @@ impl Default for ClickGuiState {
     }
 }
 
-pub fn draw(p: &mut Painter, st: &mut ClickGuiState, ctx: &ScreenCtx) {
+pub fn draw(
+    p: &mut Painter,
+    st: &mut ClickGuiState,
+    binds: &crate::gui::keybinds::KeyBinds,
+    ctx: &ScreenCtx,
+) {
     if !st.dragging_scale() {
         st.applied = st.look.scale.clamp(SCALE_MIN, SCALE_MAX);
     }
@@ -889,6 +914,7 @@ pub fn draw(p: &mut Painter, st: &mut ClickGuiState, ctx: &ScreenCtx) {
             input: ctx.input,
             mouse: ctx.mouse().map(|m| m / s),
         },
+        binds,
         vw: ctx.vw / s,
         vh: ctx.vh / s,
     };
@@ -1005,12 +1031,12 @@ impl ClickGuiState {
     }
 
     fn tooltip(&mut self, p: &mut Painter, ui: &Ui) {
-        let Some((text, mx, my)) = self.tip else {
+        let Some((text, mx, my)) = self.tip.take() else {
             return;
         };
         let look = self.look;
         let inner = TIP_W - 2.0 * TIP_PAD;
-        self.wrap(p, text, inner);
+        self.wrap(p, &text, inner);
         let lines = self.tip_lines.len() as f32;
         let w = TIP_W;
         let h = 2.0 * TIP_PAD + lines * TIP_LINE;
@@ -1396,7 +1422,8 @@ impl ClickGuiState {
                 };
                 f.text.focused = true;
                 if f.text.handle_input(ui.input) {
-                    store().set_text_at(f.slot as usize, &f.text.text);
+                    let slot = f.slot as usize;
+                    store().set_text_at(slot, better_chat::to_store(slot, &f.text.text));
                 }
             }
             Keys::Number => {
@@ -1728,7 +1755,7 @@ impl ClickGuiState {
             && self.dropdown != Some(Control::BarProfile)
             && let Some(cursor) = ui.mouse()
         {
-            self.tip = Some((PROFILE_TIP.get(), cursor.x, cursor.y));
+            self.tip = Some((PROFILE_TIP.get().into(), cursor.x, cursor.y));
         }
         self.record(Focus::Bar, 0.0, 0.0, ui.vw, GAP + TOP_H);
         if self.dropdown == Some(Control::BarProfile) {
@@ -1915,7 +1942,7 @@ impl ClickGuiState {
             let about = d.about();
             if !about.is_empty() && self.hint(ui, x, sy, w, row_h, active) {
                 if let Some(cursor) = ui.mouse() {
-                    self.tip = Some((about, cursor.x, cursor.y));
+                    self.tip = Some((about.into(), cursor.x, cursor.y));
                 }
             }
             let name = d.label();
@@ -2006,7 +2033,7 @@ impl ClickGuiState {
                 }
                 (Kind::Key { .. }, Some(Value::Key(bound))) => {
                     let target = BindTarget::Setting(slot as u16);
-                    self.bind_button(p, ui, ix, sy, iw, name, target, bound, active);
+                    self.bind_button(p, ui, ix, sy, iw, name, target, bound, None, active);
                 }
                 (
                     Kind::Button {
@@ -2081,7 +2108,10 @@ impl ClickGuiState {
     fn set_text(&mut self, slot: u16, text: &str) {
         store().set_text_at(slot as usize, text);
         if let Some(f) = self.owner.field_on(slot) {
-            f.text.set_text(text);
+            match better_chat::followed_name(slot as usize) {
+                Some(name) => f.text.set_text(&name),
+                None => f.text.set_text(text),
+            }
         }
         if let Some(Overlay::Editor(e)) = self.overlay.as_mut()
             && e.slot == slot
@@ -2666,6 +2696,7 @@ impl ClickGuiState {
             self.saved = now;
             crate::modules::friends::set_attack(self.look.attack_friends);
             crate::renderer::input::set_smooth_rotations(self.look.smooth_rotations);
+            crate::modules::commands::set_feedback(self.look.module_feedback);
             *PENDING_LOOK.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(self.look.to_json(self.scale_set));
         }
@@ -2917,7 +2948,10 @@ impl ClickGuiState {
         let mine = self.owner.field_on(slot).is_some();
         if !mine && self.press(ui, x, fy, w, FIELD_H, active) {
             let mut text = TextBox::pinned(max_len, "");
-            store().with_text(slot as usize, |t| text.set_text(t));
+            match better_chat::followed_name(slot as usize) {
+                Some(name) => text.set_text(&name),
+                None => store().with_text(slot as usize, |t| text.set_text(t)),
+            }
             self.owner = KeyOwner::Field(FieldEdit { slot, text });
         } else if active && ui.input.left_click && !hovered && mine {
             self.owner = KeyOwner::None;
@@ -2940,6 +2974,14 @@ impl ClickGuiState {
             );
             f.text
                 .draw(p, x + 4.0, text_y(fy, FIELD_H), w - 8.0, FIELD_H);
+        } else if let Some(name) = better_chat::followed_name(slot as usize) {
+            p.text_plain(
+                &name,
+                x + 4.0,
+                text_y(fy, FIELD_H),
+                look.text_title(),
+                look.shadow,
+            );
         } else {
             let shadow = look.shadow;
             store().with_text(slot as usize, |t| {
@@ -2966,7 +3008,18 @@ impl ClickGuiState {
     ) {
         let bound = store().bind(id);
         let name = crate::lang::tr!("clickgui.bind");
-        self.bind_button(p, ui, x, y, w, name, BindTarget::Module(id), bound, active);
+        self.bind_button(
+            p,
+            ui,
+            x,
+            y,
+            w,
+            name,
+            BindTarget::Module(id),
+            bound,
+            ui.binds.game_use(bound),
+            active,
+        );
 
         let rx = x + w + 2.0;
         if self.revert(
@@ -2995,6 +3048,7 @@ impl ClickGuiState {
         name: &str,
         target: BindTarget,
         bound: Bound,
+        clash: Option<&'static str>,
         active: bool,
     ) {
         let look = self.look;
@@ -3010,6 +3064,12 @@ impl ClickGuiState {
         let hovered = self.lit(ui, bx, y, bw, BIND_H - 1.0, active);
         if capturing {
             self.capture_rect = Some((bx, y, bw, BIND_H - 1.0));
+        } else if hovered
+            && let Some(other) = clash
+            && let Some(cursor) = ui.mouse()
+        {
+            let tip = crate::lang::trf!("clickgui.bind.also", other);
+            self.tip = Some((tip.into(), cursor.x, cursor.y));
         }
 
         let name_argb = match target {
@@ -3039,6 +3099,8 @@ impl ClickGuiState {
                 theme::TEXT_ON
             } else if bound == Bound::Unbound {
                 look.text_dim()
+            } else if clash.is_some() {
+                look.text_clash()
             } else {
                 look.text()
             },

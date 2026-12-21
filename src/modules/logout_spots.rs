@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use azalea_protocol::packets::game::ClientboundGamePacket;
 
+use super::name_protect::{Place, alias};
 use super::registry::{Id, logout_spots as setting};
 use super::{Edge, Phase, store};
 use crate::lang::trf;
@@ -268,7 +269,11 @@ fn draw() {
             };
             labels.push(Label {
                 pos: [x, y + height + 0.5, z],
-                text: Arc::from(seen.name.as_str()),
+                text: Arc::from(
+                    alias(Place::Tags, &seen.name)
+                        .as_deref()
+                        .unwrap_or(&seen.name),
+                ),
                 sub: Arc::from(sub),
                 focus: Arc::from(""),
                 distance: true,

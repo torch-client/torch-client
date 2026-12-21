@@ -6,6 +6,7 @@ use azalea_registry::identifier::Identifier;
 use super::parse::{Context, Parse, SELECTORS, parse_argument};
 use super::suggestion::{Range, Suggestion, Suggestions};
 use super::tree::{CommandTree, NodeKind, Provider};
+use crate::session::CrosshairBlock;
 
 macro_rules! registry_ids {
     ($ty:ty) => {
@@ -19,6 +20,7 @@ macro_rules! registry_ids {
 pub struct Source {
     pub player_names: Vec<String>,
     pub custom_completions: Vec<String>,
+    pub crosshair: Option<CrosshairBlock>,
 }
 
 impl Source {
@@ -162,12 +164,13 @@ fn argument_candidates(
                 suggest(lower, players.chain(SELECTORS))
             }
         }
-        BrigadierParser::Vec3 | BrigadierParser::BlockPos => {
-            suggest(lower, coordinate_candidates(parser, remaining, 3))
-        }
-        BrigadierParser::ColumnPos | BrigadierParser::Vec2 => {
-            suggest(lower, coordinate_candidates(parser, remaining, 2))
-        }
+        BrigadierParser::Vec3
+        | BrigadierParser::BlockPos
+        | BrigadierParser::ColumnPos
+        | BrigadierParser::Vec2 => suggest(
+            lower,
+            coordinate_candidates(parser, remaining, source.crosshair),
+        ),
         BrigadierParser::ItemStack => Candidates::Values(suggest_resource(lower, item_ids())),
         BrigadierParser::ItemPredicate => tag_or(lower, remaining, item_ids()),
         BrigadierParser::BlockState => Candidates::Values(suggest_resource(lower, block_ids())),
@@ -335,22 +338,50 @@ fn suggest_resource<'a>(lower: &str, ids: impl Iterator<Item = &'a str>) -> Vec<
     .collect()
 }
 
-fn coordinate_candidates(parser: &BrigadierParser, current: &str, axes: usize) -> Vec<String> {
-    let axis = if current.starts_with('^') { "^" } else { "~" };
-    let mut out = Vec::new();
-    if current.is_empty() {
-        for n in 1..=axes {
-            out.push(vec![axis; n].join(" "));
-        }
-    } else {
-        let fields: Vec<&str> = current.split(' ').collect();
-        if fields.len() < axes {
-            let mut acc = fields.join(" ");
-            for _ in fields.len()..axes {
-                acc.push(' ');
-                acc.push_str(axis);
-                out.push(acc.clone());
+fn text_coordinates(
+    parser: &BrigadierParser,
+    current: &str,
+    crosshair: Option<CrosshairBlock>,
+) -> Vec<String> {
+    let [x, y, z] = match crosshair {
+        _ if current.starts_with('^') => ["^"; 3].map(str::to_string),
+        None => ["~"; 3].map(str::to_string),
+        Some(hit) => match parser {
+            BrigadierParser::BlockPos | BrigadierParser::ColumnPos => {
+                hit.pos.map(|v| v.to_string())
             }
+            _ => hit
+                .at
+                .map(|v| format!("{:.2}", (v * 100.0).round() / 100.0)),
+        },
+    };
+    match parser {
+        BrigadierParser::ColumnPos | BrigadierParser::Vec2 => vec![x, z],
+        _ => vec![x, y, z],
+    }
+}
+
+fn coordinate_candidates(
+    parser: &BrigadierParser,
+    current: &str,
+    crosshair: Option<CrosshairBlock>,
+) -> Vec<String> {
+    let axes = text_coordinates(parser, current, crosshair);
+    let typed = current.trim_end_matches(' ');
+    let fields = if typed.is_empty() {
+        0
+    } else {
+        typed.split(' ').count()
+    };
+    let mut out = Vec::new();
+    if fields > 0 || current.is_empty() {
+        let mut acc = typed.to_string();
+        for axis in axes.iter().skip(fields) {
+            if !acc.is_empty() {
+                acc.push(' ');
+            }
+            acc.push_str(axis);
+            out.push(acc.clone());
         }
     }
     let full: Vec<char> = out.last().map(|s| s.chars().collect()).unwrap_or_default();

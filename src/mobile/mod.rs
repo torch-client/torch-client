@@ -326,6 +326,7 @@ fn mobile_input(
                 Control::Pad(Cell::Pause) => nav = Some(Screen::Pause),
                 Control::Pad(Cell::Jump) => {
                     crate::modules::auto_wind_charge::tap(now);
+                    crate::modules::air_jump::tap();
                     fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs);
                 }
                 Control::Pad(Cell::SneakToggle) if sneak_hold => {}
@@ -346,6 +347,7 @@ fn mobile_input(
                 Control::Key(key) => match key {
                     Key::Jump => {
                         crate::modules::auto_wind_charge::tap(now);
+                        crate::modules::air_jump::tap();
                         fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs);
                     }
                     Key::Sneak if sneak_hold || was_flying => {}
@@ -700,6 +702,8 @@ fn close_target(gui: &mut GuiState) -> Screen {
         Screen::VideoSettings | Screen::Controls | Screen::GameSettings | Screen::ManageStorage => {
             Screen::Options
         }
+        #[cfg(feature = "render_lod")]
+        Screen::LodOptions => Screen::VideoSettings,
         Screen::MouseSettings => Screen::Controls,
         #[cfg(feature = "gamepad")]
         Screen::GamepadSettings => Screen::Controls,

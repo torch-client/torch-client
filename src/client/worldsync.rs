@@ -30,8 +30,6 @@ pub(crate) fn install_block_change_hook() {
                 crate::modules::script::ghost::block_changed(pos.x, pos.y, pos.z);
                 crate::modules::script::block_changed(pos.x, pos.z);
             }
-            #[cfg(feature = "render_lod")]
-            crate::client::lod::note_column(pos.x >> 4, pos.z >> 4);
             let (Some(world), Some(q)) = (current_world().lock().unwrap().clone(), CHUNK_Q.get())
             else {
                 return;
@@ -78,7 +76,6 @@ global! {
 pub(crate) fn light_map() -> Arc<parking_lot::RwLock<lighting::LightMap>>
 }
 
-#[cfg(any(feature = "audio", lua_mods))]
 pub(crate) fn light_at(x: i32, y: i32, z: i32) -> Option<(u8, u8)> {
     let map = light_map().read();
     map.is_lit(lighting::SectionPos::of_block(x, y, z).column())
@@ -959,14 +956,12 @@ pub(crate) fn note_chunk_received(
         crate::modules::script::chunk_arrived(cx, cz);
     }
     log_debug!("chunks", "received column {cx},{cz}");
-    #[cfg(feature = "render_lod")]
-    crate::client::lod::note_column(cx, cz);
     note_arrival(cx, cz);
     let mut received = received_chunks().lock().unwrap();
     let resent = !received.insert((cx, cz));
     let mut meshed = meshed_chunks().lock().unwrap();
     #[cfg(feature = "render_lod")]
-    if crate::client::lod::cache::reclaim(cx, cz) {
+    if crate::client::chunk_cache::reclaim(cx, cz) {
         meshed.remove(&(cx, cz));
     }
     let resend = resent && meshed.contains(&(cx, cz));
@@ -1036,10 +1031,6 @@ pub(crate) fn note_biomes_changed(
         return;
     }
     bump_chunk_generation();
-    #[cfg(feature = "render_lod")]
-    for data in &loaded {
-        crate::client::lod::note_column(data.pos.x, data.pos.z);
-    }
     if crate::client::mesh_worker::forward_biomes(&world.shared, &loaded) {
         return;
     }
@@ -1192,7 +1183,8 @@ pub(crate) fn mesh_job_lost(
         epoch,
         attempt,
     } = job;
-    if column_kept_by_lod(cx, cz) {
+    #[cfg(feature = "render_lod")]
+    if crate::client::chunk_cache::is_cached(cx, cz) {
         return;
     }
     let present = world
@@ -1259,7 +1251,8 @@ pub(crate) fn mesh_worker_lost(cx: i32, cz: i32) {
     let Some(world) = current_world().lock().unwrap().clone() else {
         return;
     };
-    if column_kept_by_lod(cx, cz) {
+    #[cfg(feature = "render_lod")]
+    if crate::client::chunk_cache::is_cached(cx, cz) {
         return;
     }
     let present = world
@@ -1316,16 +1309,6 @@ pub(crate) fn mesh_worker_lost(cx: i32, cz: i32) {
     }
 }
 
-#[cfg(feature = "render_lod")]
-pub(crate) fn column_kept_by_lod(cx: i32, cz: i32) -> bool {
-    crate::client::lod::cache::is_cached(cx, cz)
-}
-
-#[cfg(not(feature = "render_lod"))]
-pub(crate) fn column_kept_by_lod(_cx: i32, _cz: i32) -> bool {
-    false
-}
-
 pub(crate) fn drop_maps(shared: &SharedMutex) {
     reset_maps();
     let mut s = shared.lock().unwrap();
@@ -1353,7 +1336,7 @@ pub(crate) fn reset_level(world: &azalea::local_player::WorldHolder, shared: &Sh
     }
     blockentities::feed::reset();
     #[cfg(feature = "render_lod")]
-    crate::client::lod::reset();
+    crate::client::chunk_cache::reset();
     let mut s = shared.lock().unwrap();
     s.session.block_entities = Default::default();
     s.session.block_entities_version = s.session.block_entities_version.wrapping_add(1);

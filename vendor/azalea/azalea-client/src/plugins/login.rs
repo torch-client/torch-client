@@ -42,7 +42,20 @@ fn handle_receive_hello_event(
         None
     };
 
-    let task = task_pool.spawn(async { auth_with_account(account, packet, connect_opts).await });
+    let lan = crate::join::LAN_SERVER.load(std::sync::atomic::Ordering::SeqCst);
+    let task = task_pool.spawn(async move {
+        if !(lan && packet.should_authenticate) {
+            return auth_with_account(account, packet, connect_opts).await;
+        }
+        match auth_with_account(account.clone(), packet.clone(), connect_opts).await {
+            Err(err) => {
+                warn!("Authentication failed: {err}");
+                let packet = ClientboundHello { should_authenticate: false, ..packet };
+                auth_with_account(account, packet, None).await
+            }
+            ok => ok,
+        }
+    });
     commands.entity(client).insert(AuthTask(task));
 }
 

@@ -61,17 +61,13 @@ const FILL_QUADS: u32 = 32u;
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 @group(0) @binding(4) var<uniform> cull: CullView;
 
-fn in_frustum(lo: vec3<f32>, hi: vec3<f32>, section: vec3<f32>) -> bool {
+fn in_frustum(lo: vec3<f32>, hi: vec3<f32>) -> bool {
     if (cull.flags & VIEW_WITHIN) != 0u
         && (any(hi < cull.within_min.xyz) || any(lo > cull.within_max.xyz)) {
         return false;
     }
     if (cull.flags & VIEW_FOG) != 0u {
-#ifdef LOD_REAL_CUT
-        let d = min(max(cull.fog.xyz, section), section + vec3(16.0)) - cull.fog.xyz;
-#else
         let d = min(max(cull.fog.xyz, lo), hi) - cull.fog.xyz;
-#endif
         if (max(length(d.xz), abs(d.y)) > cull.fog.w) {
             return false;
         }
@@ -224,7 +220,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let base = vec3<f32>(m.origin - cull.origin.xyz);
         let lo = base + m.min;
         let hi = base + m.max;
-        inside = in_frustum(lo, hi, base);
+        inside = in_frustum(lo, hi);
         mask = face_mask(lo, hi);
     }
 

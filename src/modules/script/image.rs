@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 use mlua::{AnyUserData, Error, Lua, Table, UserData, UserDataMethods, Value};
 
@@ -11,6 +11,7 @@ use super::fs::Target;
 use super::game::{self, Pending, game_fn};
 use super::nbt::{self, JobResult};
 use crate::renderer::mod_capture::{self as gpu, Done, ImageOp, TexelFormat, Ticket};
+use crate::renderer::world_images::{Alpha, Picture};
 
 const MAX_SIDE: u32 = 4096;
 const MAX_PIXELS: u64 = 64 << 20;
@@ -76,8 +77,31 @@ impl Entry {
 #[derive(Default)]
 struct Registry {
     images: BTreeMap<u64, Entry>,
+    pictures: Vec<(usize, Weak<Picture>)>,
     captures: HashMap<usize, u32>,
     late: Vec<Pending>,
+}
+
+impl Registry {
+    fn held(&mut self, owner: usize) -> u64 {
+        self.pictures.retain(|(_, p)| p.strong_count() > 0);
+        let images: u64 = self
+            .images
+            .values()
+            .filter(|e| e.owner == owner)
+            .map(Entry::pixels)
+            .sum();
+        let pictures = self
+            .pictures
+            .iter()
+            .filter(|(o, _)| *o == owner)
+            .filter_map(|(_, p)| p.upgrade());
+        images
+            + pictures
+                .filter(|p| p.alive())
+                .map(|p| u64::from(p.w) * u64::from(p.h))
+                .sum::<u64>()
+    }
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
@@ -89,8 +113,22 @@ fn registry() -> MutexGuard<'static, Registry> {
 }
 
 pub(super) fn clear() {
-    *registry() = Registry::default();
+    let old = std::mem::take(&mut *registry());
+    for picture in old.pictures.iter().filter_map(|(_, p)| p.upgrade()) {
+        picture.free();
+    }
     gpu::send(ImageOp::Clear);
+}
+
+pub(super) fn drop_owner(owner: usize) {
+    registry().pictures.retain(|(o, p)| {
+        if *o == owner
+            && let Some(p) = p.upgrade()
+        {
+            p.free();
+        }
+        *o != owner
+    });
 }
 
 pub(super) fn drain(out: &mut Vec<Pending>) {
@@ -689,16 +727,7 @@ fn read_tile(path: &std::path::Path) -> Result<Decoded, String> {
 }
 
 fn decode_png(file: &[u8]) -> Result<Decoded, String> {
-    let mut reader =
-        ::image::ImageReader::with_format(std::io::Cursor::new(file), ::image::ImageFormat::Png);
-    let mut limits = ::image::Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(u64::from(MAX_SIDE) * u64::from(MAX_SIDE) * 8);
-    reader.limits(limits);
-    let decoded = reader
-        .decode()
-        .map_err(|e| format!("not a PNG this can read: {e}"))?;
+    let decoded = png(file)?;
     let (w, h) = (decoded.width(), decoded.height());
     Ok(match decoded {
         ::image::DynamicImage::ImageLuma16(grey) => {
@@ -719,6 +748,146 @@ fn decode_png(file: &[u8]) -> Result<Decoded, String> {
             format: TexelFormat::Rgba8,
             pixels: other.into_rgba8().into_raw().into_boxed_slice(),
         },
+    })
+}
+
+fn png(file: &[u8]) -> Result<::image::DynamicImage, String> {
+    let mut reader =
+        ::image::ImageReader::with_format(std::io::Cursor::new(file), ::image::ImageFormat::Png);
+    let mut limits = ::image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(u64::from(MAX_SIDE) * u64::from(MAX_SIDE) * 8);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|e| format!("not a PNG this can read: {e}"))
+}
+
+fn png_size(file: &[u8]) -> Option<(u32, u32)> {
+    let head = file.get(..24)?;
+    if !head.starts_with(b"\x89PNG\r\n\x1a\n") || &head[12..16] != b"IHDR" {
+        return None;
+    }
+    let at = |i: usize| u32::from_be_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
+    Some((at(16), at(20)))
+}
+
+pub(super) struct DecodedPicture {
+    picture: Arc<Picture>,
+    rgba: Vec<u8>,
+    alpha: Alpha,
+}
+
+struct Decoding;
+
+static DECODING: AtomicBool = AtomicBool::new(false);
+
+impl Decoding {
+    fn take() -> Option<Decoding> {
+        (!DECODING.swap(true, Relaxed)).then_some(Decoding)
+    }
+}
+
+impl Drop for Decoding {
+    fn drop(&mut self) {
+        DECODING.store(false, Relaxed);
+    }
+}
+
+fn decode(ctx: &Ctx, file: &[u8]) -> mlua::Result<(Option<u64>, Option<String>)> {
+    let (owner, _) = ctx.caller("torch.image.decode")?;
+    let no = |why: String| Ok((None, Some(why)));
+    let Some((w, h)) = png_size(file) else {
+        return no("not a PNG".into());
+    };
+    let side = MAX_SIDE.min(crate::renderer::gpu_guard::max_texture_side());
+    if !(1..=side).contains(&w) || !(1..=side).contains(&h) {
+        return no(format!("each side is 1 to {side}, not {w}x{h}"));
+    }
+    let Some(busy) = Decoding::take() else {
+        return no("a picture is already being decoded".into());
+    };
+    let picture = {
+        let mut reg = registry();
+        if reg.held(owner) + u64::from(w) * u64::from(h) > MAX_PIXELS {
+            return no(format!(
+                "over the {} M pixels one module's images may hold",
+                MAX_PIXELS >> 20
+            ));
+        }
+        let picture = Picture::new(w, h);
+        reg.pictures.push((owner, Arc::downgrade(&picture)));
+        picture
+    };
+    let id = ctx.jobs.fetch_add(1, Relaxed) + 1;
+    let ticket = Ticket {
+        owner,
+        id,
+        generation: nbt::generation(),
+    };
+    let file = file.to_vec();
+    let started = on_worker(move || {
+        let _busy = busy;
+        let result = png(&file).and_then(|png| {
+            if (png.width(), png.height()) != (w, h) {
+                return Err("not a PNG this can read".into());
+            }
+            let rgba = png.into_rgba8().into_raw();
+            let alpha = Alpha::of(&rgba);
+            Ok(DecodedPicture {
+                picture,
+                rgba,
+                alpha,
+            })
+        });
+        if nbt::generation() == ticket.generation {
+            game::push(job(ticket, JobResult::Picture(Mutex::new(Some(result)))));
+        }
+    });
+    Ok(match started {
+        Ok(()) => (Some(id), None),
+        Err(why) => (None, Some(why)),
+    })
+}
+
+pub(super) fn show_picture(
+    lua: &Lua,
+    decoded: DecodedPicture,
+) -> mlua::Result<Result<Value, String>> {
+    let DecodedPicture {
+        picture,
+        rgba,
+        alpha,
+    } = decoded;
+    if !picture.alive() {
+        return Ok(Err("the module stopped".into()));
+    }
+    picture.fill(rgba, alpha);
+    Ok(Ok(Value::UserData(
+        lua.create_userdata(PictureHandle(picture))?,
+    )))
+}
+
+struct PictureHandle(Arc<Picture>);
+
+impl UserData for PictureHandle {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("size", |_, p, ()| Ok((p.0.w, p.0.h)));
+        methods.add_method("exists", |_, p, ()| Ok(p.0.alive()));
+        methods.add_method("remove", |_, p, ()| Ok(p.0.free()));
+    }
+}
+
+pub(super) fn picture(v: &Value, what: &str) -> mlua::Result<Arc<Picture>> {
+    let handle = match v {
+        Value::UserData(ud) => ud.borrow::<PictureHandle>().ok(),
+        _ => None,
+    };
+    handle.map(|p| p.0.clone()).ok_or_else(|| {
+        Error::runtime(format!(
+            "{what}: `image` is a picture from torch.image.decode"
+        ))
     })
 }
 
@@ -789,13 +958,7 @@ pub(super) fn adopt(lua: &Lua, loaded: Loaded) -> mlua::Result<Result<Value, Str
 
 fn register(owner: usize, w: u32, h: u32, format: TexelFormat) -> Option<u64> {
     let mut reg = registry();
-    let held: u64 = reg
-        .images
-        .values()
-        .filter(|e| e.owner == owner)
-        .map(Entry::pixels)
-        .sum();
-    if held + u64::from(w) * u64::from(h) > MAX_PIXELS {
+    if reg.held(owner) + u64::from(w) * u64::from(h) > MAX_PIXELS {
         return None;
     }
     let key = NEXT.fetch_add(1, Relaxed);
@@ -899,6 +1062,15 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
                 Err(why) => (None, Some(why)),
             })
         })?,
+    )?;
+    t.raw_set(
+        "decode",
+        game_fn(
+            lua,
+            ctx,
+            "torch.image.decode",
+            |_, ctx, file: mlua::String| decode(ctx, &file.as_bytes()),
+        )?,
     )?;
     t.set_readonly(true);
     Ok(t)

@@ -1,5 +1,7 @@
 mod bind;
 mod cascade;
+#[cfg(feature = "click_gui")]
+mod esp;
 mod geometry;
 mod install;
 mod node;
@@ -32,6 +34,10 @@ pub(super) fn build(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
+    #[cfg(feature = "click_gui")]
+    render_app
+        .init_resource::<esp::EspDraws>()
+        .add_systems(ExtractSchedule, esp::extract_esp);
     render_app
         .init_resource::<render::NativeRender>()
         .add_systems(

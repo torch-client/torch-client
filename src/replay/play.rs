@@ -129,6 +129,10 @@ pub(crate) fn toggle_pause() {
     apply_tick_period(c.speed, c.paused);
 }
 
+pub(crate) fn following() -> bool {
+    super::active() && FOLLOW.load(Ordering::Relaxed)
+}
+
 pub(crate) fn step_speed(up: bool) {
     let mut guard = ctrl();
     let Some(c) = guard.as_mut() else { return };

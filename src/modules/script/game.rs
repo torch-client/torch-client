@@ -58,6 +58,22 @@ impl Item {
             modded: s.modded.is_some(),
         }
     }
+
+    pub fn of_stack(stack: &azalea_inventory::ItemStack) -> Item {
+        use azalea_inventory::components as comp;
+        let Some(data) = stack.as_present() else {
+            return Item::default();
+        };
+        Item {
+            id: data.kind.to_str().trim_start_matches("minecraft:"),
+            count: data.count.clamp(0, 255) as u8,
+            damage: data.get_component::<comp::Damage>().map_or(0, |c| c.amount) as u16,
+            max_damage: data
+                .get_component::<comp::MaxDamage>()
+                .map_or(0, |c| c.amount) as u16,
+            modded: data.is_modded(),
+        }
+    }
 }
 
 pub(super) struct Snapshot {
@@ -169,7 +185,12 @@ pub(super) struct Game {
     pub moves: u8,
     pub releases: u8,
     pub placed: bool,
+    pub clicks: u32,
+    pub block_entities: Option<BlockEntityColumns>,
 }
+
+pub(super) type BlockEntityColumns =
+    std::collections::HashMap<[i32; 2], Vec<([i32; 3], azalea_registry::builtin::BlockEntityKind)>>;
 
 #[derive(Default, PartialEq)]
 pub(super) struct Drawn {
@@ -188,6 +209,7 @@ impl Drawn {
 pub(super) struct ModHud {
     now: Drawn,
     before: Drawn,
+    capped: bool,
 }
 
 impl Game {
@@ -497,6 +519,22 @@ pub(super) fn waypoint_fields(
 
 const PENDING_CAP: usize = 256;
 
+fn droppable(q: &VecDeque<(u64, Pending)>) -> Option<usize> {
+    q.iter()
+        .position(|(_, p)| matches!(p, Pending::Packet(_)))
+        .or_else(|| {
+            q.iter().position(|(_, p)| {
+                matches!(
+                    p,
+                    Pending::Key { .. }
+                        | Pending::KeyUp { .. }
+                        | Pending::Scroll { .. }
+                        | Pending::UiKey { .. }
+                )
+            })
+        })
+}
+
 static PENDING: Mutex<VecDeque<(u64, Pending)>> = Mutex::new(VecDeque::new());
 
 pub(super) static LISTEN: AtomicU32 = AtomicU32::new(0);
@@ -507,8 +545,10 @@ pub(super) fn push(p: Pending) {
     }
     let epoch = crate::session::SESSION_EPOCH.load(Relaxed);
     let mut q = PENDING.lock().unwrap_or_else(PoisonError::into_inner);
-    if q.len() >= PENDING_CAP {
-        q.pop_front();
+    if q.len() >= PENDING_CAP
+        && let Some(i) = droppable(&q)
+    {
+        q.remove(i);
     }
     q.push_back((epoch, p));
     WANTS.fetch_or(QUEUED, Relaxed);
@@ -996,7 +1036,7 @@ where
     })
 }
 
-fn whole(v: f64, what: &str) -> mlua::Result<i64> {
+pub(super) fn whole(v: f64, what: &str) -> mlua::Result<i64> {
     if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
         Ok(v as i64)
     } else {
@@ -1006,7 +1046,7 @@ fn whole(v: f64, what: &str) -> mlua::Result<i64> {
     }
 }
 
-fn item(lua: &Lua, it: Item) -> mlua::Result<Value> {
+pub(super) fn item(lua: &Lua, it: Item) -> mlua::Result<Value> {
     if it.id.is_empty() {
         return Ok(Value::Nil);
     }
@@ -1143,6 +1183,17 @@ pub(super) fn tables(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Tables> {
                 t.raw_set("y", pos.y)?;
                 t.raw_set("z", pos.z)?;
                 Ok(Value::Table(t))
+            },
+        )?,
+    )?;
+    world.raw_set(
+        "blockentities",
+        game_fn(
+            lua,
+            ctx,
+            "torch.world.blockentities",
+            |lua, ctx, (cx, cz, kinds): (f64, f64, Option<Value>)| {
+                block_entities(lua, ctx, cx, cz, kinds)
             },
         )?,
     )?;
@@ -1895,11 +1946,34 @@ fn ui_prompt(ctx: &Ctx, spec: Table) -> mlua::Result<()> {
     Ok(())
 }
 
-pub(super) fn time_table(lua: &Lua) -> mlua::Result<Table> {
+pub(super) fn time_table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.raw_set(
         "now",
         lua.create_function(|_, ()| Ok(crate::platform::time::unix_time().as_secs_f64()))?,
+    )?;
+    t.raw_set(
+        "limit",
+        game_fn(lua, ctx, "torch.time.limit", |_, ctx, ms: Option<f64>| {
+            let what = "torch.time.limit";
+            let (k, _) = ctx.caller(what)?;
+            if let Some(ms) = ms {
+                let (lo, hi) = (
+                    super::api::BUDGET.as_millis() as f64,
+                    super::api::BUDGET_MAX.as_millis() as f64,
+                );
+                if !(lo..=hi).contains(&ms) {
+                    return Err(Error::runtime(format!(
+                        "{what} takes {lo} to {hi} milliseconds, not {ms}"
+                    )));
+                }
+                ctx.limits
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(k, ms as u64);
+            }
+            Ok(ctx.limit(k) as f64)
+        })?,
     )?;
     t.set_readonly(true);
     Ok(t)
@@ -2039,10 +2113,13 @@ fn ui_pin(ctx: &Ctx, x: f64, y: f64, f: mlua::Function) -> mlua::Result<()> {
         }
         game.pin = true;
     }
-    let r = draw(ctx, what, Cmd::Pin { x, y }).map(|()| f.call::<()>(()));
+    let r = put(ctx, what, Cmd::Pin { x, y }, "").map(|opened| (opened, f.call::<()>(())));
     let mut game = ctx.game.lock().unwrap_or_else(PoisonError::into_inner);
     game.pin = false;
-    let r = r?;
+    let (opened, r) = r?;
+    if !opened {
+        return r;
+    }
     let Game {
         hud,
         drawn,
@@ -2268,10 +2345,14 @@ fn waypoints(lua: &Lua, ctx: &Ctx) -> mlua::Result<Table> {
 }
 
 fn draw(ctx: &Ctx, what: &str, cmd: Cmd) -> mlua::Result<()> {
-    draw_text(ctx, what, cmd, "")
+    put(ctx, what, cmd, "").map(|_| ())
 }
 
-fn draw_text(ctx: &Ctx, what: &str, mut cmd: Cmd, text: &str) -> mlua::Result<()> {
+fn draw_text(ctx: &Ctx, what: &str, cmd: Cmd, text: &str) -> mlua::Result<()> {
+    put(ctx, what, cmd, text).map(|_| ())
+}
+
+fn put(ctx: &Ctx, what: &str, mut cmd: Cmd, text: &str) -> mlua::Result<bool> {
     if let Cmd::Text { x, y, .. }
     | Cmd::Rect { x, y, .. }
     | Cmd::Item { x, y, .. }
@@ -2298,9 +2379,16 @@ fn draw_text(ctx: &Ctx, what: &str, mut cmd: Cmd, text: &str) -> mlua::Result<()
         (HUD_CAP, game.drawn.0)
     };
     if count >= cap {
-        return Err(Error::runtime(format!(
-            "{what}: more than {cap} draws in one onrender2d"
-        )));
+        let first = !std::mem::replace(&mut game.hud[k].capped, true);
+        drop(game);
+        if first {
+            crate::log_warn!(
+                "mods",
+                "{} {what}: more than {cap} draws in one onrender2d; the rest are left out",
+                ctx.tag(k)
+            );
+        }
+        return Ok(false);
     }
     if canvas {
         game.drawn.1 += 1;
@@ -2313,7 +2401,7 @@ fn draw_text(ctx: &Ctx, what: &str, mut cmd: Cmd, text: &str) -> mlua::Result<()
         drawn.text.push_str(text);
     }
     drawn.cmds.push((layer, cmd));
-    Ok(())
+    Ok(true)
 }
 
 pub(super) const NO_SLOT: u8 = u8::MAX;
@@ -2368,6 +2456,71 @@ fn hud_panel(ctx: &Ctx, name: String, f: mlua::Function) -> mlua::Result<()> {
         game.panel = None;
     }
     r
+}
+
+fn block_entities(
+    lua: &Lua,
+    ctx: &Ctx,
+    cx: f64,
+    cz: f64,
+    kinds: Option<Value>,
+) -> mlua::Result<Table> {
+    use azalea_registry::builtin::BlockEntityKind;
+    let what = "torch.world.blockentities";
+    let column = |v: f64| {
+        i32::try_from(whole(v, what)?)
+            .map_err(|_| Error::runtime(format!("{what}: {v} is not a chunk coordinate")))
+    };
+    let at = [column(cx)?, column(cz)?];
+    let names: Option<Vec<String>> = match kinds {
+        None | Some(Value::Nil) => None,
+        Some(Value::String(s)) => Some(vec![s.to_string_lossy()]),
+        Some(Value::Table(t)) => Some(t.sequence_values::<String>().collect::<mlua::Result<_>>()?),
+        Some(_) => {
+            return Err(Error::runtime(format!(
+                "{what}: the type is a name or a list of names"
+            )));
+        }
+    };
+    let wanted: Option<Vec<BlockEntityKind>> = names.map(|n| {
+        n.iter()
+            .filter_map(|n| std::str::FromStr::from_str(n).ok())
+            .collect()
+    });
+
+    let game = || ctx.game.lock().unwrap_or_else(PoisonError::into_inner);
+    if game().block_entities.is_none() {
+        let mut columns = BlockEntityColumns::default();
+        for (pos, kind) in crate::blockentities::feed::kinds() {
+            columns
+                .entry([pos[0] >> 4, pos[2] >> 4])
+                .or_default()
+                .push((pos, kind));
+        }
+        for list in columns.values_mut() {
+            list.sort_unstable_by_key(|&([x, y, z], _)| [y, z, x]);
+        }
+        game().block_entities = Some(columns);
+    }
+    let found = game()
+        .block_entities
+        .as_ref()
+        .and_then(|c| c.get(&at).cloned())
+        .unwrap_or_default();
+
+    let out = lua.create_table()?;
+    for ([x, y, z], kind) in found
+        .into_iter()
+        .filter(|(_, k)| wanted.as_ref().is_none_or(|w| w.contains(k)))
+    {
+        let t = lua.create_table_with_capacity(0, 4)?;
+        t.raw_set("id", kind.to_str())?;
+        t.raw_set("x", x)?;
+        t.raw_set("y", y)?;
+        t.raw_set("z", z)?;
+        out.raw_push(t)?;
+    }
+    Ok(out)
 }
 
 fn entities(lua: &Lua, ctx: &Ctx, arg: Option<Table>) -> mlua::Result<Table> {
@@ -2586,6 +2739,24 @@ mod tests {
     }
 
     #[test]
+    fn a_full_queue_keeps_what_happens_once() {
+        use super::{Pending, droppable};
+        let mut q = std::collections::VecDeque::new();
+        q.push_back((0, Pending::Join));
+        q.push_back((0, Pending::UiClose { owner: 0 }));
+        assert_eq!(droppable(&q), None);
+        q.push_back((
+            0,
+            Pending::Key {
+                key: "key.keyboard.h",
+                label: "H",
+            },
+        ));
+        q.push_back((0, Pending::Spawn));
+        assert_eq!(droppable(&q), Some(2));
+    }
+
+    #[test]
     fn a_frame_groups_layers_and_rebases_text() {
         use super::{Align, Cmd, Drawn, HudFrame, Layer, ModHud};
         let text = |x: f64| Cmd::Text {
@@ -2615,7 +2786,7 @@ mod tests {
             }
             ModHud {
                 now,
-                before: Drawn::default(),
+                ..ModHud::default()
             }
         };
         let hud = [

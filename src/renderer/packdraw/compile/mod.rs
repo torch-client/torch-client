@@ -94,6 +94,7 @@ pub(crate) struct Program {
     pub(crate) fragment_tests: Vec<(AlphaTest, String)>,
     pub(crate) alpha_override: Option<Option<AlphaTest>>,
     pub(crate) blend: Blend,
+    pub(crate) viewport: Option<PassViewport>,
     pub(crate) fragment_linear: Option<String>,
     pub(crate) compute: Option<String>,
     pub(crate) compute_used: Option<Vec<u32>>,
@@ -210,6 +211,7 @@ pub(crate) fn compile_frame(
     let images = CustomTextures::read(&props.other, &source, &mut notes);
     let alpha_tests = alpha_tests(&props.other);
     let blends = blends(&props.other, &mut notes);
+    let viewports = viewports(&props.other, &mut notes);
     let custom_images = crate::shaderpack::customimages::read(&props.other, &mut notes);
     let buffers = crate::shaderpack::customimages::buffers(&props.other, &mut notes);
 
@@ -224,6 +226,7 @@ pub(crate) fn compile_frame(
         images,
         alpha_tests,
         blends,
+        viewports,
         folder,
         custom_images,
         buffers,
@@ -636,6 +639,7 @@ mod tests {
             fragment_tests: Vec::new(),
             alpha_override: None,
             blend: Blend::default(),
+            viewport: None,
             fragment_linear: None,
             compute: None,
             compute_used: None,

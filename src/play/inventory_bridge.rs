@@ -906,6 +906,93 @@ fn gear_takes_next_out(carried: &ItemStack, slot: u16) -> bool {
         .is_some_and(|e| e.slot == gear)
 }
 
+struct LastClick {
+    at: crate::platform::time::Instant,
+    slot: Option<u16>,
+    lines: u8,
+}
+
+static LAST_CLICK: std::sync::Mutex<Option<LastClick>> = std::sync::Mutex::new(None);
+
+const ANSWER_SECS: f32 = 2.0;
+const ANSWER_LINES: u8 = 6;
+
+fn stack_label(stack: &ItemStack) -> String {
+    match stack.as_present() {
+        Some(data) => {
+            format!(
+                "{}x {} ({} components)",
+                data.count,
+                data.kind.to_str(),
+                data.component_patch.iter().count()
+            )
+        }
+        None => "empty".to_owned(),
+    }
+}
+
+fn clicked_stack(menu: &Menu, slot: Option<u16>) -> String {
+    slot.and_then(|slot| menu.slot(usize::from(slot)))
+        .map_or_else(|| "none".to_owned(), stack_label)
+}
+
+pub(crate) fn log_server_answer(packet: &azalea_protocol::packets::game::ClientboundGamePacket) {
+    use azalea_protocol::packets::game::ClientboundGamePacket as P;
+
+    match packet {
+        P::OpenScreen(p) => {
+            crate::log_info!(
+                "click",
+                "server opened window {} as {:?}",
+                p.container_id,
+                p.menu_type
+            );
+            return;
+        }
+        P::ContainerClose(p) => {
+            crate::log_info!("click", "server closed window {}", p.container_id);
+            return;
+        }
+        P::ContainerSetContent(_) | P::ContainerSetSlot(_) | P::SetCursorItem(_) => {}
+        _ => return,
+    }
+    let slot = {
+        let mut last = LAST_CLICK.lock().unwrap();
+        let Some(last) = last.as_mut() else { return };
+        if last.lines >= ANSWER_LINES || last.at.elapsed().as_secs_f32() > ANSWER_SECS {
+            return;
+        }
+        last.lines += 1;
+        last.slot
+    };
+    match packet {
+        P::ContainerSetContent(p) => {
+            let clicked = slot
+                .and_then(|slot| p.items.get(usize::from(slot)))
+                .map_or_else(|| "none".to_owned(), stack_label);
+            crate::log_info!(
+                "click",
+                "server resent window {} state {}: clicked slot {clicked}, cursor {}",
+                p.container_id,
+                p.state_id,
+                stack_label(&p.carried_item)
+            );
+        }
+        P::ContainerSetSlot(p) => crate::log_info!(
+            "click",
+            "server set window {} state {} slot {}: {}",
+            p.container_id,
+            p.state_id,
+            p.slot,
+            stack_label(&p.item_stack)
+        ),
+        P::SetCursorItem(p) => {
+            crate::log_info!("click", "server set cursor: {}", stack_label(&p.contents))
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn apply_inv_actions(
     bot: &Client,
     actions: Vec<InvAction>,
@@ -935,14 +1022,30 @@ pub(crate) fn apply_inv_actions(
                     send_horse_click(bot, horse, &operation, registries);
                     continue;
                 }
-                let window_id = bot
+                let slot = operation.slot_num();
+                let text = format!("{operation:?}");
+                let (window_id, before) = bot
                     .component::<azalea::entity::inventory::Inventory>()
-                    .map(|i| i.id)
-                    .unwrap_or(0);
+                    .map(|i| (i.id, clicked_stack(i.menu(), slot)))
+                    .unwrap_or_default();
                 bot.ecs.write().trigger(ContainerClickEvent {
                     entity: bot.entity,
                     window_id,
                     operation,
+                });
+                if let Ok(inv) = bot.component::<azalea::entity::inventory::Inventory>() {
+                    crate::log_info!(
+                        "click",
+                        "window {window_id} state {}: {text}; slot {before} -> {}, cursor {}",
+                        inv.menu_state_id(),
+                        clicked_stack(inv.menu(), slot),
+                        stack_label(&inv.carried)
+                    );
+                }
+                *LAST_CLICK.lock().unwrap() = Some(LastClick {
+                    at: crate::platform::time::Instant::now(),
+                    slot,
+                    lines: 0,
                 });
                 #[cfg(feature = "audio")]
                 play_bundle_sound(bot);
@@ -1037,7 +1140,35 @@ pub(crate) fn apply_inv_actions(
                     new_state: enabled,
                 });
             }
-            InvAction::Close => {
+            InvAction::ForgetWindow(asked) => {
+                let open = bot
+                    .component::<azalea::entity::inventory::Inventory>()
+                    .is_ok_and(|i| i.id == asked);
+                if open {
+                    bot.ecs
+                        .write()
+                        .trigger(azalea::inventory::ClientsideCloseContainerEvent {
+                            entity: bot.entity,
+                        });
+                }
+            }
+            InvAction::Close | InvAction::CloseWindow(_) => {
+                if let InvAction::CloseWindow(asked) = action {
+                    let open = match horse.as_ref() {
+                        Some(horse) => horse.container_id,
+                        None => bot
+                            .component::<azalea::entity::inventory::Inventory>()
+                            .map(|i| i.id)
+                            .unwrap_or(0),
+                    };
+                    if asked == 0 || open != asked {
+                        crate::log_info!(
+                            "click",
+                            "window {asked} is already closed (open now: {open})"
+                        );
+                        continue;
+                    }
+                }
                 if let Some(horse) = horse.as_ref() {
                     bot.write_packet(ServerboundContainerClose {
                         container_id: horse.container_id,

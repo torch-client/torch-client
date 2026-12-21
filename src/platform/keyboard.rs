@@ -367,6 +367,31 @@ pub(crate) fn take_field_key(key: bevy::input::keyboard::KeyCode) -> bool {
     }
 }
 
+pub(crate) fn take_screen_keys() -> FieldKeys {
+    #[cfg(target_arch = "wasm32")]
+    return FieldKeys(web::take_screen_keys());
+    #[cfg(not(target_arch = "wasm32"))]
+    FieldKeys::default()
+}
+
+#[derive(Default)]
+pub(crate) struct FieldKeys(#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] Vec<String>);
+
+impl FieldKeys {
+    pub(crate) fn contains(&self, key: bevy::input::keyboard::KeyCode) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return {
+            let code = format!("{key:?}");
+            self.0.iter().any(|k| *k == code)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = key;
+            false
+        }
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn sync(text: &str, cursor: usize) {
     sync_selection(text, cursor, cursor);
@@ -409,6 +434,7 @@ mod web {
 
     thread_local! {
         static FIELD_KEYS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        static SCREEN_KEYS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     }
     const FIELD_KEYS_CAP: usize = 32;
 
@@ -418,6 +444,10 @@ mod web {
             keys.clear();
             hit
         })
+    }
+
+    pub(super) fn take_screen_keys() -> Vec<String> {
+        SCREEN_KEYS.with_borrow_mut(std::mem::take)
     }
 
     #[cfg(not(feature = "mobile_ui"))]
@@ -497,11 +527,14 @@ mod web {
 
         let on_keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(|event: KeyboardEvent| {
             if !event.repeat() {
-                FIELD_KEYS.with_borrow_mut(|keys| {
-                    if keys.len() < FIELD_KEYS_CAP {
-                        keys.push(event.code());
-                    }
-                });
+                let code = event.code();
+                for latch in [&FIELD_KEYS, &SCREEN_KEYS] {
+                    latch.with_borrow_mut(|keys| {
+                        if keys.len() < FIELD_KEYS_CAP {
+                            keys.push(code.clone());
+                        }
+                    });
+                }
             }
             match event.key().as_str() {
                 "Enter" => ENTER.store(true, Ordering::Relaxed),
@@ -549,6 +582,20 @@ mod web {
             .get_element_by_id("canvas")?
             .dyn_into()
             .ok()
+    }
+
+    pub(super) fn px_per_css() -> f64 {
+        let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+        let Some(canvas) = canvas().and_then(|c| c.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+        else {
+            return dpr;
+        };
+        let width = canvas.get_bounding_client_rect().width();
+        if width > 0.0 && canvas.width() > 0 {
+            f64::from(canvas.width()) / width
+        } else {
+            dpr
+        }
     }
 
     pub(super) fn show(text: &str, anchor: usize, cursor: usize) {
@@ -626,7 +673,7 @@ mod web {
         if covered > SOFT_MIN_CSS && win.navigator().max_touch_points() > 0 && has_focus() {
             SOFT.store(true, Ordering::Relaxed);
         }
-        (covered * win.device_pixel_ratio()) as f32
+        (covered * px_per_css()) as f32
     }
 
     const SOFT_MIN_CSS: f64 = 120.0;
@@ -689,7 +736,7 @@ mod touch {
     use wasm_bindgen::{JsCast, prelude::Closure};
     use web_sys::{HtmlInputElement, TouchEvent};
 
-    use super::web::{canvas, field, has_focus, hide};
+    use super::web::{canvas, field, has_focus, hide, px_per_css};
 
     const ARM_WINDOW_MS: f64 = 250.0;
     const SETTLE_FRAMES: u8 = 3;
@@ -722,9 +769,7 @@ mod touch {
 
     fn on_field(client: (f64, f64)) -> bool {
         let Some(canvas) = canvas() else { return false };
-        let Some(dpr) = web_sys::window().map(|w| w.device_pixel_ratio()) else {
-            return false;
-        };
+        let dpr = px_per_css();
         let bounds = canvas.get_bounding_client_rect();
         let px = ((client.0 - bounds.left()) * dpr) as f32;
         let py = ((client.1 - bounds.top()) * dpr) as f32;

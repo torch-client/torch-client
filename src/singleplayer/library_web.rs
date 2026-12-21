@@ -123,16 +123,13 @@ impl Seen {
     }
 }
 
-struct Handle {
-    id: u64,
-    worker: web_sys::Worker,
-    seen: Rc<RefCell<Seen>>,
-    incoming: Option<UnboundedReceiver<Vec<u8>>>,
+pub(super) struct Link {
+    pub(super) worker: web_sys::Worker,
     _message: Closure<dyn FnMut(web_sys::MessageEvent)>,
     _error: Closure<dyn FnMut(web_sys::Event)>,
 }
 
-impl Drop for Handle {
+impl Drop for Link {
     fn drop(&mut self) {
         self.worker.set_onmessage(None);
         self.worker.set_onerror(None);
@@ -140,7 +137,73 @@ impl Drop for Handle {
     }
 }
 
-fn post(
+struct Handle {
+    id: u64,
+    link: Link,
+    seen: Rc<RefCell<Seen>>,
+    incoming: Option<UnboundedReceiver<Vec<u8>>>,
+}
+
+pub(super) fn start_worker(
+    mode: &str,
+    config: &str,
+    data: Vec<u8>,
+    mut on_message: impl FnMut(&JsValue) + 'static,
+    mut on_error: impl FnMut(String) + 'static,
+) -> Result<Link, String> {
+    let url = module_url().map_err(|e| {
+        crate::log_error!("worlds", "no address for the world module: {e}");
+        crate::lang::tr!("singleplayer.web.no_module").to_owned()
+    })?;
+    let script = page_url("torchWorldWorker", "./world_worker.js");
+    let worker = web_sys::Worker::new(&script).map_err(|e| {
+        let detail = describe_js(&e);
+        crate::log_error!("worlds", "could not start {script}: {detail}");
+        crate::lang::trf!("singleplayer.web.no_worker", detail)
+    })?;
+
+    let message =
+        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
+            on_message(&e.data());
+        });
+    let error = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
+        let text = error_text(&e);
+        crate::log_error!("worlds", "the world worker failed: {text}");
+        on_error(text);
+    });
+    worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
+    worker.set_onerror(Some(error.as_ref().unchecked_ref()));
+    let link = Link {
+        worker,
+        _message: message,
+        _error: error,
+    };
+
+    let buffer = to_buffer(&data);
+    drop(data);
+    let posted = post(
+        &link.worker,
+        &[
+            ("t", JsValue::from_str("start")),
+            ("mode", JsValue::from_str(mode)),
+            ("cache", JsValue::from_str(CACHE)),
+            ("url", JsValue::from_str(&url)),
+            ("config", JsValue::from_str(config)),
+            ("data", JsValue::from(buffer.clone())),
+        ],
+        Some(&buffer),
+    );
+    if !posted {
+        crate::log_error!("worlds", "the world worker refused its start message");
+        return Err(crate::lang::trf!(
+            "singleplayer.web.no_worker",
+            "postMessage"
+        ));
+    }
+    Ok(link)
+}
+
+pub(super) fn post(
     worker: &web_sys::Worker,
     fields: &[(&str, JsValue)],
     transfer: Option<&js_sys::ArrayBuffer>,
@@ -203,65 +266,26 @@ pub(crate) struct World {
 
 impl World {
     pub(crate) fn start(config: &str, data: Vec<u8>) -> Result<World, String> {
-        let url = module_url().map_err(|e| {
-            crate::log_error!("worlds", "no address for the world module: {e}");
-            crate::lang::tr!("singleplayer.web.no_module").to_owned()
-        })?;
-        let script = page_url("torchWorldWorker", "./world_worker.js");
-        let worker = web_sys::Worker::new(&script).map_err(|e| {
-            let detail = describe_js(&e);
-            crate::log_error!("worlds", "could not start {script}: {detail}");
-            crate::lang::trf!("singleplayer.web.no_worker", detail)
-        })?;
-
         let (to_client, incoming) = unbounded_channel();
         let seen = Rc::new(RefCell::new(Seen {
             to_client: Some(to_client),
             ..Seen::default()
         }));
-        let on_seen = Rc::clone(&seen);
-        let message =
-            Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
-                on_message(&mut on_seen.borrow_mut(), &e.data());
-            });
-        let on_seen = Rc::clone(&seen);
-        let error = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
-            let text = error_text(&e);
-            crate::log_error!("worlds", "the world worker failed: {text}");
-            on_seen.borrow_mut().fail(text);
-        });
-        worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
-        worker.set_onerror(Some(error.as_ref().unchecked_ref()));
-
+        let (messages, errors) = (Rc::clone(&seen), Rc::clone(&seen));
+        let link = start_worker(
+            "world",
+            config,
+            data,
+            move |data| on_message(&mut messages.borrow_mut(), data),
+            move |error| errors.borrow_mut().fail(error),
+        )?;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let handle = Handle {
             id,
-            worker,
+            link,
             seen,
             incoming: Some(incoming),
-            _message: message,
-            _error: error,
         };
-        let buffer = to_buffer(&data);
-        drop(data);
-        let posted = post(
-            &handle.worker,
-            &[
-                ("t", JsValue::from_str("start")),
-                ("cache", JsValue::from_str(CACHE)),
-                ("url", JsValue::from_str(&url)),
-                ("config", JsValue::from_str(config)),
-                ("data", JsValue::from(buffer.clone())),
-            ],
-            Some(&buffer),
-        );
-        if !posted {
-            crate::log_error!("worlds", "the world worker refused its start message");
-            return Err(crate::lang::trf!(
-                "singleplayer.web.no_worker",
-                "postMessage"
-            ));
-        }
         RUNNING.with(|slot| *slot.borrow_mut() = Some(handle));
         Ok(World { id })
     }
@@ -276,7 +300,7 @@ impl World {
     }
 
     fn send(&self, fields: &[(&str, JsValue)], transfer: Option<&js_sys::ArrayBuffer>) -> bool {
-        self.with(|h| !h.seen.borrow().ended() && post(&h.worker, fields, transfer))
+        self.with(|h| !h.seen.borrow().ended() && post(&h.link.worker, fields, transfer))
             .unwrap_or(false)
     }
 

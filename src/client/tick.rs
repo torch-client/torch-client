@@ -46,6 +46,7 @@ struct TickSnapshot {
     armor: crate::renderer::Armor,
     head: renderer::HeldItem,
     armor_stacks: Arc<[SlotStack]>,
+    extra_hud: crate::modules::extra_hud::widgets::Readout,
     carried: SlotStack,
     container_id: i32,
     container_kind: ContainerKind,
@@ -104,7 +105,7 @@ fn read_tick_snapshot(
     viewwindow::sweep_far_columns(bot, shared, pos);
     crate::client::worldsync::mesh_waiting_columns(bot);
     #[cfg(feature = "render_lod")]
-    crate::client::lod::cache::tick(bot, shared, pos);
+    crate::client::chunk_cache::tick(bot, shared, pos);
 
     let (mut other_positions, seen_players) = collect_other_players(bot);
 
@@ -185,7 +186,7 @@ fn read_tick_snapshot(
     let (
         menu_slots,
         hotbar,
-        (armor, head, armor_stacks),
+        (armor, head, armor_stacks, held_count),
         armor_value,
         carried,
         container_id,
@@ -261,6 +262,14 @@ fn read_tick_snapshot(
                 .collect(),
             _ => Arc::default(),
         };
+        let held_count = crate::modules::extra_hud::widgets::held(&player_slots, main_hand).map(
+            |(slot, total)| {
+                Arc::new(crate::modules::extra_hud::widgets::HeldCount {
+                    stack: slot_stack(&player_slots[slot], registries, advanced_tooltips),
+                    total,
+                })
+            },
+        );
         let carried = inventory
             .as_ref()
             .map(|inv| slot_stack(&inv.carried, registries, advanced_tooltips))
@@ -290,7 +299,7 @@ fn read_tick_snapshot(
         (
             menu_slots,
             hotbar,
-            (armor, head, armor_stacks),
+            (armor, head, armor_stacks, held_count),
             armor_value,
             carried,
             container_id,
@@ -298,6 +307,7 @@ fn read_tick_snapshot(
             container_title,
         )
     };
+    let extra_hud = crate::modules::extra_hud::widgets::readout(bot, pos.x, pos.z, held_count);
 
     if let Some(world) = &world {
         use crate::blockentities::sim::PlayerSeen;
@@ -460,6 +470,7 @@ fn read_tick_snapshot(
         armor,
         head,
         armor_stacks,
+        extra_hud,
         carried,
         container_id,
         container_kind,
@@ -851,6 +862,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     #[cfg(feature = "replay")]
     {
         crate::replay::record::tick();
+        crate::modules::replay_recorder::tick(shared);
         crate::replay::selfplayer::tick(bot);
         if crate::replay::active() {
             crate::replay::play::tick();
@@ -866,6 +878,9 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             },
         );
     }
+
+    #[cfg(voice_chat)]
+    crate::voice_chat::tick(bot);
 
     let (inv_actions, horse, advanced_tooltips) = {
         let mut s = shared.lock().unwrap();
@@ -892,7 +907,12 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         (actions, horse, s.session.advanced_tooltips)
     };
     let applied_clicks = inv_actions.len();
-    let closing = inv_actions.iter().any(|a| matches!(a, InvAction::Close));
+    let horse_id = horse.as_ref().map(|h| h.container_id);
+    let closing = inv_actions.iter().any(|a| match a {
+        InvAction::Close => true,
+        InvAction::CloseWindow(id) => horse_id == Some(*id),
+        _ => false,
+    });
     let applied = apply_inv_actions(bot, inv_actions, horse, advanced_tooltips);
     if applied.creative_cursor.is_some()
         || !applied.horse_selected.is_empty()
@@ -947,6 +967,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         armor,
         head,
         armor_stacks,
+        mut extra_hud,
         carried,
         container_id,
         container_kind,
@@ -995,6 +1016,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     let mut _old_menu = None;
     let mut _old_hotbar = None;
     let mut _old_armor = None;
+    let _old_extra_hud;
     let mut _old_effects = None;
     let (
         (flags, hand_keys),
@@ -1066,7 +1088,13 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             s.session.armor = armor;
             s.session.head = head;
             _old_armor = Some(std::mem::replace(&mut s.session.armor_stacks, armor_stacks));
+        } else {
+            std::mem::swap(&mut extra_hud.held, &mut s.session.extra_hud.held);
         }
+        if s.session.current_address.is_none() {
+            extra_hud.ping = None;
+        }
+        _old_extra_hud = std::mem::replace(&mut s.session.extra_hud, extra_hud);
         let queued = if s.session.hotbar_target.is_some() {
             Vec::new()
         } else {

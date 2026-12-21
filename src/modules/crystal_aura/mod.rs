@@ -35,7 +35,15 @@ options! {
     }
 }
 
-const BLOCK_REACH: f32 = 4.5;
+options! {
+    pub enum CrystalReplace {
+        Legit = "Legit",
+        Fast = "Fast",
+        SameTick = "Same tick",
+    }
+}
+
+pub(crate) const BLOCK_REACH: f32 = 4.5;
 pub(crate) const ENTITY_REACH: f32 = 3.0;
 const RETRY_TICKS: i64 = 4;
 const OWN_TICKS: i64 = 20;
@@ -119,7 +127,16 @@ struct Held {
 
 enum Plan {
     Idle,
-    Break(Crystal, Option<[f64; 3]>, bool),
+    Break {
+        crystal: Crystal,
+        aim: Option<[f64; 3]>,
+        seen: bool,
+        follow: Option<(
+            BlockPos,
+            azalea_core::hit_result::BlockHitResult,
+            InteractionHand,
+        )>,
+    },
     Place {
         base: BlockPos,
         aim: [f64; 3],
@@ -244,8 +261,10 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     let plan = {
         let attempts = s.num(setting::ATTEMPTS) as u8;
         let hits = &run.hits;
+        let replace = s.choice(setting::REPLACE);
         let gone = |id: i32| hits.iter().any(|h| h.id == id && now - h.at < RETRY_TICKS);
         let spent = |id: i32| gone(id) || hits.iter().any(|h| h.id == id && h.count >= attempts);
+        let cleared = |id: i32| replace != CrystalReplace::Legit && gone(id);
         let views = if strict { judged(bot, shared) } else { None };
         let Ok(world) = bot.world() else {
             return false;
@@ -264,11 +283,39 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                             sees_box(&w, eye, look, break_reach, c.body.min, c.body.max)
                         })
                     });
-                Plan::Break(c, aim, seen)
+                let hand = match held.crystals {
+                    Some(Hand::Off) => Some(InteractionHand::Off),
+                    Some(Hand::Held) if !(held.weak && s.flag(setting::ANTI_WEAKNESS)) => {
+                        Some(InteractionHand::Main)
+                    }
+                    _ => None,
+                };
+                let follow = hand
+                    .filter(|_| replace == CrystalReplace::SameTick && s.flag(setting::PLACE))
+                    .and_then(|hand| {
+                        let reach = Some(break_reach);
+                        let free = |id: i32| id == c.id || cleared(id);
+                        let (base, _, _) =
+                            scene.best_base(&w, &me, &rules, place_reach, !strict, reach, free)?;
+                        let click = if strict {
+                            views
+                                .as_ref()
+                                .and_then(|v| agreed_click(&w, v, base, place_reach))?
+                        } else {
+                            top_click(base)
+                        };
+                        Some((base, click, hand))
+                    });
+                Plan::Break {
+                    crystal: c,
+                    aim,
+                    seen,
+                    follow,
+                }
             }
             None if s.flag(setting::PLACE) && held.crystals.is_some() => {
                 let reach = s.flag(setting::BREAK).then_some(break_reach);
-                let base = scene.best_base(&w, &me, &rules, place_reach, !strict, reach, &gone);
+                let base = scene.best_base(&w, &me, &rules, place_reach, !strict, reach, &cleared);
                 let clearing = hits.iter().any(|h| now - h.at < OWN_TICKS);
                 let cell = match &held.obsidian {
                     Some((slot, stack)) if base.is_none() && !clearing => {
@@ -284,7 +331,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                                 place_reach,
                                 !strict,
                                 reach,
-                                &gone,
+                                &cleared,
                                 stack,
                                 kept,
                             )
@@ -318,7 +365,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     (None, None) => {
                         if asking {
                             why = scene
-                                .no_base(&w, &me, &rules, place_reach, !strict, reach, &gone)
+                                .no_base(&w, &me, &rules, place_reach, !strict, reach, &cleared)
                                 .map(|n| match n {
                                     NoBase::None
                                         if s.flag(setting::OBSIDIAN) && held.obsidian.is_none() =>
@@ -362,7 +409,12 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
             false
         }
-        Plan::Break(c, aim, seen) => {
+        Plan::Break {
+            crystal: c,
+            aim,
+            seen,
+            follow,
+        } => {
             face(run, s, Spot::Crystal(c.id), aim);
             let own =
                 s.flag(setting::FAST_BREAK) && run.placed.iter().any(|&(cell, _)| cell == c.cell());
@@ -403,6 +455,14 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
             run.placed.retain(|&(cell, _)| cell != c.cell());
             run.next_break = now + delay_ticks(s.range(setting::BREAK_DELAY));
+            if let Some((base, hit, hand)) = follow
+                && now >= run.next_place
+            {
+                run.base = Some(base);
+                crate::play::interaction::module_use_on_after_attack(bot, shared, &hit, hand);
+                run.placed.push((base.up(1), now));
+                run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
+            }
             true
         }
         Plan::Place { base, aim, click } => {

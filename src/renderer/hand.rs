@@ -1484,11 +1484,20 @@ fn sync_hands(
     let sample = &frame_view.local;
     let partial = frame_view.camera_partial;
     let slot = frame_view.hotbar_selected;
-    let spectator = frame_view.gamemode == Gamemode::Spectator;
+    #[cfg(feature = "replay")]
+    let following = crate::replay::play::following();
+    #[cfg(not(feature = "replay"))]
+    let following = false;
+    let spectator = frame_view.gamemode == Gamemode::Spectator && !following;
     let item_used = frame_view.item_used;
     let live_pitch = -frame_view.camera_pitch;
     let live_yaw = wrap_degrees(-frame_view.camera_yaw - 180.0);
-    let eye = frame_view.tick_eye();
+    let eye = if following {
+        let c = frame_view.camera_world;
+        [c.x, c.y, c.z]
+    } else {
+        frame_view.tick_eye()
+    };
 
     if let Some(hand_assets) = hand_assets.as_deref() {
         #[cfg(feature = "builtin_shaders")]
@@ -1806,8 +1815,10 @@ fn advance_ticked_state(
     let main_target = item_swap * item_swap * item_swap;
     let tick = sample.age_ticks.floor();
     let steps = match rig.last_tick {
-        Some(last) => ((tick - last).max(0.0) as u32).min(20),
-        None => {
+        Some(last) if tick >= last || cfg!(not(feature = "replay")) => {
+            ((tick - last).max(0.0) as u32).min(20)
+        }
+        _ => {
             for hand in [Hand::Main, Hand::Off] {
                 let state = &mut rig.hands[hand.index()];
                 state.shown = held(sample, hand).clone();

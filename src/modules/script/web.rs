@@ -19,6 +19,7 @@ const WINDOW: Duration = Duration::from_secs(60);
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_HOSTS: usize = 8;
 const MAX_URL: usize = 2048;
+const ANY_HOST: &str = "*";
 const MAX_HEADERS: usize = 16;
 const MAX_HEADER_VALUE: usize = 4096;
 
@@ -64,7 +65,11 @@ pub(super) fn manifest_hosts(field: Option<&Json>, lists_web: bool) -> Result<Ve
         let Json::String(h) = h else {
             return Err("mod.json: `web_hosts` is a list of strings".into());
         };
-        if !valid_host(h) {
+        if h == ANY_HOST {
+            if list.len() > 1 {
+                return Err("mod.json: `*` in `web_hosts` is any host, so it stands alone".into());
+            }
+        } else if !valid_host(h) {
             return Err(format!(
                 "mod.json: `{h}` is not a web host; write a lower-case name like `api.example.com`"
             ));
@@ -74,6 +79,10 @@ pub(super) fn manifest_hosts(field: Option<&Json>, lists_web: bool) -> Result<Ve
         }
     }
     Ok(hosts)
+}
+
+fn any_host(hosts: &[String]) -> bool {
+    hosts.iter().any(|h| h == ANY_HOST)
 }
 
 fn host_of(url: &str) -> Result<&str, String> {
@@ -120,6 +129,12 @@ pub(super) fn set_granted(id: &str, hosts: &[String], on: bool) {
 }
 
 pub(super) fn notice(hosts: &[String]) -> String {
+    if any_host(hosts) {
+        return "WARNING: can contact ANY website. Anything it can see, your chat and coordinates included, can be \
+                sent to it, and the site sees your IP address. If the mod follows links it finds in the world, \
+                other players choose the site."
+            .to_string();
+    }
     format!(
         "Sends and receives web data. Anything it can see, your chat and coordinates included, can go to: {}",
         hosts.join(", ")
@@ -220,6 +235,8 @@ struct Request {
     url: String,
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    any: bool,
 }
 
 const REFUSED: [&str; 21] = [
@@ -307,9 +324,18 @@ fn ask(
     }
     let bad = |why: String| Error::runtime(format!("{what}: {why}"));
     let hosts = ctx.web_hosts(mod_id);
-    let host = host_of(&url).map_err(bad)?;
-    if !hosts.iter().any(|h| h == host) {
-        return Err(bad(format!("`{host}` is not in mod.json's `web_hosts`")));
+    let any = any_host(&hosts);
+    if any {
+        match host_of(&url) {
+            Ok(host) if valid_host(host) => {}
+            Ok(host) => return Ok((None, Some(format!("`{host}` is not a web host")))),
+            Err(why) => return Ok((None, Some(why))),
+        }
+    } else {
+        let host = host_of(&url).map_err(bad)?;
+        if !hosts.iter().any(|h| h == host) {
+            return Err(bad(format!("`{host}` is not in mod.json's `web_hosts`")));
+        }
     }
     if body.as_ref().is_some_and(|b| b.len() > MAX_REQUEST) {
         return Err(bad(format!("the body is over {} MiB", MAX_REQUEST >> 20)));
@@ -331,7 +357,13 @@ fn ask(
         id,
         generation: nbt::generation(),
     };
-    let request = Request { url, body, headers };
+    let request = Request {
+        url,
+        body,
+        headers,
+        #[cfg(not(target_arch = "wasm32"))]
+        any,
+    };
 
     #[cfg(target_arch = "wasm32")]
     crate::platform::executor::spawn(async move {
@@ -364,8 +396,8 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             lua,
             ctx,
             "torch.http.get",
-            |_, ctx, (url, opts): (String, Option<Table>)| {
-                ask(ctx, "torch.http.get", url, None, opts)
+            |_, ctx, (url, opts): (mlua::String, Option<Table>)| {
+                ask(ctx, "torch.http.get", url.to_string_lossy(), None, opts)
             },
         )?,
     )?;
@@ -375,9 +407,15 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             lua,
             ctx,
             "torch.http.post",
-            |_, ctx, (url, body, opts): (String, mlua::String, Option<Table>)| {
+            |_, ctx, (url, body, opts): (mlua::String, mlua::String, Option<Table>)| {
                 let body = body.as_bytes().to_vec();
-                ask(ctx, "torch.http.post", url, Some(body), opts)
+                ask(
+                    ctx,
+                    "torch.http.post",
+                    url.to_string_lossy(),
+                    Some(body),
+                    opts,
+                )
             },
         )?,
     )?;
@@ -403,9 +441,11 @@ fn redirected(status: u16) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use std::io::Read;
-    use std::sync::OnceLock;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
+    use std::sync::{Arc, OnceLock};
 
-    use reqwest::blocking::Client;
+    use reqwest::blocking::{Client, ClientBuilder};
+    use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
     use super::{Answer, MAX_RESPONSE, Request, TIMEOUT, redirected, too_large};
 
@@ -420,23 +460,78 @@ mod imp {
         out
     }
 
-    fn client() -> Result<&'static Client, String> {
-        static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
-        CLIENT
-            .get_or_init(|| {
-                crate::install_crypto_provider();
-                Client::builder()
-                    .user_agent(crate::platform::http::USER_AGENT)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .build()
-                    .map_err(|e| why(&e))
+    fn build(with: impl FnOnce(ClientBuilder) -> ClientBuilder) -> Result<Client, String> {
+        crate::install_crypto_provider();
+        let base = Client::builder()
+            .user_agent(crate::platform::http::USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none());
+        with(base).build().map_err(|e| why(&e))
+    }
+
+    fn client(any: bool) -> Result<&'static Client, String> {
+        static LISTED: OnceLock<Result<Client, String>> = OnceLock::new();
+        static ANY: OnceLock<Result<Client, String>> = OnceLock::new();
+        let client = if any {
+            ANY.get_or_init(|| build(|b| b.no_proxy().dns_resolver(Arc::new(PublicOnly))))
+        } else {
+            LISTED.get_or_init(|| build(|b| b))
+        };
+        client.as_ref().map_err(Clone::clone)
+    }
+
+    struct PublicOnly;
+
+    impl Resolve for PublicOnly {
+        fn resolve(&self, name: Name) -> Resolving {
+            Box::pin(async move {
+                let found = tokio::task::spawn_blocking(move || {
+                    (name.as_str(), 0)
+                        .to_socket_addrs()
+                        .map(|all| all.filter(|a| public(a.ip())).collect::<Vec<_>>())
+                })
+                .await??;
+                if found.is_empty() {
+                    return Err("the name has no public address".into());
+                }
+                Ok(Box::new(found.into_iter()) as Addrs)
             })
-            .as_ref()
-            .map_err(Clone::clone)
+        }
+    }
+
+    pub(super) fn public(ip: IpAddr) -> bool {
+        match ip {
+            IpAddr::V4(ip) => public_v4(ip),
+            IpAddr::V6(ip) => public_v6(ip),
+        }
+    }
+
+    fn public_v4(ip: Ipv4Addr) -> bool {
+        let [a, b, c, _] = ip.octets();
+        !(a == 0
+            || a >= 224
+            || ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_documentation()
+            || (a == 100 && b & 0xc0 == 64)
+            || (a == 192 && b == 0 && c == 0)
+            || (a == 198 && b & 0xfe == 18))
+    }
+
+    fn public_v6(ip: Ipv6Addr) -> bool {
+        let s = ip.segments();
+        let low = || Ipv4Addr::from(((u32::from(s[6])) << 16) | u32::from(s[7]));
+        if ip.to_ipv4_mapped().is_some() || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+            return public_v4(low());
+        }
+        s[0] & 0xe000 == 0x2000
+            && !(s[0] == 0x2001 && (s[1] < 0x200 || s[1] == 0xdb8))
+            && s[0] != 0x2002
+            && !(s[0] == 0x3fff && s[1] < 0x1000)
     }
 
     pub(super) fn fetch(r: Request) -> Answer {
-        let client = client()?;
+        let client = client(r.any)?;
         let mut req = match r.body {
             Some(body) => client.post(&r.url).body(body),
             None => client.get(&r.url),
@@ -538,7 +633,50 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_of, valid_host};
+    use super::{host_of, manifest_hosts, valid_host};
+
+    #[test]
+    fn any_host_stands_alone() {
+        assert_eq!(
+            manifest_hosts(Some(&serde_json::json!(["*"])), true).unwrap(),
+            ["*"]
+        );
+        assert!(manifest_hosts(Some(&serde_json::json!(["*", "a.com"])), true).is_err());
+        assert!(manifest_hosts(Some(&serde_json::json!(["*.a.com"])), true).is_err());
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn private_addresses_are_not_public() {
+        for ip in [
+            "1.1.1.1",
+            "100.128.0.1",
+            "2606:4700::1111",
+            "::ffff:1.1.1.1",
+            "64:ff9b::101:101",
+        ] {
+            assert!(super::imp::public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "::ffff:c0a8:101",
+            "64:ff9b::a00:1",
+            "fe80::1",
+            "fd00::1",
+            "2002:a00:1::",
+        ] {
+            assert!(!super::imp::public(ip.parse().unwrap()), "{ip}");
+        }
+    }
 
     #[test]
     fn only_dns_names_are_hosts() {

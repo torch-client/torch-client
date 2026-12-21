@@ -37,13 +37,6 @@ fn sky(in: SkyInput) -> Surface {
 fn terrain(in: TerrainInput) -> Surface {
     var s = in.base;
     s.roughness = ROUGH_BLOCK;
-    if s.material == MATERIAL_LAVA {
-        s.emission = 1.0;
-        if waves && abs(in.normal.y) > 0.5 {
-            let n = wave_normal(local_of(in.position).xz, frame.time.seconds * 0.5);
-            s.normal = toward_viewer(n, in.position);
-        }
-    }
     s = with_terrain_light(s, in.block_lit, in.sky_lit, in.color.a);
     return s;
 }

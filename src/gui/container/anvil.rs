@@ -67,7 +67,13 @@ pub fn draw(
 
     let ui = &mut state.container.anvil;
     ui.input.cooldown = input.cooldown;
-    if !input.is_empty() && *input != ui.input {
+    if input.is_empty() {
+        if !ui.input.is_empty() {
+            ui.input = SlotStack::default();
+            ui.field.set_text("");
+            ui.editable = false;
+        }
+    } else if *input != ui.input {
         ui.input = input.clone();
         let name = hover_name(input);
         ui.field.set_text(&name);
@@ -123,6 +129,17 @@ pub fn draw(
 }
 
 fn hover_name(stack: &SlotStack) -> String {
+    let custom = stack
+        .raw
+        .as_deref()
+        .and_then(azalea_inventory::ItemStack::as_present)
+        .and_then(|data| {
+            data.component_patch
+                .get::<azalea_inventory::components::CustomName>()
+        });
+    if let Some(custom) = custom {
+        return tooltip::stock_plain(&custom.name);
+    }
     tooltip::styled_hover_name(stack)
         .into_iter()
         .map(|s| s.text)

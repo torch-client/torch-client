@@ -5787,6 +5787,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
+name = "rusty-opus"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3255d1fe9772031f725ddb6207044332972ce62ec16f838fc41eeace8983fba8"
+
+[[package]]
 name = "ruzstd"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6538,7 +6544,7 @@ dependencies = [
 
 [[package]]
 name = "torch-client"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "alsa",
  "arboard",
@@ -6577,11 +6583,13 @@ dependencies = [
  "rodio",
  "rustls",
  "rustls-pki-types",
+ "rusty-opus",
  "seedcrack",
  "serde_json",
  "sha1",
  "sha2",
  "simdnbt",
+ "socket2",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -6593,6 +6601,7 @@ dependencies = [
  "web-time",
  "webpki-roots 1.0.9",
  "wgpu",
+ "wgpu-hal",
  "winit",
  "winresource",
 ]

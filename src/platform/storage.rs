@@ -24,6 +24,8 @@ slots! {
     FRIENDS = "friends.json";
     #[cfg(feature = "click_gui")]
     LOGINS = ".logins.json";
+    #[cfg(seed_lod)]
+    WORLD_SEEDS = "world_seeds.json";
     #[cfg(feature = "click_gui")]
     CLICKGUI = "clickgui.json";
     #[cfg(any(feature = "eagler", target_arch = "wasm32"))]

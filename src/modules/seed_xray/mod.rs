@@ -96,10 +96,10 @@ pub fn spawned(server_hash: i64) {
 }
 
 #[cfg_attr(
-    not(any(feature = "seed_cracker", feature = "click_gui")),
+    not(any(feature = "seed_cracker", feature = "click_gui", seed_lod)),
     allow(dead_code)
 )]
-pub(super) fn server_hash() -> i64 {
+pub(crate) fn server_hash() -> i64 {
     SERVER_HASH.load(Relaxed)
 }
 

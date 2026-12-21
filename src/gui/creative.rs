@@ -723,6 +723,7 @@ pub fn draw(
             .edits
             .retain(|e| !matches!(e, EditKey::Char(c) if c.is_ascii_digit()));
         digitless = masked;
+        st.search.push_keyboard();
         &digitless
     } else {
         ctx.input

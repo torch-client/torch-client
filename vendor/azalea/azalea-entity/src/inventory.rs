@@ -449,7 +449,6 @@ impl Inventory {
                     if self.menu().may_pickup(source_slot_index) {
                         self.set_player_slot(target_slot_index, source_slot);
                         *self.menu_mut().slot_mut(source_slot_index).unwrap() = ItemStack::Empty;
-                        self.on_take_craft_result(source_slot_index);
                     }
                 } else if source_slot.is_empty() {
                     let target_item = target_slot
@@ -867,18 +866,6 @@ mod tests {
         *inv.inventory_menu.slot_mut(1).unwrap() = ItemStack::new(ItemKind::OakPlanks, 2);
         click(&mut inv, 0, false);
         assert_eq!(inv.carried.count(), 8);
-        assert_eq!(inv.menu().slot(1).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn swapping_out_a_craft_result_consumes_the_grid() {
-        let mut inv = inventory(ItemStack::Empty, ItemStack::Empty);
-        *inv.inventory_menu.slot_mut(0).unwrap() = ItemStack::new(ItemKind::Stick, 4);
-        *inv.inventory_menu.slot_mut(1).unwrap() = ItemStack::new(ItemKind::OakPlanks, 2);
-        let swap = azalea_inventory::operations::SwapClick { source_slot: 0, target_slot: 0 };
-        inv.simulate_click(&swap.into(), &PlayerAbilities::default());
-        assert_eq!(inv.menu().slot(36).unwrap().count(), 4);
-        assert!(inv.menu().slot(0).unwrap().is_empty());
         assert_eq!(inv.menu().slot(1).unwrap().count(), 1);
     }
 

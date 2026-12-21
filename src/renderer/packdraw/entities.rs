@@ -241,6 +241,18 @@ pub(crate) fn prepare_entity_draws(
     };
     frame.entity_instances.clear();
     frame.entity_batches.clear();
+    frame.entity_texture_use.retain(|texture, _| {
+        let keep = texture.is_none_or(|id| images.get(id).is_some());
+        if !keep {
+            if let Some(id) = texture {
+                frame.entity_textures.remove(id);
+            }
+            for pass in passes.iter_mut().flat_map(|p| p.iter_mut().flatten()) {
+                pass.groups.remove(texture);
+            }
+        }
+        keep
+    });
     if frame.entity_draws.is_empty() || passes.iter().all(|p| p.iter().all(Option::is_none)) {
         return;
     }
@@ -348,6 +360,19 @@ pub(crate) fn prepare_entity_draws(
                 .get(&id)
                 .is_some_and(|(from, _)| *from == image.texture_view.id())
         {
+            continue;
+        }
+        if image.texture_descriptor.mip_level_count == 1
+            && image
+                .texture_descriptor
+                .view_formats
+                .contains(&TextureFormat::Rgba8Unorm)
+        {
+            frame.entity_textures.insert(
+                id,
+                (image.texture_view.id(), super::targets::display_view(image)),
+            );
+            remade.push(id);
             continue;
         }
         let size = image.texture_descriptor.size;

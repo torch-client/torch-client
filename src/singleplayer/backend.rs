@@ -43,6 +43,8 @@ struct Local {
     last_save: Instant,
     game_mode: store::GameMode,
     allow_commands: bool,
+    #[cfg(seed_lod)]
+    seed: Option<i64>,
 }
 
 struct Timing {
@@ -78,7 +80,7 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
     let mut summary = store::read(folder)?;
     summary.last_played = crate::platform::time::unix_ms();
     summary.version = crate::ASSET_VERSION.to_string();
-    let data = data()?;
+    let data = data(true)?;
     let config = config(&summary, view_distance, &data);
     summary.rules_applied = true;
     store::save(&summary)?;
@@ -89,6 +91,10 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
     crate::log_info!("worlds", "opening {folder}");
     let game_mode = summary.settings.game_mode;
     let allow_commands = summary.settings.effective_allow_commands();
+    #[cfg(seed_lod)]
+    let seed = (summary.settings.world_type == "minecraft:normal")
+        .then(|| store::parse_seed(&summary.settings.seed))
+        .flatten();
     *slot = Some(Local {
         name: summary.settings.name,
         world: Arc::new(world),
@@ -100,6 +106,8 @@ pub(crate) fn open(folder: &str, view_distance: u32) -> Result<(), String> {
         last_save: Instant::now(),
         game_mode,
         allow_commands,
+        #[cfg(seed_lod)]
+        seed,
     });
     Ok(())
 }
@@ -133,8 +141,8 @@ fn save_path(folder: &str) -> String {
     format!("/saves/{folder}")
 }
 
-pub(super) fn data() -> Result<super::worldgen_data::Folders, String> {
-    super::worldgen_data::ensure().map_err(|e| match e {
+pub(super) fn data(structures: bool) -> Result<super::worldgen_data::Folders, String> {
+    super::worldgen_data::ensure(structures).map_err(|e| match e {
         super::worldgen_data::Error::Missing(dir) => {
             crate::log_error!("worlds", "no {dir} in the game files");
             crate::lang::tr!("singleplayer.worldgen.missing").to_owned()
@@ -188,6 +196,11 @@ fn config(
 
 pub(crate) fn is_local() -> bool {
     LOCAL.lock().unwrap().is_some()
+}
+
+#[cfg(seed_lod)]
+pub(crate) fn local_seed() -> Option<i64> {
+    LOCAL.lock().unwrap().as_ref().and_then(|l| l.seed)
 }
 
 pub(crate) fn host_settings() -> Option<(store::GameMode, bool)> {

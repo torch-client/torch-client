@@ -41,6 +41,7 @@ function worldRun(url, module, Base) {
     keys: () => realCaches.keys(),
     delete: (...args) => realCaches.delete(...args),
   });
+  window.torchWorldSingle = "1";
   const missing = () => Object.assign(new Error("no such world"), { name: "NotFoundError" });
   const saves = {
     getDirectoryHandle: async (folder) => {

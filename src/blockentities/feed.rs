@@ -134,6 +134,7 @@ pub struct SignData {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SignFace {
     pub lines: [Vec<Span>; 4],
+    pub replies: [String; 4],
     pub color: u32,
     pub glowing: bool,
 }
@@ -142,6 +143,7 @@ impl Default for SignFace {
     fn default() -> SignFace {
         SignFace {
             lines: [const { Vec::new() }; 4],
+            replies: [const { String::new() }; 4],
             color: dye_text_color("black"),
             glowing: false,
         }
@@ -159,6 +161,7 @@ struct Entry {
     anim: Anim,
     private: sim::Private,
     state: Option<Arc<BlockStateInfo>>,
+    waited: bool,
     raw: Option<Arc<Nbt>>,
 }
 
@@ -170,6 +173,7 @@ impl Entry {
             data,
             private: sim::Private::None,
             state: None,
+            waited: false,
             raw: None,
         }
     }
@@ -193,11 +197,29 @@ pub fn game_master_tag(pos: [i32; 3]) -> Option<(BlockEntityKind, Option<Arc<Nbt
     Some((entry.kind, entry.raw.clone()))
 }
 
+pub fn sign_at(pos: [i32; 3]) -> Option<SignData> {
+    match &*store().entries.get(&pos)?.data {
+        BlockEntityData::Sign(sign) => Some(sign.clone()),
+        _ => None,
+    }
+}
+
 #[cfg(lua_mods)]
 pub fn raw_at(pos: [i32; 3]) -> Option<(String, Arc<Nbt>)> {
-    let store = store();
-    let entry = store.entries.get(&pos)?;
-    Some((entry.kind.to_string(), entry.raw.clone()?))
+    if let Some(entry) = store().entries.get(&pos) {
+        return Some((entry.kind.to_string(), entry.raw.clone()?));
+    }
+    super::undrawn::raw_at(pos).map(|(kind, raw)| (kind.to_string(), raw))
+}
+
+#[cfg(lua_mods)]
+pub fn kinds() -> Vec<([i32; 3], BlockEntityKind)> {
+    let mut out: Vec<_> = (store().entries.iter())
+        .filter(|(_, e)| !super::undrawn::is_undrawn(e.kind))
+        .map(|(pos, e)| (*pos, e.kind))
+        .collect();
+    super::undrawn::append_kinds(&mut out);
+    out
 }
 
 #[cfg(feature = "world_download")]
@@ -240,6 +262,8 @@ fn store() -> MutexGuard<'static, Store> {
 
 pub fn on_chunk(chunk_x: i32, chunk_z: i32, entities: &[PacketBlockEntity]) {
     sim::piston::drop_column(chunk_x, chunk_z);
+    #[cfg(lua_mods)]
+    let mut undrawn = Vec::new();
     let mut store = store();
     for entity in entities {
         let x = chunk_x * 16 + ((entity.packed_xz >> 4) & 15) as i32;
@@ -250,6 +274,15 @@ pub fn on_chunk(chunk_x: i32, chunk_z: i32, entities: &[PacketBlockEntity]) {
             None => Nbt::None,
         };
         store.insert([x, y, z], entity.kind, &tag);
+        #[cfg(lua_mods)]
+        if super::undrawn::is_undrawn(entity.kind) {
+            undrawn.push(([x, y, z], entity.kind, tag));
+        }
+    }
+    #[cfg(lua_mods)]
+    {
+        drop(store);
+        super::undrawn::on_chunk([chunk_x, chunk_z], undrawn);
     }
 }
 
@@ -259,6 +292,8 @@ pub fn on_block_entity_data(packet: &ClientboundBlockEntityData) {
     };
     let pos = [packet.pos.x, packet.pos.y, packet.pos.z];
     store().insert(pos, kind, &packet.tag);
+    #[cfg(lua_mods)]
+    super::undrawn::on_data(pos, kind, &packet.tag);
 }
 
 pub fn on_block_event(
@@ -283,6 +318,8 @@ pub fn on_block_event(
 
 pub fn on_block_change(pos: BlockPos, new: BlockState) {
     let key = [pos.x, pos.y, pos.z];
+    #[cfg(lua_mods)]
+    super::undrawn::on_block_change(key, new);
     let mut store = store();
     match store.kind_of(new) {
         Some(kind) => match store.entries.get_mut(&key) {
@@ -301,6 +338,8 @@ pub fn on_block_change(pos: BlockPos, new: BlockState) {
 
 pub fn on_forget_chunk(chunk_x: i32, chunk_z: i32) {
     sim::piston::drop_column(chunk_x, chunk_z);
+    #[cfg(lua_mods)]
+    super::undrawn::on_forget_chunk([chunk_x, chunk_z]);
     let mut store = store();
     store
         .entries
@@ -309,6 +348,8 @@ pub fn on_forget_chunk(chunk_x: i32, chunk_z: i32) {
 
 pub fn reset() {
     sim::piston::reset();
+    #[cfg(lua_mods)]
+    super::undrawn::reset();
     let mut store = store();
     store.entries.clear();
     store.published = Default::default();
@@ -484,7 +525,10 @@ fn sign_face(tag: &NbtCompound) -> SignFace {
     };
     if let Some(messages) = tag.list("messages") {
         for (i, message) in messages.as_nbt_tags().into_iter().take(4).enumerate() {
-            face.lines[i] = component_spans(&message);
+            if let Some(text) = component(&message) {
+                face.lines[i] = line_spans(&text);
+                face.replies[i] = crate::gui::tooltip::stock_plain(&text);
+            }
         }
     }
     face
@@ -518,11 +562,13 @@ fn banner_layers(tag: &Nbt) -> Vec<super::banner::BannerLayer> {
         .collect()
 }
 
+#[cfg(test)]
 fn component_spans(tag: &NbtTag) -> Vec<Span> {
-    let Some(text) = component(tag) else {
-        return Vec::new();
-    };
-    let mut spans = crate::client::chat_text::to_spans(&text);
+    component(tag).map_or_else(Vec::new, |text| line_spans(&text))
+}
+
+fn line_spans(text: &azalea_chat::FormattedText) -> Vec<Span> {
+    let mut spans = crate::client::chat_text::to_spans(text);
     for span in &mut spans {
         if span.style.color == Style::default().color {
             span.style.color = INHERIT_COLOR;
@@ -563,7 +609,7 @@ pub fn publish(
             .is_none()
         {
             changed = true;
-            return false;
+            return entry.state.is_none() && !std::mem::replace(&mut entry.waited, true);
         }
         let resolved_state = resolve(states, state);
         if runs {

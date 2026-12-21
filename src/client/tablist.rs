@@ -10,6 +10,7 @@ use azalea_protocol::packets::game::c_set_player_team::{
 use bevy::platform::collections::HashMap;
 
 use crate::client::chat_text::{to_spans, to_spans_styled};
+use crate::modules::name_protect::{self, Place};
 use crate::session::{Gamemode, SharedMutex};
 use crate::text::{Span, Style};
 use crate::util::global;
@@ -200,6 +201,7 @@ fn profiles(s: &State) -> Vec<Profile> {
 
 pub(crate) fn reset() {
     *state().lock().unwrap() = State::default();
+    name_protect::reset();
     #[cfg(feature = "skins")]
     crate::client::skins::reset();
 }
@@ -363,9 +365,12 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
         _ => return,
     }
 
+    let names = names_changed.then(|| player_names(&s));
+    if let Some(names) = &names {
+        name_protect::online(names);
+    }
     let list = list_dirty.then(|| build(&s));
     let sidebar = sidebar_dirty.then(|| build_sidebar(&s));
-    let names = names_changed.then(|| player_names(&s));
     #[cfg(lua_mods)]
     let profiles = (names_changed
         || matches!(packet, ClientboundGamePacket::PlayerInfoUpdate(p)
@@ -387,6 +392,16 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
     if let Some(profiles) = profiles {
         shared.session.player_profiles = Arc::new(profiles);
     }
+}
+
+pub(crate) fn republish(shared: &SharedMutex) {
+    let s = state().lock().unwrap();
+    name_protect::online(&player_names(&s));
+    let (list, sidebar) = (build(&s), build_sidebar(&s));
+    drop(s);
+    let mut shared = shared.lock().unwrap();
+    shared.session.tab_list = Arc::new(list);
+    shared.session.sidebar = Arc::new(sidebar);
 }
 
 fn apply_team(s: &mut State, name: &str, method: &TeamMethod) {
@@ -556,8 +571,8 @@ fn build(s: &State) -> TabList {
         .collect();
 
     TabList {
-        header: s.header.clone(),
-        footer: s.footer.clone(),
+        header: name_protect::protect(Place::Tab, s.header.clone()),
+        footer: name_protect::protect(Place::Tab, s.footer.clone()),
         rows,
         objective: objective.map(|(_, o)| TabObjective { hearts: o.hearts }),
     }
@@ -613,7 +628,7 @@ fn build_sidebar(s: &State) -> Sidebar {
                 .cloned()
                 .unwrap_or_else(NumberFormat::sidebar_default);
             SidebarRow {
-                name: format_for_team(team, name),
+                name: name_protect::protect(Place::Screen, format_for_team(team, name)),
                 score: format.format(score.value),
             }
         })
@@ -621,17 +636,18 @@ fn build_sidebar(s: &State) -> Sidebar {
 
     Sidebar {
         active: true,
-        title: objective.display_name.clone(),
+        title: name_protect::protect(Place::Screen, objective.display_name.clone()),
         rows,
     }
 }
 
 fn display_name(s: &State, e: &Entry) -> Vec<Span> {
     let mut spans = match &e.display_name {
-        Some(name) => name.clone(),
+        Some(name) => name_protect::protect(Place::Tab, name.clone()),
         None => {
             let team = s.team_of.get(&e.name).and_then(|t| s.teams.get(t));
-            player_name(team, &e.name)
+            let alias = name_protect::alias(Place::Tab, &e.name);
+            player_name(team, alias.as_deref().unwrap_or(&e.name))
         }
     };
     if e.gamemode == Gamemode::Spectator {
@@ -689,6 +705,10 @@ pub(crate) fn with_lookup<R>(f: impl FnOnce(&Lookup) -> R) -> R {
 impl Lookup<'_> {
     pub(crate) fn gamemode(&self, uuid: u128) -> Option<crate::session::Gamemode> {
         self.0.players.get(&uuid).map(|e| e.gamemode)
+    }
+
+    pub(crate) fn latency(&self, uuid: u128) -> Option<i32> {
+        self.0.players.get(&uuid).map(|e| e.latency)
     }
 
     pub(crate) fn name(&self, uuid: u128) -> Option<&str> {
@@ -794,8 +814,9 @@ fn name_tag(s: &State, scoreboard_name: &str, viewer: &str) -> NameTagText {
         _ => Vec::new(),
     };
 
+    let alias = name_protect::alias(Place::Tags, scoreboard_name);
     NameTagText {
-        name: player_name(team, scoreboard_name),
+        name: player_name(team, alias.as_deref().unwrap_or(scoreboard_name)),
         below,
         hidden_by_team,
     }

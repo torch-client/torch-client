@@ -1,14 +1,50 @@
 use naga::back::wgsl;
 use naga::front::glsl;
-use naga::valid::{Capabilities, ValidationFlags, Validator};
+use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 
 pub(crate) use naga::ShaderStage;
 
+#[cfg(test)]
 pub(crate) fn to_wgsl(
     source: &str,
     stage: ShaderStage,
     defines: &[(&str, &str)],
 ) -> Result<String, String> {
+    translate(source, stage, defines).map(|(wgsl, _, _)| wgsl)
+}
+
+pub(crate) fn to_wgsl_used(
+    source: &str,
+    stage: ShaderStage,
+    defines: &[(&str, &str)],
+    set: u32,
+) -> Result<(String, Vec<u32>), String> {
+    let (wgsl, module, info) = translate(source, stage, defines)?;
+    Ok((wgsl, reached(&module, &info, set)))
+}
+
+pub(crate) fn reached(module: &naga::Module, info: &ModuleInfo, set: u32) -> Vec<u32> {
+    let entry = info.get_entry_point(0);
+    let mut used: Vec<u32> = module
+        .global_variables
+        .iter()
+        .filter(|(handle, _)| !entry[*handle].is_empty())
+        .filter_map(|(_, var)| {
+            var.binding
+                .as_ref()
+                .filter(|b| b.group == set)
+                .map(|b| b.binding)
+        })
+        .collect();
+    used.sort_unstable();
+    used
+}
+
+fn translate(
+    source: &str,
+    stage: ShaderStage,
+    defines: &[(&str, &str)],
+) -> Result<(String, naga::Module, ModuleInfo), String> {
     let mut options = glsl::Options::from(stage);
     options.defines.extend(
         defines
@@ -27,8 +63,9 @@ pub(crate) fn to_wgsl(
         .validate(&module)
         .map_err(|e| format!("the shader is not valid: {}", chain(&e)))?;
 
-    wgsl::write_string(&module, &info, wgsl::WriterFlags::empty())
-        .map_err(|e| format!("the shader could not be written as WGSL: {e}"))
+    let wgsl = wgsl::write_string(&module, &info, wgsl::WriterFlags::empty())
+        .map_err(|e| format!("the shader could not be written as WGSL: {e}"))?;
+    Ok((wgsl, module, info))
 }
 
 fn chain(error: &dyn std::error::Error) -> String {
@@ -147,6 +184,18 @@ mod tests {
                 to_wgsl(source, ShaderStage::Vertex, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(wgsl.contains("@vertex"), "{name}\n{wgsl}");
         }
+    }
+
+    #[test]
+    fn only_reached_bindings_are_used() {
+        let glsl = "#version 450\nlayout(location = 0) out vec4 c;\n\
+                    layout(set = 0, binding = 1) uniform texture2D a;\nlayout(set = 0, binding = 2) uniform sampler a_s;\n\
+                    layout(set = 0, binding = 3) uniform texture2D b;\nlayout(set = 0, binding = 4) uniform sampler b_s;\n\
+                    layout(set = 0, binding = 5) uniform texture2D d;\nlayout(set = 0, binding = 6) uniform sampler d_s;\n\
+                    vec4 never() { return texture(sampler2D(b, b_s), vec2(0.0)); }\n\
+                    void main() { c = texture(sampler2D(a, a_s), vec2(0.0)); }\n";
+        let (_, used) = to_wgsl_used(glsl, ShaderStage::Fragment, &[], 0).expect("should compile");
+        assert_eq!(used, [1, 2]);
     }
 
     #[test]

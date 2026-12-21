@@ -284,6 +284,11 @@ pub fn draw(
             show_fps,
             &mut elements,
         );
+        #[cfg(feature = "click_gui")]
+        {
+            let look = state.clickgui.look();
+            crate::modules::array_list::set_accent(look.accent(), look.accent_hi());
+        }
         crate::modules::hud_panels::draw(p, ctx.vw, ctx.vh, &snap, &mut elements);
         #[cfg(feature = "replay")]
         {

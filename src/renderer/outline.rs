@@ -118,6 +118,7 @@ fn setup(
     );
     state.composite = composites.add(GlowCompositeMaterial {
         glow: Handle::default(),
+        params: Vec4::ZERO,
     });
     commands.spawn((
         Mesh3d(meshes.add(mesh)),
@@ -191,6 +192,16 @@ fn drive_glow_cameras(
     let Ok((glow_entity, mut glow_camera)) = glow.single_mut() else {
         return;
     };
+
+    let chams = crate::modules::chams::enabled();
+    let want = Vec4::new(0.0, 0.0, if chams { 1.0 } else { 0.0 }, 0.0);
+    if composites
+        .get(&state.composite)
+        .is_some_and(|m| m.params != want)
+        && let Some(mut material) = composites.get_mut(&state.composite)
+    {
+        material.params = want;
+    }
 
     if on
         && let Some(size) = size
@@ -271,6 +282,7 @@ fn sync_glow_twins(
     let state = &mut *state;
     state.stamp = state.stamp.wrapping_add(1);
     let stamp = state.stamp;
+    let chams = crate::modules::chams::enabled();
 
     if !super::terrain::pack_drawing() {
         for (root, &Glowing(argb), outline_only) in &roots {
@@ -293,9 +305,13 @@ fn sync_glow_twins(
                 {
                     continue;
                 }
-                let texture = source_material.texture.clone();
-                let depth_bias = source_material.depth_bias;
-                let glow_material = glow_material(state, &mut materials, texture, argb, depth_bias);
+                let twin_material_handle = if chams {
+                    material.0.clone()
+                } else {
+                    let texture = source_material.texture.clone();
+                    let depth_bias = source_material.depth_bias;
+                    glow_material(state, &mut materials, texture, argb, depth_bias)
+                };
 
                 match source.and_then(|s| twins.get_mut(s.0).ok()) {
                     Some((_, mut twin, mut twin_mesh, mut twin_material)) => {
@@ -303,8 +319,8 @@ fn sync_glow_twins(
                         if twin_mesh.0 != mesh.0 {
                             twin_mesh.0 = mesh.0.clone();
                         }
-                        if twin_material.0 != glow_material {
-                            twin_material.0 = glow_material;
+                        if twin_material.0 != twin_material_handle {
+                            twin_material.0 = twin_material_handle;
                         }
                         if twin.hides_source != outline_only {
                             twin.hides_source = outline_only;
@@ -315,7 +331,7 @@ fn sync_glow_twins(
                         let twin = commands
                             .spawn((
                                 Mesh3d(mesh.0.clone()),
-                                MeshMaterial3d(glow_material),
+                                MeshMaterial3d(twin_material_handle),
                                 Transform::IDENTITY,
                                 Visibility::Inherited,
                                 RenderLayers::layer(GLOW_LAYER),
@@ -393,6 +409,8 @@ pub struct GlowCompositeMaterial {
     #[texture(0)]
     #[sampler(1)]
     glow: Handle<Image>,
+    #[uniform(2)]
+    params: Vec4,
 }
 
 fn shader() -> ShaderRef {

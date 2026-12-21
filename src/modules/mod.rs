@@ -2,6 +2,8 @@
 
 pub mod aim_assist;
 pub mod air_place;
+pub mod animations;
+pub mod array_list;
 pub mod attribute_swap;
 pub mod auto_anchor;
 pub mod auto_armor;
@@ -19,6 +21,7 @@ pub mod basefinder;
 pub mod better_tooltips;
 pub mod boat_fly;
 pub mod builder;
+pub mod chams;
 pub mod chat_math;
 pub(crate) mod client_spoof;
 pub mod commands;
@@ -77,6 +80,8 @@ pub mod pathfinder;
 pub mod pearl_catch;
 #[cfg(feature = "click_gui")]
 pub mod persist;
+#[cfg(feature = "click_gui")]
+pub mod profiles;
 pub mod place;
 pub mod player_esp;
 pub mod reach;
@@ -89,11 +94,13 @@ pub mod script;
 pub mod seed_cracker;
 pub mod seed_xray;
 pub(crate) mod sent;
+pub mod shield_breaker;
 pub mod sneak;
 pub mod sound_esp;
 pub mod spam;
 pub mod special;
 pub mod speed;
+pub mod sprint;
 pub mod sprint_reset;
 #[cfg(feature = "click_gui")]
 mod store;
@@ -113,6 +120,8 @@ pub mod vclip;
 pub mod velocity;
 #[cfg(feature = "world_download")]
 pub mod world_download;
+pub mod viewmodel;
+pub mod villager_esp;
 pub mod xcarry;
 pub mod zoom;
 

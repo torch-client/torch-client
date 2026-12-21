@@ -606,6 +606,8 @@
   "modules.auto_walk.SPRINT.tip": "Удерживает ещё и клавишу бега",
   "modules.auto_walk.AUTO_JUMP.name": "Автопрыжок",
   "modules.auto_walk.AUTO_JUMP.tip": "Запрыгивает на одноблочные ступени на пути, как опция «Автопрыжок», независимо от её значения",
+  "modules.sprint.name": "Бег",
+  "modules.sprint.desc": "Постоянно бегает",
   "modules.no_fall.name": "Нофолл",
   "modules.no_fall.desc": "Сообщает, что вы стоите на земле, пока падаете, и сервер не наносит урона от падения",
   "modules.no_fall.PAUSE_ON_MACE.name": "Пауза с булавой",

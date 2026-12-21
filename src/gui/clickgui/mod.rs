@@ -10,6 +10,8 @@ mod mods_explore;
 #[cfg(feature = "module_panel")]
 mod panel;
 mod picker;
+#[cfg(lua_mods)]
+mod profile_tab;
 pub(crate) mod theme;
 
 use bevy::prelude::Vec2;
@@ -663,6 +665,8 @@ enum Keys {
     Number,
     Search,
     #[cfg(lua_mods)]
+    ProfileRename,
+    #[cfg(lua_mods)]
     ModEditor,
     Nothing,
 }
@@ -673,15 +677,21 @@ enum Tab {
     Config,
     #[cfg(lua_mods)]
     Mods,
+    #[cfg(lua_mods)]
+    Profile,
 }
 
 const TAB_MODULES: Key = Key::of("clickgui.tab.modules");
 const TAB_CONFIG: Key = Key::of("clickgui.tab.config");
 #[cfg(lua_mods)]
 const TAB_MODS: Key = Key::of("clickgui.tab.mods");
+#[cfg(lua_mods)]
+const TAB_PROFILE: Key = Key::of("clickgui.tab.profile");
 
 const TAB_COUNT: usize = [
     (),
+    (),
+    #[cfg(lua_mods)]
     (),
     #[cfg(lua_mods)]
     (),
@@ -692,6 +702,8 @@ const TABS: [(Tab, Key); TAB_COUNT] = [
     (Tab::Config, TAB_CONFIG),
     #[cfg(lua_mods)]
     (Tab::Mods, TAB_MODS),
+    #[cfg(lua_mods)]
+    (Tab::Profile, TAB_PROFILE),
 ];
 
 const TAB_PAD: f32 = 9.0;
@@ -768,6 +780,14 @@ pub struct ClickGuiState {
     #[cfg(lua_mods)]
     mods_h: f32,
     #[cfg(lua_mods)]
+    profile_h: f32,
+    #[cfg(lua_mods)]
+    profile_msg: String,
+    #[cfg(lua_mods)]
+    profile_ok: bool,
+    #[cfg(lua_mods)]
+    profile_rename: Option<(String, TextBox)>,
+    #[cfg(lua_mods)]
     mod_selected: Option<String>,
     #[cfg(lua_mods)]
     mod_detail_h: f32,
@@ -838,6 +858,14 @@ impl Default for ClickGuiState {
             scripts_seen: crate::modules::registry::generation(),
             #[cfg(lua_mods)]
             mods_h: 0.0,
+            #[cfg(lua_mods)]
+            profile_h: 0.0,
+            #[cfg(lua_mods)]
+            profile_msg: String::new(),
+            #[cfg(lua_mods)]
+            profile_ok: true,
+            #[cfg(lua_mods)]
+            profile_rename: None,
             #[cfg(lua_mods)]
             mod_selected: None,
             #[cfg(lua_mods)]
@@ -978,6 +1006,11 @@ impl ClickGuiState {
             #[cfg(lua_mods)]
             self.relabel_mod_editor();
         }
+        #[cfg(lua_mods)]
+        if self.tab == Tab::Profile && self.profile_rename.is_some() {
+            self.profile_window(p, ui);
+            return;
+        }
         self.top_bar(p, ui);
         match self.tab {
             Tab::Modules => {
@@ -993,6 +1026,8 @@ impl ClickGuiState {
             }
             #[cfg(lua_mods)]
             Tab::Mods => self.mods_window(p, ui),
+            #[cfg(lua_mods)]
+            Tab::Profile => self.profile_window(p, ui),
         }
         #[cfg(not(feature = "module_panel"))]
         self.profile_control(p, ui);
@@ -1113,6 +1148,8 @@ impl ClickGuiState {
             }
             Keys::Overlay => self.overlay = None,
             Keys::Field | Keys::Number => self.owner = KeyOwner::None,
+            #[cfg(lua_mods)]
+            Keys::ProfileRename => self.profile_rename = None,
             #[cfg(feature = "module_panel")]
             Keys::Search if self.expanded.is_some() => self.close_sheet(),
             Keys::Search | Keys::Nothing => return false,
@@ -1123,6 +1160,10 @@ impl ClickGuiState {
     }
 
     fn keys(&self) -> Keys {
+        #[cfg(lua_mods)]
+        if self.profile_rename.is_some() {
+            return Keys::ProfileRename;
+        }
         #[cfg(lua_mods)]
         if self.typing() {
             return Keys::ModEditor;
@@ -1329,7 +1370,7 @@ impl ClickGuiState {
 
     fn config_tab(&self) -> bool {
         #[cfg(lua_mods)]
-        if self.tab == Tab::Mods {
+        if matches!(self.tab, Tab::Mods | Tab::Profile) {
             return true;
         }
         self.tab == Tab::Config
@@ -1364,6 +1405,16 @@ impl ClickGuiState {
         self.field.browser_keyboard =
             tapped || (self.field.browser_keyboard && crate::platform::keyboard::has_focus());
         let owns_keyboard = matches!(self.keys(), Keys::Number | Keys::Overlay)
+            || {
+                #[cfg(lua_mods)]
+                {
+                    matches!(self.keys(), Keys::ProfileRename)
+                }
+                #[cfg(not(lua_mods))]
+                {
+                    false
+                }
+            }
             || (self.field.browser_keyboard && matches!(self.keys(), Keys::Search))
             || (cfg!(target_os = "android") && matches!(self.keys(), Keys::Search | Keys::Field));
         if !owns_keyboard && crate::platform::keyboard::has_focus() {
@@ -1388,6 +1439,8 @@ impl ClickGuiState {
                 }
             }
             Keys::Overlay | Keys::Nothing => {}
+            #[cfg(lua_mods)]
+            Keys::ProfileRename => {}
             #[cfg(lua_mods)]
             Keys::ModEditor => {}
             Keys::Field => {

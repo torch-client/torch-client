@@ -893,7 +893,7 @@ fn put_esp_buffers(
 }
 
 #[cfg(feature = "click_gui")]
-type EspTarget = ([f64; 3], [f32; 2], [u8; 3]);
+type EspTarget = ([f64; 3], [f32; 2], [u8; 3], u8, bool, bool);
 
 #[cfg(feature = "click_gui")]
 #[allow(clippy::too_many_arguments, reason = "a Bevy system's parameters")]
@@ -907,7 +907,9 @@ pub(super) fn update_player_esp(
     mut targets: Query<&mut Visibility, With<PlayerEspMarker>>,
     mut players: Local<Vec<EspTarget>>,
 ) {
-    let Some(cfg) = crate::modules::player_esp::config() else {
+    let cfg = crate::modules::player_esp::config();
+    let villagers = crate::modules::villager_esp::config();
+    if cfg.is_none() && villagers.is_none() {
         if overlay.shown {
             overlay.shown = false;
             for (entity, _) in [&overlay.boxes, &overlay.tracers] {
@@ -917,7 +919,7 @@ pub(super) fn update_player_esp(
             }
         }
         return;
-    };
+    }
 
     let white = [0xFF, 0xFF, 0xFF];
     let accent = gui.clickgui.look().accent();
@@ -925,22 +927,57 @@ pub(super) fn update_player_esp(
     let rgb = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8];
 
     players.clear();
-    {
-        let s = shared.0.lock().unwrap();
-        for p in &s.session.other_players {
-            if p.health.is_some_and(|h| h <= 0.0) {
-                continue;
+    if let Some(cfg) = cfg {
+        {
+            let s = shared.0.lock().unwrap();
+            for p in &s.session.other_players {
+                if p.health.is_some_and(|h| h <= 0.0) {
+                    continue;
+                }
+                let friend = cfg.friend_color && crate::modules::friends::is_friend(&p.username);
+                let color = if friend { accent } else { white };
+                players.push((
+                    p.anim.position(view.partial),
+                    p.body.bounding_box,
+                    color,
+                    cfg.alpha,
+                    cfg.lines,
+                    cfg.tracers,
+                ));
             }
-            let friend = cfg.friend_color && crate::modules::friends::is_friend(&p.username);
-            let color = if friend { accent } else { white };
-            players.push((p.anim.position(view.partial), p.body.bounding_box, color));
+        }
+        if cfg.entities {
+            for e in view.entities.iter() {
+                if let Some(c) = crate::modules::entities::esp_color(e.kind) {
+                    let size = [e.bounding_box_width(), e.bounding_box_height()];
+                    players.push((
+                        e.position(view.partial),
+                        size,
+                        rgb(c),
+                        cfg.alpha,
+                        cfg.lines,
+                        cfg.tracers,
+                    ));
+                }
+            }
         }
     }
-    if cfg.entities {
+    if let Some(v) = villagers {
+        use azalea_registry::builtin::EntityKind;
         for e in view.entities.iter() {
-            if let Some(c) = crate::modules::entities::esp_color(e.kind) {
+            let wanted = matches!(e.kind, EntityKind::Villager)
+                || (v.traders && matches!(e.kind, EntityKind::WanderingTrader))
+                || (v.zombies && matches!(e.kind, EntityKind::ZombieVillager));
+            if wanted {
                 let size = [e.bounding_box_width(), e.bounding_box_height()];
-                players.push((e.position(view.partial), size, rgb(c)));
+                players.push((
+                    e.position(view.partial),
+                    size,
+                    rgb(v.rgb),
+                    v.alpha,
+                    v.lines,
+                    v.tracers,
+                ));
             }
         }
     }
@@ -954,14 +991,14 @@ pub(super) fn update_player_esp(
     let (boxes, box_mesh) = overlay.boxes.clone();
     if let Some(mut mesh) = meshes.get_mut(&box_mesh) {
         let (mut positions, mut colors, mut packed, mut indices) = take_esp_buffers(&mut mesh);
-        for &(feet, [w, h], [r, g, b]) in players.iter() {
+        for &(feet, [w, h], [r, g, b], alpha, lines, _) in players.iter() {
             let feet = origin.to_render_array(feet);
             let half = Vec3::new(w * 0.5, 0.0, w * 0.5);
             box_quads(
                 feet - half,
                 feet + half + Vec3::Y * h,
-                [r, g, b, cfg.alpha],
-                cfg.lines,
+                [r, g, b, alpha],
+                lines,
                 |corners, color, edges, face| {
                     let base = positions.len() as u32;
                     for (c, p) in corners.iter().enumerate() {
@@ -984,13 +1021,17 @@ pub(super) fn update_player_esp(
     }
 
     let (tracers, line_mesh) = overlay.tracers.clone();
-    if cfg.tracers
+    let tracing = players.iter().any(|t| t.5);
+    if tracing
         && let Some(mut mesh) = meshes.get_mut(&line_mesh)
     {
         let forward = view.camera_rotation * view.hurt_tilt.inverse() * Vec3::NEG_Z;
         let start = (view.camera_render + forward).to_array();
         let (mut positions, mut colors, mut packed, mut indices) = take_esp_buffers(&mut mesh);
-        for &(feet, [_, h], [r, g, b]) in players.iter() {
+        for &(feet, [_, h], [r, g, b], _, _, tracer) in players.iter() {
+            if !tracer {
+                continue;
+            }
             let base = positions.len() as u32;
             positions.push(start);
             positions.push((origin.to_render_array(feet) + Vec3::Y * (h * 0.5)).to_array());
@@ -1001,7 +1042,7 @@ pub(super) fn update_player_esp(
         put_esp_buffers(&mut mesh, (positions, colors, packed, indices));
     }
 
-    for (entity, on) in [(boxes, any), (tracers, any && cfg.tracers)] {
+    for (entity, on) in [(boxes, any), (tracers, any && tracing)] {
         if let Ok(mut v) = targets.get_mut(entity) {
             let want = if on {
                 Visibility::Visible

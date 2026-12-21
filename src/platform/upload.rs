@@ -252,10 +252,22 @@ fn input() -> Option<HtmlInputElement> {
     })
 }
 
-#[cfg(any(eagler_skins, lua_mods, feature = "asset_download", feature = "replay"))]
+#[cfg(any(
+    eagler_skins,
+    lua_mods,
+    feature = "asset_download",
+    feature = "replay",
+    feature = "click_gui"
+))]
 type Chosen = Mutex<Option<(String, Vec<u8>)>>;
 
-#[cfg(any(eagler_skins, lua_mods, feature = "asset_download", feature = "replay"))]
+#[cfg(any(
+    eagler_skins,
+    lua_mods,
+    feature = "asset_download",
+    feature = "replay",
+    feature = "click_gui"
+))]
 fn read_one(files: Vec<File>, slot: &'static Chosen, tag: &'static str) {
     let Some(file) = files.into_iter().next() else {
         return;
@@ -266,6 +278,27 @@ fn read_one(files: Vec<File>, slot: &'static Chosen, tag: &'static str) {
             Err(e) => crate::log_warn!(tag, "could not read {}: {e:?}", file.name()),
         }
     });
+}
+
+#[cfg(feature = "click_gui")]
+static PROFILE: Chosen = Mutex::new(None);
+
+#[cfg(feature = "click_gui")]
+pub(crate) fn choose_profile() {
+    match hidden_input(
+        "mc-profile-input",
+        ".json,application/json",
+        false,
+        |files| read_one(files, &PROFILE, "profiles"),
+    ) {
+        Some(input) => input.click(),
+        None => crate::log_warn!("profiles", "could not make the file input"),
+    }
+}
+
+#[cfg(feature = "click_gui")]
+pub(crate) fn take_profile() -> Option<(String, Vec<u8>)> {
+    PROFILE.lock().take()
 }
 
 #[cfg(feature = "replay")]

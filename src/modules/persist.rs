@@ -13,8 +13,12 @@ pub fn load(s: &Store) {
     let Some(text) = storage::MODULES.load() else {
         return;
     };
-    let Ok(Json::Object(root)) = serde_json::from_str::<Json>(&text) else {
-        return;
+    apply(s, &text);
+}
+
+pub fn apply(s: &Store, text: &str) -> bool {
+    let Ok(Json::Object(root)) = serde_json::from_str::<Json>(text) else {
+        return false;
     };
 
     if let Some(name) = root.get("profile").and_then(Json::as_str)
@@ -52,6 +56,59 @@ pub fn load(s: &Store) {
                 .to_string()
         };
         s.set_favorite_names(f.iter().filter_map(Json::as_str).map(name).collect());
+    }
+    true
+}
+
+#[cfg_attr(not(lua_mods), allow(dead_code))]
+pub fn snapshot(s: &Store) -> String {
+    document(s)
+}
+
+#[cfg_attr(not(lua_mods), allow(dead_code))]
+pub fn count_on(s: &Store) -> usize {
+    MODULES.iter().filter(|m| s.armed(m.id)).count()
+}
+
+#[cfg_attr(not(lua_mods), allow(dead_code))]
+pub fn count_saved(text: &str) -> usize {
+    serde_json::from_str::<Json>(text)
+        .ok()
+        .and_then(|root| {
+            root.get("modules").and_then(Json::as_object).map(|mods| {
+                mods.values()
+                    .filter(|m| m.get("on").and_then(Json::as_bool) == Some(true))
+                    .count()
+            })
+        })
+        .unwrap_or(0)
+}
+
+/// Switches every module off and puts every setting back to its default, so a
+/// saved profile that only lists what differs from the defaults swaps in whole.
+#[cfg_attr(not(lua_mods), allow(dead_code))]
+pub fn reset_defaults(s: &Store) {
+    for m in &MODULES {
+        #[cfg(feature = "world_download")]
+        if m.id == ModuleIx::from(super::registry::Id::WorldDownload) {
+            continue;
+        }
+        s.set_enabled(m.id, false);
+        for (slot, def) in m.slots().zip(m.settings()) {
+            match def.kind {
+                Kind::Text { default, .. } => s.set_text_at(slot, default),
+                Kind::List { list } if list.inline => {
+                    for i in 0..list.count() {
+                        list.set_enabled(i, list.default_on(i));
+                    }
+                }
+                kind => {
+                    if let Some(v) = Value::default_of(kind) {
+                        s.set_value(slot, v);
+                    }
+                }
+            }
+        }
     }
 }
 

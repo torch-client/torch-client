@@ -26,6 +26,8 @@ slots! {
     LOGINS = ".logins.json";
     #[cfg(feature = "click_gui")]
     CLICKGUI = "clickgui.json";
+    #[cfg(feature = "click_gui")]
+    PROFILES = "profiles.json";
     #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
     PROXY = "proxy.txt";
     PROFILE = "profile.json";

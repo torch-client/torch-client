@@ -6,6 +6,7 @@
   "modmsg.hud_panel.seed_cracker": "Seed Cracker",
   "modmsg.hud_panel.auto_mine": "AutoMine",
   "modmsg.hud_panel.auto_farm": "AutoFarm",
+  "modmsg.hud_panel.array_list": "ArrayList",
 
   "modmsg.coord_logger.wither": "Wither spawned",
   "modmsg.coord_logger.dragon": "Ender dragon died",

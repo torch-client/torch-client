@@ -378,6 +378,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     }
 
     crate::modules::attribute_swap::tick(bot, shared, attack_entity, crosshair.as_ref());
+    crate::modules::shield_breaker::tick(bot, shared, attack_entity, crosshair.as_ref());
 
     let weapon = if attack_entity || attack_held {
         crate::play::spear::held_weapon(bot)

@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::array_list::ListSort;
 use super::attribute_swap::SwapMode;
 use super::auto_armor::ArmorProtection;
 use super::auto_bow::ShootMode;
@@ -11,6 +12,7 @@ use super::auto_web::WebShape;
 use super::auto_wind_charge::WindTrigger;
 use super::better_tooltips::{DEFAULT_DISPLAY as BETTER_TOOLTIPS_DISPLAY, DisplayWhen};
 use super::builder::{BreakMode, BuildMode};
+use super::chams::Tint;
 use super::criticals::CritMode;
 use super::crystal_aura::CrystalSwitch;
 use super::elytra_fly::{ElytraMode, YawLock};
@@ -34,6 +36,7 @@ use super::replay_recorder::ReplayFormat;
 use super::scaffold::{BlockFilter, ScaffoldMode, Tower};
 use super::seed_cracker::CrackMode;
 use super::throws::ThrowRotate;
+use super::viewmodel::ActiveSwingMode;
 use crate::gui::keybinds::Bound;
 use crate::lang::Key;
 use bevy::input::keyboard::KeyCode;
@@ -637,6 +640,11 @@ const BETTER_TOOLTIPS_KEYBIND: Show = Show::is(
 const BETTER_TOOLTIPS_MAPS: Show = Show::On(offset_of(better_tooltips::MAPS.0));
 
 const FLIGHT_VELOCITY: Show = Show::is(flight::MODE.0, &[FlyMode::Velocity as u8]);
+const FLIGHT_COLLIDE: Show = Show::is(flight::MODE.0, &[FlyMode::Collide as u8]);
+const FLIGHT_STANDARD: Show = Show::is(
+    flight::MODE.0,
+    &[FlyMode::Abilities as u8, FlyMode::Velocity as u8],
+);
 const FLIGHT_SCROLL: Show = Show::On(offset_of(flight::SCROLL_BOOST.0));
 const DASH_AUTO: Show = Show::On(offset_of(dash::AUTO_BOOST.0));
 const LUNGE_SWAP_SETTLE: Show = Show::is(lunge_swap::CARRIER.0, &[Carrier::Empty as u8]);
@@ -1491,6 +1499,19 @@ modules! {
             Slider { min: 1.0, max: 100.0, value: 9.0, decimals: 0 } if MACE_KILL_TOTEM;
     }
 
+    ShieldBreaker / shield_breaker: Combat, Blatant,
+        "Swaps to an axe for a hit against a player blocking with a shield" {
+        SWAP_BACK: "Swap back",
+            "Return to the held hotbar slot after the axe hit",
+            Toggle { on: true };
+        DELAY: "Delay",
+            "Ticks to wait before swapping back",
+            Slider { min: 0.0, max: 5.0, value: 0.0, decimals: 0 } if Show::On(offset_of(shield_breaker::SWAP_BACK.0));
+        ONLY_PLAYERS: "Only players",
+            "Only swap for players blocking with a shield",
+            Toggle { on: true };
+    }
+
     KillAura / kill_aura: Combat, Blatant,
         "Attacks chosen entities around you" {
         TARGETS: "Targets",
@@ -1938,6 +1959,145 @@ modules! {
             Toggle { on: true };
     }
 
+    Animations / animations: Render, Legit,
+        "Changes how fast your own swing animation plays" {
+        SWING_SPEED: "Swing speed",
+            "How fast your hand swings, 1 is vanilla. Lower is slower",
+            Slider { min: 0.1, max: 2.0, value: 0.6, decimals: 2 };
+    }
+
+    Viewmodel / viewmodel: Render, Legit,
+        "Moves, turns and resizes the items and hands you see in first person" {
+        MAIN_SCALE: "Main hand Scale",
+            "Size of the item in your main hand",
+            Slider { min: 0.1, max: 3.0, value: 1.0, decimals: 2 };
+        MAIN_X: "Main hand Position X",
+            "Moves your main hand sideways, positive is right",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        MAIN_Y: "Main hand Position Y",
+            "Moves your main hand up, negative is down",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        MAIN_Z: "Main hand Position Z",
+            "Moves your main hand forward, negative is away from you",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        MAIN_ROT_X: "Main hand Rotation X (Pitch)",
+            "Tilts your main hand forward or back, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        MAIN_ROT_Y: "Main hand Rotation Y (Yaw)",
+            "Turns your main hand left or right, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        MAIN_ROT_Z: "Main hand Rotation Z (Roll)",
+            "Rolls your main hand, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        OFF_SCALE: "Off hand Scale",
+            "Size of the item in your off hand",
+            Slider { min: 0.1, max: 3.0, value: 1.0, decimals: 2 };
+        OFF_X: "Off hand Position X",
+            "Moves your off hand sideways, positive is right",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        OFF_Y: "Off hand Position Y",
+            "Moves your off hand up, negative is down",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        OFF_Z: "Off hand Position Z",
+            "Moves your off hand forward, negative is away from you",
+            Slider { min: -3.0, max: 3.0, value: 0.0, decimals: 2 };
+        OFF_ROT_X: "Off hand Rotation X (Pitch)",
+            "Tilts your off hand forward or back, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        OFF_ROT_Y: "Off hand Rotation Y (Yaw)",
+            "Turns your off hand left or right, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        OFF_ROT_Z: "Off hand Rotation Z (Roll)",
+            "Rolls your off hand, in degrees",
+            Slider { min: -180.0, max: 180.0, value: 0.0, decimals: 2 };
+        EMPTY_HAND: "Transforms Empty hand",
+            "Also move a hand that holds nothing",
+            Toggle { on: false };
+        SWING_MODE: "Swing dynamics Active swing mode",
+            "Default uses the normal swing. Alternative uses a fixed slash pose",
+            Enum<ActiveSwingMode> { default: ActiveSwingMode::Default };
+        SPEED_MODIFIER: "Swing dynamics Speed modifier (ticks)",
+            "Add ticks to your own swing duration after Animations applies its speed scale",
+            Slider { min: -20.0, max: 20.0, value: 0.0, decimals: 0 };
+        MAIN_OFFSET: "Swing dynamics Main hand offset",
+            "Start a main hand swing this far through its animation",
+            Slider { min: 0.0, max: 1.0, value: 0.0, decimals: 2 };
+        OFF_OFFSET: "Swing dynamics Off hand offset",
+            "Start an off hand swing this far through its animation",
+            Slider { min: 0.0, max: 1.0, value: 0.0, decimals: 2 };
+        DISABLE_SWING: "Swing dynamics Disable swing animation",
+            "Stop the first-person hand swing animation",
+            Toggle { on: false };
+        CUSTOM_ANIMATION: "Consumables Enable custom animation",
+            "Scale the eating and drinking motion with the intensity controls",
+            Toggle { on: false };
+        DISABLE_VANILLA_ANIMATION: "Consumables Disable vanilla animation",
+            "When custom animation is off, remove eating and drinking motion",
+            Toggle { on: false };
+        INTENSITY_X: "Consumables Intensity X",
+            "Scale the eating and drinking motion on the X axis",
+            Slider { min: 0.0, max: 3.0, value: 1.0, decimals: 2 };
+        INTENSITY_Y: "Consumables Intensity Y",
+            "Scale the eating and drinking motion on the Y axis",
+            Slider { min: 0.0, max: 3.0, value: 1.0, decimals: 2 };
+        OLD_ANIMATIONS: "Misc Old 1.8 animations",
+            "Use the old sword blocking pose and allow swings while using items",
+            Toggle { on: false };
+        IDLE_SWORD_SLASH: "Misc Idle sword slash pose",
+            "Hold swords in the Alternative slash pose even when not swinging",
+            Toggle { on: false };
+        DISABLE_EQUIP_ANIMATION: "Misc Disable item equip animation",
+            "Keep hands raised fully when switching items",
+            Toggle { on: false };
+        HIDE_HAND_MODELS: "Misc Hide hand models completely",
+            "Hide first-person arm meshes while keeping held items visible",
+            Toggle { on: false };
+    }
+
+    Chams / chams: Render, Legit,
+        "Shows other players through walls with their normal appearance" {}
+
+    VillagerEsp / villager_esp: Render, Legit,
+        "Draws villagers through terrain, so you can find them from far away" {
+        SHAPE: "Shape",
+            "Lines draws the outline of a shape, Sides fills its faces, Both does each",
+            Enum<Shape> { default: Shape::Both };
+        FILL: "Fill",
+            "How solid the filled faces are, 0 to 255",
+            Slider { min: 0.0, max: 255.0, value: 50.0, decimals: 0 };
+        COLOR: "Color",
+            "Colour of the boxes",
+            Enum<Tint> { default: Tint::Green };
+        TRACERS: "Tracers",
+            "Draw a line from the crosshair to each villager",
+            Toggle { on: false };
+        TRADERS: "Wandering traders",
+            "Also draw wandering traders",
+            Toggle { on: true };
+        ZOMBIES: "Zombie villagers",
+            "Also draw zombie villagers",
+            Toggle { on: false };
+    }
+
+    ArrayList / array_list: Render, Legit,
+        "Lists your enabled modules down the side of the screen" {
+        SORT: "Sort",
+            "Longest name first, or alphabetical",
+            Enum<ListSort> { default: ListSort::Length };
+        BACKGROUND: "Background",
+            "A dark plate behind each name",
+            Toggle { on: true };
+        BAR: "Side bar",
+            "A bar in the accent colour on the edge of each name",
+            Toggle { on: true };
+        LOWERCASE: "Lowercase",
+            "Write the names in lowercase",
+            Toggle { on: false };
+        HIDE_RENDER: "Hide render modules",
+            "Leave out modules from the Render category",
+            Toggle { on: false };
+    }
+
     ExtraHud / extra_hud: Render, Legit,
         "Adds HUD panels: your armor, its durability and a low durability warning" {
         SHOWN: "Shown",
@@ -2272,11 +2432,14 @@ modules! {
     Flight / flight: Movement, Blatant,
         "Flies without the server having granted it, at creative speed" {
         MODE: "Mode",
-            "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight",
+            "Abilities flies as creative mode does. Velocity sets your motion each tick, never claiming flight. Collide holds your height, sets your speed outright and reports you as standing on the ground",
             Enum<FlyMode> { default: FlyMode::Abilities };
         SPEED: "Speed",
             "Flying speed, where 0.05 is what creative mode gives you and sprinting doubles it. Velocity moves ten times this a tick, fifteen sprinting",
-            Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 };
+            Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 } if FLIGHT_STANDARD;
+        COLLIDE_SPEED: "Collide speed",
+            "Blocks a tick you move along your keys in Collide mode, set outright with no build-up. Your height is held still",
+            Slider { min: 0.1, max: 10.0, value: 1.0, decimals: 1 } if FLIGHT_COLLIDE;
         VERTICAL_SPEED_MATCH: "Vertical speed match",
             "Rise and sink at ten times Speed, as fast as you move across, instead of five",
             Toggle { on: false } if FLIGHT_VELOCITY;
@@ -2420,6 +2583,9 @@ modules! {
             "Jump up one-block steps in the way, as the Auto-Jump option does, whatever that option is set to",
             Toggle { on: true };
     }
+
+    Sprint / sprint: Movement, Legit,
+        "Always Sprint" {}
 
     NoFall / no_fall: Movement, Blatant,
         "Reports you as standing on the ground while you fall, so the server charges no fall damage" {

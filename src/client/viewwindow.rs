@@ -15,6 +15,12 @@ pub(crate) fn note_player_positioned(partial: &azalea_world::PartialWorld) {
     POSITIONED.store(true, Ordering::Relaxed);
 }
 
+#[cfg(feature = "render_lod")]
+pub(crate) fn is_positioned(partial: &azalea_world::PartialWorld) -> bool {
+    POSITIONED.load(Ordering::Relaxed)
+        && partial.chunks.generation() == POSITIONED_IN.load(Ordering::Relaxed)
+}
+
 pub(crate) fn reset_positioned() {
     POSITIONED.store(false, Ordering::Relaxed);
     STREAM_REACH.store(0, Ordering::Relaxed);
@@ -95,7 +101,10 @@ pub(crate) fn sweep_far_columns(bot: &Client, shared: &SharedMutex, pos: azalea:
     #[cfg(feature = "render_lod")]
     let dropped: Vec<ChunkPos> = dropped
         .into_iter()
-        .filter(|col| !crate::client::chunk_cache::is_cached(col.x, col.z))
+        .filter(|&col| {
+            !crate::client::chunk_cache::is_cached(col.x, col.z)
+                && !crate::client::chunk_cache::keep(col)
+        })
         .collect();
     if !dropped.is_empty() {
         let mut guard = partial.write();
@@ -146,44 +155,45 @@ pub(crate) fn apply_client_information_requests(bot: &Client, shared: &SharedMut
 }
 
 fn apply_render_distance(bot: &Client, view_distance: u32) {
+    edit_client_information(bot, "render distance", |info| {
+        info.view_distance = view_distance.clamp(
+            crate::gui::options::RENDER_DISTANCE_MIN as u32,
+            crate::gui::options::RENDER_DISTANCE_MAX as u32,
+        ) as u8;
+    });
+}
+
+fn edit_client_information(bot: &Client, what: &str, edit: impl FnOnce(&mut ClientInformation)) {
     let mut info = bot
         .component::<ClientInformation>()
         .map(|guard| guard.clone())
         .unwrap_or_default();
-    info.view_distance = view_distance.clamp(
-        crate::gui::options::RENDER_DISTANCE_MIN as u32,
-        crate::gui::options::RENDER_DISTANCE_MAX as u32,
-    ) as u8;
+    edit(&mut info);
     if let Err(e) = bot.set_client_information(info) {
-        log_warn!("net", "could not apply the render distance: {e}");
+        log_warn!("net", "could not apply the {what}: {e}");
     }
 }
 
 fn apply_skin_prefs(bot: &Client, prefs: crate::session::SkinPrefs) {
-    let mut info = bot
-        .component::<ClientInformation>()
-        .map(|guard| guard.clone())
-        .unwrap_or_default();
-    info.main_hand = if prefs.main_hand_left {
-        azalea::entity::HumanoidArm::Left
-    } else {
-        azalea::entity::HumanoidArm::Right
-    };
-    #[cfg(feature = "skins")]
-    {
-        let on = |bit: u8| prefs.skin_parts & (1 << bit) != 0;
-        info.model_customization =
-            azalea_protocol::common::client_information::ModelCustomization {
-                cape: on(0),
-                jacket: on(1),
-                left_sleeve: on(2),
-                right_sleeve: on(3),
-                left_pants: on(4),
-                right_pants: on(5),
-                hat: on(6),
-            };
-    }
-    if let Err(e) = bot.set_client_information(info) {
-        log_warn!("net", "could not apply the skin settings: {e}");
-    }
+    edit_client_information(bot, "skin settings", |info| {
+        info.main_hand = if prefs.main_hand_left {
+            azalea::entity::HumanoidArm::Left
+        } else {
+            azalea::entity::HumanoidArm::Right
+        };
+        #[cfg(feature = "skins")]
+        {
+            let on = |bit: u8| prefs.skin_parts & (1 << bit) != 0;
+            info.model_customization =
+                azalea_protocol::common::client_information::ModelCustomization {
+                    cape: on(0),
+                    jacket: on(1),
+                    left_sleeve: on(2),
+                    right_sleeve: on(3),
+                    left_pants: on(4),
+                    right_pants: on(5),
+                    hat: on(6),
+                };
+        }
+    });
 }

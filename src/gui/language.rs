@@ -137,13 +137,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             continue;
         }
         if lang.code == st.selected {
-            let border = if list_focused {
-                0xFFFF_FFFF
-            } else {
-                0xFF80_8080
-            };
-            p.fill(left, y, ROW_W, ROW_H, border);
-            p.fill(left + 1.0, y + 1.0, ROW_W - 2.0, ROW_H - 2.0, 0xFF00_0000);
+            menu::selection(p, left, y, ROW_W, ROW_H, list_focused);
         }
         let text_y =
             y + LIST_PAD + ((ROW_H - 2.0 * LIST_PAD) / 2.0).floor() - (LINE_HEIGHT / 2.0).floor();

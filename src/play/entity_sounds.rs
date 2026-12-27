@@ -1,4 +1,3 @@
-use azalea::block::BlockState;
 use azalea::block::fluid_state::FluidKind;
 use azalea::ecs::entity::Entity;
 use azalea::ecs::query::QueryState;
@@ -24,8 +23,10 @@ use azalea_world::{World as Level, WorldName};
 use bevy::platform::collections::HashMap;
 
 use crate::audio::{self, Placed, SoundCategory, Tracked};
-use crate::blocks::{sound_types, state_is_air};
+use crate::blocks::sound_types;
 use crate::client::tick_rate::WorldTick;
+use crate::entities::feed::is_minecart;
+use crate::play::event_particles::invisible;
 use crate::play::riding::{Hull, hull_under_water};
 use crate::play::rockets;
 use crate::renderer::dimension::{self, Dimension};
@@ -379,23 +380,6 @@ fn open_columns(level: &Level, bounds: &Aabb) -> u32 {
     columns
 }
 
-fn invisible(state: BlockState) -> bool {
-    use BlockKind as B;
-    state_is_air(state)
-        || matches!(
-            state.as_block_kind(),
-            B::Barrier
-                | B::BubbleColumn
-                | B::EndGateway
-                | B::EndPortal
-                | B::Lava
-                | B::Light
-                | B::MovingPiston
-                | B::StructureVoid
-                | B::Water
-        )
-}
-
 fn drive(
     loops: &mut HashMap<i32, Voice>,
     id: i32,
@@ -492,16 +476,7 @@ fn tick_sounds(
         }
     }
     for (entity, kind, name, id, pos) in query.iter(&ecs) {
-        let minecart = matches!(
-            kind.0,
-            K::Minecart
-                | K::ChestMinecart
-                | K::CommandBlockMinecart
-                | K::FurnaceMinecart
-                | K::HopperMinecart
-                | K::SpawnerMinecart
-                | K::TntMinecart
-        );
+        let minecart = is_minecart(kind.0);
         let sounding = matches!(
             kind.0,
             K::Blaze

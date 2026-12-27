@@ -1,4 +1,7 @@
-use std::fmt::{self, Display};
+use std::{
+    fmt::{self, Display, Write as _},
+    mem,
+};
 
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "simdnbt")]
@@ -7,12 +10,18 @@ use simdnbt::{
     owned::{NbtList, NbtTag},
 };
 
-use crate::{FormattedText, base_component::BaseComponent, text_component::TextComponent};
+use crate::{
+    FormattedText,
+    base_component::BaseComponent,
+    text_component::{LEGACY_FORMATTING_CODE_SYMBOL, TextComponent},
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum PrimitiveOrComponent {
     Boolean(bool),
+    #[serde(skip_deserializing)]
+    Byte(i8),
     Short(i16),
     Integer(i32),
     Long(i64),
@@ -27,6 +36,7 @@ impl simdnbt::ToNbtTag for PrimitiveOrComponent {
     fn to_nbt_tag(self) -> simdnbt::owned::NbtTag {
         match self {
             PrimitiveOrComponent::Boolean(value) => value.to_nbt_tag(),
+            PrimitiveOrComponent::Byte(value) => value.to_nbt_tag(),
             PrimitiveOrComponent::Short(value) => value.to_nbt_tag(),
             PrimitiveOrComponent::Integer(value) => value.to_nbt_tag(),
             PrimitiveOrComponent::Long(value) => value.to_nbt_tag(),
@@ -46,7 +56,7 @@ pub struct TranslatableComponent {
     pub key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
-    #[serde(rename = "with")]
+    #[serde(rename = "with", skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<PrimitiveOrComponent>,
 }
 
@@ -64,9 +74,13 @@ impl simdnbt::Serialize for TranslatableComponent {
     fn to_compound(self) -> simdnbt::owned::NbtCompound {
         let mut compound = simdnbt::owned::NbtCompound::new();
         compound.insert("translate", self.key);
-        compound.extend(self.base.style.to_compound());
-
-        compound.insert("with", serialize_args_as_nbt(self.args));
+        if let Some(fallback) = self.fallback {
+            compound.insert("fallback", fallback);
+        }
+        if !self.args.is_empty() {
+            compound.insert("with", serialize_args_as_nbt(self.args));
+        }
+        compound.extend(self.base.to_compound());
         compound
     }
 }
@@ -103,78 +117,66 @@ impl TranslatableComponent {
                 &self.key
             }
         });
+        let raw = || Ok(TextComponent::new(template));
 
-        let mut matched = 0;
+        let mut next_index = 0;
+        let mut literal = String::new();
+        let mut siblings: Vec<FormattedText> = Vec::new();
 
-        let mut built_text = String::new();
-        let mut components = Vec::new();
-
-        let mut chars = template.chars();
-        while let Some(char) = chars.next() {
-            if char != '%' {
-                built_text.push(char);
+        let mut rest = template;
+        while let Some(at) = rest.find('%') {
+            literal.push_str(&rest[..at]);
+            let spec = &rest[at + 1..];
+            if let Some(after) = spec.strip_prefix('%') {
+                literal.push('%');
+                rest = after;
                 continue;
             }
-
-            let mut chars_preview = chars.clone();
-            let Some(char_after) = chars_preview.next() else {
-                built_text.push('%');
-                break;
+            let digits = spec.bytes().take_while(u8::is_ascii_digit).count();
+            let (index, after) = if digits == 0 {
+                let Some(after) = spec.strip_prefix('s') else {
+                    return raw();
+                };
+                next_index += 1;
+                (Some(next_index - 1), after)
+            } else {
+                let Some(after) = spec[digits..].strip_prefix("$s") else {
+                    return raw();
+                };
+                let position = spec[..digits].parse::<usize>().ok();
+                (position.and_then(|n| n.checked_sub(1)), after)
             };
-            match char_after {
-                '%' => {
-                    chars.next();
-
-                    built_text.push('%');
-                }
-                's' => {
-                    chars.next();
-
-                    let arg_component = self
-                        .args
-                        .get(matched)
-                        .cloned()
-                        .unwrap_or_else(|| PrimitiveOrComponent::String("".to_owned()));
-
-                    components.push(TextComponent::new(built_text.clone()));
-                    built_text.clear();
-                    components.push(TextComponent::from(arg_component));
-                    matched += 1;
-                }
-                '0'..='9' if let Some(d) = char_after.to_digit(10) => {
-                    chars.next();
-                    let Some('$') = chars.next() else {
-                        return Err(fmt::Error);
-                    };
-                    let Some('s') = chars.next() else {
-                        return Err(fmt::Error);
-                    };
-                    built_text.push_str(
-                        &self
-                            .args
-                            .get((d - 1) as usize)
-                            .unwrap_or(&PrimitiveOrComponent::String("".to_owned()))
-                            .to_string(),
-                    );
-                }
-                _ => {
-                    built_text.push('%');
-                }
+            let Some(arg) = index.and_then(|index| self.args.get(index)) else {
+                return raw();
+            };
+            rest = after;
+            let own_part = digits == 0
+                || match arg {
+                    PrimitiveOrComponent::FormattedText(_) => true,
+                    PrimitiveOrComponent::String(s) => s.contains(LEGACY_FORMATTING_CODE_SYMBOL),
+                    _ => false,
+                };
+            if own_part {
+                siblings.push(TextComponent::new(mem::take(&mut literal)).into());
+                siblings.push(arg.clone().into());
+            } else {
+                write!(literal, "{arg}")?;
             }
         }
+        literal.push_str(rest);
 
-        if components.is_empty() {
-            return Ok(TextComponent::new(built_text));
+        if siblings.is_empty() {
+            return Ok(TextComponent::new(literal));
         }
 
-        components.push(TextComponent::new(built_text));
+        siblings.push(TextComponent::new(literal).into());
 
         Ok(TextComponent {
             base: BaseComponent {
-                siblings: components.into_iter().map(FormattedText::Text).collect(),
+                siblings,
                 style: Default::default(),
             },
-            text: "".to_owned(),
+            text: String::new(),
         })
     }
 }
@@ -201,28 +203,52 @@ impl Display for PrimitiveOrComponent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         match self {
             PrimitiveOrComponent::Boolean(value) => write!(f, "{value}"),
+            PrimitiveOrComponent::Byte(value) => write!(f, "{value}"),
             PrimitiveOrComponent::Short(value) => write!(f, "{value}"),
             PrimitiveOrComponent::Integer(value) => write!(f, "{value}"),
             PrimitiveOrComponent::Long(value) => write!(f, "{value}"),
-            PrimitiveOrComponent::Float(value) => write!(f, "{value}"),
-            PrimitiveOrComponent::Double(value) => write!(f, "{value}"),
+            PrimitiveOrComponent::Float(value) => java_decimal(f, *value),
+            PrimitiveOrComponent::Double(value) => java_decimal(f, *value),
             PrimitiveOrComponent::String(value) => write!(f, "{value}"),
             PrimitiveOrComponent::FormattedText(value) => write!(f, "{value}"),
         }
     }
 }
 
+fn java_decimal<T>(f: &mut fmt::Formatter<'_>, value: T) -> fmt::Result
+where
+    T: Copy + Into<f64> + fmt::Debug + fmt::UpperExp,
+{
+    let number: f64 = value.into();
+    if number.is_nan() {
+        return f.write_str("NaN");
+    }
+    if number.is_infinite() {
+        return f.write_str(if number > 0.0 { "Infinity" } else { "-Infinity" });
+    }
+    let size = number.abs();
+    if size == 0.0 || (1e-3..1e7).contains(&size) {
+        return write!(f, "{value:?}");
+    }
+    let text = format!("{value:E}");
+    let (mantissa, exponent) = text.split_once('E').unwrap_or((text.as_str(), "0"));
+    let point = if mantissa.contains('.') { "" } else { ".0" };
+    write!(f, "{mantissa}{point}E{exponent}")
+}
+
 impl From<PrimitiveOrComponent> for TextComponent {
     fn from(soc: PrimitiveOrComponent) -> Self {
         match soc {
             PrimitiveOrComponent::String(value) => TextComponent::new(value),
-            PrimitiveOrComponent::Boolean(value) => TextComponent::new(value.to_string()),
-            PrimitiveOrComponent::Short(value) => TextComponent::new(value.to_string()),
-            PrimitiveOrComponent::Integer(value) => TextComponent::new(value.to_string()),
-            PrimitiveOrComponent::Long(value) => TextComponent::new(value.to_string()),
-            PrimitiveOrComponent::Float(value) => TextComponent::new(value.to_string()),
-            PrimitiveOrComponent::Double(value) => TextComponent::new(value.to_string()),
-            PrimitiveOrComponent::FormattedText(value) => TextComponent::new(value.to_string()),
+            other => TextComponent::new(other.to_string()),
+        }
+    }
+}
+impl From<PrimitiveOrComponent> for FormattedText {
+    fn from(soc: PrimitiveOrComponent) -> Self {
+        match soc {
+            PrimitiveOrComponent::FormattedText(value) => value,
+            other => FormattedText::Text(other.into()),
         }
     }
 }
@@ -250,6 +276,7 @@ mod tests {
             "translation.test.invalid" => "hi %",
             "translation.test.invalid2" => "hi %  s",
             "translation.test.none" => "Hello, world!",
+            "death.attack.player" => "%1$s was slain by %2$s",
             _ => return None,
         };
         Some(template.to_owned())
@@ -323,6 +350,45 @@ mod tests {
             ],
         );
         assert_eq!(c.read().unwrap().to_string(), "hi %  s".to_owned());
+    }
+
+    #[test]
+    fn indexed_arguments_keep_their_components() {
+        install_lookup();
+        let name = |text: &str, color: &str| {
+            let color = crate::style::TextColor::parse(color);
+            FormattedText::Text(
+                TextComponent::new(text).with_style(crate::style::Style::new().color(color)),
+            )
+        };
+        let c = TranslatableComponent::new(
+            "death.attack.player".to_owned(),
+            vec![
+                PrimitiveOrComponent::FormattedText(name("Alex", "red")),
+                PrimitiveOrComponent::FormattedText(name("Steve", "blue")),
+            ],
+        );
+        let read = c.read().unwrap();
+        assert_eq!(read.base.siblings[1], name("Alex", "red"));
+        assert_eq!(read.base.siblings[3], name("Steve", "blue"));
+        assert_eq!(read.to_string(), "Alex was slain by Steve");
+    }
+    #[test]
+    fn a_missing_argument_leaves_the_template() {
+        install_lookup();
+        let c = TranslatableComponent::new(
+            "death.attack.player".to_owned(),
+            vec![PrimitiveOrComponent::String("Alex".to_owned())],
+        );
+        assert_eq!(c.read().unwrap().to_string(), "%1$s was slain by %2$s");
+    }
+    #[test]
+    fn decimals_print_as_java_prints_them() {
+        let text = |v: f64| PrimitiveOrComponent::Double(v).to_string();
+        assert_eq!(PrimitiveOrComponent::Float(5.0).to_string(), "5.0");
+        assert_eq!(PrimitiveOrComponent::Float(0.1).to_string(), "0.1");
+        assert_eq!(text(1e7), "1.0E7");
+        assert_eq!(text(1.5e-4), "1.5E-4");
     }
 
     #[test]

@@ -67,6 +67,9 @@ pub mod options;
 pub mod overlay_mask;
 #[cfg(any(resource_packs, feature = "shader_support"))]
 pub mod packdrop;
+#[cfg(any(resource_packs, feature = "shader_support", singleplayer))]
+#[cfg_attr(not(any(resource_packs, singleplayer)), allow(dead_code))]
+mod packlist;
 pub mod painter;
 pub mod pause;
 pub mod ping;
@@ -106,6 +109,8 @@ pub mod tablist;
 pub mod title;
 pub mod toast;
 pub mod tooltip;
+#[cfg(feature = "mobile_ui")]
+pub mod touchchoice;
 #[cfg(feature = "tutorial")]
 pub mod tutorial;
 #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
@@ -141,6 +146,8 @@ pub enum Screen {
     SelfUpdate,
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
     UpdateCheck,
+    #[cfg(feature = "mobile_ui")]
+    TouchChoice,
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     AssetImport,
     Accounts,
@@ -266,11 +273,24 @@ pub enum Screen {
     LuaList,
     #[cfg(voice_chat)]
     VoiceChat,
+    #[cfg(feature = "replay")]
+    ReplayControls,
 }
 
 impl Screen {
     pub fn is_open(self) -> bool {
         self != Screen::None
+    }
+
+    pub fn is_replay_controls(self) -> bool {
+        #[cfg(feature = "replay")]
+        {
+            self == Screen::ReplayControls
+        }
+        #[cfg(not(feature = "replay"))]
+        {
+            false
+        }
     }
 
     pub fn is_voice_chat(self) -> bool {
@@ -293,135 +313,90 @@ impl Screen {
     }
 
     pub fn is_menu(self) -> bool {
-        if matches!(
-            self,
+        match self {
             Screen::Title
-                | Screen::Multiplayer
-                | Screen::ManageServer
-                | Screen::DirectConnect
-                | Screen::Accounts
-                | Screen::EditProfile
-                | Screen::Credits
-                | Screen::Disconnected
-                | Screen::LevelLoading
-        ) {
-            return true;
-        }
-        #[cfg(feature = "asset_download")]
-        if matches!(self, Screen::AssetDownload | Screen::Language) {
-            return true;
-        }
-        #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
-        if self == Screen::CustomProxy {
-            return true;
-        }
-        #[cfg(feature = "replay")]
-        if self == Screen::Replays {
-            return true;
-        }
-        #[cfg(singleplayer)]
-        if self.is_world_menu() || self == Screen::SavingLevel {
-            return true;
-        }
-        #[cfg(self_update)]
-        if self == Screen::SelfUpdate {
-            return true;
-        }
-        #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
-        if self == Screen::UpdateCheck {
-            return true;
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-        if self == Screen::AssetImport {
-            return true;
-        }
-        #[cfg(feature = "online_mode")]
-        {
-            matches!(
-                self,
-                Screen::AddAccount | Screen::MicrosoftLogin | Screen::BanNotice
-            )
-        }
-        #[cfg(not(feature = "online_mode"))]
-        {
-            false
+            | Screen::Multiplayer
+            | Screen::ManageServer
+            | Screen::DirectConnect
+            | Screen::Accounts
+            | Screen::EditProfile
+            | Screen::Credits
+            | Screen::Disconnected
+            | Screen::LevelLoading => true,
+            #[cfg(feature = "asset_download")]
+            Screen::AssetDownload | Screen::Language => true,
+            #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
+            Screen::CustomProxy => true,
+            #[cfg(feature = "replay")]
+            Screen::Replays => true,
+            #[cfg(singleplayer)]
+            Screen::SavingLevel => true,
+            #[cfg(self_update)]
+            Screen::SelfUpdate => true,
+            #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+            Screen::UpdateCheck => true,
+            #[cfg(feature = "mobile_ui")]
+            Screen::TouchChoice => true,
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Screen::AssetImport => true,
+            #[cfg(feature = "online_mode")]
+            Screen::AddAccount | Screen::MicrosoftLogin | Screen::BanNotice => true,
+            #[cfg(singleplayer)]
+            _ if self.is_world_menu() => true,
+            _ => false,
         }
     }
 
     pub fn is_local_overlay(self) -> bool {
-        if matches!(
-            self,
-            Screen::Dialog | Screen::Advancements | Screen::Statistics | Screen::GameModeSwitcher
-        ) || self.is_voice_chat()
-        {
-            return true;
-        }
-        #[cfg(lua_mods)]
-        if self == Screen::LuaList {
-            return true;
-        }
-        #[cfg(feature = "hud_editor")]
-        if self == Screen::HudEditor {
-            return true;
-        }
-        #[cfg(feature = "click_gui")]
-        {
-            self == Screen::ClickGui
-        }
-        #[cfg(not(feature = "click_gui"))]
-        {
-            false
+        match self {
+            Screen::Dialog
+            | Screen::Advancements
+            | Screen::Statistics
+            | Screen::GameModeSwitcher => true,
+            #[cfg(voice_chat)]
+            Screen::VoiceChat => true,
+            #[cfg(feature = "replay")]
+            Screen::ReplayControls => true,
+            #[cfg(lua_mods)]
+            Screen::LuaList => true,
+            #[cfg(feature = "hud_editor")]
+            Screen::HudEditor => true,
+            #[cfg(feature = "click_gui")]
+            Screen::ClickGui => true,
+            _ => false,
         }
     }
 
     pub fn is_options(self) -> bool {
-        #[cfg(feature = "shader_support")]
-        if matches!(self, Screen::ShaderPacks | Screen::ShaderOptions) {
-            return true;
-        }
-        #[cfg(feature = "audio")]
-        if self == Screen::AudioSettings {
-            return true;
-        }
-        #[cfg(resource_packs)]
-        if self == Screen::ResourcePacks {
-            return true;
-        }
-        #[cfg(explore_modrinth)]
-        if self == Screen::ExplorePacks {
-            return true;
-        }
-        #[cfg(feature = "mobile_ui")]
-        if self == Screen::TouchLayout {
-            return true;
-        }
-        #[cfg(feature = "gamepad")]
-        if self == Screen::GamepadSettings {
-            return true;
-        }
-        #[cfg(feature = "render_lod")]
-        if self == Screen::LodOptions {
-            return true;
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-        if self == Screen::ExportAssets {
-            return true;
-        }
-        #[cfg(feature = "benchmark_feature")]
-        if self == Screen::Benchmark {
-            return true;
-        }
-        matches!(
-            self,
+        match self {
             Screen::Options
-                | Screen::VideoSettings
-                | Screen::Controls
-                | Screen::MouseSettings
-                | Screen::GameSettings
-                | Screen::ManageStorage
-                | Screen::ExportLog
-                | Screen::Networking
-        )
+            | Screen::VideoSettings
+            | Screen::Controls
+            | Screen::MouseSettings
+            | Screen::GameSettings
+            | Screen::ManageStorage
+            | Screen::ExportLog
+            | Screen::Networking => true,
+            #[cfg(feature = "shader_support")]
+            Screen::ShaderPacks | Screen::ShaderOptions => true,
+            #[cfg(feature = "audio")]
+            Screen::AudioSettings => true,
+            #[cfg(resource_packs)]
+            Screen::ResourcePacks => true,
+            #[cfg(explore_modrinth)]
+            Screen::ExplorePacks => true,
+            #[cfg(feature = "mobile_ui")]
+            Screen::TouchLayout => true,
+            #[cfg(feature = "gamepad")]
+            Screen::GamepadSettings => true,
+            #[cfg(feature = "render_lod")]
+            Screen::LodOptions => true,
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Screen::ExportAssets => true,
+            #[cfg(feature = "benchmark_feature")]
+            Screen::Benchmark => true,
+            _ => false,
+        }
     }
 
     pub fn chat_open(self) -> bool {
@@ -475,73 +450,55 @@ impl Screen {
     }
 
     pub fn tab_navigates(self) -> bool {
-        if self.is_options() || self.is_voice_chat() {
-            return true;
-        }
-        #[cfg(feature = "replay")]
-        if self == Screen::Replays {
-            return true;
-        }
-        #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
-        if self == Screen::CustomProxy {
-            return true;
-        }
-        #[cfg(singleplayer)]
-        if self.is_world_menu()
-            || matches!(self, Screen::MultiplayerOptions | Screen::InWorldGameRules)
-        {
-            return true;
-        }
-        #[cfg(feature = "asset_download")]
-        if matches!(self, Screen::AssetDownload | Screen::Language) {
-            return true;
-        }
-        #[cfg(self_update)]
-        if self == Screen::SelfUpdate {
-            return true;
-        }
-        #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
-        if self == Screen::UpdateCheck {
-            return true;
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-        if self == Screen::AssetImport {
-            return true;
-        }
-        #[cfg(feature = "online_mode")]
-        if matches!(
-            self,
-            Screen::AddAccount | Screen::MicrosoftLogin | Screen::BanNotice
-        ) {
-            return true;
-        }
-        matches!(
-            self,
+        match self {
             Screen::Container(ContainerKind::Lectern)
-                | Screen::Title
-                | Screen::Pause
-                | Screen::WorldOptions
-                | Screen::Multiplayer
-                | Screen::ManageServer
-                | Screen::DirectConnect
-                | Screen::Accounts
-                | Screen::EditProfile
-                | Screen::Credits
-                | Screen::Disconnected
-                | Screen::Death
-                | Screen::SignedChatPrompt
-                | Screen::ServerPackPrompt
-                | Screen::Dialog
-                | Screen::Advancements
-                | Screen::Statistics
-                | Screen::CodeOfConduct
-                | Screen::Reconfiguring
-                | Screen::LevelLoading
-                | Screen::StructureBlock
-                | Screen::JigsawBlock
-                | Screen::TestBlock
-                | Screen::TestInstanceBlock
-        )
+            | Screen::Title
+            | Screen::Pause
+            | Screen::WorldOptions
+            | Screen::Multiplayer
+            | Screen::ManageServer
+            | Screen::DirectConnect
+            | Screen::Accounts
+            | Screen::EditProfile
+            | Screen::Credits
+            | Screen::Disconnected
+            | Screen::Death
+            | Screen::SignedChatPrompt
+            | Screen::ServerPackPrompt
+            | Screen::Dialog
+            | Screen::Advancements
+            | Screen::Statistics
+            | Screen::CodeOfConduct
+            | Screen::Reconfiguring
+            | Screen::LevelLoading
+            | Screen::StructureBlock
+            | Screen::JigsawBlock
+            | Screen::TestBlock
+            | Screen::TestInstanceBlock => true,
+            #[cfg(voice_chat)]
+            Screen::VoiceChat => true,
+            #[cfg(feature = "replay")]
+            Screen::Replays => true,
+            #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
+            Screen::CustomProxy => true,
+            #[cfg(singleplayer)]
+            Screen::MultiplayerOptions | Screen::InWorldGameRules => true,
+            #[cfg(feature = "asset_download")]
+            Screen::AssetDownload | Screen::Language => true,
+            #[cfg(self_update)]
+            Screen::SelfUpdate => true,
+            #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+            Screen::UpdateCheck => true,
+            #[cfg(feature = "mobile_ui")]
+            Screen::TouchChoice => true,
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Screen::AssetImport => true,
+            #[cfg(feature = "online_mode")]
+            Screen::AddAccount | Screen::MicrosoftLogin | Screen::BanNotice => true,
+            #[cfg(singleplayer)]
+            _ if self.is_world_menu() => true,
+            _ => self.is_options(),
+        }
     }
 }
 
@@ -635,7 +592,39 @@ impl TouchSneak {
 
 crate::util::named_cycle::named_cycle!(TouchSneak);
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TouchAim {
+    #[default]
+    Crosshair,
+    Tap,
+}
+
+impl TouchAim {
+    pub const ALL: [TouchAim; 2] = [TouchAim::Crosshair, TouchAim::Tap];
+
+    #[cfg(feature = "mobile_ui")]
+    pub fn caption(self) -> &'static str {
+        match self {
+            TouchAim::Crosshair => crate::lang::tr!("options_screen.aim.crosshair"),
+            TouchAim::Tap => crate::lang::tr!("options_screen.aim.tap"),
+        }
+    }
+
+    pub fn serialized_name(self) -> &'static str {
+        match self {
+            TouchAim::Crosshair => "crosshair",
+            TouchAim::Tap => "tap",
+        }
+    }
+}
+
+crate::util::named_cycle::named_cycle!(TouchAim);
+
 pub const LOD_CHUNKS_MAX: u32 = 32;
+pub const LOD_CACHE_CHUNKS_MAX: u32 = 128;
+pub const LOD_DETAIL_MIN: u32 = 4;
+pub const LOD_DETAIL_MAX: u32 = 64;
+const LOD_DETAIL_DEFAULT: u32 = 8;
 pub const LOD_SEED_CHUNKS_MAX: u32 = 128;
 const LOD_SEED_CHUNKS_DEFAULT: u32 = 8;
 
@@ -653,11 +642,15 @@ pub struct GuiOptions {
     pub gamma: u32,
     pub antialiasing: bool,
     pub menu_blur: bool,
+    pub post_effects: bool,
+    pub animated_textures: bool,
+    pub animated_items: bool,
     pub render_scale_step: u32,
     pub upscaling: Upscaling,
     pub smooth_lighting: bool,
     pub lighting_enabled: bool,
     pub cutout_leaves: bool,
+    pub biome_blend: bool,
     pub chunk_fade: u32,
     pub max_fps: u32,
     pub vsync: bool,
@@ -684,11 +677,15 @@ pub struct GuiOptions {
     pub improved_transparency: bool,
     pub touch_movement: TouchMovement,
     pub touch_sneak: TouchSneak,
+    pub touch_aim: TouchAim,
     pub keyboard_suggestions: bool,
     pub detect_mouse: bool,
     pub mouse_hides_controls: bool,
     pub lod_enabled: bool,
     pub lod_chunks: u32,
+    pub lod_cache_chunks: u32,
+    pub lod_save: bool,
+    pub lod_detail: u32,
     pub lod_seed_chunks: u32,
     pub allow_signed_chat: bool,
     pub always_show_op_items: bool,
@@ -727,10 +724,6 @@ pub const MOUSE_SENSITIVITY_DEFAULT: f64 = 0.5;
 
 pub fn log_mouse(value: i32) -> f64 {
     10f64.powf(f64::from(value) / 100.0)
-}
-
-pub fn unlog_mouse(value: f64) -> i32 {
-    (value.log10() * 100.0).floor() as i32
 }
 
 pub const MOUSE_WHEEL_SLIDER_MIN: i32 = -200;
@@ -898,6 +891,19 @@ pub const VSYNC_DEFAULT: bool = !cfg!(target_os = "android");
 pub const REDUCED_VIDEO_DEFAULTS: bool = cfg!(any(feature = "mobile_ui", target_arch = "wasm32"));
 
 pub const MENU_BLUR_DEFAULT: bool = !REDUCED_VIDEO_DEFAULTS;
+
+const ANIMATED_TEXTURES_KEY: &str = "animatedTextures";
+
+const ANIMATED_ITEMS_KEY: &str = "animatedItemTextures";
+
+pub const ANIMATED_TEXTURES_DEFAULT: bool = !REDUCED_VIDEO_DEFAULTS;
+
+#[cfg(feature = "animated_textures")]
+pub(crate) fn saved_animated_textures() -> bool {
+    load_options()
+        .and_then(|json| json.get(ANIMATED_TEXTURES_KEY)?.as_bool())
+        .unwrap_or(ANIMATED_TEXTURES_DEFAULT)
+}
 
 pub const RENDER_DISTANCE_DEFAULT: u32 = if cfg!(feature = "mobile_ui") {
     MOBILE_RENDER_DISTANCE_BASE
@@ -1109,10 +1115,24 @@ impl GuiOptions {
     }
 
     pub fn view_chunks(&self) -> u32 {
-        #[cfg(seed_lod)]
+        #[cfg(feature = "render_lod")]
         return self.real_chunks() + crate::renderer::lod::chunks();
-        #[cfg(not(seed_lod))]
+        #[cfg(not(feature = "render_lod"))]
         self.real_chunks()
+    }
+
+    #[cfg(feature = "render_lod")]
+    pub fn lod_bands(&self) -> [u32; 3] {
+        [1, 3, 7].map(|n| self.real_chunks() + self.lod_detail * n)
+    }
+
+    #[cfg(feature = "render_lod")]
+    pub fn lod_cache_radius(&self) -> u32 {
+        if self.lod_enabled && self.lod_cache_chunks > 0 {
+            self.real_chunks() + self.lod_cache_chunks
+        } else {
+            0
+        }
     }
 
     #[cfg(feature = "render_lod")]
@@ -1126,6 +1146,8 @@ impl GuiOptions {
 
     fn from_stored(stored: Option<&serde_json::Value>) -> Self {
         let value = |key: &str| stored.and_then(|json| json.get(key).cloned());
+        let flag =
+            |key: &str, default: bool| value(key).and_then(|v| v.as_bool()).unwrap_or(default);
         let effect_scale = |key: &str, default: u32| {
             value(key)
                 .and_then(|v| v.as_u64())
@@ -1144,9 +1166,7 @@ impl GuiOptions {
             fov_effects: effect_scale("fovEffectScale", FOV_EFFECTS_DEFAULT),
             screen_effects: effect_scale("screenEffectScale", SCREEN_EFFECTS_DEFAULT),
             damage_tilt: effect_scale("damageTiltStrength", DAMAGE_TILT_DEFAULT),
-            hide_lightning_flashes: value("hideLightningFlashes")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            hide_lightning_flashes: flag("hideLightningFlashes", false),
             clouds: value("renderClouds")
                 .and_then(|v| v.as_str().and_then(CloudStatus::from_serialized_name))
                 .unwrap_or(if REDUCED_VIDEO_DEFAULTS {
@@ -1173,12 +1193,13 @@ impl GuiOptions {
                 .map(|v| v as u32)
                 .unwrap_or(GAMMA_DEFAULT)
                 .min(GAMMA_MAX),
-            antialiasing: value("antialiasing")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            antialiasing: flag("antialiasing", false),
             menu_blur: value("menuBlur")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(MENU_BLUR_DEFAULT),
+            post_effects: flag("postEffects", true),
+            animated_textures: flag(ANIMATED_TEXTURES_KEY, ANIMATED_TEXTURES_DEFAULT),
+            animated_items: flag(ANIMATED_ITEMS_KEY, false),
             render_scale_step: value(RENDER_SCALE_KEY)
                 .and_then(|v| v.as_u64())
                 .and_then(|percent| {
@@ -1191,15 +1212,10 @@ impl GuiOptions {
             upscaling: value(UPSCALING_KEY)
                 .and_then(|v| v.as_str().and_then(Upscaling::from_name))
                 .unwrap_or_default(),
-            smooth_lighting: value("ao")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(SMOOTH_LIGHTING_DEFAULT),
-            lighting_enabled: value("lightingEnabled")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(LIGHTING_ENABLED_DEFAULT),
-            cutout_leaves: value("cutoutLeaves")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(CUTOUT_LEAVES_DEFAULT),
+            smooth_lighting: flag("ao", SMOOTH_LIGHTING_DEFAULT),
+            lighting_enabled: flag("lightingEnabled", LIGHTING_ENABLED_DEFAULT),
+            cutout_leaves: flag("cutoutLeaves", CUTOUT_LEAVES_DEFAULT),
+            biome_blend: flag("biomeBlend", false),
             chunk_fade: value(CHUNK_FADE_KEY)
                 .and_then(|v| v.as_f64())
                 .filter(|seconds| (0.0..=2.0).contains(seconds))
@@ -1212,59 +1228,43 @@ impl GuiOptions {
                 .map(|v| v as u32)
                 .unwrap_or(MAX_FPS_DEFAULT)
                 .clamp(MAX_FPS_MIN, MAX_FPS_UNLIMITED),
-            vsync: value("vsync")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(VSYNC_DEFAULT),
+            vsync: flag("vsync", VSYNC_DEFAULT),
             inactivity_fps_limit: value("inactivityFpsLimit")
                 .and_then(|v| v.as_str().and_then(InactivityFpsLimit::from_name))
                 .unwrap_or_default(),
             terrain_culling: value(TERRAIN_CULLING_KEY)
                 .and_then(|v| v.as_str().and_then(TerrainCulling::from_name))
                 .unwrap_or_default(),
-            auto_jump: value("autoJump")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(AUTO_JUMP_DEFAULT),
-            toggle_sprint: value("toggleSprint")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(TOGGLE_SPRINT_DEFAULT),
-            double_tap_sprint: value("doubleTapSprint")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            auto_jump: flag("autoJump", AUTO_JUMP_DEFAULT),
+            toggle_sprint: flag("toggleSprint", TOGGLE_SPRINT_DEFAULT),
+            double_tap_sprint: flag("doubleTapSprint", false),
             mouse_sensitivity: value("mouseSensitivity")
                 .and_then(|v| v.as_f64())
                 .filter(|v| v.is_finite())
                 .unwrap_or(MOUSE_SENSITIVITY_DEFAULT)
                 .clamp(0.0, 1.0),
-            invert_mouse_x: value("invertXMouse")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            invert_mouse_y: value("invertYMouse")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            invert_mouse_x: flag("invertXMouse", false),
+            invert_mouse_y: flag("invertYMouse", false),
             mouse_wheel_sensitivity: value("mouseWheelSensitivity")
                 .and_then(|v| v.as_f64())
                 .filter(|v| v.is_finite())
                 .unwrap_or(MOUSE_WHEEL_SENSITIVITY_DEFAULT)
                 .clamp(MOUSE_WHEEL_SENSITIVITY_MIN, MOUSE_WHEEL_SENSITIVITY_MAX),
-            discrete_mouse_scroll: value("discrete_mouse_scroll")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            discrete_mouse_scroll: flag("discrete_mouse_scroll", false),
             window_width: value("windowWidth")
                 .and_then(|v| v.as_u64())
                 .map_or(0, |v| v.min(u64::from(u32::MAX)) as u32),
             window_height: value("windowHeight")
                 .and_then(|v| v.as_u64())
                 .map_or(0, |v| v.min(u64::from(u32::MAX)) as u32),
-            fullscreen: value("fullscreen")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            fullscreen: flag("fullscreen", false),
             main_hand_left: value("mainHand").and_then(|v| v.as_str().map(|s| s == "left"))
                 == Some(true),
             #[cfg(feature = "skins")]
             skin_parts: {
                 let mut parts = 0u8;
                 for (key, bit) in MODEL_PART_KEYS {
-                    if value(key).and_then(|v| v.as_bool()).unwrap_or(true) {
+                    if flag(key, true) {
                         parts |= 1 << bit;
                     }
                 }
@@ -1276,60 +1276,46 @@ impl GuiOptions {
                         .and_then(crate::renderer::terrain::ShaderQuality::from_serialized_name)
                 })
                 .unwrap_or_default(),
-            shaders_enabled: value("shaders").and_then(|v| v.as_bool()).unwrap_or(false),
-            player_shadows: value("playerShadows")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            entity_shadows: value("entityShadows")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            improved_transparency: value("improvedTransparency")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            shaders_enabled: flag("shaders", false),
+            player_shadows: flag("playerShadows", false),
+            entity_shadows: flag("entityShadows", false),
+            improved_transparency: flag("improvedTransparency", false),
             touch_movement: value("touchMovement")
                 .and_then(|v| v.as_str().and_then(TouchMovement::from_saved))
                 .unwrap_or_default(),
             touch_sneak: value("touchSneak")
                 .and_then(|v| v.as_str().and_then(TouchSneak::from_serialized_name))
                 .unwrap_or_default(),
-            keyboard_suggestions: value("keyboardSuggestions")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-            detect_mouse: value("detectMouse")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-            mouse_hides_controls: value("mouseHidesControls")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-            lod_enabled: value("lodEnabled")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            touch_aim: value("touchAim")
+                .and_then(|v| v.as_str().and_then(TouchAim::from_serialized_name))
+                .unwrap_or_default(),
+            keyboard_suggestions: flag("keyboardSuggestions", true),
+            detect_mouse: flag("detectMouse", true),
+            mouse_hides_controls: flag("mouseHidesControls", true),
+            lod_enabled: flag("lodEnabled", false),
             lod_chunks: value("lodChunks")
                 .and_then(|v| v.as_u64())
                 .map_or(0, |v| v.min(LOD_CHUNKS_MAX.into()) as u32),
+            lod_cache_chunks: value("lodCacheChunks")
+                .and_then(|v| v.as_u64())
+                .map_or(0, |v| v.min(LOD_CACHE_CHUNKS_MAX.into()) as u32),
+            lod_save: flag("lodSave", false),
+            lod_detail: value("lodDetail")
+                .and_then(|v| v.as_u64())
+                .map_or(LOD_DETAIL_DEFAULT, |v| {
+                    v.clamp(LOD_DETAIL_MIN.into(), LOD_DETAIL_MAX.into()) as u32
+                }),
             lod_seed_chunks: value("lodSeedChunks")
                 .and_then(|v| v.as_u64())
                 .map_or(LOD_SEED_CHUNKS_DEFAULT, |v| {
                     v.min(LOD_SEED_CHUNKS_MAX.into()) as u32
                 }),
-            allow_signed_chat: value("allowSignedChat")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            log_everything: value(LOG_EVERYTHING_KEY)
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            always_show_op_items: value("alwaysShowOpItems")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            toast_advancement: value("toastAdvancement")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-            toast_recipe: value("toastRecipe")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-            toast_system: value("toastSystem")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
+            allow_signed_chat: flag("allowSignedChat", false),
+            log_everything: flag(LOG_EVERYTHING_KEY, false),
+            always_show_op_items: flag("alwaysShowOpItems", false),
+            toast_advancement: flag("toastAdvancement", true),
+            toast_recipe: flag("toastRecipe", true),
+            toast_system: flag("toastSystem", true),
             toast_time: value("toastDisplayTime")
                 .and_then(|v| v.as_f64())
                 .map(|v| (v * 10.0).round() as u32)
@@ -1348,9 +1334,7 @@ impl GuiOptions {
                 volumes
             },
             #[cfg(feature = "audio")]
-            show_subtitles: value("showSubtitles")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            show_subtitles: flag("showSubtitles", false),
             #[cfg(feature = "audio")]
             music_frequency: value("musicFrequency")
                 .and_then(|v| {
@@ -1369,9 +1353,7 @@ impl GuiOptions {
                     .map(|name| crate::util::intern(name.to_owned()))
             }),
             #[cfg(voice_chat)]
-            voice_chat: value("voiceChat")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            voice_chat: flag("voiceChat", false),
         }
     }
 }
@@ -1531,10 +1513,14 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "gamma": options.gamma,
         "antialiasing": options.antialiasing,
         "menuBlur": options.menu_blur,
+        "postEffects": options.post_effects,
+        (ANIMATED_TEXTURES_KEY): options.animated_textures,
+        (ANIMATED_ITEMS_KEY): options.animated_items,
         (RENDER_SCALE_KEY): render_scale_percent(options.render_scale_step),
         "ao": options.smooth_lighting,
         "lightingEnabled": options.lighting_enabled,
         "cutoutLeaves": options.cutout_leaves,
+        "biomeBlend": options.biome_blend,
         (CHUNK_FADE_KEY): f64::from(options.chunk_fade) / 20.0,
         "maxFps": options.max_fps,
         "vsync": options.vsync,
@@ -1553,6 +1539,9 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         "touchSneak": options.touch_sneak.serialized_name(),
         "lodEnabled": options.lod_enabled,
         "lodChunks": options.lod_chunks,
+        "lodCacheChunks": options.lod_cache_chunks,
+        "lodSave": options.lod_save,
+        "lodDetail": options.lod_detail,
         "lodSeedChunks": options.lod_seed_chunks,
         "allowSignedChat": options.allow_signed_chat,
         "alwaysShowOpItems": options.always_show_op_items,
@@ -1582,6 +1571,7 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         put("windowWidth", options.window_width.into());
         put("windowHeight", options.window_height.into());
         put("fullscreen", options.fullscreen.into());
+        put("touchAim", options.touch_aim.serialized_name().into());
         put("keyboardSuggestions", options.keyboard_suggestions.into());
         put("detectMouse", options.detect_mouse.into());
         put("mouseHidesControls", options.mouse_hides_controls.into());
@@ -1753,6 +1743,16 @@ impl GuiState {
 
     pub fn anvil_typing(&self) -> bool {
         self.screen == Screen::Container(ContainerKind::Anvil) && self.container.anvil.editable()
+    }
+
+    pub fn slot_screen_typing(&self) -> bool {
+        #[cfg(feature = "ui_utils")]
+        if self.ui_utils.holds_keyboard() {
+            return true;
+        }
+        self.anvil_typing()
+            || (self.screen == Screen::Creative && self.creative.search_focused())
+            || self.recipe_book.search_focused()
     }
 
     pub fn screen_is_menu(&self) -> bool {

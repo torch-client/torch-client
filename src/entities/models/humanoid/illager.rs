@@ -3,7 +3,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 
-use super::humanoid::{self, DEG_TO_RAD};
+use super::humanoid;
 use super::villager::VILLAGER_LIKE_SCALE;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,12 +58,11 @@ pub fn illager_mesh() -> MeshDef {
             .add_box(-4.0, 2.0, -2.0, 8.0, 4.0, 4.0),
         PartPose::offset_rotation(0.0, 3.0, -1.0, -0.75, 0.0, 0.0),
     )
-    .child(
+    .part_mirror(
         "left_shoulder",
-        CubeList::new()
-            .tex_offs(44, 22)
-            .mirror()
-            .add_box(4.0, -2.0, -2.0, 4.0, 8.0, 4.0),
+        (44, 22),
+        [4.0, -2.0, -2.0, 4.0, 8.0, 4.0],
+        Grow::NONE,
         PartPose::ZERO,
     );
     root.part(
@@ -72,12 +71,11 @@ pub fn illager_mesh() -> MeshDef {
         [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
         PartPose::offset(-2.0, 12.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(0, 22)
-            .mirror()
-            .add_box(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0),
+        (0, 22),
+        [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+        Grow::NONE,
         PartPose::offset(2.0, 12.0, 0.0),
     );
     root.part(
@@ -86,23 +84,18 @@ pub fn illager_mesh() -> MeshDef {
         [-3.0, -2.0, -2.0, 4.0, 12.0, 4.0],
         PartPose::offset(-5.0, 2.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_arm",
-        CubeList::new()
-            .tex_offs(40, 46)
-            .mirror()
-            .add_box(-1.0, -2.0, -2.0, 4.0, 12.0, 4.0),
+        (40, 46),
+        [-1.0, -2.0, -2.0, 4.0, 12.0, 4.0],
+        Grow::NONE,
         PartPose::offset(5.0, 2.0, 0.0),
     );
     mesh
 }
 
 pub fn illager_layer() -> LayerDef {
-    LayerDef::create(
-        humanoid::scaling(illager_mesh(), VILLAGER_LIKE_SCALE),
-        64,
-        64,
-    )
+    LayerDef::create(illager_mesh().scaling(VILLAGER_LIKE_SCALE), 64, 64)
 }
 
 fn setup(
@@ -113,8 +106,7 @@ fn setup(
     hat_visible: bool,
 ) {
     let head = model.id("head");
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[head].look(st);
     let head_y_rot = parts[head].y_rot;
     let head_x_rot = parts[head].x_rot;
 

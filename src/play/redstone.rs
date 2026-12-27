@@ -5,7 +5,7 @@ use azalea_registry::builtin::BlockKind;
 
 use crate::blocks::facing;
 
-const DIRECTIONS: [Direction; 6] = [
+pub(crate) const DIRECTIONS: [Direction; 6] = [
     Direction::Down,
     Direction::Up,
     Direction::North,
@@ -58,13 +58,19 @@ fn block_signal(state: BlockState, direction: Direction) -> u8 {
     let id = kind.to_str();
     let block = Box::<dyn BlockTrait>::from(state);
     let powered = block.get_property("powered") == Some("true");
+    let full_if_powered = if powered { 15 } else { 0 };
+    let level = || {
+        block
+            .get_property("power")
+            .and_then(|p| p.parse::<u8>().ok())
+    };
 
     if kind == BlockKind::RedstoneBlock {
         return 15;
     }
 
     if kind == BlockKind::Lever || id.ends_with("_button") {
-        return if powered { 15 } else { 0 };
+        return full_if_powered;
     }
 
     if kind == BlockKind::RedstoneTorch {
@@ -96,10 +102,7 @@ fn block_signal(state: BlockState, direction: Direction) -> u8 {
         if direction == Direction::Down {
             return 0;
         }
-        let power = block
-            .get_property("power")
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(0);
+        let power = level().unwrap_or(0);
         if power == 0 {
             return 0;
         }
@@ -115,10 +118,7 @@ fn block_signal(state: BlockState, direction: Direction) -> u8 {
     }
 
     if id.ends_with("_pressure_plate") {
-        if let Some(power) = block.get_property("power").and_then(|p| p.parse().ok()) {
-            return power;
-        }
-        return if powered { 15 } else { 0 };
+        return level().unwrap_or(full_if_powered);
     }
     if matches!(
         kind,
@@ -127,10 +127,7 @@ fn block_signal(state: BlockState, direction: Direction) -> u8 {
             | BlockKind::SculkSensor
             | BlockKind::CalibratedSculkSensor
     ) {
-        return block
-            .get_property("power")
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(0);
+        return level().unwrap_or(0);
     }
 
     if matches!(
@@ -140,7 +137,7 @@ fn block_signal(state: BlockState, direction: Direction) -> u8 {
             | BlockKind::Lectern
             | BlockKind::LightningRod
     ) {
-        return if powered { 15 } else { 0 };
+        return full_if_powered;
     }
 
     0

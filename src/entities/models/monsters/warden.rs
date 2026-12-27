@@ -1,126 +1,80 @@
 #![allow(clippy::approx_constant)]
 
-use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::keyframe;
 use crate::entities::models::monsters::warden_anim;
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
 
 const DEFAULT_ARM_X_Y: f32 = 13.0;
 const DEFAULT_ARM_Z: f32 = 1.0;
 
-type Keep = fn(&str) -> bool;
-
-fn base_mesh(keep: Keep) -> MeshDef {
-    let cubes = |name: &str, list: CubeList| if keep(name) { list } else { CubeList::new() };
-
+fn base_mesh(keep: fn(&str) -> bool) -> MeshDef {
     let mut mesh = MeshDef::new();
     let bone = mesh
         .root()
         .child("bone", CubeList::new(), PartPose::offset(0.0, 24.0, 0.0));
-    let body = bone.child(
+    let body = bone.part(
         "body",
-        cubes(
-            "body",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(-9.0, -13.0, -4.0, 18.0, 21.0, 11.0),
-        ),
+        (0, 0),
+        [-9.0, -13.0, -4.0, 18.0, 21.0, 11.0],
         PartPose::offset(0.0, -21.0, 0.0),
     );
-    body.child(
+    body.part(
         "right_ribcage",
-        cubes(
-            "right_ribcage",
-            CubeList::new()
-                .tex_offs(90, 11)
-                .add_box(-2.0, -11.0, -0.1, 9.0, 21.0, 0.0),
-        ),
+        (90, 11),
+        [-2.0, -11.0, -0.1, 9.0, 21.0, 0.0],
         PartPose::offset(-7.0, -2.0, -4.0),
     );
-    body.child(
+    body.part_mirror(
         "left_ribcage",
-        cubes(
-            "left_ribcage",
-            CubeList::new()
-                .tex_offs(90, 11)
-                .mirror()
-                .add_box(-7.0, -11.0, -0.1, 9.0, 21.0, 0.0)
-                .mirror_if(false),
-        ),
+        (90, 11),
+        [-7.0, -11.0, -0.1, 9.0, 21.0, 0.0],
+        Grow::NONE,
         PartPose::offset(7.0, -2.0, -4.0),
     );
-    let head = body.child(
+    let head = body.part(
         "head",
-        cubes(
-            "head",
-            CubeList::new()
-                .tex_offs(0, 32)
-                .add_box(-8.0, -16.0, -5.0, 16.0, 16.0, 10.0),
-        ),
+        (0, 32),
+        [-8.0, -16.0, -5.0, 16.0, 16.0, 10.0],
         PartPose::offset(0.0, -13.0, 0.0),
     );
-    head.child(
+    head.part(
         "right_tendril",
-        cubes(
-            "right_tendril",
-            CubeList::new()
-                .tex_offs(52, 32)
-                .add_box(-16.0, -13.0, 0.0, 16.0, 16.0, 0.0),
-        ),
+        (52, 32),
+        [-16.0, -13.0, 0.0, 16.0, 16.0, 0.0],
         PartPose::offset(-8.0, -12.0, 0.0),
     );
-    head.child(
+    head.part(
         "left_tendril",
-        cubes(
-            "left_tendril",
-            CubeList::new()
-                .tex_offs(58, 0)
-                .add_box(0.0, -13.0, 0.0, 16.0, 16.0, 0.0),
-        ),
+        (58, 0),
+        [0.0, -13.0, 0.0, 16.0, 16.0, 0.0],
         PartPose::offset(8.0, -12.0, 0.0),
     );
-    body.child(
+    body.part(
         "right_arm",
-        cubes(
-            "right_arm",
-            CubeList::new()
-                .tex_offs(44, 50)
-                .add_box(-4.0, 0.0, -4.0, 8.0, 28.0, 8.0),
-        ),
+        (44, 50),
+        [-4.0, 0.0, -4.0, 8.0, 28.0, 8.0],
         PartPose::offset(-DEFAULT_ARM_X_Y, -DEFAULT_ARM_X_Y, DEFAULT_ARM_Z),
     );
-    body.child(
+    body.part(
         "left_arm",
-        cubes(
-            "left_arm",
-            CubeList::new()
-                .tex_offs(0, 58)
-                .add_box(-4.0, 0.0, -4.0, 8.0, 28.0, 8.0),
-        ),
+        (0, 58),
+        [-4.0, 0.0, -4.0, 8.0, 28.0, 8.0],
         PartPose::offset(DEFAULT_ARM_X_Y, -DEFAULT_ARM_X_Y, DEFAULT_ARM_Z),
     );
-    bone.child(
+    bone.part(
         "right_leg",
-        cubes(
-            "right_leg",
-            CubeList::new()
-                .tex_offs(76, 48)
-                .add_box(-3.1, 0.0, -3.0, 6.0, 13.0, 6.0),
-        ),
+        (76, 48),
+        [-3.1, 0.0, -3.0, 6.0, 13.0, 6.0],
         PartPose::offset(-5.9, -13.0, 0.0),
     );
-    bone.child(
+    bone.part(
         "left_leg",
-        cubes(
-            "left_leg",
-            CubeList::new()
-                .tex_offs(76, 76)
-                .add_box(-2.9, 0.0, -3.0, 6.0, 13.0, 6.0),
-        ),
+        (76, 76),
+        [-2.9, 0.0, -3.0, 6.0, 13.0, 6.0],
         PartPose::offset(5.9, -13.0, 0.0),
     );
-    mesh
+    mesh.retain(keep)
 }
 
 pub fn layer() -> LayerDef {
@@ -173,8 +127,7 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
     let left_leg = model.id("left_leg");
     let right_leg = model.id("right_leg");
 
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+    parts[head].look(st);
 
     let speed_modifier = (3.0 * st.walk_speed).min(0.5);
     let adjusted_pos = st.walk_pos * 0.8662;

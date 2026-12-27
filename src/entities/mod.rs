@@ -1,8 +1,10 @@
 pub mod bake;
 pub mod beams;
+pub(crate) mod block_displays;
 pub mod blockmodel;
 #[cfg(cem)]
 pub mod cem;
+pub mod display;
 pub mod elder_guardian;
 pub mod feed;
 pub mod fishing_line;
@@ -34,8 +36,10 @@ pub use state::{Billboard, Carried, Carrier, Direction, EntityState, Pose};
 
 pub use crate::renderer::entity_material::LightMode;
 use crate::renderer::entity_material::{
-    ALPHA_CUTOUT, EntityMaterial, Lit, SharedMaterials, diffuse_lights,
+    ALPHA_CUTOUT, DrawOrder, EntityLook, EntityMaterial, EntityMesh, Lit, SharedMaterials,
+    diffuse_lights,
 };
+use crate::renderer::player_model::{BodyDraw, GHOST_ALPHA};
 use crate::renderer::{FrameView, RenderOrigin};
 use geom::{BakedModel, LayerDef, PartState, PosedPart};
 
@@ -153,7 +157,7 @@ pub fn setup_rotations(st: &EntityState, flip_degrees: f32) -> RootPose {
     let mut pose = living_rotations(
         &RotationState {
             body_rot: st.body_rot,
-            is_shaking: st.is_fully_frozen,
+            is_shaking: st.is_shaking,
             age_ticks: st.age_ticks,
             death_time: st.death_time,
             is_auto_spin_attack: st.is_auto_spin_attack,
@@ -175,18 +179,6 @@ pub fn setup_rotations(st: &EntityState, flip_degrees: f32) -> RootPose {
 
 pub fn default_root(st: &EntityState) -> RootPose {
     setup_rotations(st, 90.0)
-}
-
-#[allow(
-    dead_code,
-    reason = "the root hook for a non-living entity; no ported renderer needs it yet"
-)]
-pub fn yaw_only_root(st: &EntityState) -> RootPose {
-    RootPose {
-        rotation: Quat::from_rotation_y((180.0 - st.body_rot).to_radians()),
-        scale: st.scale,
-        ..RootPose::default()
-    }
 }
 
 pub fn always_visible(_st: &EntityState) -> bool {
@@ -214,7 +206,8 @@ fn fuse_flash_alpha(st: &EntityState, spec: &RenderSpec) -> Option<f32> {
 }
 
 fn overlay_alpha(st: &EntityState, spec: &RenderSpec) -> f32 {
-    fuse_flash_alpha(st, spec).unwrap_or_else(|| hurt_overlay_alpha(st.has_red_overlay))
+    fuse_flash_alpha(st, spec)
+        .unwrap_or_else(|| hurt_overlay_alpha(st.has_red_overlay && !spec.no_hurt_overlay))
 }
 
 pub fn no_fuse_flash(_st: &EntityState) -> bool {
@@ -274,8 +267,12 @@ fn within_view_range(st: &EntityState, camera: &CameraView) -> bool {
     let Some(display) = st.extras.display.as_deref() else {
         return true;
     };
-    let limit = display.view_range * VIEW_RANGE_BLOCKS;
-    camera.distance_squared_to(st.pos) <= limit * limit
+    in_view_range(display.view_range, st.pos, camera)
+}
+
+fn in_view_range(view_range: f32, pos: [f64; 3], camera: &CameraView) -> bool {
+    let limit = view_range * VIEW_RANGE_BLOCKS;
+    camera.distance_squared_to(pos) <= limit * limit
 }
 
 pub fn display_orientation(
@@ -296,7 +293,7 @@ pub fn display_orientation(
 }
 
 pub fn display_transform(
-    display: &state::Display,
+    display: &state::DisplayPose,
     outer: Quat,
     inner: Quat,
 ) -> (Transform, Option<Quat>) {
@@ -326,7 +323,8 @@ pub fn display_root(
         return (Transform::IDENTITY, None);
     };
     let orientation = display_orientation(display.billboard, st.body_rot, st.x_rot, camera);
-    display_transform(display, orientation, inner)
+    let pose = st.extras.display_pose().unwrap_or_else(|| display.pose());
+    display_transform(&pose, orientation, inner)
 }
 
 pub enum RootHook {
@@ -349,6 +347,7 @@ pub enum Blend {
     Translucent,
     Additive,
     WaterMask,
+    Ghost,
 }
 
 pub type TexturePath = std::borrow::Cow<'static, str>;
@@ -499,6 +498,23 @@ fn wants_anchors(st: &EntityState, spec_ids: &[usize], registry: &Registry) -> b
             matches!(&spec.geom, Geom::Block(BlockGeom { mount: Some(mount), .. }) if mount.on_part)
                 && (spec.visible)(st)
         })
+}
+
+fn draws_nothing(
+    anim: &feed::EntityAnim,
+    registry: &Registry,
+    viewer: crate::session::Gamemode,
+) -> bool {
+    let bare = if anim.kind == EntityKind::ItemDisplay {
+        anim.shared().item.is_empty()
+    } else {
+        crate::session::invisible_to(anim.is_invisible(), viewer)
+            && registry
+                .specs_for(anim.kind)
+                .iter()
+                .all(|&i| registry.specs[i].respects_invisibility)
+    };
+    bare && anim.outline() == 0 && !anim.display_fire() && anim.leash_holder().is_none()
 }
 
 pub(crate) fn layer_base(root: &RootPose) -> Mat4 {
@@ -741,6 +757,7 @@ pub struct RenderSpec {
     pub depth_bias: i32,
     pub sort_bias: f32,
     pub layering: i8,
+    pub cull: bool,
     pub tint: fn(&EntityState) -> [f32; 4],
     pub respects_invisibility: bool,
     pub outlined_while_invisible: bool,
@@ -750,6 +767,7 @@ pub struct RenderSpec {
     pub entity_glint: fn(&EntityState) -> bool,
     pub anchors: Option<AnchorHook>,
     pub fuse_flash: fn(&EntityState) -> bool,
+    pub no_hurt_overlay: bool,
     pub cutoff: Option<fn(&EntityState) -> f32>,
 }
 
@@ -879,6 +897,7 @@ impl RenderSpec {
             depth_bias: 0,
             sort_bias: 0.0,
             layering: 0,
+            cull: false,
             tint: no_tint,
             respects_invisibility: true,
             outlined_while_invisible: false,
@@ -888,6 +907,7 @@ impl RenderSpec {
             entity_glint: no_glint,
             anchors: None,
             fuse_flash: no_fuse_flash,
+            no_hurt_overlay: false,
             cutoff: None,
         }
     }
@@ -899,6 +919,11 @@ impl RenderSpec {
 
     pub fn with_fuse_flash(mut self, lit: fn(&EntityState) -> bool) -> RenderSpec {
         self.fuse_flash = lit;
+        self
+    }
+
+    pub fn without_hurt_overlay(mut self) -> RenderSpec {
+        self.no_hurt_overlay = true;
         self
     }
 
@@ -932,6 +957,11 @@ impl RenderSpec {
 
     pub fn with_depth_bias(mut self, depth_bias: i32) -> RenderSpec {
         self.depth_bias = depth_bias;
+        self
+    }
+
+    pub fn with_culling(mut self) -> RenderSpec {
+        self.cull = true;
         self
     }
 
@@ -987,7 +1017,7 @@ impl RenderSpec {
         self
     }
 
-    #[allow(dead_code, reason = "read by the entity registry test")]
+    #[cfg(test)]
     pub fn model(&self) -> Option<&ModelGeom> {
         match &self.geom {
             Geom::Model(model) => Some(model),
@@ -1007,14 +1037,19 @@ pub struct GpuSpec {
 #[derive(Resource, Default)]
 pub struct EntityAssets {
     specs: Vec<Option<GpuSpec>>,
-    block_atlas: Option<Handle<Image>>,
-    block_meshes: HashMap<BlockRef, Option<Handle<Mesh>>>,
+    block_meshes: HashMap<BlockRef, Option<BlockModel>>,
     block_meshes_unshaded: bool,
     built_meshes: HashMap<(usize, String), Handle<Mesh>>,
     materials: SharedMaterials<MaterialKey, MAX_SHARED_MATERIALS>,
     glint_texture: Option<Handle<Image>>,
     armor_glint_texture: Option<Handle<Image>>,
     lights: crate::renderer::lightmap::LightCells,
+}
+
+#[derive(Clone)]
+struct BlockModel {
+    mesh: Handle<Mesh>,
+    blend: Blend,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -1025,6 +1060,7 @@ struct MaterialKey {
     depth_bias: i32,
     sort_bias: u32,
     layering: i8,
+    cull: bool,
     tint: [u32; 4],
     levels: (u8, u8),
     dirs: [[u32; 3]; 2],
@@ -1037,6 +1073,7 @@ impl MaterialKey {
     fn new(
         texture: Option<&Handle<Image>>,
         spec: &RenderSpec,
+        blend: Blend,
         lit: Lit,
         levels: (u8, u8),
         glint: Vec4,
@@ -1044,10 +1081,11 @@ impl MaterialKey {
         MaterialKey {
             texture: texture.map(Handle::id),
             mode: spec.effective_light_mode() as u32,
-            blend: spec.blend,
+            blend,
             depth_bias: spec.depth_bias,
             sort_bias: spec.sort_bias.to_bits(),
             layering: spec.layering,
+            cull: spec.cull,
             tint: lit.tint.map(f32::to_bits),
             levels,
             dirs: lit.dirs.map(|d| d.to_array().map(f32::to_bits)),
@@ -1103,7 +1141,21 @@ impl EntityAssets {
         glint: Vec4,
         materials: &mut Assets<EntityMaterial>,
     ) -> Handle<EntityMaterial> {
-        let key = MaterialKey::new(texture.as_ref(), spec, lit, levels, glint);
+        self.blended_material(texture, spec, spec.blend, lit, levels, glint, materials)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blended_material(
+        &mut self,
+        texture: Option<Handle<Image>>,
+        spec: &RenderSpec,
+        blend: Blend,
+        lit: Lit,
+        levels: (u8, u8),
+        glint: Vec4,
+        materials: &mut Assets<EntityMaterial>,
+    ) -> Handle<EntityMaterial> {
+        let key = MaterialKey::new(texture.as_ref(), spec, blend, lit, levels, glint);
         let glint_texture = if glint.z <= 0.0 {
             None
         } else if crate::renderer::glint::is_armor(glint) {
@@ -1112,7 +1164,7 @@ impl EntityAssets {
             self.glint_texture.clone()
         };
         self.materials.get(key, lit, materials, || {
-            entity_material(texture, spec, lit).with_glint(glint, glint_texture)
+            entity_material(texture, spec, blend, lit).with_glint(glint, glint_texture)
         })
     }
 
@@ -1137,6 +1189,7 @@ impl EntityAssets {
         &mut self,
         path: &str,
         spec: &RenderSpec,
+        blend: Blend,
         lit: Lit,
         levels: (u8, u8),
         glint: Vec4,
@@ -1145,49 +1198,46 @@ impl EntityAssets {
         materials: &mut Assets<EntityMaterial>,
     ) -> Option<(Handle<EntityMaterial>, Handle<Image>)> {
         let texture = entity_images.get(path, images)?;
-        let material = self.material(Some(texture.clone()), spec, lit, levels, glint, materials);
+        let material = self.blended_material(
+            Some(texture.clone()),
+            spec,
+            blend,
+            lit,
+            levels,
+            glint,
+            materials,
+        );
         Some((material, texture))
-    }
-
-    fn block_atlas(
-        &mut self,
-        chunk_material: &crate::renderer::systems::ChunkMaterial,
-        materials: &Assets<StandardMaterial>,
-    ) -> Option<Handle<Image>> {
-        if self.block_atlas.is_none() {
-            self.block_atlas = materials
-                .get(&chunk_material.0)
-                .and_then(|m| m.base_color_texture.clone());
-        }
-        self.block_atlas.clone()
     }
 
     fn block_material(
         &mut self,
         spec: &RenderSpec,
+        blend: Blend,
         lit: Lit,
         levels: (u8, u8),
-        chunk_material: &crate::renderer::systems::ChunkMaterial,
-        standard: &Assets<StandardMaterial>,
+        atlas: &Handle<Image>,
         materials: &mut Assets<EntityMaterial>,
-    ) -> Option<(Handle<EntityMaterial>, Handle<Image>)> {
-        let atlas = self.block_atlas(chunk_material, standard)?;
-        let material = self.material(
+    ) -> Handle<EntityMaterial> {
+        self.blended_material(
             Some(atlas.clone()),
             spec,
+            blend,
             lit,
             levels,
             Vec4::ZERO,
             materials,
-        );
-        Some((material, atlas))
+        )
     }
 
-    fn block_mesh(&mut self, block: &BlockRef, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>> {
+    fn block_model(&mut self, block: &BlockRef, meshes: &mut Assets<Mesh>) -> Option<BlockModel> {
         if let Some(cached) = self.block_meshes.get(block) {
             return cached.clone();
         }
-        let built = blockmodel::mesh(*block).map(|mesh| meshes.add(mesh));
+        let built = blockmodel::mesh(*block).map(|built| BlockModel {
+            mesh: meshes.add(built.mesh),
+            blend: built.blend,
+        });
         self.block_meshes.insert(*block, built.clone());
         built
     }
@@ -1196,8 +1246,14 @@ impl EntityAssets {
         self.block_meshes.retain(|_, mesh| mesh.is_some());
         self.block_meshes
             .iter()
-            .filter_map(|(block, mesh)| Some((*block, mesh.as_ref()?.id())))
+            .filter_map(|(block, model)| Some((*block, model.as_ref()?.mesh.id())))
             .collect()
+    }
+
+    pub(crate) fn set_block_blend(&mut self, block: &BlockRef, blend: Blend) {
+        if let Some(Some(model)) = self.block_meshes.get_mut(block) {
+            model.blend = blend;
+        }
     }
 
     pub(crate) fn forget_block_mesh(&mut self, block: &BlockRef) {
@@ -1210,11 +1266,11 @@ impl EntityAssets {
             return;
         }
         self.block_meshes_unshaded = unshaded;
-        for (block, mesh) in &self.block_meshes {
-            let (Some(handle), Some(rebuilt)) = (mesh, blockmodel::mesh(*block)) else {
+        for (block, model) in &self.block_meshes {
+            let (Some(model), Some(rebuilt)) = (model, blockmodel::mesh(*block)) else {
                 continue;
             };
-            let _ = meshes.insert(handle.id(), rebuilt);
+            let _ = meshes.insert(model.mesh.id(), rebuilt.mesh);
         }
     }
 
@@ -1300,10 +1356,20 @@ impl EntityImages {
         self.load(path, false, images)
     }
 
+    #[cfg(feature = "skins")]
+    pub(crate) fn provide(&mut self, path: String, handle: Handle<Image>) {
+        self.nearest.insert(path, Some(handle));
+    }
+
     #[cfg(cem)]
     pub(crate) fn forget(&mut self, ours: fn(&str) -> bool) {
         self.nearest.retain(|path, _| !ours(path));
         self.tiled.retain(|path, _| !ours(path));
+    }
+
+    pub(crate) fn forget_missing(&mut self) {
+        self.nearest.retain(|_, image| image.is_some());
+        self.tiled.retain(|_, image| image.is_some());
     }
 
     pub(crate) fn tiled(
@@ -1363,6 +1429,53 @@ pub(crate) fn load_entity_image(path: &str, images: &mut Assets<Image>) -> Optio
     Some(handle)
 }
 
+pub(crate) fn open_sheet(path: &str) -> Option<image::RgbaImage> {
+    use crate::platform::assets;
+    let image = match path.split_once(':') {
+        Some((namespace, path)) => image::load_from_memory(&assets::read_namespaced(
+            namespace,
+            &format!("textures/{path}.png"),
+        )?),
+        None => assets::open_image(crate::assets_root().join(format!("textures/{path}.png"))),
+    };
+    Some(image.ok()?.to_rgba8())
+}
+
+const MAX_PATCH_TEXTURES: usize = 4096;
+
+pub(crate) fn patch_texture(id: &azalea_registry::identifier::Identifier) -> Option<&'static str> {
+    use crate::util::identifier::{DEFAULT_NAMESPACE, plain_parts, valid_namespace, valid_path};
+    use std::collections::BTreeSet;
+    static SEEN: parking_lot::Mutex<BTreeSet<&'static str>> =
+        parking_lot::Mutex::new(BTreeSet::new());
+
+    let (namespace, path) = (id.namespace(), id.path());
+    if !valid_namespace(namespace) || !valid_path(path) || !plain_parts(path) {
+        return None;
+    }
+    let name = match namespace {
+        DEFAULT_NAMESPACE => path.to_owned(),
+        _ => format!("{namespace}:{path}"),
+    };
+    keep_name(&mut SEEN.lock(), name, MAX_PATCH_TEXTURES)
+}
+
+pub(crate) fn keep_name(
+    seen: &mut std::collections::BTreeSet<&'static str>,
+    name: String,
+    max: usize,
+) -> Option<&'static str> {
+    if let Some(&known) = seen.get(name.as_str()) {
+        return Some(known);
+    }
+    if seen.len() >= max {
+        return None;
+    }
+    let name: &'static str = Box::leak(name.into_boxed_str());
+    seen.insert(name);
+    Some(name)
+}
+
 pub(crate) fn decode_entity_texture(path: &str) -> Option<image::RgbaImage> {
     #[cfg(cem)]
     if let Some(decoded) = cem::decode(path) {
@@ -1382,8 +1495,7 @@ pub(crate) fn decode_entity_texture(path: &str) -> Option<image::RgbaImage> {
     {
         crate::entities::render::monsters::dragon::dissolve(rest)?
     } else {
-        let file = crate::assets_root().join(format!("textures/{path}.png"));
-        crate::platform::assets::open_image(&file).ok()?.to_rgba8()
+        open_sheet(path)?
     };
     if let Some(frame) = frame {
         let anim = sheet_animation(path)?;
@@ -1398,7 +1510,7 @@ impl Blend {
     pub(crate) fn alpha(self) -> (AlphaMode, f32) {
         match self {
             Blend::Cutout => (AlphaMode::Mask(ALPHA_CUTOUT), ALPHA_CUTOUT),
-            Blend::Translucent => (AlphaMode::Blend, ALPHA_CUTOUT),
+            Blend::Translucent | Blend::Ghost => (AlphaMode::Blend, ALPHA_CUTOUT),
             Blend::Additive => (AlphaMode::Add, 0.0),
             Blend::WaterMask => (AlphaMode::Blend, 0.0),
         }
@@ -1409,6 +1521,17 @@ pub(crate) fn unlit_light_mode(mode: LightMode) -> LightMode {
     match mode {
         LightMode::Cardinal if !crate::renderer::lighting_enabled() => LightMode::Flat,
         mode => mode,
+    }
+}
+
+#[inline]
+pub(crate) fn lit_by(light: crate::renderer::lightmap::CellLight, dirs: [Vec3; 2]) -> Lit {
+    Lit {
+        tint: [1.0; 4],
+        light,
+        dirs,
+        overlay_alpha: 1.0,
+        overlay_white: false,
     }
 }
 
@@ -1429,8 +1552,13 @@ pub(crate) fn relight_unlit(
     }
 }
 
-fn entity_material(texture: Option<Handle<Image>>, spec: &RenderSpec, lit: Lit) -> EntityMaterial {
-    let (alpha_mode, cutoff) = spec.blend.alpha();
+fn entity_material(
+    texture: Option<Handle<Image>>,
+    spec: &RenderSpec,
+    blend: Blend,
+    lit: Lit,
+) -> EntityMaterial {
+    let (alpha_mode, cutoff) = blend.alpha();
     let mut material = EntityMaterial::new(
         texture,
         spec.effective_light_mode(),
@@ -1441,7 +1569,16 @@ fn entity_material(texture: Option<Handle<Image>>, spec: &RenderSpec, lit: Lit) 
     );
     material.sort_bias = spec.sort_bias;
     material.layering = spec.layering;
+    material.cull = spec.cull || blend == Blend::Ghost;
     material
+}
+
+fn layer_tint(spec: &RenderSpec, st: &EntityState, ghost: bool) -> [f32; 4] {
+    let mut tint = (spec.tint)(st);
+    if ghost {
+        tint[3] *= GHOST_ALPHA;
+    }
+    tint
 }
 
 pub(crate) fn light_levels(st: &EntityState) -> (u8, u8) {
@@ -1455,21 +1592,20 @@ pub(crate) fn entity_levels(
     if let Some(levels) = st.frozen_light {
         return levels;
     }
-    if matches!(
-        st.kind,
-        EntityKind::FallingBlock | EntityKind::Tnt | EntityKind::BlockDisplay
-    ) && st.extras.brightness_override == -1
-    {
+    if st.kind == EntityKind::FallingBlock {
         return block_model_levels(light, st);
     }
-    if st.extras.brightness_override != -1 {
-        let packed = st.extras.brightness_override;
-        return (((packed >> 4) & 15) as u8, ((packed >> 20) & 15) as u8);
+    if let Some(levels) = pinned_levels(st.extras.brightness_override) {
+        return levels;
     }
     use crate::renderer::lightmap::{cell_of, levels_in};
     let eye = [st.pos[0], st.pos[1] + f64::from(st.eye_height), st.pos[2]];
     let (block, sky) = levels_in(light, cell_of(eye));
     (block_light_level(st, block), sky)
+}
+
+fn pinned_levels(packed: i32) -> Option<(u8, u8)> {
+    (packed != -1).then_some((((packed >> 4) & 15) as u8, ((packed >> 20) & 15) as u8))
 }
 
 fn block_model_levels(light: &crate::lighting::level::LightMap, st: &EntityState) -> (u8, u8) {
@@ -1528,7 +1664,7 @@ fn glow_squid_light(dark_ticks: i32) -> u8 {
 mod display_tests {
     use super::*;
 
-    fn reference(display: &state::Display, outer: Quat) -> bevy::math::Mat4 {
+    fn reference(display: &state::DisplayPose, outer: Quat) -> bevy::math::Mat4 {
         use bevy::math::Mat4;
         Mat4::from_quat(outer)
             * Mat4::from_translation(Vec3::from(display.translation))
@@ -1537,7 +1673,7 @@ mod display_tests {
             * Mat4::from_quat(display_quat(display.right_rotation))
     }
 
-    fn drawn(display: &state::Display, outer: Quat) -> bevy::math::Mat4 {
+    fn drawn(display: &state::DisplayPose, outer: Quat) -> bevy::math::Mat4 {
         let (transform, leftover) = display_transform(display, outer, Quat::IDENTITY);
         let mut m = transform.to_matrix();
         if let Some(right) = leftover {
@@ -1556,11 +1692,11 @@ mod display_tests {
     #[test]
     fn a_uniform_scale_folds_the_right_rotation_away() {
         let right = Quat::from_rotation_x(0.7);
-        let display = state::Display {
+        let display = state::DisplayPose {
             scale: [2.0; 3],
             right_rotation: right.to_array(),
             translation: [1.0, 2.0, 3.0],
-            ..state::Display::default()
+            ..state::DisplayPose::default()
         };
         let outer = Quat::from_rotation_y(0.3);
         let (_, leftover) = display_transform(&display, outer, Quat::IDENTITY);
@@ -1570,10 +1706,10 @@ mod display_tests {
 
     #[test]
     fn no_right_rotation_folds_at_any_scale() {
-        let display = state::Display {
+        let display = state::DisplayPose {
             scale: [3.0, 0.5, 1.0],
             left_rotation: Quat::from_rotation_z(0.4).to_array(),
-            ..state::Display::default()
+            ..state::DisplayPose::default()
         };
         let outer = Quat::from_rotation_y(1.1);
         let (_, leftover) = display_transform(&display, outer, Quat::IDENTITY);
@@ -1583,11 +1719,11 @@ mod display_tests {
 
     #[test]
     fn a_shear_is_left_over_and_reproduces_the_reference() {
-        let display = state::Display {
+        let display = state::DisplayPose {
             scale: [2.0, 0.5, 1.0],
             right_rotation: Quat::from_rotation_y(0.9).to_array(),
             translation: [0.0, 1.0, 0.0],
-            ..state::Display::default()
+            ..state::DisplayPose::default()
         };
         let outer = Quat::from_rotation_x(0.2);
         let (_, leftover) = display_transform(&display, outer, Quat::IDENTITY);
@@ -1615,6 +1751,74 @@ mod display_tests {
         assert!(within_view_range(&st, &camera));
         st.pos = [0.0, 0.0, 65.0];
         assert!(!within_view_range(&st, &camera));
+    }
+}
+
+#[cfg(test)]
+mod patch_texture_tests {
+    #[test]
+    fn names_stop_at_the_cap() {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut keep = |name: &str| super::keep_name(&mut seen, name.to_owned(), 2);
+        assert_eq!(keep("a"), Some("a"));
+        assert_eq!(keep("b"), Some("b"));
+        assert_eq!(keep("c"), None);
+        assert_eq!(keep("a"), Some("a"));
+    }
+}
+
+#[cfg(test)]
+mod display_culling_tests {
+    use super::*;
+
+    fn part(base: Vec3) -> (Transform, Option<Quat>) {
+        let composed = Transform {
+            translation: base + Vec3::new(0.3, 1.2, -0.7),
+            rotation: Quat::from_euler(EulerRot::YXZ, 0.8, -0.4, 0.2),
+            scale: Vec3::new(0.5, 2.0, -1.5),
+        };
+        (composed, Some(Quat::from_rotation_z(0.6)))
+    }
+
+    #[test]
+    fn the_local_box_contains_the_world_box() {
+        let base = Vec3::new(10.0, 64.0, -20.0);
+        let (composed, leftover) = part(base);
+        let stored = with_slack(&culling_box(3.0, 2.0, base, &composed, leftover).unwrap());
+        let inverse = (composed.to_matrix() * Mat4::from_quat(leftover.unwrap())).inverse();
+        for corner in 0..8 {
+            let pick = |bit: i32, low: f32, high: f32| if corner & bit == 0 { low } else { high };
+            let world = base + Vec3::new(pick(1, -1.5, 1.5), pick(2, 0.0, 2.0), pick(4, -1.5, 1.5));
+            let off = (inverse.transform_point3(world) - Vec3::from(stored.center)).abs();
+            assert!(
+                off.cmple(Vec3::from(stored.half_extents)).all(),
+                "{corner}: {off}"
+            );
+        }
+    }
+
+    #[test]
+    fn moving_keeps_the_stored_box() {
+        let need = |base: Vec3| {
+            let (composed, leftover) = part(base);
+            culling_box(3.0, 2.0, base, &composed, leftover).unwrap()
+        };
+        let stored = with_slack(&need(Vec3::new(10.0, 64.0, -20.0)));
+        assert!(still_covers(
+            &stored,
+            &need(Vec3::new(913.37, 71.9, -640.21))
+        ));
+        let mut other = need(Vec3::ZERO);
+        other.half_extents *= 1.1;
+        assert!(!still_covers(&stored, &other));
+        other.half_extents *= 0.5;
+        assert!(!still_covers(&stored, &other));
+    }
+
+    #[test]
+    fn a_flat_display_has_no_box() {
+        let flat = Transform::from_scale(Vec3::new(1.0, 0.0, 1.0));
+        assert!(culling_box(1.0, 1.0, Vec3::ZERO, &flat, None).is_none());
     }
 }
 
@@ -1653,7 +1857,23 @@ struct SingleNode {
     material: Option<Handle<EntityMaterial>>,
     collapsed: bool,
     held: Option<Box<crate::renderer::anim::HeldItem>>,
-    branch: u32,
+    branch: u64,
+}
+
+impl SingleNode {
+    fn new(node: Entity, copies: Vec<Entity>, collapsed: bool) -> SingleNode {
+        SingleNode {
+            node,
+            copies,
+            key: GeomKey::Unresolved,
+            display: Transform::IDENTITY,
+            bounds: None,
+            material: None,
+            collapsed,
+            held: None,
+            branch: 0,
+        }
+    }
 }
 
 #[cfg(feature = "skins")]
@@ -1736,11 +1956,33 @@ struct LayerRig {
     texture: TexturePath,
     material: Option<Handle<EntityMaterial>>,
     tex: Option<Handle<Image>>,
+    blend: Option<Blend>,
     lit: Lit,
     glint: Vec4,
     states: Vec<PartState>,
     glow: u32,
     outline_only: bool,
+}
+
+impl LayerRig {
+    fn new(spec: usize, node: Entity, body: RigBody) -> LayerRig {
+        LayerRig {
+            spec,
+            pose_root: node,
+            extra: node,
+            hook: node,
+            body,
+            texture: TexturePath::Borrowed(""),
+            material: None,
+            tex: None,
+            blend: None,
+            lit: Lit::full_bright(),
+            glint: Vec4::ZERO,
+            states: Vec::new(),
+            glow: 0,
+            outline_only: false,
+        }
+    }
 }
 
 struct EntityRig {
@@ -1752,6 +1994,7 @@ struct EntityRig {
 #[derive(Resource, Default)]
 pub struct EntityRigs {
     live: HashMap<i32, EntityRig>,
+    pub(crate) displays: block_displays::BlockDisplays,
 }
 
 impl EntityRigs {
@@ -1760,7 +2003,7 @@ impl EntityRigs {
     }
 
     pub fn len(&self) -> usize {
-        self.live.len()
+        self.live.len() + self.displays.len()
     }
 
     #[cfg(cem)]
@@ -1810,7 +2053,17 @@ impl Plugin for EntityPlugin {
                     .chain()
                     .after(crate::renderer::FrameViewSystems)
                     .run_if(in_state(crate::renderer::AppState::InGame)),
+            )
+            .add_systems(
+                OnExit(crate::renderer::AppState::InGame),
+                block_displays::forget_block_displays,
             );
+        let pose = block_displays::pose_block_displays
+            .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
+            .run_if(in_state(crate::renderer::AppState::InGame));
+        #[cfg(feature = "budget")]
+        let pose = pose.after(crate::renderer::systems::budget_post_end);
+        app.add_systems(PostUpdate, pose);
         app.init_resource::<flame::FlameAssets>()
             .init_resource::<EntityImages>()
             .init_resource::<fishing_line::FishingLines>()
@@ -1856,11 +2109,10 @@ fn sync_entities(
     (mut images, mut entity_images): (ResMut<Assets<Image>>, ResMut<EntityImages>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<EntityMaterial>>,
-    standard_materials: Res<Assets<StandardMaterial>>,
     mut item_assets: ResMut<crate::renderer::item_assets::ItemAssets>,
     (
         map_textures,
-        chunk_material,
+        block_atlas,
         lightmap,
         carried,
         origin,
@@ -1869,7 +2121,7 @@ fn sync_entities(
         mut skins,
     ): (
         Res<crate::renderer::maps::MapTextures>,
-        Res<crate::renderer::systems::ChunkMaterial>,
+        Res<crate::renderer::systems::BlockAtlasHandle>,
         Res<crate::renderer::systems::LightmapState>,
         Res<CarriedEntities>,
         Res<RenderOrigin>,
@@ -1878,16 +2130,17 @@ fn sync_entities(
         WornSkins<'_>,
     ),
     mut nodes: Query<(&mut Transform, &mut Visibility), With<EntityRigNode>>,
-    (mut globals, culling): (
+    (mut globals, mut culling): (
         Query<&mut GlobalTransform, With<EntityRigNode>>,
-        Query<(Option<&Aabb>, Has<NoFrustumCulling>, Has<NoAutoAabb>), With<EntityRigNode>>,
+        Query<(Option<&mut Aabb>, Has<NoFrustumCulling>, Has<NoAutoAabb>), With<EntityRigNode>>,
     ),
-    mut mats: Query<&mut MeshMaterial3d<EntityMaterial>>,
-    (mut variant_tick, mut frame, mut seen, mut idx, mut glowing): (
+    mut mats: Query<&mut EntityLook>,
+    (mut variant_tick, mut frame, mut seen, mut idx, mut first_ids, mut glowing): (
         Local<u32>,
         Local<Vec<EntityState>>,
         Local<HashMap<i32, (EntityKind, Option<Carried>)>>,
-        Local<Vec<((i32, i32), usize)>>,
+        Local<Vec<(block_displays::CapKey, usize)>>,
+        Local<HashMap<[u64; 3], i32>>,
         Local<HashMap<i32, u32>>,
     ),
 ) {
@@ -1913,21 +2166,50 @@ fn sync_entities(
     let cap = max_rendered_entities();
     let anims = &*view.entities;
     let partial = view.partial;
-    let frame = &mut *frame;
-    frame.clear();
-    if anims.len() <= cap {
-        frame.extend(anims.iter().map(|e| e.sample(partial)));
+    let chosen = if anims.len() <= cap {
+        None
     } else {
+        let first_ids = &mut *first_ids;
+        first_ids.clear();
+        for anim in anims.iter().filter(|anim| feed::is_display(anim.kind)) {
+            let first = first_ids
+                .entry(anim.position(partial).map(f64::to_bits))
+                .or_insert(anim.id);
+            *first = anim.id.min(*first);
+        }
         let idx = &mut *idx;
         idx.clear();
         idx.extend(anims.iter().enumerate().map(|(i, anim)| {
-            let d = camera.distance_squared_to(anim.position(partial)).sqrt();
-            (((d * 0.5) as i32, anim.id), i)
+            let pos = anim.position(partial);
+            let d = camera.distance_squared_to(pos).sqrt();
+            let group = if feed::is_display(anim.kind) {
+                first_ids.get(&pos.map(f64::to_bits))
+            } else {
+                None
+            };
+            (
+                ((d * 0.5) as i32, group.copied().unwrap_or(anim.id), anim.id),
+                i,
+            )
         }));
-        idx.select_nth_unstable_by_key(cap, |&(key, _)| key);
-        idx.truncate(cap);
-        frame.extend(idx.iter().map(|&(_, i)| anims[i].sample(partial)));
-    }
+        block_displays::cut_to_cap(idx, cap);
+        Some(idx.as_slice())
+    };
+    let rigs = &mut *rigs;
+    rigs.displays.plan(
+        &view.entities,
+        chosen,
+        !crate::renderer::terrain::pack_drawing(),
+        |block| assets.block_model(&BlockRef::State(block), &mut meshes),
+    );
+    let rest = rigs.displays.rest().iter().map(|&i| &anims[i as usize]);
+    let frame = &mut *frame;
+    frame.clear();
+    frame.extend(
+        rest.clone()
+            .filter(|e| !draws_nothing(e, &registry, view.gamemode))
+            .map(|e| e.sample(partial)),
+    );
     if !view.item_pickups.is_empty() {
         let replaced: std::collections::HashSet<i32> = view
             .item_pickups
@@ -1948,9 +2230,7 @@ fn sync_entities(
     let glowing = &mut *glowing;
     glowing.clear();
     glowing.extend(
-        anims
-            .iter()
-            .filter(|a| a.outline() != 0)
+        rest.filter(|a| a.outline() != 0)
             .map(|a| (a.id, a.outline())),
     );
 
@@ -1986,13 +2266,10 @@ fn sync_entities(
         }
         let in_range = within_view_range(st, &camera);
         let levels = entity_levels(&light, st);
-        let lit = Lit {
-            tint: [1.0; 4],
-            light: assets.lights.get(&lightmap.current, levels.0, levels.1),
+        let lit = lit_by(
+            assets.lights.get(&lightmap.current, levels.0, levels.1),
             dirs,
-            overlay_alpha: 1.0,
-            overlay_white: false,
-        };
+        );
 
         let rig = rigs.live.entry(st.id).or_insert_with(|| EntityRig {
             kind: st.kind,
@@ -2001,6 +2278,8 @@ fn sync_entities(
         });
         let mut held: Option<(RootPose, Anchors)> = None;
         let mut body_seen = false;
+        let hidden = crate::session::invisible_to(st.is_invisible, view.gamemode);
+        let body = BodyDraw::of(st.is_invisible, hidden);
 
         for (slot, &idx) in rig.layers.iter_mut().zip(spec_ids) {
             let spec = &registry.specs[idx];
@@ -2020,7 +2299,6 @@ fn sync_entities(
                 overlay_white: flash.is_some(),
                 ..lit
             };
-            let hidden = crate::session::invisible_to(st.is_invisible, view.gamemode);
             let glow = match glowing.get(&st.id) {
                 Some(&argb)
                     if !matches!(spec.geom, Geom::Built(_)) && display_leftover(st).is_none() =>
@@ -2034,24 +2312,25 @@ fn sync_entities(
                 && matches!(spec.geom, Geom::Model(_))
                 && (spec.visible)(st);
             body_seen |= is_body;
-            let outline_only = hidden
+            let ghost = is_body && body == BodyDraw::Ghost;
+            let gone = spec.respects_invisibility && st.is_invisible && !ghost;
+            let outline_only = gone
                 && in_range
                 && glow != 0
-                && spec.respects_invisibility
                 && (is_body || spec.outlined_while_invisible)
                 && (spec.visible)(st)
                 && !matches!(spec.light_mode(), LightMode::Emissive | LightMode::Text)
                 && !crate::renderer::terrain::pack_drawing();
             let show = outline_only
                 || in_range
-                    && (!hidden || !spec.respects_invisibility)
+                    && !gone
                     && (spec.visible)(st)
                     && match &spec.geom {
                         Geom::Item(geom) => geom.holds(st),
                         _ => true,
                     };
             if !show
-                && hidden
+                && gone
                 && in_range
                 && let Some(hook) = spec.anchors
                 && let Geom::Model(model) = &spec.geom
@@ -2076,9 +2355,9 @@ fn sync_entities(
                     idx,
                     spec,
                     st,
+                    ghost,
                     lit,
                     levels,
-                    &mut meshes,
                     &mut entity_images,
                     &mut images,
                     &mut materials,
@@ -2087,7 +2366,7 @@ fn sync_entities(
             }
             let layer = slot.as_mut().unwrap();
             if let Ok((_, mut visibility)) = nodes.get_mut(layer.pose_root) {
-                set_visibility(&mut visibility, shown(show));
+                visibility.set_if_neq(shown(show));
             }
             crate::renderer::outline::set_glowing(
                 &mut commands,
@@ -2114,8 +2393,11 @@ fn sync_entities(
                 Geom::Block(geom) => geom.mount,
                 _ => None,
             };
+            if matches!(spec.geom, Geom::Model(_)) {
+                layer.blend = ghost.then_some(Blend::Ghost);
+            }
             let lit = Lit {
-                tint: (spec.tint)(st),
+                tint: layer_tint(spec, st, ghost),
                 overlay_alpha: if anchor.is_some() || mount.is_some_and(|m| !m.hurt_overlay) {
                     1.0
                 } else {
@@ -2135,10 +2417,11 @@ fn sync_entities(
                     if recompute_variants {
                         let texture = model_texture(spec, model, st);
                         let glint = assets.armor_glint(spec, st);
-                        if texture != layer.texture || glint != layer.glint {
+                        if texture != layer.texture || glint != layer.glint || layer.tex.is_none() {
                             if let Some((material, tex)) = assets.layer_material(
                                 &texture,
                                 spec,
+                                layer.blend.unwrap_or(spec.blend),
                                 lit,
                                 levels,
                                 glint,
@@ -2151,11 +2434,18 @@ fn sync_entities(
                                 } else {
                                     commands
                                         .entity(baked.node)
-                                        .insert(MeshMaterial3d(material.clone()));
+                                        .insert(EntityLook(material.clone()));
                                 }
                                 layer.material = Some(material);
                                 layer.tex = Some(tex);
                                 layer.lit = lit;
+                                layer.texture = texture;
+                                layer.glint = glint;
+                            } else if texture != layer.texture {
+                                if layer.tex.take().is_some() {
+                                    commands.entity(baked.node).remove::<EntityLook>();
+                                }
+                                layer.material = None;
                                 layer.texture = texture;
                                 layer.glint = glint;
                             }
@@ -2196,7 +2486,9 @@ fn sync_entities(
                                     bake::layer(&mut mesh, &gpu.model, &posed, &layer.states);
                                 if mesh.count_vertices() > 0 {
                                     let handle = meshes.add(mesh);
-                                    commands.entity(baked.node).insert(Mesh3d(handle.clone()));
+                                    commands
+                                        .entity(baked.node)
+                                        .insert(EntityMesh(handle.clone()));
                                     baked.mesh = Some(handle);
                                 }
                                 Some(aabb)
@@ -2223,7 +2515,7 @@ fn sync_entities(
                             owner,
                             ..ItemUse::of(stack, using, st.extras.ticks_using_item)
                         };
-                        let branch = item_assets.branch(stack.id, context, use_);
+                        let branch = item_assets.branch(stack.model_id(), context, use_);
                         let changed = branch != single.branch
                             || single.held.as_deref().is_none_or(|prev| {
                                 !prev.same_model(stack) || prev.profile_skin != stack.profile_skin
@@ -2242,7 +2534,8 @@ fn sync_entities(
                                 owner,
                                 ..ItemUse::of(&st.extras.item, false, 0.0)
                             };
-                            let branch = item_assets.branch(st.extras.item.id, context, use_);
+                            let branch =
+                                item_assets.branch(st.extras.item.model_id(), context, use_);
                             let item = (geom.item)(st);
                             (branch != single.branch || !single.key.is_named(&item)).then(|| {
                                 single.branch = branch;
@@ -2286,7 +2579,9 @@ fn sync_entities(
                         match built {
                             Some((mesh, material, texture, display, bounds, glint)) => {
                                 single.display = match geom.anchor {
-                                    Some(Anchor::Head(_)) if is_skull(&item) => SKULL_ITEM_UNDO,
+                                    Some(Anchor::Head(_)) if is_skull(st.extras.head.id) => {
+                                        SKULL_ITEM_UNDO
+                                    }
                                     Some(Anchor::Hand { right }) => item_display_transform(
                                         &crate::renderer::player_model::handed(&display, !right),
                                     ),
@@ -2369,7 +2664,8 @@ fn sync_entities(
                     }
                 }
                 (Geom::Block(geom), RigBody::Single(single)) => {
-                    if recompute_variants {
+                    let taking_over = rigs.displays.leaving(st.id);
+                    if recompute_variants || taking_over {
                         let block = (geom.block)(st);
                         let key = match block {
                             Some(block) => GeomKey::Block(block),
@@ -2378,19 +2674,22 @@ fn sync_entities(
                         if key != single.key {
                             single.key = key;
                             let built = block.as_ref().and_then(|b| {
-                                let mesh = assets.block_mesh(b, &mut meshes)?;
-                                let (material, atlas) = assets.block_material(
+                                let BlockModel { mesh, blend } =
+                                    assets.block_model(b, &mut meshes)?;
+                                let atlas = block_atlas.0.clone();
+                                let material = assets.block_material(
                                     spec,
+                                    blend,
                                     lit,
                                     levels,
-                                    &chunk_material,
-                                    &standard_materials,
+                                    &atlas,
                                     &mut materials,
-                                )?;
-                                Some((mesh, material, atlas))
+                                );
+                                Some((mesh, blend, material, atlas))
                             });
                             match built {
-                                Some((mesh, material, atlas)) => {
+                                Some((mesh, blend, material, atlas)) => {
+                                    layer.blend = Some(blend);
                                     layer.material = Some(material.clone());
                                     layer.tex = Some(atlas);
                                     layer.lit = lit;
@@ -2402,6 +2701,9 @@ fn sync_entities(
                                 }
                             }
                         }
+                    }
+                    if taking_over {
+                        rigs.displays.hand_over(st.id);
                     }
                     if single.key.resolved() {
                         match mount {
@@ -2448,8 +2750,12 @@ fn sync_entities(
                                 single.key = GeomKey::Unresolved;
                             }
                             let material = single.material.clone().unwrap_or_else(|| {
-                                let handle =
-                                    materials.add(entity_material(image.clone(), spec, lit));
+                                let handle = materials.add(entity_material(
+                                    image.clone(),
+                                    spec,
+                                    spec.blend,
+                                    lit,
+                                ));
                                 single.material = Some(handle.clone());
                                 layer.material = Some(handle.clone());
                                 handle
@@ -2479,9 +2785,10 @@ fn sync_entities(
                     }
                     _ => {
                         if layer.material.is_some() {
-                            let material = assets.material(
+                            let material = assets.blended_material(
                                 layer.tex.clone(),
                                 spec,
+                                layer.blend.unwrap_or(spec.blend),
                                 lit,
                                 levels,
                                 layer.glint,
@@ -2513,7 +2820,7 @@ fn sync_entities(
                 &copy_locals,
                 &mut nodes,
                 &mut globals,
-                &culling,
+                &mut culling,
                 &mut commands,
             );
         }
@@ -2523,7 +2830,7 @@ fn sync_entities(
 fn set_layer_material(
     layer: &mut LayerRig,
     material: &Handle<EntityMaterial>,
-    mats: &mut Query<&mut MeshMaterial3d<EntityMaterial>>,
+    mats: &mut Query<&mut EntityLook>,
 ) {
     match &layer.body {
         RigBody::Baked(baked) => point_copies(&[baked.node], material, mats),
@@ -2535,7 +2842,7 @@ fn set_layer_material(
 fn point_copies(
     nodes: &[Entity],
     material: &Handle<EntityMaterial>,
-    mats: &mut Query<&mut MeshMaterial3d<EntityMaterial>>,
+    mats: &mut Query<&mut EntityLook>,
 ) {
     for &node in nodes {
         if let Ok(mut slot) = mats.get_mut(node) {
@@ -2555,7 +2862,7 @@ fn insert_copies(
     for &copy in copies {
         commands
             .entity(copy)
-            .insert((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+            .insert((EntityMesh(mesh.clone()), EntityLook(material.clone())));
     }
 }
 
@@ -2563,8 +2870,8 @@ fn clear_copies(commands: &mut Commands, copies: &[Entity]) {
     for &copy in copies {
         commands
             .entity(copy)
-            .remove::<Mesh3d>()
-            .remove::<MeshMaterial3d<EntityMaterial>>();
+            .remove::<EntityMesh>()
+            .remove::<EntityLook>();
     }
 }
 
@@ -2605,9 +2912,9 @@ fn spawn_layer(
     idx: usize,
     spec: &RenderSpec,
     st: &EntityState,
+    ghost: bool,
     lit: Lit,
     levels: (u8, u8),
-    meshes: &mut Assets<Mesh>,
     entity_images: &mut EntityImages,
     images: &mut Assets<Image>,
     materials: &mut Assets<EntityMaterial>,
@@ -2615,8 +2922,9 @@ fn spawn_layer(
     match &spec.geom {
         Geom::Model(model) => {
             let texture = model_texture(spec, model, st);
+            let blend = ghost.then_some(Blend::Ghost);
             let lit = Lit {
-                tint: (spec.tint)(st),
+                tint: layer_tint(spec, st, ghost),
                 overlay_alpha: overlay_alpha(st, spec),
                 ..lit
             };
@@ -2624,6 +2932,7 @@ fn spawn_layer(
             let (material, tex) = match assets.layer_material(
                 &texture,
                 spec,
+                blend.unwrap_or(spec.blend),
                 lit,
                 levels,
                 glint,
@@ -2636,9 +2945,10 @@ fn spawn_layer(
             };
             let states = assets.spec(idx, spec.name, model).model.rest_pose();
             let mut rig = spawn_model_rig(
-                commands, idx, states, spec.name, texture, lit, material, tex, meshes,
+                commands, idx, states, spec.name, texture, lit, material, tex,
             );
             rig.glint = glint;
+            rig.blend = blend;
             rig
         }
         _ => {
@@ -2672,40 +2982,34 @@ fn spawn_model_rig(
     lit: Lit,
     material: Option<Handle<EntityMaterial>>,
     tex: Option<Handle<Image>>,
-    _meshes: &mut Assets<Mesh>,
 ) -> LayerRig {
     let mut node = commands.spawn((
         Transform::default(),
         Visibility::Hidden,
         EntityRigNode,
+        DrawOrder(idx as u16),
         Name::new(name),
         bake::empty_aabb(),
     ));
     #[cfg(feature = "builtin_shaders")]
     node.insert(bevy::light::NotShadowCaster);
     if let Some(material) = &material {
-        node.insert(MeshMaterial3d(material.clone()));
+        node.insert(EntityLook(material.clone()));
     }
     let node = node.id();
 
+    let body = RigBody::Baked(BakedRig {
+        node,
+        mesh: None,
+        baked: None,
+    });
     LayerRig {
-        spec: idx,
-        pose_root: node,
-        extra: node,
-        hook: node,
-        body: RigBody::Baked(BakedRig {
-            node,
-            mesh: None,
-            baked: None,
-        }),
         texture,
         material,
         tex,
         lit,
-        glint: Vec4::ZERO,
         states,
-        glow: 0,
-        outline_only: false,
+        ..LayerRig::new(idx, node, body)
     }
 }
 
@@ -2722,36 +3026,17 @@ fn spawn_single_rig(
             Transform::default(),
             Visibility::Hidden,
             EntityRigNode,
+            DrawOrder(idx as u16),
             Name::new(name),
         ));
         #[cfg(feature = "builtin_shaders")]
         node.insert(bevy::light::NotShadowCaster);
         let node = node.id();
-        return LayerRig {
-            spec: idx,
-            pose_root: node,
-            extra: node,
-            hook: node,
-            body: RigBody::Single(SingleNode {
-                node,
-                copies: vec![node],
-                key: GeomKey::Unresolved,
-                display: Transform::IDENTITY,
-                bounds: None,
-                material: None,
-                collapsed: true,
-                held: None,
-                branch: 0,
-            }),
-            texture: TexturePath::Borrowed(""),
-            material: None,
-            tex: None,
-            lit: Lit::full_bright(),
-            glint: Vec4::ZERO,
-            states: Vec::new(),
-            glow: 0,
-            outline_only: false,
-        };
+        return LayerRig::new(
+            idx,
+            node,
+            RigBody::Single(SingleNode::new(node, vec![node], true)),
+        );
     }
 
     let (pose_root, extra, hook) = spawn_chain(commands);
@@ -2769,8 +3054,12 @@ fn spawn_single_rig(
     let copies: Vec<Entity> = (0..copy_count)
         .map(|_| {
             #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
-            let mut copy =
-                commands.spawn((Transform::default(), Visibility::Hidden, EntityRigNode));
+            let mut copy = commands.spawn((
+                Transform::default(),
+                Visibility::Hidden,
+                EntityRigNode,
+                DrawOrder(idx as u16),
+            ));
             #[cfg(feature = "builtin_shaders")]
             copy.insert(bevy::light::NotShadowCaster);
             let copy = copy.id();
@@ -2780,36 +3069,13 @@ fn spawn_single_rig(
         .collect();
 
     LayerRig {
-        spec: idx,
-        pose_root,
         extra,
         hook,
-        body: RigBody::Single(SingleNode {
-            node,
-            copies,
-            collapsed: false,
-            held: None,
-            branch: 0,
-            key: GeomKey::Unresolved,
-            display: Transform::IDENTITY,
-            bounds: None,
-            material: None,
-        }),
-        texture: TexturePath::Borrowed(""),
-        material: None,
-        tex: None,
-        lit: Lit::full_bright(),
-        glint: Vec4::ZERO,
-        states: Vec::new(),
-        glow: 0,
-        outline_only: false,
-    }
-}
-
-#[inline]
-fn set_transform(slot: &mut Mut<'_, Transform>, want: Transform) {
-    if **slot != want {
-        **slot = want;
+        ..LayerRig::new(
+            idx,
+            pose_root,
+            RigBody::Single(SingleNode::new(node, copies, false)),
+        )
     }
 }
 
@@ -2817,9 +3083,8 @@ fn display_leftover(st: &EntityState) -> Option<Quat> {
     if st.kind != EntityKind::BlockDisplay {
         return None;
     }
-    let display = st.extras.display.as_deref()?;
-    (!display.no_right_rotation() && !display.uniform_scale())
-        .then(|| display_quat(display.right_rotation))
+    let pose = st.extras.display_pose()?;
+    (!pose.no_right_rotation() && !pose.uniform_scale()).then(|| display_quat(pose.right_rotation))
 }
 
 fn write_sheared(
@@ -2837,9 +3102,49 @@ fn write_sheared(
     }
 }
 
+fn culling_box(
+    width: f32,
+    height: f32,
+    base: Vec3,
+    composed: &Transform,
+    leftover: Option<Quat>,
+) -> Option<Aabb> {
+    let mut linear = Mat3::from_quat(composed.rotation) * Mat3::from_diagonal(composed.scale);
+    if let Some(right) = leftover {
+        linear *= Mat3::from_quat(right);
+    }
+    let inverse = linear.inverse();
+    let centre = inverse * (base - composed.translation + Vec3::new(0.0, height * 0.5, 0.0));
+    let half = inverse.abs() * (Vec3::new(width, height, width) * 0.5).abs();
+    (centre.is_finite() && half.is_finite()).then(|| Aabb {
+        center: centre.into(),
+        half_extents: half.into(),
+    })
+}
+
+const CULLING_SLACK: f32 = 1.0 / 32.0;
+
+fn with_slack(need: &Aabb) -> Aabb {
+    Aabb {
+        center: need.center,
+        half_extents: need.half_extents * (1.0 + CULLING_SLACK),
+    }
+}
+
+fn still_covers(stored: &Aabb, need: &Aabb) -> bool {
+    let off = (stored.center - need.center).abs();
+    (off + need.half_extents).cmple(stored.half_extents).all()
+        && (off + stored.half_extents)
+            .cmple(need.half_extents * (1.0 + 2.0 * CULLING_SLACK))
+            .all()
+}
+
 fn apply_display_culling(
     commands: &mut Commands,
-    culling: &Query<(Option<&Aabb>, Has<NoFrustumCulling>, Has<NoAutoAabb>), With<EntityRigNode>>,
+    culling: &mut Query<
+        (Option<&mut Aabb>, Has<NoFrustumCulling>, Has<NoAutoAabb>),
+        With<EntityRigNode>,
+    >,
     node: Entity,
     st: &EntityState,
     origin: RenderOrigin,
@@ -2849,51 +3154,34 @@ fn apply_display_culling(
     let Some(display) = st.extras.display.as_deref() else {
         return;
     };
-    let Ok((current, no_culling, own_aabb)) = culling.get(node) else {
+    let Ok((current, no_culling, own_aabb)) = culling.get_mut(node) else {
         return;
     };
     let (w, h) = (display.width, display.height);
-    if w == 0.0 || h == 0.0 {
+    let mut never_cull = || {
         if !no_culling {
             commands.entity(node).insert(NoFrustumCulling);
         }
         if own_aabb {
             commands.entity(node).remove::<NoAutoAabb>();
         }
-        return;
-    }
-    let matrix = match leftover {
-        Some(right) => composed.to_matrix() * Mat4::from_quat(right),
-        None => composed.to_matrix(),
     };
-    let inverse = matrix.inverse();
-    if !inverse.is_finite() {
-        if !no_culling {
-            commands.entity(node).insert(NoFrustumCulling);
-        }
-        if own_aabb {
-            commands.entity(node).remove::<NoAutoAabb>();
-        }
+    if w == 0.0 || h == 0.0 {
+        never_cull();
         return;
     }
     let base = Vec3::from(origin.to_render_array(st.pos));
-    let half = Vec3::new(w * 0.5, 0.0, w * 0.5);
-    let mut min = Vec3::splat(f32::INFINITY);
-    let mut max = Vec3::splat(f32::NEG_INFINITY);
-    for corner in 0..8u32 {
-        let world = base
-            + Vec3::new(
-                if corner & 1 == 0 { -half.x } else { half.x },
-                if corner & 2 == 0 { 0.0 } else { h },
-                if corner & 4 == 0 { -half.z } else { half.z },
-            );
-        let local = inverse.transform_point3(world);
-        min = min.min(local);
-        max = max.max(local);
-    }
-    let want = Aabb::from_min_max(min, max);
-    if current != Some(&want) {
-        commands.entity(node).insert(want);
+    let Some(need) = culling_box(w + 1.0, h + 1.0, base - Vec3::Y * 0.5, &composed, leftover)
+    else {
+        never_cull();
+        return;
+    };
+    match current {
+        Some(current) if still_covers(&current, &need) => {}
+        Some(mut current) => *current = with_slack(&need),
+        None => {
+            commands.entity(node).insert(with_slack(&need));
+        }
     }
     if !own_aabb {
         commands.entity(node).insert(NoAutoAabb);
@@ -2903,13 +3191,8 @@ fn apply_display_culling(
     }
 }
 
-fn set_visibility(slot: &mut Mut<'_, Visibility>, want: Visibility) {
-    if **slot != want {
-        **slot = want;
-    }
-}
-
-fn shown(show: bool) -> Visibility {
+#[inline]
+pub(crate) fn shown(show: bool) -> Visibility {
     if show {
         Visibility::Inherited
     } else {
@@ -2930,6 +3213,15 @@ fn pose_root(st: &EntityState, root: &RootPose, origin: RenderOrigin) -> Transfo
     }
 }
 
+#[inline]
+fn pose_root_extra(st: &EntityState, root: &RootPose, origin: RenderOrigin) -> Transform {
+    pose_root(st, root, origin).mul_transform(Transform {
+        translation: root.extra_offset,
+        rotation: root.extra_rotation,
+        scale: Vec3::ONE,
+    })
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the pose inputs plus the two sinks"
@@ -2943,17 +3235,15 @@ fn apply_layer(
     copy_locals: &[Transform],
     nodes: &mut Query<(&mut Transform, &mut Visibility), With<EntityRigNode>>,
     globals: &mut Query<&mut GlobalTransform, With<EntityRigNode>>,
-    culling: &Query<(Option<&Aabb>, Has<NoFrustumCulling>, Has<NoAutoAabb>), With<EntityRigNode>>,
+    culling: &mut Query<
+        (Option<&mut Aabb>, Has<NoFrustumCulling>, Has<NoAutoAabb>),
+        With<EntityRigNode>,
+    >,
     commands: &mut Commands,
 ) {
     if let RigBody::Baked(baked) = &layer.body {
         if let Ok((mut t, _)) = nodes.get_mut(baked.node) {
-            let composed = pose_root(st, root, origin).mul_transform(Transform {
-                translation: root.extra_offset,
-                rotation: root.extra_rotation,
-                scale: Vec3::ONE,
-            });
-            set_transform(&mut t, composed);
+            t.set_if_neq(pose_root_extra(st, root, origin));
         }
         return;
     }
@@ -2966,18 +3256,17 @@ fn apply_layer(
         };
         let want = match copy_locals.first() {
             Some(local) => {
-                let composed = pose_root(st, root, origin)
-                    .mul_transform(Transform {
-                        translation: root.extra_offset,
-                        rotation: root.extra_rotation,
-                        scale: Vec3::ONE,
-                    })
+                let composed = pose_root_extra(st, root, origin)
                     .mul_transform(root.hook)
                     .mul_transform(*placement)
                     .mul_transform(*local);
                 let leftover = display_leftover(st);
                 match leftover {
-                    None => set_transform(&mut t, composed),
+                    None => {
+                        if !t.set_if_neq(composed) && st.kind == EntityKind::BlockDisplay {
+                            write_sheared(globals, single.node, composed, Quat::IDENTITY);
+                        }
+                    }
                     Some(right) => write_sheared(globals, single.node, composed, right),
                 }
                 apply_display_culling(
@@ -2993,33 +3282,30 @@ fn apply_layer(
             }
             None => Visibility::Hidden,
         };
-        set_visibility(&mut visibility, want);
+        visibility.set_if_neq(want);
         return;
     }
 
     if let Ok((mut t, _)) = nodes.get_mut(layer.pose_root) {
-        set_transform(&mut t, pose_root(st, root, origin));
+        t.set_if_neq(pose_root(st, root, origin));
     }
     if let Ok((mut t, _)) = nodes.get_mut(layer.extra) {
         let scale = t.scale;
-        set_transform(
-            &mut t,
-            Transform {
-                translation: root.extra_offset,
-                rotation: root.extra_rotation,
-                scale,
-            },
-        );
+        t.set_if_neq(Transform {
+            translation: root.extra_offset,
+            rotation: root.extra_rotation,
+            scale,
+        });
     }
     if let Ok((mut t, _)) = nodes.get_mut(layer.hook) {
-        set_transform(&mut t, root.hook);
+        t.set_if_neq(root.hook);
     }
 
     match &layer.body {
         RigBody::Baked(_) => {}
         RigBody::Single(single) => {
             if let Ok((mut t, _)) = nodes.get_mut(single.node) {
-                set_transform(&mut t, *placement);
+                t.set_if_neq(*placement);
             }
             for (i, &copy) in single.copies.iter().enumerate() {
                 let Ok((mut t, mut visibility)) = nodes.get_mut(copy) else {
@@ -3027,12 +3313,12 @@ fn apply_layer(
                 };
                 let want = match copy_locals.get(i) {
                     Some(local) => {
-                        set_transform(&mut t, *local);
+                        t.set_if_neq(*local);
                         Visibility::Inherited
                     }
                     None => Visibility::Hidden,
                 };
-                set_visibility(&mut visibility, want);
+                visibility.set_if_neq(want);
             }
         }
     }

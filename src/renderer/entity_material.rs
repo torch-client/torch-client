@@ -1,14 +1,11 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use bevy::asset::{Asset, embedded_asset};
-use bevy::mesh::{Mesh, MeshVertexBufferLayoutRef};
-use bevy::pbr::{Material, MaterialPipeline, MaterialPlugin};
+use bevy::asset::prelude::AssetChanged;
+use bevy::asset::{AsAssetId, Asset, AssetId};
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::{NoAutoAabb, VisibilitySystems};
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, ColorWrites, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-};
-use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use super::dimension::Dimension;
 
@@ -33,7 +30,7 @@ pub fn diffuse_lights(dim: Dimension) -> [Vec3; 2] {
     [pair[0].normalize(), pair[1].normalize()]
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, ShaderType)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct EntityParams {
     pub tint: Vec4,
     pub light: Vec4,
@@ -132,69 +129,38 @@ impl EntityParams {
     }
 }
 
-fn shader() -> ShaderRef {
-    super::embedded_shader("renderer/entity.wgsl")
+#[derive(Component, Clone, Default)]
+#[require(Transform, Visibility, DrawOrder)]
+pub struct EntityMesh(pub Handle<Mesh>);
+
+impl AsAssetId for EntityMesh {
+    type Asset = Mesh;
+
+    fn as_asset_id(&self) -> AssetId<Mesh> {
+        self.0.id()
+    }
 }
 
-#[cfg(feature = "builtin_shaders")]
-fn prepass_shader() -> ShaderRef {
-    super::embedded_shader("renderer/entity_prepass.wgsl")
-}
+#[derive(Component, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DrawOrder(pub u16);
 
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-#[bind_group_data(EntityMaterialKey)]
+#[derive(Component, Clone)]
+pub struct EntityLook(pub Handle<EntityMaterial>);
+
+#[derive(Asset, TypePath, Clone)]
 pub struct EntityMaterial {
-    #[texture(0)]
-    #[sampler(1)]
     pub texture: Option<Handle<Image>>,
-    #[uniform(2)]
     pub params: EntityParams,
-    #[texture(3)]
-    #[sampler(4)]
     pub glint_texture: Option<Handle<Image>>,
-    #[texture(5)]
-    pub lightmap: Option<Handle<Image>>,
     pub alpha_mode: AlphaMode,
     pub depth_bias: i32,
     pub sort_bias: f32,
     pub see_through: bool,
     pub layering: i8,
+    pub cull: bool,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Hash)]
-pub struct EntityMaterialKey {
-    depth_bias: i32,
-    see_through: bool,
-    layering: i8,
-    glint: bool,
-    fancy: bool,
-    water_mask: bool,
-    vertex_light: bool,
-}
-
-impl From<&EntityMaterial> for EntityMaterialKey {
-    fn from(material: &EntityMaterial) -> Self {
-        EntityMaterialKey {
-            depth_bias: material.depth_bias,
-            see_through: material.see_through,
-            layering: material.layering,
-            glint: material.params.glint.z > 0.0 && material.glint_texture.is_some(),
-            fancy: crate::renderer::terrain::builtin_shaders_enabled(),
-            water_mask: material.params.mode == LightMode::WaterMask as u32,
-            vertex_light: material.lightmap.is_some(),
-        }
-    }
-}
-
-fn layering_def(bias: i8) -> ShaderDefVal {
-    let k = 1.0 - bias as f32 / 4096.0;
-    ShaderDefVal::UInt("VIEW_LAYERING_BITS".into(), (1.0 / k).to_bits())
-}
-
-pub fn light_in_normal(normal: Vec3, block: u8, sky: u8) -> [f32; 3] {
-    let packed = u32::from(block.min(15)) << 4 | u32::from(sky.min(15));
-    (normal.normalize_or(Vec3::Y) * (packed + 1) as f32).to_array()
-}
+const WATER_MASK_SORT_BIAS: f32 = -1.0e36;
 
 pub const ALPHA_CUTOUT: f32 = 0.1;
 
@@ -220,12 +186,12 @@ impl EntityMaterial {
             texture,
             params: EntityParams::new(mode, cutoff, lit),
             glint_texture: None,
-            lightmap: None,
             alpha_mode,
             depth_bias,
             sort_bias: 0.0,
             see_through: false,
             layering: 0,
+            cull: false,
         }
     }
 
@@ -253,6 +219,21 @@ impl EntityMaterial {
             lit,
             0,
         )
+    }
+
+    pub fn writes_depth(&self) -> bool {
+        self.params.mode == LightMode::WaterMask as u32
+            || self.params.mode == LightMode::Text as u32
+                && self.params.light.w > 0.0
+                && !self.see_through
+    }
+
+    pub fn phase_bias(&self) -> f32 {
+        if self.params.mode == LightMode::WaterMask as u32 {
+            WATER_MASK_SORT_BIAS
+        } else {
+            self.sort_bias
+        }
     }
 
     pub fn relight(
@@ -315,103 +296,6 @@ impl<K: Hash + Eq, const CAP: usize> SharedMaterials<K, CAP> {
     }
 }
 
-impl Material for EntityMaterial {
-    crate::renderer::material_shader_fns!();
-
-    fn alpha_mode(&self) -> AlphaMode {
-        self.alpha_mode
-    }
-
-    fn depth_bias(&self) -> f32 {
-        if self.params.mode == LightMode::WaterMask as u32 {
-            f32::NEG_INFINITY
-        } else {
-            self.sort_bias
-        }
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        cfg!(feature = "builtin_shaders")
-    }
-
-    #[cfg(feature = "builtin_shaders")]
-    fn prepass_vertex_shader() -> ShaderRef {
-        prepass_shader()
-    }
-
-    #[cfg(feature = "builtin_shaders")]
-    fn prepass_fragment_shader() -> ShaderRef {
-        prepass_shader()
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
-            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
-            Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
-        ])?;
-        descriptor.vertex.buffers = vec![vertex_layout];
-        descriptor.primitive.cull_mode = None;
-        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
-            depth_stencil.bias.constant = key.bind_group_data.depth_bias;
-            if key.bind_group_data.see_through {
-                depth_stencil.depth_compare =
-                    Some(bevy::render::render_resource::CompareFunction::GreaterEqual);
-                descriptor.vertex.shader_defs.push("SEE_THROUGH".into());
-                descriptor
-                    .vertex
-                    .shader_defs
-                    .push(super::hand::band_floor_def());
-            }
-        }
-        if key.bind_group_data.layering != 0 && !key.bind_group_data.see_through {
-            descriptor
-                .vertex
-                .shader_defs
-                .push(layering_def(key.bind_group_data.layering));
-        }
-        if key.bind_group_data.fancy {
-            descriptor.vertex.shader_defs.push("FANCY_SHADERS".into());
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.push("FANCY_SHADERS".into());
-            }
-        }
-        if key.bind_group_data.glint
-            && let Some(fragment) = descriptor.fragment.as_mut()
-        {
-            fragment.shader_defs.push("ENTITY_GLINT".into());
-            fragment.shader_defs.extend(super::glint::shader_defs());
-        }
-        if key.bind_group_data.vertex_light {
-            descriptor.vertex.shader_defs.push("VERTEX_LIGHT".into());
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.push("VERTEX_LIGHT".into());
-            }
-        }
-        if key.bind_group_data.water_mask {
-            if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
-                depth_stencil.depth_write_enabled = Some(true);
-            }
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                for target in fragment.targets.iter_mut().flatten() {
-                    target.write_mask = ColorWrites::empty();
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 #[derive(Component)]
 #[cfg_attr(
     not(lua_mods),
@@ -425,11 +309,12 @@ impl Plugin for EntityMaterialPlugin {
     fn build(&self, app: &mut App) {
         bevy::shader::load_shader_library!(app, "vanilla_fog.wgsl");
         super::glint::build(app);
-        embedded_asset!(app, "entity.wgsl");
-        #[cfg(feature = "builtin_shaders")]
-        embedded_asset!(app, "entity_prepass.wgsl");
-        app.add_plugins(MaterialPlugin::<EntityMaterial>::default());
-        crate::renderer::reload::touch_on_reload::<EntityMaterial>(app);
+        type Moved = Or<(Changed<EntityMesh>, AssetChanged<EntityMesh>, Without<Aabb>)>;
+        app.init_asset::<EntityMaterial>().add_systems(
+            PostUpdate,
+            super::scene_layer::update_bounds::<EntityMesh, (Moved, Without<NoAutoAabb>)>
+                .in_set(VisibilitySystems::CalculateBounds),
+        );
     }
 }
 

@@ -5,7 +5,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::entities::quads::QuadMesh;
 use crate::renderer::anim::AnimSample;
-use crate::renderer::entity_material::{EntityMaterial, LightMode, Lit};
+use crate::renderer::entity_material::{EntityLook, EntityMaterial, EntityMesh, LightMode, Lit};
 
 const SEGMENTS: usize = 16;
 const HOOK_LIFT: f32 = 0.25;
@@ -148,8 +148,8 @@ pub(crate) fn sync_fishing_lines(
                     let handle = meshes.add(mesh);
                     #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
                     let mut node = commands.spawn((
-                        Mesh3d(handle.clone()),
-                        MeshMaterial3d(material.clone()),
+                        EntityMesh(handle.clone()),
+                        EntityLook(material.clone()),
                         Transform::from_translation(hook),
                         Visibility::Inherited,
                         NoFrustumCulling,

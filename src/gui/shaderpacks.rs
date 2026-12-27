@@ -1,4 +1,5 @@
-use crate::gui::packdrop::{self, Drops, Search};
+use crate::gui::packdrop::{self, Drops};
+use crate::gui::packlist::{self, Search};
 use crate::gui::painter::Painter;
 use crate::gui::widgets::{Button, Slider, TextBox};
 use crate::gui::{GuiState, Screen, ScreenCtx};
@@ -409,7 +410,7 @@ pub fn draw_packs(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared
         &mut packs.search,
     );
 
-    let (list_x, list_y, list_w, full_h) = packdrop::LAYOUT.content_rect(ctx.vw, ctx.vh);
+    let (list_x, list_y, list_w, full_h) = packlist::LAYOUT.content_rect(ctx.vw, ctx.vh);
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
 
     let failed: Vec<String> = crate::shaderpack::FAILED

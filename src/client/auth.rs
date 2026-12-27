@@ -101,12 +101,13 @@ pub fn sign_in_with_token(token: String) -> Result<String, String> {
         .map_err(|e| format!("Could not start a runtime to authenticate with: {e}"))?;
     let profile = runtime
         .block_on(azalea_auth::get_profile(client(), &token))
-        .map_err(|e| {
-            format!(
+        .map_err(|e| match e {
+            azalea_auth::GetProfileError::NoProfile => e.to_string(),
+            e => format!(
                 "The access token was not accepted by api.minecraftservices.com ({e}). It has to \
                  be a Minecraft session token, the `access_token` of a `login_with_xbox` reply, \
                  rather than a Microsoft OAuth token, and it has to still be valid."
-            )
+            ),
         })?;
     let name = profile.name.clone();
     log_info!("auth", "the access token is valid");
@@ -173,6 +174,15 @@ async fn run(generation: u64) {
     };
     let profile = match azalea_auth::get_profile(client, &minecraft.minecraft_access_token).await {
         Ok(profile) => profile,
+        Err(azalea_auth::GetProfileError::NoProfile) => {
+            return fail(
+                generation,
+                "This account does not own Minecraft: Java Edition. Bedrock, the phone and console \
+                 version, does not count. Buy Java Edition on minecraft.net, or press Cancel and \
+                 choose Play Offline. Already bought it? Pick a username on minecraft.net first."
+                    .to_string(),
+            );
+        }
         Err(e) => {
             return fail(
                 generation,
@@ -482,6 +492,9 @@ impl azalea::account::AccountTrait for MicrosoftAccount {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub(crate) fn client() -> &'static azalea_auth::HttpClient {
     static CLIENT: OnceLock<azalea_auth::HttpClient> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -497,12 +510,16 @@ pub(crate) fn client() -> &'static azalea_auth::HttpClient {
             if let Some(tls) = crate::android_tls_config() {
                 let client = reqwest::Client::builder()
                     .tls_backend_preconfigured(tls)
+                    .timeout(REQUEST_TIMEOUT)
                     .build()
                     .unwrap_or_else(|_| reqwest::Client::new());
                 azalea_auth::set_http_client(client.clone());
                 return client;
             }
-            reqwest::Client::new()
+            reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
         }
     })
 }

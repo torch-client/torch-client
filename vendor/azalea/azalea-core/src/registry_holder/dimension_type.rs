@@ -80,6 +80,15 @@ pub struct DimensionKindElement {
 }
 
 #[cfg(not(feature = "strict_registry"))]
+const Y_SIZE: i64 = 4064;
+#[cfg(not(feature = "strict_registry"))]
+const MIN_Y: i64 = -2032;
+#[cfg(not(feature = "strict_registry"))]
+const MAX_Y: i64 = 2031;
+#[cfg(not(feature = "strict_registry"))]
+const SECTION_HEIGHT: i64 = 16;
+
+#[cfg(not(feature = "strict_registry"))]
 impl Deserialize for DimensionKindElement {
     fn from_compound(
         nbt: simdnbt::borrow::NbtCompound,
@@ -99,8 +108,20 @@ impl Deserialize for DimensionKindElement {
                 ))
             })
         };
-        let height = field("height")? as u32;
-        let min_y = field("min_y")? as i32;
+        let height = field("height")?;
+        let min_y = field("min_y")?;
+        let valid = (SECTION_HEIGHT..=Y_SIZE).contains(&height)
+            && height % SECTION_HEIGHT == 0
+            && (MIN_Y..=MAX_Y).contains(&min_y)
+            && min_y % SECTION_HEIGHT == 0
+            && min_y + height <= MAX_Y + 1;
+        if !valid {
+            return Err(simdnbt::DeserializeError::MismatchedFieldType(format!(
+                "DimensionKindElement: height {height} with min_y {min_y} is out of range"
+            )));
+        }
+        let height = height as u32;
+        let min_y = min_y as i32;
         let ultrawarm = nbt.byte("ultrawarm").map(|b| b != 0);
         let _extra = nbt
             .iter()

@@ -572,9 +572,7 @@ pub(super) fn record_shadow(
             label: Some(gpu_label!("native shadow")),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(depth_attachment(depth, LoadOp::Clear(FAR))),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            ..Default::default()
         });
         for (stream, pipeline) in &pipelines.terrain {
             encoder.set_render_pipeline(pipeline);

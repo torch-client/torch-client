@@ -53,16 +53,11 @@ impl TextColor {
     }
 
     pub fn parse(value: &str) -> Option<TextColor> {
-        if value.starts_with('#') {
-            let n = value.chars().skip(1).collect::<String>();
-            let n = u32::from_str_radix(&n, 16).ok()?;
-            return Some(TextColor::from_rgb(n));
+        if let Some(hex) = value.strip_prefix('#') {
+            let n = u32::from_str_radix(hex, 16).ok()?;
+            return (n <= 0xFF_FFFF).then(|| TextColor::from_rgb(n));
         }
-        let color_option = NAMED_COLORS.get(&value.to_ascii_lowercase());
-        if let Some(color) = color_option {
-            return Some(color.clone());
-        }
-        None
+        NAMED_COLORS.get(value).cloned()
     }
 
     fn from_rgb(value: u32) -> TextColor {
@@ -399,10 +394,14 @@ impl Style {
                 .get("color")
                 .and_then(|v| v.as_str())
                 .and_then(TextColor::parse),
-            shadow_color: j
-                .get("shadow_color")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as u32),
+            shadow_color: j.get("shadow_color").and_then(|v| match v {
+                Value::Array(list) => {
+                    let rgba: Option<Vec<f32>> =
+                        list.iter().map(|v| v.as_f64().map(|v| v as f32)).collect();
+                    argb_from_rgba(&rgba?)
+                }
+                v => v.as_i64().map(|v| v as u32),
+            }),
             bold: j.get("bold").and_then(|v| v.as_bool()),
             italic: j.get("italic").and_then(|v| v.as_bool()),
             underlined: j.get("underlined").and_then(|v| v.as_bool()),
@@ -564,6 +563,14 @@ impl Style {
     }
 }
 
+pub fn argb_from_rgba(rgba: &[f32]) -> Option<u32> {
+    let &[red, green, blue, alpha] = rgba else {
+        return None;
+    };
+    let channel = |v: f32| (v * 255.0).floor() as i32 as u32 & 0xFF;
+    Some(channel(alpha) << 24 | channel(red) << 16 | channel(green) << 8 | channel(blue))
+}
+
 #[cfg(feature = "simdnbt")]
 impl simdnbt::Deserialize for Style {
     fn from_compound(
@@ -574,12 +581,34 @@ impl simdnbt::Deserialize for Style {
         let color: Option<TextColor> = compound
             .string("color")
             .and_then(|v| TextColor::parse(&v.to_str()));
-        let shadow_color = get_in_compound(&compound, "shadow_color").ok();
-        let bold = get_in_compound(&compound, "bold").ok();
-        let italic = get_in_compound(&compound, "italic").ok();
-        let underlined = get_in_compound(&compound, "underlined").ok();
-        let strikethrough = get_in_compound(&compound, "strikethrough").ok();
-        let obfuscated = get_in_compound(&compound, "obfuscated").ok();
+        let shadow_color = compound.get("shadow_color").and_then(|tag| {
+            if let Some(list) = tag.list() {
+                let rgba = list
+                    .floats()
+                    .or_else(|| Some(list.doubles()?.into_iter().map(|v| v as f32).collect()))?;
+                return argb_from_rgba(&rgba);
+            }
+            tag.int()
+                .map(|v| v as u32)
+                .or_else(|| tag.long().map(|v| v as u32))
+                .or_else(|| tag.short().map(|v| v as u32))
+                .or_else(|| tag.byte().map(|v| v as u32))
+        });
+        let flag = |key: &str| {
+            let tag = compound.get(key)?;
+            tag.byte()
+                .map(|v| v != 0)
+                .or_else(|| tag.int().map(|v| v != 0))
+                .or_else(|| tag.short().map(|v| v != 0))
+                .or_else(|| tag.long().map(|v| v != 0))
+                .or_else(|| tag.float().map(|v| v != 0.0))
+                .or_else(|| tag.double().map(|v| v != 0.0))
+        };
+        let bold = flag("bold");
+        let italic = flag("italic");
+        let underlined = flag("underlined");
+        let strikethrough = flag("strikethrough");
+        let obfuscated = flag("obfuscated");
         let click_event = get_in_compound(&compound, "click_event").ok();
         let hover_event = get_in_compound(&compound, "hover_event").ok();
         let insertion = get_in_compound(&compound, "insertion").ok();
@@ -611,6 +640,23 @@ mod tests {
     #[test]
     fn text_color_hex_colors() {
         assert_eq!(TextColor::parse("#a1b2c3").unwrap().value, 10597059);
+    }
+    #[test]
+    fn text_color_refuses_what_vanilla_refuses() {
+        assert!(TextColor::parse("RED").is_none());
+        assert!(TextColor::parse("#1000000").is_none());
+    }
+
+    #[test]
+    fn shadow_color_is_a_signed_int_or_four_floats() {
+        let read = |v: serde_json::Value| {
+            Style::deserialize(&serde_json::json!({ "shadow_color": v })).shadow_color
+        };
+        assert_eq!(read(serde_json::json!(-16777216)), Some(0xFF00_0000));
+        assert_eq!(read(serde_json::json!(0)), Some(0));
+        assert_eq!(read(serde_json::json!([1.0, 0.0, 0.0, 0.5])), Some(0x7FFF_0000));
+        assert_eq!(read(serde_json::json!([1.0, 0.0])), None);
+        assert_eq!(read(serde_json::json!("red")), None);
     }
 
     #[test]

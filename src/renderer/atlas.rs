@@ -15,27 +15,35 @@ pub struct Sprites {
     masks: HashMap<String, OpaqueMask>,
     grid: AtlasGrid,
     cells: CellSpans,
+    #[cfg(feature = "render_lod")]
+    averages: Vec<[u8; 3]>,
 }
 
 struct OpaqueMask {
     w: u32,
     h: u32,
     opaque: Vec<bool>,
+    translucent: Vec<bool>,
 }
 
 impl OpaqueMask {
     fn of(rgba: &image::RgbaImage, layout: &SpriteLayout) -> Option<Self> {
         let first = layout.first_rect()?;
+        let texels = (first.w * first.h) as usize;
         let mut mask = Self {
             w: first.w,
             h: first.h,
-            opaque: vec![true; (first.w * first.h) as usize],
+            opaque: vec![true; texels],
+            translucent: vec![false; texels],
         };
         let mut fold = |rect: FrameRect| {
             for y in 0..rect.h.min(mask.h) {
                 for x in 0..rect.w.min(mask.w) {
-                    if rgba.get_pixel(rect.x + x, rect.y + y)[3] != 255 {
-                        mask.opaque[(y * mask.w + x) as usize] = false;
+                    let alpha = rgba.get_pixel(rect.x + x, rect.y + y)[3];
+                    if alpha != 255 {
+                        let at = (y * mask.w + x) as usize;
+                        mask.opaque[at] = false;
+                        mask.translucent[at] |= alpha != 0;
                     }
                 }
             }
@@ -49,7 +57,7 @@ impl OpaqueMask {
         Some(mask)
     }
 
-    fn region_is_opaque(&self, [u0, v0, u1, v1]: [f32; 4]) -> bool {
+    fn region(&self, [u0, v0, u1, v1]: [f32; 4]) -> impl Iterator<Item = usize> {
         let span = |lo: f32, hi: f32, n: u32| {
             let (lo, hi) = (lo.min(hi), lo.max(hi));
             let a = ((lo / 16.0 * n as f32).floor().max(0.0) as u32).min(n.saturating_sub(1));
@@ -57,8 +65,8 @@ impl OpaqueMask {
             a..b
         };
         let (xs, ys) = (span(u0, u1, self.w), span(v0, v1, self.h));
-        ys.into_iter()
-            .all(|y| xs.clone().all(|x| self.opaque[(y * self.w + x) as usize]))
+        let w = self.w;
+        ys.flat_map(move |y| xs.clone().map(move |x| (y * w + x) as usize))
     }
 }
 
@@ -70,6 +78,8 @@ impl Default for Sprites {
             masks: HashMap::new(),
             grid: AtlasGrid { cols: 1, rows: 1 },
             cells: CellSpans::default(),
+            #[cfg(feature = "render_lod")]
+            averages: Vec::new(),
         }
     }
 }
@@ -107,7 +117,30 @@ impl Sprites {
         if self.opaque.contains(stem) {
             return true;
         }
-        self.masks.get(stem).is_some_and(|m| m.region_is_opaque(uv))
+        self.masks
+            .get(stem)
+            .is_some_and(|m| m.region(uv).all(|at| m.opaque[at]))
+    }
+
+    pub fn region_is_translucent(&self, stem: &str, uv: [f32; 4]) -> bool {
+        self.masks
+            .get(stem)
+            .is_some_and(|m| m.region(uv).any(|at| m.translucent[at]))
+    }
+
+    #[cfg(feature = "render_lod")]
+    pub fn average(&self, tile: u32) -> [u8; 3] {
+        self.averages
+            .get(tile as usize)
+            .copied()
+            .unwrap_or([128; 3])
+    }
+
+    #[cfg(feature = "render_lod")]
+    pub fn tile_at(&self, [u, v]: [f32; 2]) -> u32 {
+        let AtlasGrid { cols, rows } = self.grid;
+        let cell = |at: f32, n: u32| ((at * n as f32) as u32).min(n.saturating_sub(1));
+        cell(v, rows) * cols + cell(u, cols)
     }
 
     pub fn mesh_tiles(&self) -> MeshTiles {
@@ -331,7 +364,7 @@ impl Textures {
             block: BTreeMap::new(),
             meta: BTreeMap::new(),
         };
-        for (stem, rgba, meta) in decode_dir(&format!("{textures_dir}/block")) {
+        for (stem, rgba, meta) in decode_all(sprite_files(&format!("{textures_dir}/block"))) {
             if let Some(meta) = meta {
                 textures.meta.insert(stem.clone(), meta);
             }
@@ -343,22 +376,67 @@ impl Textures {
 
 type Decoded = (String, image::RgbaImage, Option<SpriteMeta>);
 
-fn decode_dir(dir: &str) -> Vec<Decoded> {
-    let paths: Vec<std::path::PathBuf> = crate::platform::assets::walk(dir)
-        .into_iter()
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("png"))
-        .collect();
+pub(crate) fn is_foreign_sprite(name: &str) -> bool {
+    name.contains(':')
+}
 
-    let decode = |path: &std::path::Path| -> Option<Decoded> {
-        let stem = path
-            .strip_prefix(dir)
-            .ok()?
-            .with_extension("")
-            .to_str()?
-            .replace('\\', "/");
-        let bytes = crate::platform::assets::read(path)?;
+enum SpriteFile {
+    Own(std::path::PathBuf),
+    Foreign(String, String),
+}
+
+impl SpriteFile {
+    fn read(&self) -> Option<std::borrow::Cow<'static, [u8]>> {
+        match self {
+            SpriteFile::Own(path) => crate::platform::assets::read(path),
+            SpriteFile::Foreign(namespace, path) => {
+                crate::platform::assets::read_namespaced(namespace, path).map(Into::into)
+            }
+        }
+    }
+
+    fn read_metadata(&self) -> Option<std::borrow::Cow<'static, [u8]>> {
+        match self {
+            SpriteFile::Own(path) => crate::platform::assets::read_metadata(path),
+            SpriteFile::Foreign(namespace, path) => {
+                crate::platform::assets::read_namespaced_metadata(namespace, path).map(Into::into)
+            }
+        }
+    }
+}
+
+fn sprite_files(dir: &str) -> Vec<(String, SpriteFile)> {
+    let own = crate::platform::assets::walk(dir)
+        .into_iter()
+        .filter_map(|path| {
+            if path.extension()? != "png" {
+                return None;
+            }
+            let stem = path
+                .strip_prefix(dir)
+                .ok()?
+                .with_extension("")
+                .to_str()?
+                .replace('\\', "/");
+            Some((stem, SpriteFile::Own(path)))
+        });
+    let foreign = crate::platform::assets::walk_namespaced("textures/block")
+        .into_iter()
+        .filter_map(|(namespace, path)| {
+            let id = path.strip_prefix("textures/")?.strip_suffix(".png")?;
+            Some((
+                format!("{namespace}:{id}"),
+                SpriteFile::Foreign(namespace, path),
+            ))
+        });
+    own.chain(foreign).collect()
+}
+
+fn decode_all(files: Vec<(String, SpriteFile)>) -> Vec<Decoded> {
+    let decode = |(stem, file): &(String, SpriteFile)| -> Option<Decoded> {
+        let bytes = file.read()?;
         let decoded = image::load_from_memory(&bytes).ok()?;
-        let meta_bytes = crate::platform::assets::read_metadata(path);
+        let meta_bytes = file.read_metadata();
         let meta = meta_bytes.as_deref().and_then(atlas_meta::parse_meta);
         let mut rgba = decoded.to_rgba8();
         if meta_bytes
@@ -367,12 +445,12 @@ fn decode_dir(dir: &str) -> Vec<Decoded> {
         {
             fill_empty_areas_with_dark_color(&mut rgba);
         }
-        Some((stem, rgba, meta))
+        Some((stem.clone(), rgba, meta))
     };
 
     #[cfg(target_arch = "wasm32")]
     {
-        paths.iter().filter_map(|p| decode(p)).collect()
+        files.iter().filter_map(decode).collect()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -381,18 +459,13 @@ fn decode_dir(dir: &str) -> Vec<Decoded> {
             .map(|n| n.get())
             .unwrap_or(4)
             .clamp(1, 12);
-        let chunk = paths.len().div_ceil(threads).max(1);
+        let chunk = files.len().div_ceil(threads).max(1);
         let decode = &decode;
         std::thread::scope(|scope| {
-            let handles: Vec<_> = paths
+            let handles: Vec<_> = files
                 .chunks(chunk)
                 .map(|slice| {
-                    scope.spawn(move || {
-                        slice
-                            .iter()
-                            .filter_map(|p| decode(p))
-                            .collect::<Vec<Decoded>>()
-                    })
+                    scope.spawn(move || slice.iter().filter_map(decode).collect::<Vec<Decoded>>())
                 })
                 .collect();
             handles
@@ -516,18 +589,30 @@ pub fn build_block_atlas(textures: &Textures, textures_dir: &str, with_frames: b
     let mut recoloured: BTreeMap<&str, image::RgbaImage> = BTreeMap::new();
     #[cfg(feature = "shader_support")]
     let mut biome_tinted: Vec<&str> = Vec::new();
+    let foreign_tints = if textures.block.keys().any(|stem| is_foreign_sprite(stem)) {
+        crate::blocks::foreign_tints(|block| block_tint(block, &plains))
+    } else {
+        HashMap::new()
+    };
     for (stem, rgba) in &textures.block {
         if stem == "grass_block_side_overlay" {
             continue;
         }
-        if let Some((new, biome)) = tinted(
-            rgba,
-            stem,
-            grass_tint,
-            foliage_tint,
-            dry_foliage_tint,
-            &textures.block,
-        ) {
+        let new = if is_foreign_sprite(stem) {
+            foreign_tints
+                .get(stem)
+                .map(|&(tint, biome)| (tinted_copy(rgba, tint), biome))
+        } else {
+            tinted(
+                rgba,
+                stem,
+                grass_tint,
+                foliage_tint,
+                dry_foliage_tint,
+                &textures.block,
+            )
+        };
+        if let Some((new, biome)) = new {
             recoloured.insert(stem.as_str(), new);
             #[cfg(feature = "shader_support")]
             if biome {
@@ -589,6 +674,8 @@ pub fn build_block_atlas(textures: &Textures, textures_dir: &str, with_frames: b
     } else {
         atlas_data
     };
+    #[cfg(feature = "render_lod")]
+    let averages = cell_averages(&mip_data, cells.grid(), tile_px >> (n_mips - 1));
     #[cfg(feature = "shader_support")]
     let untinted = std::sync::Arc::new(collect_untinted(
         &untinted_entries,
@@ -668,6 +755,8 @@ pub fn build_block_atlas(textures: &Textures, textures_dir: &str, with_frames: b
             masks,
             grid,
             cells,
+            #[cfg(feature = "render_lod")]
+            averages,
         },
         tables: AtlasTables {
             tints,
@@ -774,6 +863,27 @@ pub(super) fn build_mip_chain(
     out
 }
 
+#[cfg(feature = "render_lod")]
+fn cell_averages(chain: &[u8], grid: AtlasGrid, px: u32) -> Vec<[u8; 3]> {
+    let width = grid.cols * px;
+    let last = &chain[chain.len() - (width * grid.rows * px * 4) as usize..];
+    (0..grid.cols * grid.rows)
+        .map(|tile| {
+            let (tx, ty) = grid.cell(tile);
+            let mut sum = [0u32; 3];
+            for y in ty * px..(ty + 1) * px {
+                for x in tx * px..(tx + 1) * px {
+                    let at = ((y * width + x) * 4) as usize;
+                    for (sum, &c) in sum.iter_mut().zip(&last[at..at + 3]) {
+                        *sum += u32::from(c);
+                    }
+                }
+            }
+            sum.map(|c| (c / (px * px)) as u8)
+        })
+        .collect()
+}
+
 const MIP_ALPHA_CUTOFF: f32 = 0.5;
 
 fn alpha_test_coverage(alpha: &[u8], size: u32, alpha_ref: f32, scale: f32) -> f32 {
@@ -849,6 +959,23 @@ const FIXED_TINTED: &[(&str, [u8; 4])] = &[
     ("lily_pad", [0x20, 0x80, 0x30, 255]),
 ];
 
+const WATER_TINT: [u8; 4] = [0x3F, 0x76, 0xE4, 0xFF];
+
+fn block_tint(block: &str, plains: &crate::util::biome_color::Plains) -> Option<([u8; 4], bool)> {
+    use super::TintKind;
+    if let Some((_, fixed)) = FIXED_TINTED.iter().find(|(name, _)| *name == block) {
+        return Some((*fixed, false));
+    }
+    let tint = match crate::util::block_model::tint_kind(block, &HashMap::new()) {
+        TintKind::Grass => plains.grass,
+        TintKind::Foliage => plains.foliage,
+        TintKind::DryFoliage => plains.dry_foliage,
+        TintKind::Water => WATER_TINT,
+        TintKind::None | TintKind::Redstone(_) | TintKind::Stem(_) => return None,
+    };
+    Some((tint, true))
+}
+
 fn tinted(
     src: &image::RgbaImage,
     stem: &str,
@@ -899,28 +1026,31 @@ fn tinted(
     } else if GRASS_TINTED.contains(&stem) {
         Some(grass_tint)
     } else if matches!(stem, "water_still" | "water_flow" | "water_overlay") {
-        Some([0x3F, 0x76, 0xE4, 0xFF])
+        Some(WATER_TINT)
     } else if FOLIAGE_TINTED.contains(&stem) || stem.ends_with("_leaves") {
         Some(foliage_tint)
     } else {
         None
     };
     if let Some(tint) = flat {
-        let mut rgba = src.clone();
-        tint_rgba(&mut rgba, tint);
         let biome = !FIXED_TINTED.iter().any(|(s, _)| *s == stem);
-        return Some((rgba, biome));
+        return Some((tinted_copy(src, tint), biome));
     }
     if stem == "grass_block_side" {
         let overlay = block.get("grass_block_side_overlay")?;
-        let mut overlay = overlay.clone();
-        tint_rgba(&mut overlay, grass_tint);
+        let overlay = tinted_copy(overlay, grass_tint);
         let mut rgba = src.clone();
         composite_over(&mut rgba, &overlay);
         return Some((rgba, false));
     }
 
     None
+}
+
+fn tinted_copy(src: &image::RgbaImage, tint: [u8; 4]) -> image::RgbaImage {
+    let mut rgba = src.clone();
+    tint_rgba(&mut rgba, tint);
+    rgba
 }
 
 fn tint_rgba(img: &mut image::RgbaImage, tint: [u8; 4]) {
@@ -1049,7 +1179,7 @@ type PackEntry<'a> = (&'a str, &'a image::RgbaImage, Option<FrameRect>);
 
 fn tile_px(entries: &[PackEntry]) -> u32 {
     let mut counts: HashMap<u32, u32> = HashMap::new();
-    for (_, rgba, rect) in entries {
+    for (_, rgba, rect) in entries.iter().filter(|(stem, ..)| !is_foreign_sprite(stem)) {
         let side = rect
             .map_or(rgba.width().min(rgba.height()), |rect| rect.w.min(rect.h))
             .next_power_of_two();
@@ -1476,6 +1606,17 @@ mod tests {
             ),
             1
         );
+    }
+
+    #[test]
+    fn only_the_games_own_names_pick_the_tile_size() {
+        let (small, large) = (solid(16, BLUE), solid(64, BLUE));
+        let entries: [PackEntry; 3] = [
+            ("a", &small, rect(16)),
+            ("mypack:block/a", &large, rect(64)),
+            ("mypack:block/b", &large, rect(64)),
+        ];
+        assert_eq!(tile_px(&entries), 16);
     }
 
     #[test]

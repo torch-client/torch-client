@@ -92,6 +92,7 @@ impl ProfileState {
     }
 
     pub fn open(&mut self) {
+        self.loaded = false;
         self.ensure_loaded();
         self.selected = self.accounts.active;
         self.confirm_delete = None;
@@ -237,7 +238,7 @@ fn draw_rows(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: boo
             continue;
         }
         if st.selected == Some(i) {
-            multiplayer::draw_selection_outline(p, rx, ry, list_focused);
+            menu::selection(p, rx, ry, ROW_W, ROW_H, list_focused);
         }
 
         let (cx, cy) = (rx + CONTENT_PAD, ry + CONTENT_PAD);
@@ -314,11 +315,15 @@ fn draw_footer(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: b
     let top = ctx.vh - FOOTER_H + ((FOOTER_H - 2.0 * WIDGET_HEIGHT - BUTTON_GAP) / 2.0).floor();
     let bottom = top + WIDGET_HEIGHT + BUTTON_GAP;
 
-    let bar_x = widgets::centered_row_x(ctx.vw, BAR_W);
     #[cfg(feature = "tutorial")]
     crate::gui::tutorial::mark(
         crate::gui::tutorial::Spot::Accounts,
-        crate::gui::hud_layout::Rect::new(bar_x, top, BAR_W, bottom + WIDGET_HEIGHT - top),
+        crate::gui::hud_layout::Rect::new(
+            widgets::centered_row_x(ctx.vw, BAR_W),
+            top,
+            BAR_W,
+            bottom + WIDGET_HEIGHT - top,
+        ),
     );
 
     let selected = state
@@ -330,45 +335,25 @@ fn draw_footer(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, locked: b
         .and_then(|i| state.profile.accounts.get(i))
         .is_some_and(|a| a.kind.editable());
 
-    let button = |p: &mut Painter, x: f32, y: f32, w: f32, label: &str, active: bool| {
-        Button {
-            x,
-            y,
-            w,
-            h: WIDGET_HEIGHT,
-            label,
-            active: active && !locked,
-        }
-        .draw(p, ctx)
-    };
-
-    let select_clicked = button(p, bar_x, top, TOP_ROW_BUTTON_W, SELECT.get(), can_select);
-    let add = button(
+    let [select_clicked, add] = multiplayer::footer_row(
         p,
-        bar_x + TOP_ROW_BUTTON_W + BUTTON_GAP,
-        top,
+        ctx,
+        locked,
         TOP_ROW_BUTTON_W,
-        ADD.get(),
-        true,
+        top,
+        [(SELECT.get(), can_select), (ADD.get(), true)],
     );
-
-    let step = LOWER_ROW_BUTTON_W + BUTTON_GAP;
-    let edit = button(p, bar_x, bottom, LOWER_ROW_BUTTON_W, EDIT.get(), can_edit);
-    let delete = button(
+    let [edit, delete, back] = multiplayer::footer_row(
         p,
-        bar_x + step,
-        bottom,
+        ctx,
+        locked,
         LOWER_ROW_BUTTON_W,
-        DELETE.get(),
-        selected.is_some(),
-    );
-    let back = button(
-        p,
-        bar_x + 2.0 * step,
         bottom,
-        LOWER_ROW_BUTTON_W,
-        BACK.get(),
-        true,
+        [
+            (EDIT.get(), can_edit),
+            (DELETE.get(), selected.is_some()),
+            (BACK.get(), true),
+        ],
     );
 
     if select_clicked && let Some(i) = selected {
@@ -540,7 +525,8 @@ pub fn draw_microsoft(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     const COPY: Key = Key::of("profile.microsoft.copy");
     const COPIED: Key = Key::of("profile.microsoft.copied");
     const RETRY: Key = Key::of("profile.microsoft.retry");
-    use crate::text::{RED, YELLOW};
+    use crate::text::{LINE_HEIGHT, RED, Span, YELLOW};
+    const FAILURE_MARGIN: f32 = 50.0;
 
     state.profile.ensure_loaded();
     menu::background(p, ctx.vw, ctx.vh);
@@ -603,7 +589,14 @@ pub fn draw_microsoft(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             return;
         }
         Some(Auth::Failed(message)) => {
-            centered(p, &message, base + 30.0, RED);
+            let max_w = (ctx.vw - FAILURE_MARGIN).max(1.0);
+            let lines = p.atlas.font.wrap(&[Span::colored(&*message, RED)], max_w);
+            let mut y = (base + 30.0).min(base + 60.0 - lines.len() as f32 * LINE_HEIGHT);
+            for line in &lines {
+                let w = p.atlas.font.width(line);
+                p.text(line, ((ctx.vw - w) / 2.0).floor(), y, true);
+                y += LINE_HEIGHT;
+            }
             if Button::new(x, base + 64.0, WIDGET_WIDTH_BIG, WIDGET_HEIGHT, RETRY.get())
                 .draw(p, ctx)
             {

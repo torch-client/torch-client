@@ -596,20 +596,6 @@ fn range_of(spec: &Table, what: &str) -> mlua::Result<Option<i32>> {
     }
 }
 
-fn check_fields(spec: &Table, fields: &[&str], what: &str) -> mlua::Result<()> {
-    for pair in spec.pairs::<String, Value>() {
-        let (k, _) = pair?;
-        if !fields.contains(&k.as_str()) {
-            return Err(Error::runtime(format!(
-                "{what}: `{k}` is not one of {}{}",
-                fields.join(", "),
-                super::api::suggest(&k, fields)
-            )));
-        }
-    }
-    Ok(())
-}
-
 const ADD_FIELDS: [&str; 8] = [
     "origin", "size", "blocks", "bits", "spanning", "palette", "alpha", "range",
 ];
@@ -618,7 +604,7 @@ const SET_FIELDS: [&str; 3] = ["origin", "alpha", "range"];
 fn add(lua: &Lua, ctx: &Ctx, spec: Table) -> mlua::Result<(Handle, Table)> {
     let what = "torch.ghost.add";
     let (k, _) = ctx.caller(what)?;
-    check_fields(&spec, &ADD_FIELDS, what)?;
+    super::render::known(&spec, &ADD_FIELDS, what)?;
     let origin = origin_of(spec.raw_get("origin")?, what)?;
     let size = int3(spec.raw_get("size")?, "size", what)?;
     if size.iter().any(|&s| !(1..=MAX_SIDE).contains(&s)) {
@@ -637,7 +623,7 @@ fn add(lua: &Lua, ctx: &Ctx, spec: Table) -> mlua::Result<(Handle, Table)> {
         Some(b) if b.fract() == 0.0 && (1.0..=32.0).contains(&b) => Some(b as u32),
         Some(b) => return Err(Error::runtime(format!("{what}: bits is 1 to 32, not {b}"))),
     };
-    let spanning = spec.raw_get::<Option<bool>>("spanning")?.unwrap_or(true);
+    let spanning = super::capture::flag(&spec, "spanning", true)?;
     let Some(ud) = spec.raw_get::<Option<AnyUserData>>("blocks")? else {
         return Err(Error::runtime(format!(
             "{what}: blocks is an array handle from torch.nbt"
@@ -735,7 +721,7 @@ impl UserData for Handle {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("set", |_, h, spec: Table| {
             let what = "ghost:set";
-            check_fields(&spec, &SET_FIELDS, what)?;
+            super::render::known(&spec, &SET_FIELDS, what)?;
             let origin = match spec.raw_get::<Value>("origin")? {
                 Value::Nil => None,
                 v => Some(origin_of(v, what)?),

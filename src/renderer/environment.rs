@@ -679,9 +679,9 @@ impl Environment {
 
         self.rain_fog
             .advance(rain, delta_ticks, sky_light, has_precipitation);
-        #[cfg_attr(not(seed_lod), allow(unused_mut))]
+        #[cfg_attr(not(feature = "render_lod"), allow(unused_mut))]
         let mut fog_distance = layer.fog_distance;
-        #[cfg(seed_lod)]
+        #[cfg(feature = "render_lod")]
         if super::lod::chunks() > 0 {
             fog_distance.1 *= ((render_distance * 16) as f32 / 1024.0).max(1.0);
         }

@@ -16,7 +16,6 @@ use azalea_registry::{DataRegistry, Holder, HolderSet};
 
 use super::{ContainerRows, Ctx, Line, TipAt};
 use crate::gui::tooltip::{styled_hover_name, translate};
-use crate::session::SlotStack;
 use crate::text::{Span, Style};
 
 const GRAY: u32 = crate::text::GRAY;
@@ -114,17 +113,8 @@ fn before_book(data: &ItemStackData, ctx: &Ctx, out: &mut Vec<Line>) {
         }
     }
     if let Some(pot) = shown::<comp::PotDecorations>(data) {
-        let side = |s: &Option<azalea_inventory::ItemStack>| s.as_ref().map(|s| s.kind());
-        pot_rows(
-            &[
-                side(&pot.back),
-                side(&pot.left),
-                side(&pot.right),
-                side(&pot.front),
-            ],
-            item_name,
-            out,
-        );
+        let sides = [&pot.back, &pot.left, &pot.right, &pot.front].map(Option::as_ref);
+        pot_rows(&sides, |stack| plain_hover_name(stack, ctx), out);
     }
 }
 
@@ -240,12 +230,16 @@ fn hover_name(stack: &ItemStack, ctx: &Ctx) -> Line {
     }
 }
 
-fn item_name(kind: ItemKind) -> String {
-    let slot = SlotStack {
-        item: kind.to_str().trim_start_matches("minecraft:"),
-        ..SlotStack::default()
-    };
-    styled_hover_name(&slot)
+fn plain_hover_name(stack: &ItemStack, ctx: &Ctx) -> String {
+    if let Some(custom) = stack
+        .as_present()
+        .and_then(crate::items::component::<comp::CustomName>)
+    {
+        let mut name = custom.into_owned().name;
+        name.get_base_mut().siblings.clear();
+        return crate::client::chat_text::to_plain(&name);
+    }
+    hover_name(stack, ctx)
         .into_iter()
         .map(|span| span.text)
         .collect()
@@ -440,14 +434,18 @@ fn container_rows(items: &[ItemStack], name: impl Fn(&ItemStack) -> Line, out: &
         }
     }
     if held > lines {
-        out.push(vec![Span {
-            text: translate("item.container.more_items", &[(held - lines).to_string()]),
-            style: Style {
-                italic: true,
-                ..Style::default()
-            },
-        }]);
+        out.push(more_items(held - lines));
     }
+}
+
+fn more_items(count: usize) -> Line {
+    vec![Span {
+        text: translate("item.container.more_items", &[count.to_string()]),
+        style: Style {
+            italic: true,
+            ..Style::default()
+        },
+    }]
 }
 
 fn compact_container_rows(
@@ -479,27 +477,22 @@ fn compact_container_rows(
         ));
     }
     if merged.len() > 5 {
-        out.push(vec![Span {
-            text: translate(
-                "item.container.more_items",
-                &[(merged.len() - 5).to_string()],
-            ),
-            style: Style {
-                italic: true,
-                ..Style::default()
-            },
-        }]);
+        out.push(more_items(merged.len() - 5));
     }
 }
 
-fn pot_rows(sides: &[Option<ItemKind>; 4], name: impl Fn(ItemKind) -> String, out: &mut Vec<Line>) {
+fn pot_rows(
+    sides: &[Option<&ItemStack>; 4],
+    name: impl Fn(&ItemStack) -> String,
+    out: &mut Vec<Line>,
+) {
     if sides.iter().all(Option::is_none) {
         return;
     }
     out.push(Vec::new());
     for i in [3, 1, 2, 0] {
-        if let Some(kind) = sides[i] {
-            out.push(gray(name(kind)));
+        if let Some(stack) = sides[i] {
+            out.push(gray(name(stack)));
         }
     }
 }
@@ -516,16 +509,6 @@ const ALL_AT: [TipAt; 8] = [
 ];
 
 fn projectile_rows(items: &[ItemStack], ctx: &Ctx, out: &mut Vec<Line>) {
-    let mut runs: Vec<(&ItemStack, usize)> = Vec::new();
-    for stack in items {
-        if let Some(last) = runs.last_mut()
-            && last.0 == stack
-        {
-            last.1 += 1;
-        } else {
-            runs.push((stack, 1));
-        }
-    }
     let nested = Ctx {
         registries: ctx.registries,
         advanced: false,
@@ -533,7 +516,8 @@ fn projectile_rows(items: &[ItemStack], ctx: &Ctx, out: &mut Vec<Line>) {
         peaceful: ctx.peaceful,
         containers: ctx.containers,
     };
-    for (stack, count) in runs {
+    for run in items.chunk_by(|a, b| a == b) {
+        let (stack, count) = (&run[0], run.len());
         let name = display_name(stack, ctx);
         out.push(if count == 1 {
             translate_with(

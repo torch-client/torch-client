@@ -57,20 +57,26 @@ impl Plugin for PacketPlugin {
 pub(crate) use azalea_protocol::azalea_protocol_macros::declare_packet_handlers;
 
 #[derive(Resource)]
-struct CachedSystemState<T: SystemParam + 'static>(SystemState<T>);
+struct CachedSystemState<T: SystemParam + 'static>(Option<Box<SystemState<T>>>);
 
 pub(crate) fn as_system<T>(ecs: &mut World, f: impl FnOnce(T::Item<'_, '_>))
 where
     T: SystemParam + 'static,
 {
-    let mut system_state = match ecs.remove_resource::<CachedSystemState<T>>() {
-        Some(s) => s.0,
-        None => SystemState::<T>::new(ecs),
+    let cached = ecs
+        .get_resource_mut::<CachedSystemState<T>>()
+        .and_then(|mut cached| cached.0.take());
+    let mut system_state = match cached {
+        Some(state) => state,
+        None => Box::new(SystemState::<T>::new(ecs)),
     };
     let values = system_state
         .get_mut(ecs)
         .expect("system parameters should be valid");
     f(values);
     system_state.apply(ecs);
-    ecs.insert_resource(CachedSystemState(system_state));
+    match ecs.get_resource_mut::<CachedSystemState<T>>() {
+        Some(mut cached) => cached.0 = Some(system_state),
+        None => ecs.insert_resource(CachedSystemState(Some(system_state))),
+    }
 }

@@ -26,6 +26,7 @@ use crate::gui::widgets::{Button, WIDGET_HEIGHT};
 use crate::gui::{GuiState, Screen, ScreenCtx, Snapshot};
 use crate::lang::tr;
 use crate::session::{ContainerKind, Gamemode, SharedMutex};
+use crate::util::identifier::item_path;
 
 options! {
     pub enum AutoMove {
@@ -96,7 +97,7 @@ pub fn may_drop(item: &str) -> bool {
 }
 
 pub fn guards_frames(kind: ItemKind) -> bool {
-    on() && store().flag(setting::NO_DROP_FRAMES) && !may_drop(bare(kind))
+    on() && store().flag(setting::NO_DROP_FRAMES) && !may_drop(item_path(kind))
 }
 
 pub fn shift_drag() -> bool {
@@ -468,8 +469,8 @@ fn throw_one(
 fn passes(filter: ItemFilter, list: &BitList, data: &ItemStackData) -> bool {
     match filter {
         ItemFilter::All => true,
-        ItemFilter::Only => items::in_list(list, bare(data.kind)),
-        ItemFilter::Except => !items::in_list(list, bare(data.kind)),
+        ItemFilter::Only => items::in_list(list, item_path(data.kind)),
+        ItemFilter::Except => !items::in_list(list, item_path(data.kind)),
     }
 }
 
@@ -506,7 +507,7 @@ fn auto_drop(bot: &Client, shared: &SharedMutex) {
                 menu.slot(i)
                     .and_then(ItemStack::as_present)
                     .is_some_and(|d| {
-                        items::in_list(&items::AUTO_DROP, bare(d.kind))
+                        items::in_list(&items::AUTO_DROP, item_path(d.kind))
                             && (!only_full
                                 || d.count >= azalea_inventory::bundle::max_stack_size(d))
                     })
@@ -514,7 +515,11 @@ fn auto_drop(bot: &Client, shared: &SharedMutex) {
             .map(|i| i as u16)
             .collect()
     };
-    for slot in throws {
+    throw_stacks(bot, throws);
+}
+
+pub(super) fn throw_stacks(bot: &Client, slots: Vec<u16>) {
+    for slot in slots {
         bot.ecs.write().trigger(ContainerClickEvent {
             entity: bot.entity,
             window_id: 0,
@@ -585,8 +590,4 @@ fn pickup(slot: usize) -> ClickOperation {
         slot: Some(slot as u16),
     }
     .into()
-}
-
-fn bare(kind: ItemKind) -> &'static str {
-    kind.to_str().trim_start_matches("minecraft:")
 }

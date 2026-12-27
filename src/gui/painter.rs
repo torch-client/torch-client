@@ -1,13 +1,11 @@
 use crate::gui::atlas::{GuiAtlas, Region, Scaling};
 use crate::gui::draw::GLINT_UV_BIAS;
-use crate::items::dispatch::{ItemUse, ItemWorld, Owner};
+use crate::items::dispatch::{ItemState, ItemUse, ItemWorld, Owner, write_leaf_key};
 use crate::session::SlotStack;
-use crate::text::{Glyph, Span, Style};
-use crate::util::mth::srgb_to_linear;
+use crate::text::{FaceRef, Glyph, Span, Style, font_id};
+use crate::util::mth::rgb_to_linear;
 
 pub const ITEM_SIZE: f32 = 16.0;
-#[allow(dead_code, reason = "the slot geometry")]
-pub const SLOT_SIZE: f32 = 18.0;
 
 pub const CORNER_TL: u8 = 1;
 pub const CORNER_TR: u8 = 2;
@@ -87,11 +85,13 @@ pub struct Painter<'a> {
     pub scale: f32,
     pub gui_textures: bool,
     glint: bool,
+    leaf_key: String,
     pub textures: Vec<(u32, u64)>,
     rng: u32,
     clip: Option<[f32; 4]>,
     xform: (f32, f32, f32),
     squash: Option<[f32; 4]>,
+    pub depth: Option<f32>,
     pub item_world: ItemWorld,
     pub item_owner: Option<Owner>,
     pub item_use: Option<(bool, f32)>,
@@ -124,6 +124,19 @@ pub const VIGNETTE_TEXTURE: u64 = u64::MAX;
 
 pub const INVERT_TEXTURE: u64 = u64::MAX - 1;
 
+pub(crate) fn quad_tris(base: u32) -> [[u32; 3]; 2] {
+    [[base, base + 2, base + 1], [base, base + 3, base + 2]]
+}
+
+pub const PLATE_DEPTH: f32 = -0.01;
+
+const BOLD_DEPTH: f32 = 0.001;
+
+fn text_depths(behind: bool, shadowed: bool) -> (f32, f32) {
+    let front = if shadowed && !behind { 0.03 } else { 0.0 };
+    (front, 0.01 + front)
+}
+
 impl<'a> Painter<'a> {
     pub fn new(atlas: &'a GuiAtlas, frame: u32) -> Self {
         Self::with_buffers(atlas, frame, PainterBuffers::default())
@@ -145,11 +158,13 @@ impl<'a> Painter<'a> {
             scale: 4.0,
             gui_textures: true,
             glint: false,
+            leaf_key: String::new(),
             textures: bufs.textures,
             rng: frame.wrapping_mul(0x9E37_79B9) | 1,
             clip: None,
             xform: (1.0, 0.0, 0.0),
             squash: None,
+            depth: None,
             item_world: ItemWorld::default(),
             item_owner: None,
             item_use: None,
@@ -206,7 +221,7 @@ impl<'a> Painter<'a> {
             None => (x, y),
         };
         let (s, ox, oy) = self.xform;
-        [x * s + ox, y * s + oy, 0.0]
+        [x * s + ox, y * s + oy, self.depth.unwrap_or(0.0)]
     }
 
     pub fn squashed<R>(
@@ -224,24 +239,8 @@ impl<'a> Painter<'a> {
     }
 
     pub fn scaled<R>(&mut self, scale: f32, x: f32, y: f32, f: impl FnOnce(&mut Self) -> R) -> R {
-        let saved_xform = self.xform;
-        let saved_clip = self.clip;
         let scale = scale.max(0.0);
-        if scale > 0.0 {
-            self.clip = self.clip.map(|[x0, y0, x1, y1]| {
-                [
-                    (x0 - x) / scale,
-                    (y0 - y) / scale,
-                    (x1 - x) / scale,
-                    (y1 - y) / scale,
-                ]
-            });
-        }
-        self.xform = (scale, x, y);
-        let out = f(self);
-        self.xform = saved_xform;
-        self.clip = saved_clip;
-        out
+        self.transformed((scale, x, y), scale, x, y, f)
     }
 
     pub fn scaled_in<R>(
@@ -251,9 +250,21 @@ impl<'a> Painter<'a> {
         y: f32,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
+        let scale = scale.max(0.0);
+        let (s0, ox, oy) = self.xform;
+        self.transformed((s0 * scale, ox + s0 * x, oy + s0 * y), scale, x, y, f)
+    }
+
+    fn transformed<R>(
+        &mut self,
+        xform: (f32, f32, f32),
+        scale: f32,
+        x: f32,
+        y: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         let saved_xform = self.xform;
         let saved_clip = self.clip;
-        let scale = scale.max(0.0);
         if scale > 0.0 {
             self.clip = self.clip.map(|[x0, y0, x1, y1]| {
                 [
@@ -264,8 +275,7 @@ impl<'a> Painter<'a> {
                 ]
             });
         }
-        let (s0, ox, oy) = self.xform;
-        self.xform = (s0 * scale, ox + s0 * x, oy + s0 * y);
+        self.xform = xform;
         let out = f(self);
         self.xform = saved_xform;
         self.clip = saved_clip;
@@ -292,7 +302,7 @@ impl<'a> Painter<'a> {
         u1: f32,
         v1: f32,
         color: [f32; 4],
-        shear: f32,
+        shear: [f32; 2],
     ) {
         self.quad_from(x, y, w, h, u0, v0, u1, v1, color, shear, Source::Atlas);
     }
@@ -309,12 +319,13 @@ impl<'a> Painter<'a> {
         u1: f32,
         v1: f32,
         color: [f32; 4],
-        shear: f32,
+        shear: [f32; 2],
         source: Source,
     ) {
         if w <= 0.0 || h <= 0.0 || color[3] <= 0.0 {
             return;
         }
+        let (x, [top, bottom]) = self.upright(x, y, h, shear);
         let Some(([x, y, w, h], [u0, v0, u1, v1])) = self.clipped([x, y, w, h], [u0, v0, u1, v1])
         else {
             return;
@@ -329,13 +340,23 @@ impl<'a> Painter<'a> {
             av1 += GLINT_UV_BIAS;
         }
         let corners = [
-            self.place(x + shear, y),
-            self.place(x + w + shear, y),
-            self.place(x + w, y + h),
-            self.place(x, y + h),
+            self.place(x + top, y),
+            self.place(x + w + top, y),
+            self.place(x + w + bottom, y + h),
+            self.place(x + bottom, y + h),
         ];
         let uvs = [[au0, av0], [au1, av0], [au1, av1], [au0, av1]];
         self.push_quad(corners, uvs, [color; 4]);
+    }
+
+    fn upright(&self, x: f32, y: f32, h: f32, shear: [f32; 2]) -> (f32, [f32; 2]) {
+        let Some([_, cy0, _, cy1]) = self.clip.filter(|_| shear != [0.0; 2]) else {
+            return (x, shear);
+        };
+        let at = |row: f32| shear[0] + (shear[1] - shear[0]) * ((row - y) / h).clamp(0.0, 1.0);
+        let (top, bottom) = (at(y.max(cy0)), at((y + h).min(cy1)));
+        let mid = (top + bottom) * 0.5;
+        (x + mid, [top - mid, bottom - mid])
     }
 
     fn clipped(&self, rect: [f32; 4], uv: [f32; 4]) -> Option<([f32; 4], [f32; 4])> {
@@ -416,7 +437,7 @@ impl<'a> Painter<'a> {
         self.positions.extend_from_slice(&corners);
         self.uvs.extend_from_slice(&uvs);
         self.colors.extend_from_slice(&colors);
-        self.push_tris(&[[base, base + 2, base + 1], [base, base + 3, base + 2]]);
+        self.push_tris(&quad_tris(base));
     }
 
     fn push_tris(&mut self, tris: &[[u32; 3]]) {
@@ -424,10 +445,13 @@ impl<'a> Painter<'a> {
     }
 
     pub fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, argb: u32) {
+        self.fill_linear(x, y, w, h, unpack(argb));
+    }
+
+    fn fill_linear(&mut self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
         let r = self.atlas.white;
-        let c = unpack(argb);
         let (u, v) = (r.x as f32 + 0.5, r.y as f32 + 0.5);
-        self.quad(x, y, w, h, u, v, u, v, c, 0.0);
+        self.quad(x, y, w, h, u, v, u, v, color, [0.0; 2]);
     }
 
     pub fn gradient_v(&mut self, x: f32, y: f32, w: f32, h: f32, top: u32, bottom: u32) {
@@ -494,7 +518,7 @@ impl<'a> Painter<'a> {
     ) {
         let u0 = r.x as f32 + sx;
         let v0 = r.y as f32 + sy;
-        self.quad(x, y, w, h, u0, v0, u0 + sw, v0 + sh, color, 0.0);
+        self.quad(x, y, w, h, u0, v0, u0 + sw, v0 + sh, color, [0.0; 2]);
     }
 
     pub fn blit_sheet(&mut self, sheet: &str, sx: f32, sy: f32, w: f32, h: f32, x: f32, y: f32) {
@@ -715,40 +739,28 @@ impl<'a> Painter<'a> {
         if alpha <= 0.0 {
             return x;
         }
-        if shadow {
-            self.draw_spans(spans, x + 1.0, y + 1.0, true, alpha);
+        if crate::text::has_shadow(spans, shadow) {
+            self.draw_spans(spans, x + 1.0, y + 1.0, shadow, true, alpha);
         }
-        self.draw_spans(spans, x, y, false, alpha)
+        self.draw_spans(spans, x, y, shadow, false, alpha)
     }
 
     pub fn text_sga(&mut self, s: &str, x: f32, y: f32, argb_rgb: u32) -> f32 {
-        use crate::gui::atlas::{SGA_CELL, SGA_SPRITE, sga_advance};
-
-        let Some(region) = self.atlas.sprite(SGA_SPRITE).map(|s| s.region) else {
-            return x;
-        };
-        let color = unpack(0xFF00_0000 | argb_rgb);
-        let mut pen = x;
-        for c in s.chars() {
-            let advance = sga_advance(c);
-            if advance == 0.0 {
-                continue;
-            }
-            let code = c as u32;
-            if code < 128 && c != ' ' {
-                let (cx, cy) = ((code % 16) as f32 * SGA_CELL, (code / 16) as f32 * SGA_CELL);
-                self.region_part(
-                    region, cx, cy, SGA_CELL, SGA_CELL, pen, y, SGA_CELL, SGA_CELL, color,
-                );
-            }
-            pen += advance;
-        }
-        pen
+        self.glyph_run(
+            s,
+            font_id::ALT,
+            x,
+            y,
+            unpack(0xFF00_0000 | argb_rgb),
+            false,
+            false,
+            false,
+        )
     }
 
     pub fn sga_width(&self, s: &str) -> f32 {
-        use crate::gui::atlas::sga_advance;
-        s.chars().map(sga_advance).sum()
+        let face = self.atlas.font.face(font_id::ALT);
+        s.chars().map(|c| face.advance(c, false)).sum()
     }
 
     pub fn text_centered(&mut self, s: &str, cx: f32, y: f32, argb_rgb: u32, shadow: bool) -> f32 {
@@ -761,25 +773,50 @@ impl<'a> Painter<'a> {
         (cx - self.atlas.font.width_str(s) / 2.0).floor()
     }
 
-    fn draw_spans(&mut self, spans: &[Span], x: f32, y: f32, as_shadow: bool, alpha: f32) -> f32 {
+    fn draw_spans(
+        &mut self,
+        spans: &[Span],
+        x: f32,
+        y: f32,
+        shadow: bool,
+        behind: bool,
+        alpha: f32,
+    ) -> f32 {
         let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
         let mut pen = x;
         for span in spans {
             let st = span.style;
-            let rgb = if as_shadow {
-                Style::shadow_color(st.color)
+            let argb = if behind {
+                st.shadow_argb(shadow, a)
             } else {
-                st.color
+                (a << 24) | st.color
             };
-            let color = unpack((a << 24) | rgb);
+            if argb >> 24 == 0 {
+                pen += self.atlas.font.width(std::slice::from_ref(span));
+                continue;
+            }
             let start = pen;
-            pen = self.glyph_run(&span.text, pen, y, color, st.bold, st.italic, st.obfuscated);
+            let steps = self
+                .depth
+                .map(|_| text_depths(behind, st.shadow_argb(shadow, a) != 0));
+            self.depth = steps.map(|(glyphs, _)| glyphs);
+            pen = self.glyph_run(
+                &span.text,
+                st.font,
+                pen,
+                y,
+                unpack(argb),
+                st.bold,
+                st.italic,
+                st.obfuscated,
+            );
+            self.depth = steps.map(|(_, bars)| bars);
             let x0 = if start == x { start - 1.0 } else { start };
             if st.strikethrough {
-                self.fill(x0, y + 3.5, pen - x0, 1.0, (a << 24) | rgb);
+                self.fill(x0, y + 3.5, pen - x0, 1.0, argb);
             }
             if st.underline {
-                self.fill(x0, y + 8.0, pen - x0, 1.0, (a << 24) | rgb);
+                self.fill(x0, y + 8.0, pen - x0, 1.0, argb);
             }
         }
         pen
@@ -790,6 +827,7 @@ impl<'a> Painter<'a> {
     fn glyph_run(
         &mut self,
         s: &str,
+        font: u8,
         x: f32,
         y: f32,
         color: [f32; 4],
@@ -797,27 +835,47 @@ impl<'a> Painter<'a> {
         italic: bool,
         obfuscated: bool,
     ) -> f32 {
+        let atlas = self.atlas;
+        let face = atlas.font.face(font);
         let mut pen = x;
         for ch in s.chars() {
-            let ch = if obfuscated { self.shuffle(ch) } else { ch };
-            let Some(g) = self.atlas.font.glyph(ch).copied() else {
+            let ch = if obfuscated {
+                self.shuffle(face, ch)
+            } else {
+                ch
+            };
+            let Some(g) = face.glyph(ch) else {
                 continue;
             };
-            self.glyph(ch, &g, pen, y, color, italic);
+            self.glyph(face, ch, g, pen, y, color, italic);
             if bold {
-                self.glyph(ch, &g, pen + 1.0, y, color, italic);
+                let depth = self.depth;
+                self.depth = depth.map(|z| z + BOLD_DEPTH);
+                self.glyph(face, ch, g, pen + 1.0, y, color, italic);
+                self.depth = depth;
             }
             pen += g.advance + if bold { 1.0 } else { 0.0 };
         }
         pen
     }
 
-    fn glyph(&mut self, ch: char, g: &Glyph, x: f32, y: f32, color: [f32; 4], italic: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn glyph(
+        &mut self,
+        face: FaceRef,
+        ch: char,
+        g: &Glyph,
+        x: f32,
+        y: f32,
+        color: [f32; 4],
+        italic: bool,
+    ) {
         if g.rect[2] == 0 || g.rect[3] == 0 {
             return;
         }
-        let shear = if italic { 1.0 } else { 0.0 };
-        if self.atlas.font.is_unihex(ch) && self.gui_textures {
+        let slant = |g: &Glyph| if italic { g.slant() } else { [0.0; 2] };
+        let unihex = face.is_unihex(ch);
+        if unihex && self.gui_textures {
             let [x0, y0, w, h] = g.rect;
             self.quad_from(
                 x,
@@ -829,12 +887,12 @@ impl<'a> Painter<'a> {
                 (x0 + w) as f32,
                 (y0 + h) as f32,
                 color,
-                shear,
+                slant(g),
                 Source::Unihex,
             );
             return;
         }
-        let g = if self.atlas.font.is_unihex(ch) {
+        let g = if unihex {
             self.atlas.font.missing_glyph()
         } else {
             *g
@@ -851,12 +909,15 @@ impl<'a> Painter<'a> {
             u0 + r.w as f32,
             v0 + r.h as f32,
             color,
-            shear,
+            slant(&g),
         );
     }
 
-    fn shuffle(&mut self, ch: char) -> char {
-        let pool = self.atlas.font.same_width_chars(ch);
+    fn shuffle(&mut self, face: FaceRef, ch: char) -> char {
+        if ch == ' ' {
+            return ch;
+        }
+        let pool = face.same_width_chars(ch);
         if pool.is_empty() {
             return ch;
         }
@@ -865,17 +926,17 @@ impl<'a> Painter<'a> {
     }
 
     pub fn item_icon(&mut self, id: &str, x: f32, y: f32) {
+        if id.is_empty() {
+            return;
+        }
         let target_px = ITEM_SIZE * self.scale;
         let Some(tier) = self.atlas.item_tier(id, target_px, self.gui_textures) else {
-            if let Some((item, color)) = crate::items::potions::parse_tint_key(id) {
-                self.potion_layers(item, color, x, y);
-                return;
+            match crate::items::potions::parse_tint_key(id) {
+                Some((item, color)) => self.potion_layers(item, color, x, y),
+                None => {
+                    self.runtime_icon(id, crate::blockentities::banner::key_item(id), x, y, None)
+                }
             }
-            if crate::blockentities::banner::is_model_key(id) {
-                self.banner_icon(id, x, y);
-                return;
-            }
-            self.fill(x, y, ITEM_SIZE, ITEM_SIZE, 0xFFFF_00FF);
             return;
         };
         self.item_tier_quad(tier, x, y, [1.0; 4]);
@@ -898,7 +959,7 @@ impl<'a> Painter<'a> {
             u0 + r.w as f32,
             v0 + r.h as f32,
             color,
-            0.0,
+            [0.0; 2],
             source,
         );
     }
@@ -922,8 +983,11 @@ impl<'a> Painter<'a> {
         if use_.bundle_selected
             && let Some(inner) = stack.bundle_selected_item()
             && let Some((back, front)) = self
-                .item_icon_tree_leaf(stack.item, &use_)
+                .item_icon_tree_leaf(stack.model_id(), &use_)
                 .and_then(|l| l.bundle_open.clone())
+            && [&back, &front]
+                .iter()
+                .all(|path| self.atlas.item_for_size(path, 0.0).is_some())
         {
             self.item_icon_glint(&back, x, y, stack.glint);
             let inner_use = ItemUse {
@@ -934,7 +998,14 @@ impl<'a> Painter<'a> {
             self.item_icon_glint(&front, x, y, stack.glint);
             return;
         }
-        self.item_icon_for(&stack.model_key(), stack.item, use_, x, y, stack.glint);
+        self.item_icon_for(
+            &stack.model_key(),
+            stack.model_id(),
+            use_,
+            x,
+            y,
+            stack.glint,
+        );
     }
 
     fn item_icon_tree_leaf(
@@ -957,15 +1028,43 @@ impl<'a> Painter<'a> {
         glint: bool,
     ) {
         let atlas = self.atlas;
-        let leaf = atlas
-            .item_tree(item)
-            .and_then(|tree| {
-                tree.leaf(tree.eval("gui", &use_, &self.item_world))
-                    .icon
-                    .as_deref()
-            })
-            .filter(|path| atlas.item_for_size(path, 0.0).is_some());
-        self.item_icon_glint(leaf.unwrap_or(key), x, y, glint);
+        let mut custom = false;
+        let mut stand_in = "";
+        let layered = key != item;
+        let leaf = atlas.item_definition(item).map(|definition| {
+            let picked = definition.tree.pick("gui", &use_, &self.item_world);
+            let leaf = definition.tree.leaf(picked.0);
+            custom = picked != definition.plain;
+            stand_in = if layered || !(leaf.runtime || picked.1 != 0) {
+                item
+            } else {
+                ""
+            };
+            (picked, leaf.icon.as_deref())
+        });
+        let bare = matches!(leaf, Some((_, Some(path))) if !path.contains('/'));
+        if let Some(((_, 0), Some(path))) = leaf
+            && !bare
+            && !layered
+            && atlas.item_for_size(path, 0.0).is_some()
+        {
+            self.item_icon_glint(path, x, y, glint);
+            return;
+        }
+        let folder = item.contains('/');
+        let baked = !folder && atlas.item_for_size(item, 0.0).is_some();
+        match leaf {
+            Some(((index, state), _)) if bare || !baked || custom => {
+                let mut name = std::mem::take(&mut self.leaf_key);
+                write_leaf_key(&mut name, key, index, state);
+                self.glint = glint;
+                self.runtime_icon(&name, stand_in, x, y, Some(&use_));
+                self.glint = false;
+                self.leaf_key = name;
+            }
+            None if !layered && folder => self.item_icon_glint(&format!("{item}@"), x, y, glint),
+            _ => self.item_icon_glint(key, x, y, glint),
+        }
     }
 
     pub fn item_icon_glint(&mut self, id: &str, x: f32, y: f32, glint: bool) {
@@ -999,14 +1098,12 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn banner_icon(&mut self, key: &str, x: f32, y: f32) {
-        use crate::gui::banner_icons;
-
+    fn runtime_icon(&mut self, key: &str, stand_in: &str, x: f32, y: f32, use_: Option<&ItemUse>) {
         let target_px = ITEM_SIZE * self.scale;
         let edge = crate::items::icons::model_tier(target_px);
-        banner_icons::request(key, edge);
 
-        if let Some(slot) = banner_icons::slot(key)
+        let look = || use_.map(|use_| ItemState::of(use_, &self.item_world));
+        if let Some(slot) = crate::gui::banner_icons::slot(key, edge, look)
             && let Some(r) = self.atlas.banner_icon(slot)
         {
             let r = Region {
@@ -1029,12 +1126,9 @@ impl<'a> Painter<'a> {
             return;
         }
 
-        let plain = crate::blockentities::banner::key_item(key);
-        let Some(tier) = self.atlas.item_tier(plain, target_px, self.gui_textures) else {
-            self.fill(x, y, ITEM_SIZE, ITEM_SIZE, 0xFFFF_00FF);
-            return;
-        };
-        self.item_tier_quad(tier, x, y, [1.0; 4]);
+        if let Some(tier) = self.atlas.item_tier(stand_in, target_px, self.gui_textures) {
+            self.item_tier_quad(tier, x, y, [1.0; 4]);
+        }
     }
 
     pub fn item_decorations(&mut self, x: f32, y: f32, count: u8, damage: u16, max_damage: u16) {
@@ -1098,14 +1192,9 @@ impl<'a> Painter<'a> {
             self.fill(x, y, w, h, 0xFFFF_00FF);
             return;
         };
-        let r = sp.region;
-        let (u0, u1) = (r.x as f32, (r.x + r.w) as f32);
-        let (v0, v1) = (r.y as f32, (r.y + r.h) as f32);
-        let (v0, v1) = if flip_v { (v1, v0) } else { (v0, v1) };
-        self.quad(x, y, w, h, u0, v0, u1, v1, [1.0; 4], 0.0);
+        self.atlas_region_flipped(sp.region, x, y, w, h, flip_v);
     }
 
-    #[cfg(feature = "skins")]
     pub fn atlas_region_flipped(
         &mut self,
         r: Region,
@@ -1118,7 +1207,7 @@ impl<'a> Painter<'a> {
         let (u0, u1) = (r.x as f32, (r.x + r.w) as f32);
         let (v0, v1) = (r.y as f32, (r.y + r.h) as f32);
         let (v0, v1) = if flip_v { (v1, v0) } else { (v0, v1) };
-        self.quad(x, y, w, h, u0, v0, u1, v1, [1.0; 4], 0.0);
+        self.quad(x, y, w, h, u0, v0, u1, v1, [1.0; 4], [0.0; 2]);
     }
 
     pub fn region(&mut self, r: Region, x: f32, y: f32, w: f32, h: f32) {
@@ -1183,16 +1272,16 @@ impl<'a> Painter<'a> {
         if w <= 0.0 || h <= 0.0 || argb >> 24 == 0 {
             return;
         }
+        let color = unpack(argb);
         let r = r.clamp(0.0, w.min(h) * 0.5);
         if r <= 0.0 || corners == 0 {
-            self.fill(x, y, w, h, argb);
+            self.fill_linear(x, y, w, h, color);
             return;
         }
-        self.fill(x + r, y, w - 2.0 * r, h, argb);
-        self.fill(x, y + r, r, h - 2.0 * r, argb);
-        self.fill(x + w - r, y + r, r, h - 2.0 * r, argb);
+        self.fill_linear(x + r, y, w - 2.0 * r, h, color);
+        self.fill_linear(x, y + r, r, h - 2.0 * r, color);
+        self.fill_linear(x + w - r, y + r, r, h - 2.0 * r, color);
 
-        let color = unpack(argb);
         let geom = [
             (x + r, y + r, x, y),
             (x + w - r, y + r, x + w - r, y),
@@ -1201,9 +1290,9 @@ impl<'a> Painter<'a> {
         ];
         for (q, &(cx, cy, bx, by)) in geom.iter().enumerate() {
             if corners & (1 << q) != 0 {
-                self.corner_fan(cx, cy, r, q, color, argb, bx, by);
+                self.corner_fan(cx, cy, r, q, color, bx, by);
             } else {
-                self.fill(bx, by, r, r, argb);
+                self.fill_linear(bx, by, r, r, color);
             }
         }
     }
@@ -1216,7 +1305,6 @@ impl<'a> Painter<'a> {
         r: f32,
         q: usize,
         color: [f32; 4],
-        argb: u32,
         bx: f32,
         by: f32,
     ) {
@@ -1226,7 +1314,7 @@ impl<'a> Painter<'a> {
                 return;
             }
             if cx - r < x0 || cy - r < y0 || cx + r > x1 || cy + r > y1 {
-                self.fill(bx, by, r, r, argb);
+                self.fill_linear(bx, by, r, r, color);
                 return;
             }
         }
@@ -1283,6 +1371,39 @@ impl<'a> Painter<'a> {
         std::borrow::Cow::Owned(format!("{}{ELLIPSIS}", &s[..end]))
     }
 
+    pub fn span_plain(&mut self, span: &Span, x: f32, y: f32, rgb: u32, shadow: bool) -> f32 {
+        let font = span.style.font;
+        let style = Style {
+            color: rgb,
+            font,
+            shadow: span.style.shadow,
+            ..Style::default()
+        };
+        let behind = style.shadow_argb(shadow, 255);
+        if behind >> 24 != 0 {
+            self.glyph_run(
+                &span.text,
+                font,
+                x + 1.0,
+                y + 1.0,
+                unpack(behind),
+                false,
+                false,
+                false,
+            );
+        }
+        self.glyph_run(
+            &span.text,
+            font,
+            x,
+            y,
+            unpack(0xFF00_0000 | rgb),
+            false,
+            false,
+            false,
+        )
+    }
+
     pub fn text_plain(&mut self, s: &str, x: f32, y: f32, argb_rgb: u32, shadow: bool) -> f32 {
         if shadow {
             self.plain_run(s, x + 1.0, y + 1.0, Style::shadow_color(argb_rgb));
@@ -1291,7 +1412,16 @@ impl<'a> Painter<'a> {
     }
 
     fn plain_run(&mut self, s: &str, x: f32, y: f32, rgb: u32) -> f32 {
-        self.glyph_run(s, x, y, unpack(0xFF00_0000 | rgb), false, false, false)
+        self.glyph_run(
+            s,
+            font_id::DEFAULT,
+            x,
+            y,
+            unpack(0xFF00_0000 | rgb),
+            false,
+            false,
+            false,
+        )
     }
 
     pub fn outline(&mut self, x: f32, y: f32, w: f32, h: f32, argb: u32) {
@@ -1312,12 +1442,8 @@ pub fn white(alpha: f32) -> u32 {
 }
 
 pub fn unpack(argb: u32) -> [f32; 4] {
-    [
-        srgb_to_linear(((argb >> 16) & 0xFF) as f32 / 255.0),
-        srgb_to_linear(((argb >> 8) & 0xFF) as f32 / 255.0),
-        srgb_to_linear((argb & 0xFF) as f32 / 255.0),
-        ((argb >> 24) & 0xFF) as f32 / 255.0,
-    ]
+    let [r, g, b, _] = rgb_to_linear(argb);
+    [r, g, b, (argb >> 24) as f32 / 255.0]
 }
 
 pub fn bar_color(damage: u16, max_damage: u16) -> u32 {

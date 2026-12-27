@@ -3,7 +3,7 @@ use azalea_registry::builtin::EntityKind;
 use crate::entities::geom::{BakedModel, LayerDef, PartState};
 use crate::entities::registry::Registry;
 use crate::entities::state::EntityState;
-use crate::entities::{RenderSpec, TexturePath};
+use crate::entities::{Anchors, RenderSpec, TexturePath};
 
 pub mod animals;
 pub mod aquatic;
@@ -30,7 +30,17 @@ fn saddle_spec(
 ) -> RenderSpec {
     RenderSpec::new(name, layer, texture, setup)
         .with_visible(|st| !st.extras.is_baby && st.extras.saddled)
+        .without_hurt_overlay()
         .ignoring_invisibility()
+}
+
+fn no_anim(_model: &BakedModel, _parts: &mut [PartState], _st: &EntityState) {}
+
+fn head_anchor(model: &BakedModel, s: &[PartState], _st: &EntityState) -> Anchors {
+    Anchors {
+        block: s[model.id("head")].transform().to_matrix(),
+        ..Anchors::default()
+    }
 }
 
 fn aged_texture(st: &EntityState, adult: &'static str, baby: &'static str) -> TexturePath {

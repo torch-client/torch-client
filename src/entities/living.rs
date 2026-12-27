@@ -1,5 +1,5 @@
 use crate::util::interp::{Interpolation, Target};
-use crate::util::mth::{lerp, lerp_f64, rot_lerp, wrap_degrees};
+use crate::util::mth::{DEG_TO_RAD, lerp, lerp_f64, rot_lerp, wrap_degrees};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SwingKind {
@@ -49,6 +49,60 @@ pub struct SwingDescription {
     pub duration_ticks: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cloak {
+    pos: [f64; 3],
+    old: [f64; 3],
+}
+
+impl Cloak {
+    pub fn tick(&mut self, wearer: [f64; 3]) {
+        const TELEPORT: f64 = 10.0;
+
+        self.old = self.pos;
+        for axis in 0..3 {
+            let delta = wearer[axis] - self.pos[axis];
+            if delta.abs() > TELEPORT {
+                self.pos[axis] = wearer[axis];
+                self.old[axis] = wearer[axis];
+            } else {
+                self.pos[axis] += delta * 0.25;
+            }
+        }
+    }
+
+    pub fn cape(&self, core: &LivingCore, body_rot: f32, fly_scale: f32, t: f32) -> [f32; 3] {
+        let [dx, dy, dz]: [f64; 3] = std::array::from_fn(|i| {
+            lerp_f64(t, self.old[i], self.pos[i]) - lerp_f64(t, core.pos_old[i], core.pos[i])
+        });
+        let body_yaw = body_rot * DEG_TO_RAD;
+        let (forward_x, forward_z) = (body_yaw.sin() as f64, -body_yaw.cos() as f64);
+        [
+            ((dy * 10.0) as f32).clamp(-6.0, 32.0),
+            ((dx * forward_x + dz * forward_z) as f32 * 100.0 * (1.0 - fly_scale))
+                .clamp(0.0, 150.0),
+            ((dx * forward_z - dz * forward_x) as f32 * 100.0).clamp(-20.0, 20.0),
+        ]
+    }
+}
+
+pub fn flying_y_rot(yaw: f32, pitch: f32, movement: [f64; 3]) -> Option<f32> {
+    const MIN_HORIZONTAL_SQR: f64 = 9.999_999_747_378_752e-6;
+
+    let look = azalea::entity::view_vector(azalea::entity::LookDirection::new(yaw, pitch));
+    let move_sqr = movement[0] * movement[0] + movement[2] * movement[2];
+    let look_sqr = look.x * look.x + look.z * look.z;
+    if move_sqr <= MIN_HORIZONTAL_SQR || look_sqr <= MIN_HORIZONTAL_SQR {
+        return None;
+    }
+    let (move_len, look_len) = (move_sqr.sqrt(), look_sqr.sqrt());
+    let dot = (movement[0] / move_len) * (look.x / look_len)
+        + (movement[2] / move_len) * (look.z / look_len);
+    let sign = movement[0] * look.z - movement[2] * look.x;
+    let sign = if sign == 0.0 { 0.0 } else { sign.signum() };
+    Some((sign * dot.abs().min(1.0).acos()) as f32)
+}
+
 pub const HURT_DURATION: u32 = 10;
 
 pub const MAX_HEAD_ROTATION: f32 = 50.0;
@@ -56,6 +110,15 @@ pub const MAX_HEAD_ROTATION: f32 = 50.0;
 const LERP_HEAD_STEPS: i32 = 3;
 
 const BODY_ROT_MOVEMENT_THRESHOLD: f32 = 0.002_500_000_2;
+
+const MOB_MOVEMENT_THRESHOLD: f64 = 2.500_000_277_905_201e-7;
+const HEAD_STABLE_ANGLE: f32 = 15.0;
+const FACE_FORWARD_DELAY: i32 = 10;
+const FACE_FORWARD_TICKS: f32 = 10.0;
+
+fn rotate_if_necessary(base: f32, target: f32, max: f32) -> f32 {
+    target - wrap_degrees(target - base).clamp(-max, max)
+}
 
 fn unwind(old: &mut f32, new: f32) {
     while new - *old < -180.0 {
@@ -154,6 +217,9 @@ pub struct LivingCore {
     pub pos_old: [f64; 3],
     pub body_rot: f32,
     pub body_rot_old: f32,
+    head_stable_time: i32,
+    last_stable_head: f32,
+    pub carries_mob: bool,
     pub head_rot: f32,
     pub head_rot_old: f32,
     pub y_rot: f32,
@@ -173,6 +239,7 @@ pub struct LivingCore {
     swing_anim: f32,
     swing_anim_old: f32,
     swing_effect: i32,
+    swing_26_2: bool,
     death_time: u32,
     hurt_time: u32,
 }
@@ -281,6 +348,10 @@ impl LivingCore {
             self.swing_anim = 0.0;
             return;
         };
+        if self.swing_26_2 {
+            self.tick_swing_26_2(swing.duration_ticks);
+            return;
+        }
         if swing.duration_ticks > 0 {
             self.swing_anim = (self.swing_ticks as f32 / swing.duration_ticks as f32).min(1.0);
         }
@@ -289,6 +360,25 @@ impl LivingCore {
         if ticks > swing.duration_ticks {
             self.swing = None;
             self.swing_anim = 0.0;
+        }
+    }
+
+    fn tick_swing_26_2(&mut self, duration: i32) {
+        if self.swing_ticks >= duration {
+            self.swing = None;
+            self.swing_anim = 0.0;
+            return;
+        }
+        self.swing_anim = self.swing_ticks as f32 / duration as f32;
+        self.swing_ticks += 1;
+    }
+
+    pub fn follow_held_swing(&mut self, held: [SwingAnimation; 2], main_arm_left: bool) {
+        if self.swing_26_2
+            && let Some(swing) = self.swing.as_mut()
+        {
+            swing.animation = held[usize::from(swing.left_arm != main_arm_left)];
+            swing.duration_ticks = swing.animation.duration + self.swing_effect;
         }
     }
 
@@ -318,7 +408,40 @@ impl LivingCore {
         if head_diff.abs() > MAX_HEAD_ROTATION {
             self.body_rot += head_diff - head_diff.signum() * MAX_HEAD_ROTATION;
         }
+        self.range_checks();
+    }
 
+    pub fn turn_mob(&mut self, max_head: f32) {
+        let xd = self.pos[0] - self.pos_old[0];
+        let zd = self.pos[2] - self.pos_old[2];
+        if xd * xd + zd * zd > MOB_MOVEMENT_THRESHOLD {
+            self.body_rot = self.y_rot;
+            self.head_rot = rotate_if_necessary(self.head_rot, self.body_rot, max_head);
+            self.last_stable_head = self.head_rot;
+            self.head_stable_time = 0;
+        } else if !self.carries_mob {
+            if (self.head_rot - self.last_stable_head).abs() > HEAD_STABLE_ANGLE {
+                self.head_stable_time = 0;
+                self.last_stable_head = self.head_rot;
+                self.body_rot = rotate_if_necessary(self.body_rot, self.head_rot, max_head);
+            } else {
+                self.head_stable_time += 1;
+                let turning = self.head_stable_time - FACE_FORWARD_DELAY;
+                if turning > 0 {
+                    let left = 1.0 - (turning as f32 / FACE_FORWARD_TICKS).min(1.0);
+                    self.body_rot =
+                        rotate_if_necessary(self.body_rot, self.head_rot, max_head * left);
+                }
+            }
+        }
+    }
+
+    pub fn clamp_head_to_body(&mut self, max_head: f32) {
+        let delta = wrap_degrees(self.body_rot - self.head_rot);
+        self.head_rot += delta - delta.clamp(-max_head, max_head);
+    }
+
+    pub fn range_checks(&mut self) {
         unwind(&mut self.y_rot_old, self.y_rot);
         unwind(&mut self.body_rot_old, self.body_rot);
         unwind(&mut self.x_rot_old, self.x_rot);
@@ -326,6 +449,10 @@ impl LivingCore {
     }
 
     pub fn swing(&mut self, left_arm: bool, animation: SwingAnimation) -> bool {
+        self.swing_by(left_arm, animation, crate::util::wire_before_26_3())
+    }
+
+    fn swing_by(&mut self, left_arm: bool, animation: SwingAnimation, rules_26_2: bool) -> bool {
         if let Some(current) = self.swing
             && self.swing_ticks <= current.duration_ticks / 2
             && self.swing_ticks > 0
@@ -337,7 +464,8 @@ impl LivingCore {
             animation,
             duration_ticks: animation.duration + self.swing_effect,
         };
-        if self.swing != Some(next) {
+        self.swing_26_2 = rules_26_2;
+        if self.swing != Some(next) && !rules_26_2 {
             self.swing_anim_old = 0.0;
             self.swing_anim = 0.0;
         }
@@ -362,10 +490,6 @@ impl LivingCore {
     pub fn damage(&mut self) {
         self.walk.set_speed(1.5);
         self.hurt();
-    }
-
-    pub fn swinging(&self) -> bool {
-        self.swing.is_some()
     }
 
     pub fn current_swing(&self) -> Option<SwingDescription> {
@@ -399,5 +523,87 @@ impl LivingCore {
 
     pub fn position(&self, partial: f32) -> [f64; 3] {
         std::array::from_fn(|i| lerp_f64(partial, self.pos_old[i], self.pos[i]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cloak_chases_and_teleports() {
+        let mut cloak = Cloak::default();
+        cloak.tick([4.0, 0.0, 0.0]);
+        assert_eq!((cloak.old[0], cloak.pos[0]), (0.0, 1.0));
+        cloak.tick([4.0, 0.0, 20.0]);
+        assert_eq!((cloak.old[0], cloak.pos[0]), (1.0, 1.75));
+        assert_eq!((cloak.old[2], cloak.pos[2]), (20.0, 20.0));
+    }
+
+    #[test]
+    fn the_glide_rolls_toward_the_travel() {
+        assert_eq!(flying_y_rot(0.0, 0.0, [0.0, -1.0, 0.0]), None);
+        assert!(flying_y_rot(0.0, 0.0, [0.0, 0.0, 1.0]).unwrap().abs() < 1e-3);
+        let left = flying_y_rot(0.0, 0.0, [1.0, 0.0, 1.0]).unwrap();
+        let right = flying_y_rot(0.0, 0.0, [-1.0, 0.0, 1.0]).unwrap();
+        assert!((left - std::f32::consts::FRAC_PI_4).abs() < 1e-3, "{left}");
+        assert!((left + right).abs() < 1e-3);
+    }
+
+    fn arc(core: &mut LivingCore, ticks: usize) -> Vec<f32> {
+        (0..ticks)
+            .map(|_| {
+                core.tick_swing();
+                core.swing_anim
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_one_tick_swing_shows_on_26_3_and_not_on_26_2() {
+        let still = SwingAnimation {
+            kind: SwingKind::None,
+            duration: 1,
+        };
+        let mut core = LivingCore::default();
+        assert!(core.swing_by(false, still, false));
+        assert_eq!(arc(&mut core, 3), [0.0, 1.0, 0.0]);
+        assert!(core.swing_by(false, still, true));
+        assert_eq!(arc(&mut core, 3), [0.0; 3]);
+        assert!(core.current_swing().is_none());
+    }
+
+    #[test]
+    fn a_26_2_swing_ends_on_its_duration() {
+        let mut core = LivingCore::default();
+        assert!(core.swing_by(
+            false,
+            SwingAnimation {
+                kind: SwingKind::Whack,
+                duration: 4
+            },
+            true
+        ));
+        assert_eq!(arc(&mut core, 5), [0.0, 0.25, 0.5, 0.75, 0.0]);
+    }
+
+    #[test]
+    fn a_26_2_swing_follows_the_held_stack() {
+        let long = SwingAnimation {
+            kind: SwingKind::Stab,
+            duration: 1_000_000_000,
+        };
+        let still = SwingAnimation {
+            kind: SwingKind::None,
+            duration: 1,
+        };
+        let mut core = LivingCore::default();
+        assert!(core.swing_by(false, long, true));
+        arc(&mut core, 10);
+        assert!(!core.swing_by(false, long, true));
+        core.follow_held_swing([still, SwingAnimation::DEFAULT], false);
+        arc(&mut core, 1);
+        assert!(core.current_swing().is_none());
+        assert!(core.swing_by(false, still, true));
     }
 }

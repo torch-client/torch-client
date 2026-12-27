@@ -6,6 +6,7 @@ use super::super::pipelines::Building;
 use super::super::takeover::{PackVertices, ViewClaim};
 use super::install::NativePack;
 use super::render::{Install, NativeRender, Sized, WorldSized};
+use crate::shaderpack::native::api::Group;
 
 impl NativeRender {
     pub(in crate::renderer::packdraw) fn view_claim(
@@ -60,9 +61,15 @@ impl NativePack {
             return None;
         }
         let player_shadow = installed.geometry() && installed.built.shadow.is_some();
+        let distant = installed
+            .built
+            .geometry
+            .iter()
+            .any(|group| group.group == Group::Opaque);
         Some(PackVertices {
             block_ids: installed.block_ids.as_ref(),
             player_shadow,
+            distant,
         })
     }
 }

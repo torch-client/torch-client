@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use azalea_registry::Registry as _;
 use azalea_registry::builtin::EntityKind;
@@ -23,12 +23,12 @@ impl Fields {
         static FROM_776: OnceLock<Fields> = OnceLock::new();
         match protocol {
             774 => Some(FROM_774.get_or_init(|| {
-                Fields::compose(&[pair_774_775(), pair_775_776(), pair_776_777()])
+                Fields::compose(&[&*PAIR_774_775, &*PAIR_775_776, &*PAIR_776_777])
             })),
             775 => {
-                Some(FROM_775.get_or_init(|| Fields::compose(&[pair_775_776(), pair_776_777()])))
+                Some(FROM_775.get_or_init(|| Fields::compose(&[&*PAIR_775_776, &*PAIR_776_777])))
             }
-            776 => Some(FROM_776.get_or_init(|| Fields::compose(&[pair_776_777()]))),
+            776 => Some(FROM_776.get_or_init(|| Fields::compose(&[&*PAIR_776_777]))),
             _ => None,
         }
     }
@@ -113,28 +113,15 @@ fn parse(json: &str) -> Result<Pair, String> {
         .collect()
 }
 
-fn pair_774_775() -> &'static Pair {
-    static PAIR: OnceLock<Pair> = OnceLock::new();
-    PAIR.get_or_init(|| {
-        parse(include_str!("data/metadata-774-775.json"))
-            .unwrap_or_else(|e| panic!("embedded 774 -> 775 metadata table: {e}"))
-    })
-}
+static PAIR_774_775: LazyLock<Pair> =
+    LazyLock::new(|| load("774 -> 775", include_str!("data/metadata-774-775.json")));
+static PAIR_775_776: LazyLock<Pair> =
+    LazyLock::new(|| load("775 -> 776", include_str!("data/metadata-775-776.json")));
+static PAIR_776_777: LazyLock<Pair> =
+    LazyLock::new(|| load("776 -> 777", include_str!("data/metadata-776-777.json")));
 
-fn pair_775_776() -> &'static Pair {
-    static PAIR: OnceLock<Pair> = OnceLock::new();
-    PAIR.get_or_init(|| {
-        parse(include_str!("data/metadata-775-776.json"))
-            .unwrap_or_else(|e| panic!("embedded 775 -> 776 metadata table: {e}"))
-    })
-}
-
-fn pair_776_777() -> &'static Pair {
-    static PAIR: OnceLock<Pair> = OnceLock::new();
-    PAIR.get_or_init(|| {
-        parse(include_str!("data/metadata-776-777.json"))
-            .unwrap_or_else(|e| panic!("embedded 776 -> 777 metadata table: {e}"))
-    })
+fn load(pair: &str, json: &str) -> Pair {
+    parse(json).unwrap_or_else(|e| panic!("embedded {pair} metadata table: {e}"))
 }
 
 #[cfg(test)]

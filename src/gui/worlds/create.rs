@@ -48,11 +48,6 @@ pub struct State {
     seed: TextBox,
     tab: usize,
     target_folder: Option<(String, String)>,
-    #[allow(
-        dead_code,
-        reason = "read by the experimental-features confirm, which is not ported"
-    )]
-    recreated: bool,
     error: Option<String>,
 }
 
@@ -64,7 +59,6 @@ impl Default for State {
             seed: TextBox::bordered(EDIT_MAX_LEN, "").plain(),
             tab: GAME_TAB,
             target_folder: None,
-            recreated: false,
             error: None,
         }
     }
@@ -87,7 +81,6 @@ impl State {
         self.name.set_text(&self.settings.name);
         self.name.focus();
         self.seed.set_text(&self.settings.seed);
-        self.recreated = true;
     }
 }
 

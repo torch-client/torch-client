@@ -320,6 +320,7 @@ pub(crate) fn sync_pack_vertices(
             .and_then(super::native::NativePack::vertices)
     });
     crate::renderer::packvertex::set_player_shadow(live.is_some_and(|v| v.player_shadow));
+    crate::renderer::packvertex::set_draws_distant(live.is_some_and(|v| v.distant));
     let wanted = live.and_then(|v| v.block_ids);
     let remesh = match (published.as_ref(), wanted) {
         (None, None) => return,

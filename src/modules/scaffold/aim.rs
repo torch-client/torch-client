@@ -1,13 +1,12 @@
 use std::f32::consts::TAU;
 
-use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
 use azalea_core::direction::Direction;
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::{BlockPos, Vec3};
 use azalea_registry::builtin::BlockKind;
 
 use super::target::{Cells, HORIZONTAL, Me, edge_aim, face_visible, step};
-use crate::modules::sent::{Look, look_at, view_vector};
+use crate::modules::sent::{Look, look_at, outline_trace, view_vector};
 use crate::modules::{MS_PER_TICK, roll, turn};
 use crate::util::mth::wrap_degrees;
 
@@ -28,23 +27,12 @@ impl Cells for WorldCells<'_> {
 impl WorldCells<'_> {
     pub fn trace(&self, eye: [f64; 3], look: Look, reach: f64) -> Option<BlockHitResult> {
         let d = view_vector(look);
-        let from = Vec3::new(eye[0], eye[1], eye[2]);
-        let to = Vec3::new(
+        let to = [
             eye[0] + d[0] * reach,
             eye[1] + d[1] * reach,
             eye[2] + d[2] * reach,
-        );
-        let hit = clip(
-            &self.world.chunks,
-            ClipContext {
-                from,
-                to,
-                block_shape_type: BlockShapeType::Outline,
-                fluid_pick_type: FluidPickType::None,
-                held_item: azalea_registry::builtin::ItemKind::Air,
-                entity: None,
-            },
-        );
+        ];
+        let hit = outline_trace(self.world, eye, to);
         let l = hit.location;
         let dist =
             ((l.x - eye[0]).powi(2) + (l.y - eye[1]).powi(2) + (l.z - eye[2]).powi(2)).sqrt();

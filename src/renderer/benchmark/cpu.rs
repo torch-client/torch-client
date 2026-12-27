@@ -88,6 +88,7 @@ impl CpuRun {
                 section.z_base,
                 self.tiles,
                 &section.occ,
+                None,
             );
             let occ = &section.occ;
             let (x_base, z_base) = (section.x_base, section.z_base);

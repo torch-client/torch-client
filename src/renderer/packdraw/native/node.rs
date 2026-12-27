@@ -192,9 +192,7 @@ fn clear_pass(render_context: &mut RenderContext, view: &TextureView, [r, g, b, 
             label: Some(gpu_label!("native clear")),
             color_attachments: &attachment,
             depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            ..Default::default()
         }),
     );
 }
@@ -351,9 +349,7 @@ pub(super) fn screen_pass(
         label: Some(gpu_label!("native pass")),
         color_attachments: &attachments,
         depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
+        ..Default::default()
     });
     encoder.set_render_pipeline(pipeline);
     encoder.set_bind_group(GLOBALS_GROUP as usize, &group, &[]);

@@ -18,18 +18,44 @@ pub(crate) struct Walk {
     pos: [f64; 3],
     y_rot: f32,
     x_rot: f32,
+    old: ([f64; 3], f32, f32),
 }
 
 impl Walk {
+    pub(crate) fn new(handler: Interpolation, pos: [f64; 3], y_rot: f32, x_rot: f32) -> Walk {
+        Walk {
+            handler,
+            pos,
+            y_rot,
+            x_rot,
+            old: (pos, y_rot, x_rot),
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn state(&self) -> (&Interpolation, ([f64; 3], f32, f32), ([f64; 3], f32, f32)) {
+        (&self.handler, (self.pos, self.y_rot, self.x_rot), self.old)
+    }
+
     pub(crate) fn pose(&mut self) -> Pose<'_> {
         Pose {
             interp: &mut self.handler,
             pos: &mut self.pos,
             y_rot: &mut self.y_rot,
             x_rot: &mut self.x_rot,
-            old: None,
+            old: (&mut self.old.0, &mut self.old.1, &mut self.old.2),
         }
     }
+
+    pub(crate) fn seat(&mut self, pos: [f64; 3]) {
+        self.pos = pos;
+    }
+}
+
+pub(crate) fn eased(id: i32) -> Option<(Vec3, f32)> {
+    let movers = movers().lock().unwrap();
+    let walk = movers.get(&id)?.walk.as_ref()?;
+    Some((Vec3::new(walk.pos[0], walk.pos[1], walk.pos[2]), walk.y_rot))
 }
 
 #[allow(clippy::type_complexity)]
@@ -88,6 +114,7 @@ pub(crate) fn step_pick_boxes(
             continue;
         } else if let Some(walk) = mover.walk.as_mut() {
             if frozen.entity_ticks(id.0) {
+                walk.old = (walk.pos, walk.y_rot, walk.x_rot);
                 walk.handler.interpolate_with(
                     Target {
                         pos: &mut walk.pos,
@@ -100,16 +127,11 @@ pub(crate) fn step_pick_boxes(
             }
             walk.pos
         } else {
-            let Some(handler) = crate::entities::feed::interpolation_for(**kind, living) else {
+            let Some(handler) = crate::client::tracking::handler_for(id.0, **kind, living) else {
                 continue;
             };
             let (y_rot, x_rot) = look.map_or((0.0, 0.0), |l| (l.y_rot(), l.x_rot()));
-            mover.walk = Some(Walk {
-                handler,
-                pos: target,
-                y_rot,
-                x_rot,
-            });
+            mover.walk = Some(Walk::new(handler, target, y_rot, x_rot));
             target
         };
         let at = Vec3::new(pos[0], pos[1], pos[2]);

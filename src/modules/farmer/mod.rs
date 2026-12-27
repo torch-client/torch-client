@@ -13,20 +13,21 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 use azalea::Client;
-use azalea::mining::MineBlockPos;
 use azalea::pathfinder::world::{is_block_state_passable, is_block_state_standable};
 use azalea::pathfinder::{PathfinderClientExt, player_pos_to_block_pos};
-use azalea_core::hit_result::{BlockHitResult, HitResult};
+use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::{BlockPos, ChunkPos};
 use azalea_world::World;
 
 use super::auto_mine::shared::{
-    EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, eye_d2, gate, is_fluid,
+    EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, eye_d2, gate, is_fluid, mob_in_way, progressing,
+    world_name,
 };
+use super::chat_math::tell;
 use super::esp::table::Merged;
-use super::pathfinder::{self, QuietGoal, QuietOpts, Travel};
+use super::pathfinder::{self, QuietGoal, QuietOpts, TRAVEL_IDLE, Travel};
 use super::registry::{Id, farmer as setting};
-use super::{Edge, Phase, Store, roll, store};
+use super::{Edge, Phase, Store, roll_range, store};
 use crate::session::{CameraAim, Gamemode, SharedMutex};
 use crate::util::mth::wrap_degrees;
 use hud::{Note, State};
@@ -35,8 +36,6 @@ use work::{AWAY_TICKS, Reachable, Work};
 const SPOT_TARGETS: usize = 8;
 
 const SPOT_RADIUS: i32 = 4;
-
-const TRAVEL_IDLE: i64 = 300;
 
 const STILL_TICKS: i64 = 40;
 
@@ -59,8 +58,6 @@ const WAIT_TICKS: i64 = 20;
 const RESWEEP_TICKS: i64 = 20;
 
 const COLLECT_TICKS: i64 = 1200;
-
-const OTHERS: [Id; 3] = [Id::AutoMine, Id::OreMiner, Id::AutoBuild];
 
 static EDGE: Edge = Edge::new(Id::AutoFarm);
 
@@ -278,28 +275,13 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
-            end_run(bot);
-            hud::reset();
-            for id in OTHERS {
-                if s.enabled(id) {
-                    s.set_enabled(id, false);
-                    let name = super::registry::module(id).label();
-                    say(
-                        shared,
-                        &crate::lang::trf!("farmer.switched_other_off", name),
-                    );
-                }
-            }
-        }
-        Phase::Running => {
-            if let Some(&id) = OTHERS.iter().find(|&&id| s.enabled(id)) {
-                let name = super::registry::module(id).label();
-                say(shared, &crate::lang::trf!("farmer.switched_self_off", name));
-                s.set_enabled(Id::AutoFarm, false);
-                finish(bot, shared);
+            if super::stop_if_incompatible(shared, Id::AutoFarm, &super::ATTACK_HOLDERS) {
                 return false;
             }
+            end_run(bot);
+            hud::reset();
         }
+        Phase::Running => {}
     }
 
     let Ok(pos) = bot.position() else {
@@ -309,10 +291,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         publish(shared, None);
         return false;
     };
-    let world = bot
-        .component::<azalea_world::WorldName>()
-        .ok()
-        .map(|n| n.clone());
+    let world = world_name(bot);
     let in_gui = s.flag(setting::IN_GUI);
     let (hand, look, in_world) = {
         let st = shared.lock().unwrap();
@@ -365,7 +344,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         if !run.pause_said && now - since >= PAUSE_SAY_TICKS {
             run.pause_said = true;
             if let Some(why) = why_held.text(0) {
-                say(shared, &crate::lang::trf!("farmer.paused", why));
+                tell(shared, &crate::lang::trf!("farmer.paused", why));
             }
         }
         run.watch_since = now;
@@ -515,7 +494,7 @@ fn watchdog(
     let stage = run.stage;
     run.trips += 1;
     run.watch_since = here.now;
-    say(shared, &crate::lang::trf!("farmer.stuck", stage.name()));
+    tell(shared, &crate::lang::trf!("farmer.stuck", stage.name()));
     run.flash = Some((Note::Stuck, 0, here.now + FLASH_TICKS));
     match stage {
         Stage::Travel { leg, .. } => {
@@ -534,7 +513,7 @@ fn watchdog(
     }
     if run.trips >= WATCH_TRIPS && run.abandon.is_none() {
         run.abandon = Some(stage);
-        say(
+        tell(
             shared,
             &crate::lang::trf!("farmer.stuck_trips", WATCH_TRIPS),
         );
@@ -662,7 +641,7 @@ fn late_chunks(bot: &Client, run: &mut Run, here: &Here) {
 fn note_capped(shared: &SharedMutex, run: &mut Run, capped: bool) {
     if capped && !run.capped_said {
         run.capped_said = true;
-        say(
+        tell(
             shared,
             &crate::lang::trf!("farmer.capped", run.crop.label()),
         );
@@ -847,14 +826,13 @@ fn mark_visited(run: &mut Run, now: i64) {
 }
 
 fn break_stage(run: &Run, s: &Store, pos: BlockPos, aim: [f64; 3], now: i64) -> Stage {
-    let (lo, hi) = s.range(setting::TURN);
     let delay = s.num(setting::DELAY).max(0.0) as i64;
     Stage::Break {
         pos,
         aim,
         arm_at: now.max(run.last_break.saturating_add(delay)),
         stall_at: now + STALL_TICKS,
-        turn: roll(lo, hi),
+        turn: roll_range(s.range(setting::TURN)),
     }
 }
 
@@ -908,9 +886,8 @@ fn break_step(
     }
     out.look = Some(CameraAim { aim, turn });
     out.attack = hit.is_some_and(|h| h.block_pos == t) && here.now >= arm_at;
-    let progressing =
-        bot.is_mining() && bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(t);
-    let blocked = hit.is_none() && matches!(bot.hit_result(), Ok(HitResult::Entity(_)));
+    let progressing = progressing(bot, t);
+    let blocked = mob_in_way(bot, hit);
     run.note = (
         if here.now < arm_at {
             Note::Delay
@@ -923,7 +900,8 @@ fn break_step(
         },
         0,
     );
-    if progressing || blocked || here.now < arm_at {
+    let using = crate::play::interaction::is_using_item();
+    if progressing || blocked || using || here.now < arm_at {
         run.stage = Stage::Break {
             pos: t,
             aim,
@@ -1108,11 +1086,7 @@ fn find_spot(
 }
 
 fn opts() -> QuietOpts {
-    QuietOpts {
-        parkour: false,
-        mining: false,
-        placing: None,
-    }
+    QuietOpts::WALK
 }
 
 fn turn_to(here: &Here, aim: [f64; 3]) -> f32 {
@@ -1181,24 +1155,9 @@ fn stop(
             crate::lang::trf!("farmer.end.other_world", harvested, crop, unreachable)
         }
     };
-    say(shared, &text);
+    tell(shared, &text);
 }
 
 fn publish(shared: &SharedMutex, look: Option<CameraAim>) {
-    if look.is_none() && !LOOK_OUT.load(Relaxed) {
-        return;
-    }
-    LOOK_OUT.store(look.is_some(), Relaxed);
-    let mut st = shared.lock().unwrap();
-    if let Some(a) = look
-        && super::freecam::active()
-    {
-        super::turn::body_step(&mut st, a.aim, a.turn);
-    }
-    st.session.farmer_look = look;
-}
-
-fn say(shared: &SharedMutex, text: &str) {
-    let mut st = shared.lock().unwrap();
-    super::chat_math::show_local(&mut st.session, text);
+    super::turn::publish_look(shared, &LOOK_OUT, look, |s| &mut s.farmer_look);
 }

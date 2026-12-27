@@ -1,4 +1,4 @@
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,23 +17,23 @@ const TOP_UP_PROMPT: Key = Key::of("install.top_up_prompt");
 
 static TOP_UP: AtomicBool = AtomicBool::new(false);
 
-#[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
+#[cfg(not(feature = "audio"))]
 static INSTALL_AUDIO: AtomicBool = AtomicBool::new(true);
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 static AUDIO_SET: AtomicU8 = AtomicU8::new(if cfg!(feature = "small_audio") {
     AUDIO_SMALL
 } else {
     AUDIO_FULL
 });
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 const AUDIO_FULL: u8 = 0;
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 const AUDIO_SMALL: u8 = 1;
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 const AUDIO_NONE: u8 = 2;
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 fn audio_order() -> &'static [u8] {
     if crate::client::assets::sounds_upgrade() {
         &[AUDIO_SMALL, AUDIO_FULL]
@@ -45,13 +45,13 @@ fn audio_order() -> &'static [u8] {
 }
 
 fn reset_audio() {
-    #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+    #[cfg(feature = "audio")]
     AUDIO_SET.store(audio_order()[0], Ordering::Relaxed);
-    #[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
+    #[cfg(not(feature = "audio"))]
     INSTALL_AUDIO.store(true, Ordering::Relaxed);
 }
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 fn audio_request() -> (bool, bool) {
     let set = AUDIO_SET.load(Ordering::Relaxed);
     if crate::client::assets::sounds_upgrade() {
@@ -60,7 +60,7 @@ fn audio_request() -> (bool, bool) {
     (set != AUDIO_NONE, set == AUDIO_SMALL)
 }
 
-#[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
+#[cfg(not(feature = "audio"))]
 fn audio_request() -> (bool, bool) {
     (INSTALL_AUDIO.load(Ordering::Relaxed), false)
 }
@@ -71,11 +71,14 @@ static FOR_WORLDS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn check_missing(state: &mut GuiState) -> bool {
     let list_missing = crate::client::language::request_list();
-    if !crate::client::assets::check_missing() {
-        #[cfg(feature = "audio")]
-        if crate::client::assets::request_captions() {
-            return true;
-        }
+    let missing = crate::client::assets::check_missing();
+    #[cfg(feature = "audio")]
+    let list_missing = if !missing || crate::client::assets::sounds_upgrade() {
+        crate::client::assets::request_captions() || list_missing
+    } else {
+        list_missing
+    };
+    if !missing {
         return list_missing;
     }
     TOP_UP.store(true, Ordering::Relaxed);
@@ -206,11 +209,6 @@ const BUTTON_PAD: f32 = 8.0;
 const BUTTON_H: f32 = 20.0;
 const BUTTON_GAP: f32 = 8.0;
 
-#[cfg(self_update)]
-const BAR_W: f32 = 220.0;
-#[cfg(self_update)]
-const BAR_H: f32 = 10.0;
-
 const LINE: f32 = 12.0;
 
 const BOX_W: f32 = BUTTON_W * 2.0 + BUTTON_GAP;
@@ -224,13 +222,8 @@ const BOX_RIGHT: f32 = PERCENT_INSET * 2.0;
 
 const ASSETS_SIZE: &str = "43.7 MiB";
 const FULL_AUDIO_SIZE: &str = "330 MiB";
+#[cfg(feature = "audio")]
 const SMALL_AUDIO_SIZE: &str = "2.1 MiB";
-#[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
-const AUDIO_SIZE: &str = if cfg!(feature = "small_audio") {
-    SMALL_AUDIO_SIZE
-} else {
-    FULL_AUDIO_SIZE
-};
 const CONTACTING: Key = Key::of("install.contacting");
 const ASSETS_NAME: Key = Key::of("install.built_in");
 const AUDIO_NAME: Key = Key::of("install.audio");
@@ -459,7 +452,7 @@ fn prompt_boxes(p: &mut Painter, ctx: &ScreenCtx, mut y: f32) -> f32 {
     y + BOX_GAP
 }
 
-#[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
+#[cfg(not(feature = "audio"))]
 fn audio_box(p: &mut Painter, ctx: &ScreenCtx, span: (f32, f32), y: f32) {
     tick_box(
         p,
@@ -468,11 +461,11 @@ fn audio_box(p: &mut Painter, ctx: &ScreenCtx, span: (f32, f32), y: f32) {
         y,
         &INSTALL_AUDIO,
         AUDIO_NAME.get(),
-        AUDIO_SIZE,
+        FULL_AUDIO_SIZE,
     );
 }
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 fn audio_box(p: &mut Painter, ctx: &ScreenCtx, (x, w): (f32, f32), y: f32) {
     let order = audio_order();
     let hovered = ctx.hovering(x, y, w, BOX_H);
@@ -501,7 +494,7 @@ fn audio_box(p: &mut Painter, ctx: &ScreenCtx, (x, w): (f32, f32), y: f32) {
     );
 }
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 fn audio_line(set: u8) -> String {
     let upgrade = crate::client::assets::sounds_upgrade();
     let name = |set: u8| match set {
@@ -522,12 +515,12 @@ fn audio_line(set: u8) -> String {
     }
 }
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 fn audio_lines() -> Vec<String> {
     audio_order().iter().map(|&set| audio_line(set)).collect()
 }
 
-#[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
+#[cfg(not(feature = "audio"))]
 fn audio_lines() -> Vec<String> {
     Vec::new()
 }
@@ -734,18 +727,6 @@ fn button(p: &mut Painter, ctx: &ScreenCtx, x: f32, y: f32, w: f32, label: &str)
         false,
     );
     hovered && ctx.input.left_click
-}
-
-#[cfg(self_update)]
-pub(super) fn bar(p: &mut Painter, ctx: &ScreenCtx, y: f32, frac: f32) {
-    let w = fitted(BAR_W, ctx);
-    let x = ((ctx.vw - w) * 0.5).floor();
-    p.fill(x, y, w, BAR_H, 0xFF0A0A0C);
-    let filled = ((w - 2.0) * frac).floor();
-    if filled >= 1.0 {
-        p.fill(x + 1.0, y + 1.0, filled, BAR_H - 2.0, GREEN);
-    }
-    p.outline(x, y, w, BAR_H, EDGE);
 }
 
 static PREPARING: AtomicBool = AtomicBool::new(false);

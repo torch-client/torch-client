@@ -6,19 +6,17 @@ use azalea::Client;
 use azalea::block::BlockState;
 use azalea::entity::metadata::{ItemItem, VillagerVillagerData};
 use azalea::entity::{Attributes, Physics};
-use azalea::interact::BlockStatePredictionHandler;
-use azalea::mining::MineBlockPos;
 use azalea::pathfinder::player_pos_to_block_pos;
 use azalea::physics::collision::BlockWithShape;
 use azalea_core::entity_id::MinecraftEntityId;
-use azalea_core::game_type::GameMode;
 use azalea_core::hit_result::{BlockHitResult, HitResult};
 use azalea_core::position::{BlockPos, Vec3};
 use azalea_inventory::ItemStack;
 use azalea_registry::builtin::{BlockKind, EntityKind, ItemKind, VillagerProfession};
 
 use super::auto_mine::shared::{
-    EYE, REACH, best_tool, creative_tool, gate, is_fluid, sees, select_tool, state_at,
+    EYE, REACH, best_tool, creative_tool, gate, held_up, is_fluid, predicting, progressing, sees,
+    select_tool, state_at, world_name,
 };
 use super::auto_web::corners;
 use super::chat_math::{GREEN, RED, show_local_spans};
@@ -28,7 +26,7 @@ use super::pathfinder::{self, QuietGoal, QuietOpts, Travel};
 use super::place::{self, Fired, Want, stock};
 use super::registry::{Id, villager_roller as setting};
 use super::sent::{box_distance, distance, outline_trace};
-use super::{Edge, Phase, Store, delay_ticks, nearby, roll, store};
+use super::{Edge, Phase, Store, creative, delay_ticks, nearby, roll_range, store};
 use crate::session::{
     CameraAim, ContainerKind, InvAction, MerchantOffer, MerchantOffers, SharedMutex,
 };
@@ -42,8 +40,6 @@ const COLOR: u32 = 0x30FF_AA00;
 const REFUSALS: u8 = 3;
 const NEAR: f64 = 16.0;
 const NAMED: usize = 8;
-
-const OTHERS: [Id; 4] = [Id::AutoMine, Id::OreMiner, Id::AutoBuild, Id::AutoFarm];
 
 static EDGE: Edge = Edge::new(Id::VillagerRoller);
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -269,8 +265,7 @@ impl Run {
             Stage::Break | Stage::Open { .. } | Stage::Close => STALL,
         };
         self.rest = delay_ticks(s.range(setting::DELAY));
-        let (lo, hi) = s.range(setting::TURN);
-        self.turn = roll(lo, hi);
+        self.turn = roll_range(s.range(setting::TURN));
         self.aim = None;
         self.onto = false;
     }
@@ -278,12 +273,7 @@ impl Run {
     fn walk_to(&mut self, bot: &Client, goal: BlockPos) -> bool {
         if self.walk != Some(goal) {
             self.walk = Some(goal);
-            let opts = QuietOpts {
-                parkour: false,
-                mining: false,
-                placing: None,
-            };
-            pathfinder::goto_quiet(bot, QuietGoal::Block(goal), opts);
+            pathfinder::goto_quiet(bot, QuietGoal::Block(goal), QuietOpts::WALK);
             return false;
         }
         matches!(
@@ -488,12 +478,6 @@ fn lectern_at(bot: &Client, pos: BlockPos) -> bool {
     state_at(bot, pos).is_some_and(|st| st.as_block_kind() == BlockKind::Lectern)
 }
 
-fn world_name(bot: &Client) -> Option<azalea_world::WorldName> {
-    bot.component::<azalea_world::WorldName>()
-        .ok()
-        .map(|n| n.clone())
-}
-
 fn wanted(bot: &Client, s: &Store) -> Result<Vec<Wanted>, String> {
     let server_has = |name: &str| {
         bot.world().is_ok_and(|w| {
@@ -570,30 +554,12 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
-            for id in OTHERS.into_iter().filter(|id| s.enabled(*id)) {
-                s.set_enabled(id, false);
-                let name = super::registry::module(id).label();
-                say(
-                    shared,
-                    GREEN,
-                    &crate::lang::trf!("modmsg.villager_roller.switched_other_off", name),
-                );
+            if super::stop_if_incompatible(shared, Id::VillagerRoller, &super::ATTACK_HOLDERS) {
+                return false;
             }
             *guard = None;
         }
-        Phase::Running => {
-            if let Some(id) = OTHERS.into_iter().find(|id| s.enabled(*id)) {
-                let name = super::registry::module(id).label();
-                say(
-                    shared,
-                    RED,
-                    &crate::lang::trf!("modmsg.villager_roller.switched_self_off", name),
-                );
-                s.set_enabled(Id::VillagerRoller, false);
-                finish(bot, shared, guard.take());
-                return false;
-            }
-        }
+        Phase::Running => {}
     }
     let Ok(eye) = bot.eye_position() else {
         publish(shared, None);
@@ -670,9 +636,7 @@ fn step(
 ) -> Step {
     const IDLE: Step = Ok((None, false));
     let pos = run.pos;
-    let settled = !bot
-        .component::<BlockStatePredictionHandler>()
-        .is_ok_and(|h| h.is_predicting(pos));
+    let settled = !predicting(bot, pos);
     let stands = lectern_at(bot, pos);
     let late = run.left <= 0;
     match run.stage {
@@ -705,10 +669,7 @@ fn step(
             if run.lent != Some(selected) {
                 run.home = selected;
             }
-            let tool = if bot
-                .component::<GameMode>()
-                .is_ok_and(|g| *g == GameMode::Creative)
-            {
+            let tool = if creative(bot) {
                 creative_tool(bot, selected)
             } else if s.flag(setting::AUTO_TOOL) {
                 state.and_then(|st| best_tool(bot, st))
@@ -719,9 +680,7 @@ fn step(
                 run.lent = Some(slot);
             }
             let ready = select_tool(bot, tool);
-            let mining = bot.is_mining()
-                && bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(pos);
-            if mining || (hit.is_none() && looked_at(bot).is_some()) {
+            if progressing(bot, pos) || held_up(bot, hit) {
                 run.left = STALL;
             }
             let attack =
@@ -1016,17 +975,7 @@ fn finish(bot: &Client, shared: &SharedMutex, run: Option<Run>) {
 }
 
 fn publish(shared: &SharedMutex, look: Option<CameraAim>) {
-    if look.is_none() && !LOOK_OUT.load(Relaxed) {
-        return;
-    }
-    LOOK_OUT.store(look.is_some(), Relaxed);
-    let mut st = shared.lock().unwrap();
-    if let Some(a) = look
-        && super::freecam::active()
-    {
-        super::turn::body_step(&mut st, a.aim, a.turn);
-    }
-    st.session.villager_roller = look;
+    super::turn::publish_look(shared, &LOOK_OUT, look, |s| &mut s.villager_roller);
 }
 
 fn say(shared: &SharedMutex, rgb: u32, text: &str) {

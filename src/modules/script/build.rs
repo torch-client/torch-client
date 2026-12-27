@@ -1,10 +1,13 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use azalea_core::position::BlockPos;
 use mlua::{AnyUserData, Error, Lua, Table, Value};
 
 use super::api::Ctx;
-use super::game::game_fn;
-use crate::modules::builder::{self, State};
+use super::game::{SIGN_LINE, game_fn, set_xyz};
+use crate::modules::builder::{self, SignText, State};
+use crate::modules::sign_writer::{Lines, is_blank};
 
 static OWNER: Mutex<Option<usize>> = Mutex::new(None);
 
@@ -78,12 +81,73 @@ fn regions(handles: Value, owner: usize, what: &str) -> mlua::Result<Vec<builder
     }
 }
 
-fn start(ctx: &Ctx, handles: Value) -> mlua::Result<(bool, Option<String>)> {
+fn side(entry: &Table, key: &str, at: &str) -> mlua::Result<Option<Lines>> {
+    let Some(list) = entry.raw_get::<Option<Table>>(key)? else {
+        return Ok(None);
+    };
+    let mut lines = Lines::default();
+    for (i, line) in lines.iter_mut().enumerate() {
+        let text = match list.raw_get::<Value>(i + 1)? {
+            Value::Nil => continue,
+            Value::String(s) => s.to_string_lossy(),
+            _ => {
+                return Err(Error::runtime(format!(
+                    "{at}: {key} is a list of up to 4 strings"
+                )));
+            }
+        };
+        let mut left = SIGN_LINE;
+        line.extend(text.chars().take_while(|c| {
+            let fits = c.len_utf16() <= left;
+            left = left.saturating_sub(c.len_utf16());
+            fits
+        }));
+    }
+    Ok((!is_blank(&lines)).then_some(lines))
+}
+
+fn signs(options: Option<Table>, what: &str) -> mlua::Result<HashMap<BlockPos, SignText>> {
+    let mut out = HashMap::new();
+    let Some(options) = options else {
+        return Ok(out);
+    };
+    super::render::known(&options, &["signs"], what)?;
+    let Some(list) = options.raw_get::<Option<Table>>("signs")? else {
+        return Ok(out);
+    };
+    for i in 1..=list.raw_len() {
+        let at = format!("{what}: sign {i}");
+        let entry: Table = list.raw_get(i)?;
+        super::render::known(&entry, &["x", "y", "z", "front", "back"], &at)?;
+        let mut pos = [0i32; 3];
+        for (slot, key) in pos.iter_mut().zip(["x", "y", "z"]) {
+            let n: f64 = entry.raw_get::<Option<f64>>(key)?.unwrap_or(f64::NAN);
+            if n.fract() != 0.0 || n.abs() > f64::from(i32::MAX) {
+                return Err(Error::runtime(format!("{at}: {key} is a whole number")));
+            }
+            *slot = n as i32;
+        }
+        let text = SignText {
+            front: side(&entry, "front", &at)?,
+            back: side(&entry, "back", &at)?,
+        };
+        if text.front.is_some() || text.back.is_some() {
+            out.insert(BlockPos::new(pos[0], pos[1], pos[2]), text);
+        }
+    }
+    Ok(out)
+}
+
+fn start(
+    ctx: &Ctx,
+    handles: Value,
+    options: Option<Table>,
+) -> mlua::Result<(bool, Option<String>)> {
     let what = "torch.build.start";
     let (k, _) = ctx.caller(what)?;
     ctx.bot(what)?;
     let regions = regions(handles, k, what)?;
-    match builder::start(regions) {
+    match builder::start(regions, signs(options, what)?) {
         Ok(()) => {
             *owner() = Some(k);
             Ok((true, None))
@@ -111,9 +175,7 @@ fn status(lua: &Lua) -> mlua::Result<Option<Table>> {
     t.raw_set("missing", missing)?;
     if let Some(p) = st.target {
         let target = lua.create_table_with_capacity(0, 3)?;
-        target.raw_set("x", p.x)?;
-        target.raw_set("y", p.y)?;
-        target.raw_set("z", p.z)?;
+        set_xyz(&target, [p.x, p.y, p.z])?;
         t.raw_set("target", target)?;
     }
     t.raw_set("on", builder::enabled())?;
@@ -124,9 +186,12 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.raw_set(
         "start",
-        game_fn(lua, ctx, "torch.build.start", |_, ctx, handles: Value| {
-            start(ctx, handles)
-        })?,
+        game_fn(
+            lua,
+            ctx,
+            "torch.build.start",
+            |_, ctx, (handles, options): (Value, Option<Table>)| start(ctx, handles, options),
+        )?,
     )?;
     for (name, on) in [("pause", true), ("resume", false)] {
         t.raw_set(

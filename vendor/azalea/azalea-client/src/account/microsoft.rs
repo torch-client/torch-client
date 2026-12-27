@@ -11,13 +11,20 @@ use uuid::Uuid;
 use crate::account::{Account, AccountTrait, BoxFuture};
 
 fn default_cache_file() -> PathBuf {
-    let minecraft_dir = minecraft_folder_path::minecraft_dir().unwrap_or_else(|| {
-        panic!(
-            "No {} environment variable found",
-            minecraft_folder_path::home_env_var()
-        )
-    });
-    minecraft_dir.join("azalea-auth.json")
+    minecraft_dir().join("azalea-auth.json")
+}
+
+fn minecraft_dir() -> PathBuf {
+    let (variable, folder) = if cfg!(target_os = "windows") {
+        ("APPDATA", ".minecraft")
+    } else if cfg!(target_os = "macos") {
+        ("HOME", "Library/Application Support/minecraft")
+    } else {
+        ("HOME", ".minecraft")
+    };
+    let home = std::env::var(variable)
+        .unwrap_or_else(|_| panic!("No {variable} environment variable found"));
+    PathBuf::from(home).join(folder)
 }
 
 #[derive(Clone, Debug, Default)]

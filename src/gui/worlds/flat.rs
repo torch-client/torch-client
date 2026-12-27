@@ -394,12 +394,6 @@ pub(super) fn scroll_on_select(
     }
 }
 
-fn draw_selection(p: &mut Painter, x: f32, y: f32, h: f32, focused: bool) {
-    let border = if focused { 0xFFFF_FFFF } else { 0xFF80_8080 };
-    p.fill(x, y, ROW_W, h, border);
-    p.fill(x + 1.0, y + 1.0, ROW_W - 2.0, h - 2.0, 0xFF00_0000);
-}
-
 fn draw_slot(p: &mut Painter, cx: f32, cy: f32, item: Option<&str>) {
     p.sprite("container/slot", cx + 1.0, cy + 1.0, SLOT, SLOT);
     if let Some(item) = item {
@@ -470,7 +464,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             continue;
         }
         if st.selected == Some(i) {
-            draw_selection(p, left, y, h, list_focused);
+            menu::selection(p, left, y, ROW_W, h, list_focused);
         }
         let cy = y + LIST_PAD;
         if i == 0 {
@@ -660,7 +654,7 @@ fn draw_presets(p: &mut Painter, st: &mut State, ctx: &ScreenCtx) {
             continue;
         }
         if ps.selected == Some(i) {
-            draw_selection(p, left, y, ROW_H, list_focused);
+            menu::selection(p, left, y, ROW_W, ROW_H, list_focused);
         }
         let (cx, cy) = (left + LIST_PAD, y + LIST_PAD);
         draw_slot(p, cx, cy, Some(preset.icon));

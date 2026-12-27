@@ -259,6 +259,7 @@ pub(crate) fn passenger_attachment(
     kind: EntityKind,
     yaw: f32,
     scale: f64,
+    live_height: f64,
     p: Passenger,
     pose: SeatPose,
 ) -> Vec3 {
@@ -316,16 +317,13 @@ pub(crate) fn passenger_attachment(
             camel_body_anchor(index == 0, height, pose),
             (if riders > 1 && index > 0 { -0.7 } else { 0.5 }) + animal,
         ),
-        K::Minecart
-        | K::ChestMinecart
-        | K::FurnaceMinecart
-        | K::TntMinecart
-        | K::HopperMinecart
-        | K::SpawnerMinecart
-        | K::CommandBlockMinecart => match p.kind {
+        k if crate::entities::feed::is_minecart(k) => match p.kind {
             K::Villager | K::WanderingTrader => Vec3::ZERO,
             _ => Vec3::new(0.0, 0.1875, 0.0),
         },
+        K::Slime | K::MagmaCube | K::SulfurCube => {
+            return Vec3::new(0.0, live_height * (1.0 - 0.015625 / height), 0.0);
+        }
         _ => match Hull::of(kind) {
             Some(hull) => {
                 let z = match (riders, index) {
@@ -335,7 +333,7 @@ pub(crate) fn passenger_attachment(
                 };
                 Vec3::new(0.0, hull.ride_height(height), z + animal)
             }
-            None => Vec3::new(0.0, height, 0.0),
+            None => return Vec3::new(0.0, live_height, 0.0),
         },
     };
     if Mount::of(kind) == Some(Mount::Horse) && pose.stand > 0.0 {
@@ -515,6 +513,46 @@ mod tests {
         let (yaw, pitch) = Mount::HappyGhast.ridden_rotation((170.0, 0.0), (-170.0, 20.0), false);
         assert!((yaw - 171.6).abs() < 1e-4);
         assert_eq!(pitch, 10.0);
+    }
+
+    fn seat(kind: EntityKind, scale: f64, live_height: f64) -> Vec3 {
+        let rider = Passenger {
+            kind: EntityKind::ItemDisplay,
+            animal: false,
+            index: 0,
+            of: 1,
+        };
+        passenger_attachment(kind, 40.0, scale, live_height, rider, SeatPose::default())
+    }
+
+    #[test]
+    fn an_interaction_seats_at_its_synced_height() {
+        assert_eq!(
+            seat(EntityKind::Interaction, 1.0, -0.18),
+            Vec3::new(0.0, -0.18, 0.0)
+        );
+    }
+
+    #[test]
+    fn a_player_seats_at_its_pose_height() {
+        use azalea::entity::Pose;
+        for (pose, scale, y) in [
+            (Pose::Standing, 1.0, 1.8),
+            (Pose::Crouching, 1.0, 1.5),
+            (Pose::FallFlying, 1.0, 0.6),
+            (Pose::Swimming, 2.0, 1.2),
+            (Pose::Sleeping, 2.0, 0.2),
+        ] {
+            let height = f64::from(crate::session::player_dimensions(pose, scale).height);
+            let at = seat(EntityKind::Player, f64::from(scale), height);
+            assert!((at.y - y).abs() < 1e-6, "{pose:?}");
+        }
+    }
+
+    #[test]
+    fn a_slime_seats_by_its_size() {
+        let at = seat(EntityKind::Slime, 1.0, 2.08);
+        assert!((at.y - 2.0175).abs() < 1e-6);
     }
 
     #[test]

@@ -102,19 +102,13 @@ impl AdvancementFrame {
 #[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SystemId {
-    NarratorToggle,
     WorldBackup,
-    PackLoadFailure,
     WorldAccessFailure,
     PackCopyFailure,
-    FileDropFailure,
-    PeriodicNotification,
-    LowDiskSpace,
-    ChunkLoadFailure,
-    ChunkSaveFailure,
     UnsecureServerWarning,
     HiddenHashedSeed,
     ShaderPackLoad,
+    ProfileReadOnly,
 }
 
 pub enum ToastEvent {

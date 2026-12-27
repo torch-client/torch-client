@@ -25,6 +25,10 @@ pub(crate) mod hotbar_pop;
 #[cfg(feature = "asset_download")]
 pub(crate) mod language;
 pub(crate) mod level_load;
+#[cfg(feature = "render_lod")]
+pub(crate) mod lod_cache;
+#[cfg(all(feature = "render_lod", not(target_arch = "wasm32")))]
+pub(crate) mod lod_disk;
 pub(crate) mod mesh_worker;
 pub(crate) mod outbox;
 pub(crate) mod packets;

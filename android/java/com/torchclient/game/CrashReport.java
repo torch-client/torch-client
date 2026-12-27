@@ -385,7 +385,7 @@ public final class CrashReport extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 right = insets.getSystemWindowInsetRight();
                 bottom = insets.getSystemWindowInsetBottom();
-                DisplayCutout cutout = insets.getDisplayCutout();
+                DisplayCutout cutout = Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null;
                 if (cutout != null) {
                     left = Math.max(left, cutout.getSafeInsetLeft());
                     top = Math.max(top, cutout.getSafeInsetTop());

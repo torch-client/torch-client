@@ -9,7 +9,9 @@ use crate::entities::{BlockRef, CameraView, RenderSpec, RootPose};
 pub fn register(registry: &mut Registry) {
     registry.add(
         EntityKind::FallingBlock,
-        RenderSpec::block("falling_block", falling_block).with_root(falling_block_root),
+        RenderSpec::block("falling_block", falling_block)
+            .with_root(falling_block_root)
+            .with_culling(),
     );
     registry.add(
         EntityKind::Tnt,
@@ -19,11 +21,15 @@ pub fn register(registry: &mut Registry) {
     );
     registry.add(
         EntityKind::BlockDisplay,
-        RenderSpec::block("block_display", display_block).with_camera_root(block_display_root),
+        RenderSpec::block("block_display", display_block)
+            .with_camera_root(block_display_root)
+            .with_culling(),
     );
     registry.add_carried(
         Carried::MovingBlock,
-        RenderSpec::block("moving_block", falling_block).with_root(falling_block_root),
+        RenderSpec::block("moving_block", falling_block)
+            .with_root(falling_block_root)
+            .with_culling(),
     );
 }
 
@@ -33,7 +39,6 @@ fn falling_block(st: &EntityState) -> Option<BlockRef> {
 
 fn falling_block_root(_st: &EntityState) -> RootPose {
     RootPose {
-        scale: 1.0,
         hook: Transform::from_xyz(-0.5, 0.0, -0.5),
         ..RootPose::default()
     }
@@ -50,14 +55,13 @@ fn tnt_block(st: &EntityState) -> Option<BlockRef> {
 }
 
 fn tnt_root(st: &EntityState) -> RootPose {
-    let fuse = st.extras.fuse as f32;
+    let fuse = st.extras.fuse_remaining;
     let scale = if fuse < 10.0 {
         1.0 + swell_amount(fuse)
     } else {
         1.0
     };
     RootPose {
-        scale: 1.0,
         hook: Transform {
             translation: Vec3::new(0.0, 0.5, 0.0) + scale * Vec3::splat(-0.5),
             rotation: bevy::math::Quat::IDENTITY,
@@ -79,7 +83,7 @@ pub(crate) fn is_lit(fuse: f32) -> bool {
 }
 
 fn tnt_lit(st: &EntityState) -> bool {
-    is_lit(st.extras.fuse as f32)
+    is_lit(st.extras.fuse_remaining)
 }
 
 fn display_block(st: &EntityState) -> Option<BlockRef> {
@@ -89,7 +93,6 @@ fn display_block(st: &EntityState) -> Option<BlockRef> {
 fn block_display_root(st: &EntityState, camera: &CameraView) -> RootPose {
     let (hook, _) = crate::entities::display_root(st, camera, bevy::math::Quat::IDENTITY);
     RootPose {
-        scale: 1.0,
         hook,
         ..RootPose::default()
     }
@@ -103,7 +106,7 @@ mod tests {
     fn the_tnt_swell_ramps_over_the_last_ten_ticks() {
         let scale_at = |fuse: i32| {
             let mut st = EntityState::new(0, EntityKind::Tnt);
-            st.extras.shared_mut().fuse = fuse;
+            st.extras.fuse_remaining = fuse as f32;
             tnt_root(&st).hook.scale.x
         };
         assert_eq!(scale_at(80), 1.0);

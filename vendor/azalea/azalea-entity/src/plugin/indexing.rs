@@ -196,11 +196,10 @@ pub fn remove_despawned_entities_from_indexes(
             continue;
         };
 
-        let mut world = world_lock.write();
-
         if !loaded_by.is_empty() {
             continue;
         }
+        let mut world = world_lock.write();
 
         let chunk = ChunkPos::from(position);
         match world.entities_by_chunk.get_mut(&chunk) {

@@ -1,8 +1,8 @@
 use super::kit::Tone;
-use super::mods::{ERROR, OK, PENDING};
+use super::mods::OK;
 use super::{
-    BIND_H, ClickGuiState, FIELD_H, Focus, INDENT, TIP_LINE, TextScroll, Ui, Window, field_box,
-    field_frame, scroll_thumb, text_y,
+    BIND_H, ClickGuiState, ERROR, FIELD_H, Focus, INDENT, PENDING, TIP_LINE, TextScroll, Ui,
+    Window, field_box, field_frame, scroll_thumb, text_y,
 };
 use crate::gui::painter::Painter;
 use crate::gui::widgets::{MultiLineTextBox, TextBox, code_text};
@@ -32,7 +32,7 @@ pub(super) struct ModEditor {
 }
 
 impl ClickGuiState {
-    pub fn typing(&self) -> bool {
+    pub(super) fn mod_typing(&self) -> bool {
         self.tab == super::Tab::Mods && self.mod_editor.is_some()
     }
 

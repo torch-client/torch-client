@@ -59,8 +59,12 @@ pub fn roll(lo: f32, hi: f32) -> f32 {
     lo + (hi - lo) * t
 }
 
-pub fn delay_ticks((lo, hi): (f32, f32)) -> i64 {
-    (roll(lo, hi) / MS_PER_TICK).round() as i64
+pub fn roll_range((lo, hi): (f32, f32)) -> f32 {
+    roll(lo, hi)
+}
+
+pub fn delay_ticks(range: (f32, f32)) -> i64 {
+    (roll_range(range) / MS_PER_TICK).round() as i64
 }
 
 #[cfg(all(test, feature = "click_gui"))]

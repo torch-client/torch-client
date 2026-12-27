@@ -39,6 +39,11 @@ struct Bar {
 
 global!(fn state() -> Mutex<Vec<Bar>>);
 
+#[inline]
+fn bar_mut(bars: &mut [Bar], id: u128) -> Option<&mut BossBar> {
+    bars.iter_mut().find(|b| b.id == id).map(|b| &mut b.bar)
+}
+
 pub(crate) fn reset() {
     state().lock().unwrap().clear();
 }
@@ -63,35 +68,35 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
                 music: add.properties.play_music,
                 fog: add.properties.create_world_fog,
             };
-            match bars.iter_mut().find(|b| b.id == id) {
-                Some(existing) => existing.bar = bar,
+            match bar_mut(&mut bars, id) {
+                Some(existing) => *existing = bar,
                 None => bars.push(Bar { id, bar }),
             }
         }
         Operation::Remove => bars.retain(|b| b.id != id),
         Operation::UpdateProgress(progress) => {
-            if let Some(b) = bars.iter_mut().find(|b| b.id == id) {
-                b.bar.from = b.bar.progress();
-                b.bar.target = progress.clamp(0.0, 1.0);
-                b.bar.set_at = Instant::now();
+            if let Some(bar) = bar_mut(&mut bars, id) {
+                bar.from = bar.progress();
+                bar.target = progress.clamp(0.0, 1.0);
+                bar.set_at = Instant::now();
             }
         }
         Operation::UpdateName(name) => {
-            if let Some(b) = bars.iter_mut().find(|b| b.id == id) {
-                b.bar.name = to_spans(name);
+            if let Some(bar) = bar_mut(&mut bars, id) {
+                bar.name = to_spans(name);
             }
         }
         Operation::UpdateStyle(BossStyle { color, overlay }) => {
-            if let Some(b) = bars.iter_mut().find(|b| b.id == id) {
-                b.bar.color = color_index(*color);
-                b.bar.overlay = overlay_index(*overlay);
+            if let Some(bar) = bar_mut(&mut bars, id) {
+                bar.color = color_index(*color);
+                bar.overlay = overlay_index(*overlay);
             }
         }
         Operation::UpdateProperties(properties) => {
-            if let Some(b) = bars.iter_mut().find(|b| b.id == id) {
-                b.bar.darken = properties.darken_screen;
-                b.bar.music = properties.play_music;
-                b.bar.fog = properties.create_world_fog;
+            if let Some(bar) = bar_mut(&mut bars, id) {
+                bar.darken = properties.darken_screen;
+                bar.music = properties.play_music;
+                bar.fog = properties.create_world_fog;
             }
         }
     }

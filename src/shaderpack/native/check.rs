@@ -83,7 +83,7 @@ impl Report {
     }
 }
 
-fn add_new(list: &mut Vec<Problem>, problems: impl IntoIterator<Item = Problem>) {
+pub(crate) fn add_new<T: PartialEq>(list: &mut Vec<T>, problems: impl IntoIterator<Item = T>) {
     for problem in problems {
         if !list.contains(&problem) {
             list.push(problem);
@@ -294,24 +294,14 @@ fn check_package(package: &Package, report: &mut Report) {
             .into_iter()
             .filter(|spec| spec.kind.terrain().is_some())
         {
-            match compose::compose_files(&pack, &spec.roots, &spec.kind, &read) {
-                Ok(composed) => {
-                    check_module(&pack, &spec, &composed, tier, report);
-                }
-                Err(problems) => report.add(problems),
-            }
+            check_again(&pack, &spec, &read, tier, report);
         }
 
         for chosen in last_entries(layout) {
             let pack = interface::pack_interface(manifest, layout, &chosen);
             let (specs, _) = interface::modules(layout, &pack, TerrainTier::Indirect);
             for spec in specs {
-                match compose::compose_files(&pack, &spec.roots, &spec.kind, &read) {
-                    Ok(composed) => {
-                        check_module(&pack, &spec, &composed, tier, report);
-                    }
-                    Err(problems) => report.add(problems),
-                }
+                check_again(&pack, &spec, &read, tier, report);
             }
         }
     }
@@ -489,6 +479,21 @@ pub(super) struct Analysis {
     pub(super) options: Option<Vec<usize>>,
     pub(super) used: Option<Vec<Binding>>,
     pub(super) webgl2: Vec<Problem>,
+}
+
+fn check_again(
+    pack: &PackInterface,
+    spec: &ModuleSpec,
+    read: &super::import::Read<'_>,
+    tier: TierName,
+    report: &mut Report,
+) {
+    match compose::compose_files(pack, &spec.roots, &spec.kind, read) {
+        Ok(composed) => {
+            check_module(pack, spec, &composed, tier, report);
+        }
+        Err(problems) => report.add(problems),
+    }
 }
 
 fn check_module(
@@ -739,6 +744,10 @@ mod tests {
                 "torch_sky_fragment",
                 "torch_terrain_fragment",
                 "torch_terrain_cutout_fragment",
+                #[cfg(feature = "render_lod")]
+                "torch_distant_vertex",
+                #[cfg(feature = "render_lod")]
+                "torch_distant_fragment",
                 "torch_entity_fragment",
                 "torch_entity_cutout_fragment",
                 "torch_block_entity_fragment",

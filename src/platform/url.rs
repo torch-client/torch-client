@@ -1,7 +1,13 @@
 pub(crate) fn is_web_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     (lower.starts_with("http://") || lower.starts_with("https://"))
-        && !url.chars().any(|c| c.is_control() || c == ' ')
+        && !url.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    ' ' | '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}'
+                )
+        })
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -30,16 +36,13 @@ pub(crate) fn open(url: &str) {
         crate::platform::clipboard::set(url);
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    match native(url) {
-        Ok(mut child) => {
-            let url = url.to_owned();
-            std::thread::spawn(move || {
-                if !child.wait().is_ok_and(|s| s.success()) {
-                    crate::platform::clipboard::set(&url);
-                }
-            });
-        }
-        Err(_) => crate::platform::clipboard::set(url),
+    {
+        let url = url.to_owned();
+        std::thread::spawn(move || {
+            if !native(std::ffi::OsStr::new(&url)) {
+                crate::platform::clipboard::set(&url);
+            }
+        });
     }
 }
 
@@ -81,24 +84,94 @@ fn open_folder_native(path: &std::path::Path) {
         crate::log_warn!("url", "could not create {}: {e}", path.display());
         return;
     }
-    let _ = native(path.as_os_str());
+    let path = path.to_owned();
+    std::thread::spawn(move || native(path.as_os_str()));
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-fn native(url: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::process::Child> {
-    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
-        ("open", &[])
-    } else if cfg!(target_os = "windows") {
-        ("cmd", &["/C", "start", ""])
-    } else {
-        ("xdg-open", &[])
-    };
-    std::process::Command::new(program)
-        .args(args)
-        .arg(url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+fn native(target: &std::ffi::OsStr) -> bool {
+    #[cfg(windows)]
+    {
+        shell::open(target)
+    }
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+}
+
+#[cfg(windows)]
+mod shell {
+    use std::ffi::{OsStr, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    const SW_SHOWNORMAL: i32 = 1;
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(reserved: *const c_void, flags: u32) -> i32;
+        fn CoUninitialize();
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            window: *mut c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> *mut c_void;
+    }
+
+    fn wide(text: &OsStr) -> Option<Vec<u16>> {
+        let mut out: Vec<u16> = text.encode_wide().collect();
+        if out.contains(&0) {
+            return None;
+        }
+        out.push(0);
+        Some(out)
+    }
+
+    pub(super) fn open(target: &OsStr) -> bool {
+        let (Some(operation), Some(target)) = (wide(OsStr::new("open")), wide(target)) else {
+            return false;
+        };
+        let com = unsafe {
+            CoInitializeEx(
+                ptr::null(),
+                COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+            )
+        };
+        let result = unsafe {
+            ShellExecuteW(
+                ptr::null_mut(),
+                operation.as_ptr(),
+                target.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if com >= 0 {
+            unsafe { CoUninitialize() };
+        }
+        result as isize > 32
+    }
 }
 
 #[cfg(test)]
@@ -113,5 +186,9 @@ mod tests {
         assert!(!is_web_url("javascript:alert(1)"));
         assert!(!is_web_url("https://example.com/a b"));
         assert!(!is_web_url("https://example.com/\na"));
+        assert!(is_web_url("https://example.com/?a=1&b=2"));
+        for c in ['"', '<', '>', '\\', '^', '`', '{', '|', '}'] {
+            assert!(!is_web_url(&format!("https://example.com/a{c}b")), "{c}");
+        }
     }
 }

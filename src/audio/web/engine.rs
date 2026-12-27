@@ -5,16 +5,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use parking_lot::Mutex;
 
 use super::js;
-use super::store::Sounds;
+use super::store::{Sounds, Source};
 use crate::audio::SoundCategory;
-use crate::audio::voice::{MAX_VOICES, PAN_RADIUS};
+use crate::audio::subset::Set;
+use crate::audio::voice::{MAX_VOICES, PAN_RADIUS, Tag, held_gain, rate, reloaded, stops};
 pub(in crate::audio) use crate::audio::voice::{Place, Play, StartLoop};
 
 const PAN_STRENGTH: f32 = 0.41;
 
 const SHOT_IDS: u64 = 1 << 52;
-
-type Tag = (&'static str, SoundCategory);
 
 struct Held {
     entry_volume: f32,
@@ -28,12 +27,11 @@ struct Held {
 
 impl Held {
     fn gain(&self, category: SoundCategory) -> f32 {
-        let volume = (self.volume * self.entry_volume).clamp(0.0, 1.0);
-        volume * crate::audio::bus_gain(category) * self.attenuation
+        held_gain(self.volume, self.entry_volume, category, self.attenuation)
     }
 
     fn rate(&self) -> f32 {
-        (self.pitch * self.entry_pitch).clamp(0.5, 2.0)
+        rate(self.pitch, self.entry_pitch)
     }
 
     fn push(&self, id: u64, category: SoundCategory) {
@@ -61,6 +59,25 @@ struct State {
     next_shot: u64,
 }
 
+impl State {
+    fn forget(&mut self, id: u64) -> bool {
+        let Some(voice) = self.voices.remove(&id) else {
+            return false;
+        };
+        if voice.held.is_none() {
+            self.shots -= 1;
+        }
+        voice.over();
+        true
+    }
+
+    fn drop_voice(&mut self, id: u64) {
+        if self.forget(id) {
+            js::mc_audio_stop(id as f64);
+        }
+    }
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn pan(relative: Option<[f32; 3]>) -> f32 {
@@ -73,11 +90,52 @@ fn ensure(sounds: &Sounds, key: &str) -> bool {
     if js::mc_audio_known(key) {
         return true;
     }
-    let Some(bytes) = sounds.read(key) else {
-        crate::log_warn_once!("audio", "no such sound in the set: {key}");
-        return false;
-    };
-    js::mc_audio_load(key, &bytes)
+    match sounds.read(key) {
+        Some(Source::Bytes(bytes)) => js::mc_audio_load(key, &bytes),
+        Some(Source::Stored(hash)) => js::mc_audio_load_stored(key, hash),
+        None => {
+            crate::log_warn_once!("audio", "no such sound in the set: {key}");
+            false
+        }
+    }
+}
+
+struct Start {
+    gain: f32,
+    rate: f32,
+    pan: Option<[f32; 3]>,
+    looped: bool,
+    stream: bool,
+}
+
+fn begin(sounds: &Sounds, id: u64, key: &str, start: Start) -> Option<bool> {
+    let Start {
+        gain,
+        rate,
+        pan: to,
+        looped,
+        stream,
+    } = start;
+    let (id, placed) = (id as f64, to.is_some());
+    if stream
+        && !looped
+        && let Some(Source::Stored(hash)) = sounds.read(key)
+    {
+        return Some(js::mc_audio_stream(
+            id,
+            key,
+            hash,
+            gain,
+            rate,
+            pan(to),
+            placed,
+        ));
+    }
+    ensure(sounds, key).then(|| js::mc_audio_start(id, key, gain, rate, pan(to), placed, looped))
+}
+
+pub(in crate::audio) fn running() -> Option<Set> {
+    STATE.lock().as_ref().map(|state| state.sounds.set())
 }
 
 pub(in crate::audio) fn open(sounds: Sounds) {
@@ -90,17 +148,27 @@ pub(in crate::audio) fn open(sounds: Sounds) {
     };
     crate::log_info!(
         "audio",
-        "web audio ready: {} events over {} files (Opus at {} bit/s where the browser could encode it)",
+        "web audio ready: {:?} set, {} events over {} files",
+        sounds.set(),
         defs.len(),
-        sounds.len(),
-        super::compact::BITRATE
+        sounds.len()
     );
-    *STATE.lock() = Some(State {
-        sounds,
-        voices: HashMap::new(),
-        shots: 0,
-        next_shot: SHOT_IDS,
-    });
+    let mut state = STATE.lock();
+    match state.as_mut() {
+        Some(state) => {
+            js::mc_audio_forget();
+            state.sounds = sounds;
+        }
+        None => {
+            *state = Some(State {
+                sounds,
+                voices: HashMap::new(),
+                shots: 0,
+                next_shot: SHOT_IDS,
+            })
+        }
+    }
+    drop(state);
     crate::audio::install_defs(defs);
 }
 
@@ -122,12 +190,7 @@ pub(in crate::audio) fn service() {
         return;
     };
     for id in ended.iter().filter_map(|id| id.as_f64()) {
-        if let Some(voice) = state.voices.remove(&(id as u64)) {
-            if voice.held.is_none() {
-                state.shots -= 1;
-            }
-            voice.over();
-        }
+        state.forget(id as u64);
     }
 }
 
@@ -137,20 +200,18 @@ pub(in crate::audio) fn play(sound: Play) {
     let Some(state) = state.as_mut() else {
         return;
     };
-    if state.shots >= MAX_VOICES || !ensure(&state.sounds, &sound.key) {
+    if state.shots >= MAX_VOICES {
         return;
     }
     let id = state.next_shot;
-    let started = js::mc_audio_start(
-        id as f64,
-        &sound.key,
-        sound.volume,
-        sound.pitch.max(0.01),
-        pan(sound.relative),
-        sound.relative.is_some(),
-        false,
-    );
-    if started {
+    let start = Start {
+        gain: sound.volume,
+        rate: sound.pitch.max(0.01),
+        pan: sound.relative,
+        looped: false,
+        stream: sound.stream,
+    };
+    if begin(&state.sounds, id, &sound.key, start) == Some(true) {
         state.next_shot += 1;
         state.shots += 1;
         state.voices.insert(
@@ -168,21 +229,14 @@ pub(in crate::audio) fn stop(category: Option<SoundCategory>, event: Option<&'st
     let Some(state) = state.as_mut() else {
         return;
     };
-    let hit = |tag: &Tag| category.is_none_or(|c| c == tag.1) && event.is_none_or(|e| e == tag.0);
     let stopped: Vec<u64> = state
         .voices
         .iter()
-        .filter(|(_, voice)| hit(&voice.tag))
+        .filter(|(_, voice)| stops(&voice.tag, category, event))
         .map(|(id, _)| *id)
         .collect();
     for id in stopped {
-        if let Some(voice) = state.voices.remove(&id) {
-            js::mc_audio_stop(id as f64);
-            if voice.held.is_none() {
-                state.shots -= 1;
-            }
-            voice.over();
-        }
+        state.drop_voice(id);
     }
 }
 
@@ -192,10 +246,7 @@ pub(in crate::audio) fn start_loop(start: StartLoop) -> bool {
     let Some(state) = state.as_mut() else {
         return false;
     };
-    let (pan_to, attenuation) = match start.place {
-        None => (None, 1.0),
-        Some(place) => (Some(place.pan), place.attenuation),
-    };
+    let (pan_to, attenuation) = Place::split(start.place);
     let held = Held {
         entry_volume: start.entry_volume,
         entry_pitch: start.entry_pitch,
@@ -209,22 +260,20 @@ pub(in crate::audio) fn start_loop(start: StartLoop) -> bool {
         tag: (start.event, start.category),
         held: Some(held),
     };
-    if !ensure(&state.sounds, &start.key) {
-        voice.over();
-        return true;
-    }
     let Some(held) = &voice.held else {
         return false;
     };
-    let started = js::mc_audio_start(
-        start.id as f64,
-        &start.key,
-        held.gain(start.category),
-        held.rate(),
-        pan(held.pan),
-        held.pan.is_some(),
-        held.live.is_none(),
-    );
+    let how = Start {
+        gain: held.gain(start.category),
+        rate: held.rate(),
+        pan: held.pan,
+        looped: held.live.is_none(),
+        stream: start.stream,
+    };
+    let Some(started) = begin(&state.sounds, start.id, &start.key, how) else {
+        voice.over();
+        return true;
+    };
     if started {
         state.voices.insert(start.id, voice);
     }
@@ -268,13 +317,7 @@ pub(in crate::audio) fn end_loop(id: u64) {
     let Some(state) = state.as_mut() else {
         return;
     };
-    if let Some(voice) = state.voices.remove(&id) {
-        js::mc_audio_stop(id as f64);
-        if voice.held.is_none() {
-            state.shots -= 1;
-        }
-        voice.over();
-    }
+    state.drop_voice(id);
 }
 
 pub(in crate::audio) fn installed_defs() -> Option<String> {
@@ -294,11 +337,5 @@ pub(in crate::audio) fn reload() {
         return;
     };
     js::mc_audio_forget();
-    match build_defs(&state.sounds) {
-        Ok(defs) => {
-            crate::log_info!("audio", "sounds reloaded: {} events", defs.len());
-            crate::audio::install_defs(defs);
-        }
-        Err(e) => crate::log_warn!("audio", "{e}"),
-    }
+    reloaded(build_defs(&state.sounds));
 }

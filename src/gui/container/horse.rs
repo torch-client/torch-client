@@ -1,6 +1,5 @@
 use super::{
-    GuiState, INV_H, INV_W, InvAction, Layout, Painter, ScreenCtx, SlotStack, Snapshot,
-    dim_background, draw_labels, slots, window_origin,
+    GuiState, InvAction, Layout, Painter, ScreenCtx, SlotStack, Snapshot, close_window, open_window,
 };
 
 pub fn draw(
@@ -12,9 +11,7 @@ pub fn draw(
     out: &mut Vec<InvAction>,
 ) -> Option<SlotStack> {
     let layout = Layout::Horse(columns);
-    let (left, top) = window_origin(layout, ctx);
-    dim_background(p, ctx.vw, ctx.vh);
-    p.blit_sheet("container/horse", 0.0, 0.0, INV_W, INV_H, left, top);
+    let (left, top) = open_window(p, ctx, layout, "container/horse");
 
     if columns > 0 {
         p.sprite_part(
@@ -31,7 +28,5 @@ pub fn draw(
     p.sprite("container/slot", left + 7.0, top + 17.0, 18.0, 18.0);
     p.sprite("container/slot", left + 7.0, top + 35.0, 18.0, 18.0);
 
-    let hovered = slots::panel(p, layout, (left, top), ctx, snap, &mut state.slots, out);
-    draw_labels(p, snap, left, top, INV_H, 8.0);
-    hovered
+    close_window(p, state, ctx, snap, out, layout, (left, top), (8.0, 6.0))
 }

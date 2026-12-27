@@ -5,9 +5,11 @@ use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
 use super::state::{EntityState, TargetBody};
-use super::{Blend, EntityImages};
+use super::{Blend, EntityImages, lit_by};
 use crate::renderer::FrameView;
-use crate::renderer::entity_material::{EntityMaterial, LightMode, Lit, diffuse_lights};
+use crate::renderer::entity_material::{
+    EntityLook, EntityMaterial, EntityMesh, LightMode, diffuse_lights,
+};
 use crate::renderer::lightmap::cell_light;
 use crate::util::mth::rgb_to_linear;
 
@@ -367,13 +369,10 @@ pub(crate) fn sync_beams(
         let Some(texture) = entity_images.tiled(beam.texture, &mut images) else {
             continue;
         };
-        let lit = Lit {
-            tint: [1.0; 4],
-            light: cell_light(&lightmap.current, beam.levels.0, beam.levels.1),
+        let lit = lit_by(
+            cell_light(&lightmap.current, beam.levels.0, beam.levels.1),
             dirs,
-            overlay_alpha: 1.0,
-            overlay_white: false,
-        };
+        );
         let mesh = beam.strip.into_mesh();
         if let Some(node) = beams.nodes.get_mut(shown) {
             if let Some(mut slot) = meshes.get_mut(&node.mesh) {
@@ -401,8 +400,8 @@ pub(crate) fn sync_beams(
             ));
             #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
             let mut spawned = commands.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(material.clone()),
+                EntityMesh(mesh.clone()),
+                EntityLook(material.clone()),
                 Transform::IDENTITY,
                 Visibility::Inherited,
                 NoFrustumCulling,

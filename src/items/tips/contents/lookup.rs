@@ -10,18 +10,7 @@ use azalea_registry::{DataRegistry, Holder};
 use serde_json::Value;
 use simdnbt::owned::NbtCompound;
 
-pub(super) fn registry_entry<'a>(
-    registries: &'a RegistryHolder,
-    registry: &str,
-    protocol_id: u32,
-) -> Option<(&'a Identifier, Option<&'a NbtCompound>)> {
-    let (name, data) = registries
-        .extra
-        .get(&Identifier::new(registry))?
-        .map
-        .get_index(protocol_id as usize)?;
-    Some((name, (!data.is_empty()).then_some(data)))
-}
+pub(super) use crate::entities::render::humanoid::trim::registry_entry;
 
 pub(super) fn registry_entry_by_key<'a>(
     registries: &'a RegistryHolder,

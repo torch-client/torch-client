@@ -11,7 +11,7 @@ use azalea_registry::builtin::ItemKind;
 use azalea_world::WorldName;
 
 use crate::client::tick_rate::WorldTick;
-use crate::client::tracking::{EntityAttributes, attributes, equipment};
+use crate::client::tracking::equipment;
 use crate::items::consume::Consumption;
 use crate::play::emit::{self, Viewer};
 use crate::session::{ItemUseEmit, ParticleEmit, SharedMutex, SideMutex};
@@ -76,7 +76,7 @@ pub(crate) fn emit_local(
         return;
     };
     let emit = ItemUseEmit {
-        item: kind.to_str().trim_start_matches("minecraft:"),
+        item: crate::util::identifier::item_path(kind),
         eye: [pos.x, pos.y + f64::from(eye_height), pos.z],
         x_rot,
         y_rot,
@@ -112,7 +112,6 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
     let uses = uses.get_or_insert_with(HashMap::new);
 
     let equipment = equipment().lock().unwrap();
-    let attributes = attributes().lock().unwrap();
     let ecs = bot.ecs.read();
     let mut emits = Vec::new();
     for (name, pos, dims, look, id, using, off_hand, local) in query.iter(&ecs) {
@@ -147,10 +146,9 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
             && consume.should_emit(usage.remaining)
             && viewer.near(**pos)
         {
-            let scale = EntityAttributes::of(&attributes, id.0).scale();
             emits.push(ItemUseEmit {
                 item: held,
-                eye: [pos.x, pos.y + f64::from(dims.eye_height * scale), pos.z],
+                eye: [pos.x, pos.y + f64::from(dims.eye_height), pos.z],
                 x_rot: look.x_rot(),
                 y_rot: look.y_rot(),
                 count: USE_TICK_PARTICLES,
@@ -159,7 +157,6 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
         usage.remaining -= 1;
     }
     drop(ecs);
-    drop(attributes);
     drop(equipment);
 
     let tick = *tick;

@@ -77,13 +77,7 @@ pub(super) fn image_type(ty: &str) -> bool {
 }
 
 pub(super) fn image_names(tokens: &[Token]) -> Vec<String> {
-    let mut names = Vec::new();
-    for (_, ty, name) in lexer::uniform_declarations(tokens) {
-        if image_type(&tokens[ty].text) && !names.contains(&tokens[name].text) {
-            names.push(tokens[name].text.clone());
-        }
-    }
-    names
+    lexer::uniform_names(tokens, image_type)
 }
 
 pub(super) fn bind_images(

@@ -17,6 +17,5 @@
   "ore_miner.home_set": "Home set",
   "ore_miner.home_set_at": "OreMiner: home set at %s %s %s",
   "ore_miner.no_seed_fallback": "OreMiner: Seed Xray has no seed, so the ores come from Xray or OreESP",
-  "ore_miner.no_tool": "OreMiner: no tool in the hotbar gets drops from some of these ores, so they are left",
-  "ore_miner.switched_auto_mine_off": "OreMiner: switched AutoMine off, the two cannot run together"
+  "ore_miner.no_tool": "OreMiner: no tool in the hotbar gets drops from some of these ores, so they are left"
 }

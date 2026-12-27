@@ -1,20 +1,25 @@
+mod hop;
 mod targets;
 pub(crate) mod weapons;
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use azalea::Client;
 use azalea::attack::AttackQueued;
+use azalea::ecs::entity::Entity as AzEntity;
 use azalea::entity::EntityUuid;
 
 use self::targets::find;
 use self::weapons::{Weapon, weapon_of};
+use super::hands::{self, Owner};
 use super::hotbar::held_or_first;
 use super::outline::Outline;
 use super::registry::{Id, kill_aura as setting, options};
 use super::sent::{Look, eye_next_tick, look_at, ray_hits, sent_ray};
+use super::steps::Walker;
 use super::turn::{Shape, SilentTurn};
-use super::{Edge, Phase, Store, roll, store, turn};
+use super::{Edge, Phase, Store, roll_range, store, turn};
 use crate::session::{CameraAim, SharedMutex, SlotStack};
 use crate::util::mth::wrap_degrees;
 
@@ -67,6 +72,9 @@ const BOX_ARGB: u32 = 0x2DFF_5555;
 
 static EDGE: Edge = Edge::new(Id::KillAura);
 
+const PUT_BACK_WAIT: u32 = 10;
+static PUT_BACK: AtomicBool = AtomicBool::new(false);
+
 static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
 struct Run {
@@ -81,6 +89,8 @@ struct Run {
     silent: SilentTurn,
     snap: Option<[f64; 3]>,
     snapped: bool,
+    hop: Option<AzEntity>,
+    hop_wait: u32,
     stuck: u32,
     outline: Outline,
 }
@@ -98,6 +108,8 @@ impl Run {
         silent: SilentTurn::IDLE,
         snap: None,
         snapped: false,
+        hop: None,
+        hop_wait: 0,
         stuck: 0,
         outline: Outline::new(OWNER, false),
     };
@@ -109,6 +121,16 @@ pub fn enabled() -> bool {
 
 pub fn drives_camera() -> bool {
     enabled() && store().choice(setting::ROTATE) == RotateMode::Camera
+}
+
+pub(super) fn keeps_weapon() -> bool {
+    enabled() && store().flag(setting::AUTO_SWITCH) && RUN.lock().unwrap().attacking
+}
+
+pub(crate) fn note_teleport() {
+    if enabled() {
+        PUT_BACK.store(true, Relaxed);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,6 +205,7 @@ pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32,
     let s = store();
     let mut run = RUN.lock().unwrap();
     let fix = s.flag(setting::MOVE_FIX);
+    teleport(bot, s, &mut run);
     match s.choice(setting::ROTATE) {
         RotateMode::Silent => {
             let want = match run.aim {
@@ -225,6 +248,21 @@ pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32,
     }
 }
 
+fn teleport(bot: &Client, s: &Store, run: &mut Run) {
+    if PUT_BACK.swap(false, Relaxed) {
+        run.hop_wait = PUT_BACK_WAIT;
+    }
+    if run.hop_wait > 0 {
+        run.hop_wait -= 1;
+        return;
+    }
+    if let Some(target) = run.hop.take()
+        && hop::hop(bot, target, s.num(setting::RANGE) as f64)
+    {
+        run.hop_wait = (s.num(setting::TELEPORT_DELAY) as u32).saturating_sub(1);
+    }
+}
+
 pub fn tick(bot: &Client, shared: &SharedMutex) {
     pass(bot, shared);
     let target = if enabled() {
@@ -261,7 +299,8 @@ fn pass(bot: &Client, shared: &SharedMutex) {
     }
     run.last_slot = Some(me.selected);
 
-    if super::escape_web::busy() || paused(bot, s, &me) {
+    let now = crate::client::tracking::client_ticks();
+    if hands::taken(Owner::Aura, now, hands::ANY) || paused(bot, s, &me) {
         stop(bot, shared, s, &mut run);
         return;
     }
@@ -320,8 +359,7 @@ fn pass(bot: &Client, shared: &SharedMutex) {
     run.attacking = true;
 
     if run.target != Some(primary.id) {
-        let (lo, hi) = s.range(setting::TURN);
-        run.turn = roll(lo, hi);
+        run.turn = roll_range(s.range(setting::TURN));
         run.target = Some(primary.id);
     }
     let body = primary.body();
@@ -355,11 +393,7 @@ fn pass(bot: &Client, shared: &SharedMutex) {
             .is_some_and(|(origin, dir)| ray_hits(origin, dir, range, primary.min, primary.max));
     let attacked = ready && aimed && !queued;
     if attacked {
-        bot.ecs.write().entity_mut(bot.entity).insert(AttackQueued {
-            target: primary.entity,
-        });
-        crate::play::interaction::swing_attack(bot, shared);
-        crate::play::interaction::note_entity_attack(bot);
+        super::auto_mace::queue_attack(bot, shared, primary.entity);
         run.clock.hit = 0;
         if multi {
             for t in &targets[1..] {
@@ -367,6 +401,12 @@ fn pass(bot: &Client, shared: &SharedMutex) {
             }
         }
     }
+
+    let hops = mode == RotateMode::Snap
+        && s.flag(setting::TELEPORT)
+        && !snapped
+        && Walker::read(bot, shared).is_some();
+    run.hop = hops.then_some(primary.entity);
 
     run.snap = (mode == RotateMode::Snap
         && run.clock.snap_due(pace, me.strength, attacked, snapped))
@@ -382,6 +422,7 @@ fn pass(bot: &Client, shared: &SharedMutex) {
 fn stop(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run) {
     run.aim = None;
     run.snap = None;
+    run.hop = None;
     run.target = None;
     run.outline.clear();
     if !run.attacking {

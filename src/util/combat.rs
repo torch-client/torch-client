@@ -1,11 +1,14 @@
+use azalea::entity::ActiveEffects;
 use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
 use azalea_core::attribute_modifier_operation::AttributeModifierOperation as Op;
 use azalea_core::position::{BlockPos, Vec3};
 use azalea_core::registry_holder::RegistryHolder;
 use azalea_inventory::ItemStack;
 use azalea_inventory::components::{self as comp, EquipmentSlotGroup as Group};
-use azalea_registry::builtin::Attribute;
+use azalea_registry::builtin::{Attribute, MobEffect};
 use azalea_world::ChunkStorage;
+
+use crate::util::mth::lerp_d;
 
 pub(crate) const CRYSTAL_POWER: f32 = 6.0;
 
@@ -13,7 +16,9 @@ pub(crate) const ANCHOR_POWER: f32 = 5.0;
 
 pub(crate) const TNT_MINECART_POWER: f32 = 4.0;
 
-pub(crate) const TNT_MINECART_MAX_POWER: f32 = 8.5;
+pub(crate) const TNT_MINECART_MAX_POWER: f32 = TNT_MINECART_POWER + 1.5 * 3.15;
+
+pub(crate) const TNT_MINECART_MAX_SPEED: f32 = 5.0;
 
 pub(crate) fn blast(power: f32, distance: f64, exposure: f32) -> f32 {
     let reach = power as f64 * 2.0;
@@ -66,16 +71,18 @@ pub(crate) fn seen_percent_with(
     }
 }
 
+const MAX_SEEN_STEPS: f64 = 7.0;
+
 pub(crate) fn seen_points(min: [f64; 3], max: [f64; 3], mut each: impl FnMut(Vec3)) {
-    let xs = 1.0 / ((max[0] - min[0]) * 2.0 + 1.0);
-    let ys = 1.0 / ((max[1] - min[1]) * 2.0 + 1.0);
-    let zs = 1.0 / ((max[2] - min[2]) * 2.0 + 1.0);
+    let step = |i: usize| 1.0 / ((max[i] - min[i]) * 2.0 + 1.0);
+    let (xs, ys, zs) = (step(0), step(1), step(2));
     if xs < 0.0 || ys < 0.0 || zs < 0.0 {
         return;
     }
+    let least = 1.0 / MAX_SEEN_STEPS;
+    let (xs, ys, zs) = (xs.max(least), ys.max(least), zs.max(least));
     let x_offset = (1.0 - (1.0 / xs).floor() * xs) / 2.0;
     let z_offset = (1.0 - (1.0 / zs).floor() * zs) / 2.0;
-    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let mut xx = 0.0;
     while xx <= 1.0 {
         let mut yy = 0.0;
@@ -83,9 +90,9 @@ pub(crate) fn seen_points(min: [f64; 3], max: [f64; 3], mut each: impl FnMut(Vec
             let mut zz = 0.0;
             while zz <= 1.0 {
                 each(Vec3::new(
-                    lerp(xx, min[0], max[0]) + x_offset,
-                    lerp(yy, min[1], max[1]),
-                    lerp(zz, min[2], max[2]) + z_offset,
+                    lerp_d(xx, min[0], max[0]) + x_offset,
+                    lerp_d(yy, min[1], max[1]),
+                    lerp_d(zz, min[2], max[2]) + z_offset,
                 ));
                 zz += zs;
             }
@@ -196,9 +203,10 @@ pub(crate) fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
     after_armor_breach(damage, armor, toughness, 0)
 }
 
+#[allow(clippy::manual_clamp, reason = "clamp panics on these bounds")]
 pub(crate) fn after_armor_breach(damage: f32, armor: f32, toughness: f32, breach: u32) -> f32 {
     let toughness = 2.0 + toughness / 4.0;
-    let real = (armor - damage / toughness).clamp(armor * 0.2, 20.0);
+    let real = (armor - damage / toughness).max(armor * 0.2).min(20.0);
     let fraction = (real / 25.0 - 0.15 * breach as f32).clamp(0.0, 1.0);
     damage * (1.0 - fraction)
 }
@@ -296,11 +304,12 @@ pub(crate) struct Defense {
 }
 
 impl Defense {
+    #[allow(clippy::manual_clamp, reason = "clamp keeps a NaN")]
     pub(crate) fn of(worn: &[Worn; 4], resistance: Option<i32>) -> Defense {
         let sum = |f: fn(&Worn) -> f32| worn.iter().map(f).sum::<f32>();
         Defense {
-            armor: sum(|w| w.armor).floor(),
-            toughness: sum(|w| w.toughness),
+            armor: sum(|w| w.armor).floor().max(0.0).min(30.0),
+            toughness: sum(|w| w.toughness).max(0.0).min(20.0),
             protection: sum(|w| w.protection),
             melee: sum(|w| w.melee),
             resistance,
@@ -354,6 +363,13 @@ pub(crate) fn modifier_total(stack: &ItemStack, worn: Group, attribute: Attribut
         .sum()
 }
 
+pub(crate) fn attack_damage(held: &ItemStack, effects: &ActiveEffects) -> f32 {
+    let level = |e: MobEffect| effects.get_level(e).map_or(0.0, |amp| (amp + 1) as f32);
+    1.0 + modifier_total(held, Group::Mainhand, Attribute::AttackDamage) as f32
+        + 3.0 * level(MobEffect::Strength)
+        - 4.0 * level(MobEffect::Weakness)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,6 +396,31 @@ mod tests {
         assert_eq!(blast(6.0, 12.01, 1.0), 0.0);
         assert_eq!(blast(4.0, 4.0, 1.0), 22.0);
         assert_eq!(blast(6.0, 0.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn oversized_armor_is_capped() {
+        assert!(after_armor_breach(10.0, 500.0, 0.0, 0).is_finite());
+        assert!(after_armor_breach(10.0, f32::NAN, 0.0, 0).is_finite());
+        let mut worn = [Worn::default(); 4];
+        worn[0] = Worn {
+            armor: 500.0,
+            toughness: 500.0,
+            ..Worn::default()
+        };
+        let def = Defense::of(&worn, None);
+        assert_eq!((def.armor, def.toughness), (30.0, 20.0));
+    }
+
+    #[test]
+    fn a_giant_box_has_a_bounded_grid() {
+        let points = |width: f64, height: f64| {
+            let mut n = 0;
+            seen_points([0.0; 3], [width, height, width], |_| n += 1);
+            n
+        };
+        assert_eq!(points(0.6, 1.8), 45);
+        assert!(points(9.6, 28.8) <= 512);
     }
 
     #[test]

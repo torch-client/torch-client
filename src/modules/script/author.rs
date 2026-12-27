@@ -117,8 +117,7 @@ pub fn save(original: Option<&str>, id: &str, src: &str) -> Result<(), String> {
         if changed {
             super::store_disabled(&ids);
         }
-        let world = super::in_world();
-        super::load(world, world);
+        super::load_again();
     });
     problem.map_or(Ok(()), Err)
 }

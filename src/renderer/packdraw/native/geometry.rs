@@ -32,6 +32,11 @@ const _: () = assert!(api::TERRAIN_GROUP == TERRAIN_SET);
 const _: () =
     assert!(api::SLOT_TABLE_BINDING == crate::renderer::terrain_pool::draw::SLOT_TABLE_BINDING);
 const _: () = assert!(api::PACK_QUADS_GROUP == PACK_QUADS_SET);
+#[cfg(feature = "render_lod")]
+const _: () = assert!(
+    api::DISTANT_GROUP == 3,
+    "`group_pipelines` places it fourth"
+);
 const _: () = assert!(api::ORIGIN_ROW == ORIGIN_ROW);
 const _: () = assert!(api::QUAD_ROW == crate::renderer::packvertex::QUAD_ROW);
 const _: () = assert!(api::SLOT_WORDS as usize == size_of::<SlotMeta>() / 16);
@@ -66,6 +71,8 @@ pub(super) struct Geometry {
     pub(super) overlay: Overlay,
     #[cfg(feature = "click_gui")]
     pub(super) esp: super::esp::Esp,
+    #[cfg(feature = "render_lod")]
+    pub(super) distant: BindGroupLayout,
 }
 
 impl Geometry {
@@ -134,6 +141,8 @@ impl Geometry {
             overlay: Overlay::new(device, built)?,
             #[cfg(feature = "click_gui")]
             esp: super::esp::Esp::new(device),
+            #[cfg(feature = "render_lod")]
+            distant: super::distant::group_layout(device),
         })
     }
 }
@@ -218,12 +227,16 @@ fn segment(stage: Stage) -> Segment {
 pub(super) struct GroupPipelines {
     pub(super) terrain: Vec<(u32, RenderPipeline)>,
     pub(super) entities: [Option<(RenderPipeline, RenderPipeline)>; EntityKind::COUNT],
+    #[cfg(feature = "render_lod")]
+    pub(super) distant: Option<RenderPipeline>,
 }
 
 pub(super) struct GroupLayouts<'a> {
     pub(super) globals: &'a BindGroupLayout,
     pub(super) terrain: &'a BindGroupLayout,
     pub(super) quads: &'a BindGroupLayout,
+    #[cfg(feature = "render_lod")]
+    pub(super) distant: &'a BindGroupLayout,
 }
 
 pub(super) fn reversed(compare: CompareFunction) -> CompareFunction {
@@ -269,9 +282,9 @@ pub(super) fn group_pipelines(
         .iter()
         .map(|(id, value)| (id.as_str(), *value))
         .collect();
-    let pipeline_layout = |groups: &[&BindGroupLayout]| {
+    let pipeline_layout = |groups: &[Option<&BindGroupLayout>]| {
         let groups: Vec<Option<&wgpu::BindGroupLayout>> =
-            groups.iter().map(|l| Some(&***l)).collect();
+            groups.iter().map(|l| l.map(|l| &**l)).collect();
         device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&pipeline_label(
                 generation,
@@ -281,8 +294,12 @@ pub(super) fn group_pipelines(
             immediate_size: 0,
         })
     };
-    let terrain_layout = pipeline_layout(&[layouts.globals, layouts.terrain, layouts.quads]);
-    let mesh_layout = pipeline_layout(&[layouts.globals]);
+    let terrain_layout = pipeline_layout(&[
+        Some(layouts.globals),
+        Some(layouts.terrain),
+        Some(layouts.quads),
+    ]);
+    let mesh_layout = pipeline_layout(&[Some(layouts.globals)]);
     let targets = |blend: Option<BlendState>| -> Vec<Option<ColorTargetState>> {
         group
             .writes
@@ -412,5 +429,23 @@ pub(super) fn group_pipelines(
             Draws::Nothing => {}
         }
     }
-    GroupPipelines { terrain, entities }
+    #[cfg(feature = "render_lod")]
+    let distant = (group.group == Group::Opaque).then(|| {
+        make(Draw {
+            label: pipeline_label(generation, format_args!("native distant terrain")),
+            layout: &pipeline_layout(&[Some(layouts.globals), None, None, Some(layouts.distant)]),
+            vertex: api::DISTANT_VERTEX,
+            fragment: api::DISTANT_FRAGMENT,
+            buffers: super::distant::vertex_layouts(),
+            primitive: primitive(PrimitiveTopology::TriangleList, Some(Face::Back)),
+            depth: Some((true, CompareFunction::GreaterEqual)),
+            blend: None,
+        })
+    });
+    GroupPipelines {
+        terrain,
+        entities,
+        #[cfg(feature = "render_lod")]
+        distant,
+    }
 }

@@ -256,15 +256,19 @@ impl World {
     }
 
     pub(crate) fn error(&self) -> String {
-        let mut buf = vec![0u8; 512];
-        let len = unsafe { (self.api.error)(self.ptr.as_ptr(), buf.as_mut_ptr(), buf.len()) };
-        if len > buf.len() {
-            buf.resize(len, 0);
-            unsafe { (self.api.error)(self.ptr.as_ptr(), buf.as_mut_ptr(), buf.len()) };
-        }
-        buf.truncate(len);
-        String::from_utf8_lossy(&buf).into_owned()
+        read_text(|buf, len| unsafe { (self.api.error)(self.ptr.as_ptr(), buf, len) })
     }
+}
+
+fn read_text(call: impl Fn(*mut u8, usize) -> usize) -> String {
+    let mut buf = vec![0u8; 512];
+    let len = call(buf.as_mut_ptr(), buf.len());
+    if len > buf.len() {
+        buf.resize(len, 0);
+        call(buf.as_mut_ptr(), buf.len());
+    }
+    buf.truncate(len);
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 impl Drop for World {
@@ -327,15 +331,7 @@ impl Locator {
     }
 
     pub(crate) fn error(&self) -> String {
-        let mut buf = vec![0u8; 512];
-        let len =
-            unsafe { (self.api.locator_error)(self.ptr.as_ptr(), buf.as_mut_ptr(), buf.len()) };
-        if len > buf.len() {
-            buf.resize(len, 0);
-            unsafe { (self.api.locator_error)(self.ptr.as_ptr(), buf.as_mut_ptr(), buf.len()) };
-        }
-        buf.truncate(len);
-        String::from_utf8_lossy(&buf).into_owned()
+        read_text(|buf, len| unsafe { (self.api.locator_error)(self.ptr.as_ptr(), buf, len) })
     }
 }
 

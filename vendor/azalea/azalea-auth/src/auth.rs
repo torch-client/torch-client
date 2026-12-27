@@ -534,6 +534,10 @@ pub async fn check_ownership(
 pub enum GetProfileError {
     #[error("Http error: {0}")]
     Http(#[from] crate::HttpError),
+    #[error("The account has no Minecraft: Java Edition profile")]
+    NoProfile,
+    #[error("api.minecraftservices.com answered with HTTP status {0}")]
+    Status(u16),
 }
 
 pub async fn get_profile(
@@ -544,9 +548,13 @@ pub async fn get_profile(
         .get("https://api.minecraftservices.com/minecraft/profile")
         .header("Authorization", format!("Bearer {minecraft_access_token}"))
         .send()
-        .await?
-        .json::<ProfileResponse>()
         .await?;
+    match res.status().as_u16() {
+        200..=299 => {}
+        404 => return Err(GetProfileError::NoProfile),
+        status => return Err(GetProfileError::Status(status)),
+    }
+    let res = res.json::<ProfileResponse>().await?;
     trace!("{:?}", res);
 
     Ok(res)

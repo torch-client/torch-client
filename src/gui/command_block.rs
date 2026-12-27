@@ -10,7 +10,7 @@ use crate::session::{
     CommandBlockData, CommandBlockMode as Mode, CommandBlockOpen, CommandBlockUpdate, SharedMutex,
 };
 
-const MAX_COMMAND: usize = 32500;
+const MAX_COMMAND: usize = 32767;
 
 const BOX_W: f32 = 300.0;
 const PREVIOUS_W: f32 = 276.0;

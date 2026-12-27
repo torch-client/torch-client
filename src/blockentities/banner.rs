@@ -64,6 +64,10 @@ pub fn model_key(item: &str, layers: &[BannerLayer]) -> String {
     key
 }
 
+pub fn draws_layers(id: &str) -> bool {
+    id == "shield" || (id.ends_with("_banner") && !id.contains([':', '/']))
+}
+
 pub fn key_item(key: &str) -> &str {
     key.split_once(KEY_SEP).map_or(key, |(item, _)| item)
 }

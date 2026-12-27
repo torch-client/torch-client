@@ -7,6 +7,7 @@ use aes::{
     cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, inout::InOutBuf},
 };
 use rand::{TryRng, rngs::SysRng};
+use rsa::{Pkcs1v15Encrypt, PublicKey, pkcs8::DecodePublicKey};
 use sha1::{Digest, Sha1};
 
 #[cfg(feature = "signing")]
@@ -42,7 +43,20 @@ pub fn digest_data(server_id: &[u8], public_key: &[u8], private_key: &[u8]) -> V
 
 pub fn hex_digest(digest: &[u8]) -> String {
 
-    num_bigint::BigInt::from_signed_bytes_be(digest).to_str_radix(16)
+    let negative = digest.first().is_some_and(|b| b & 0x80 != 0);
+    let mut magnitude = digest.to_vec();
+    if negative {
+        let mut carry = true;
+        for byte in magnitude.iter_mut().rev() {
+            (*byte, carry) = (!*byte).overflowing_add(carry as u8);
+        }
+    }
+    let hex: String = magnitude.iter().map(|b| format!("{b:02x}")).collect();
+    match hex.trim_start_matches('0') {
+        "" => "0".to_owned(),
+        hex if negative => format!("-{hex}"),
+        hex => hex.to_owned(),
+    }
 }
 
 #[derive(Debug)]
@@ -55,8 +69,12 @@ pub struct EncryptResult {
 pub fn encrypt(public_key: &[u8], challenge: &[u8]) -> Result<EncryptResult, String> {
     let secret_key = generate_secret_key();
 
-    let encrypted_public_key: Vec<u8> = rsa_public_encrypt_pkcs1::encrypt(public_key, &secret_key)?;
-    let encrypted_challenge: Vec<u8> = rsa_public_encrypt_pkcs1::encrypt(public_key, challenge)?;
+    let public_key = PublicKey::from_public_key_der(public_key).map_err(|e| e.to_string())?;
+    let encrypt_with_key = |message: &[u8]| {
+        public_key.encrypt(&mut SysRng, Pkcs1v15Encrypt, message).map_err(|e| e.to_string())
+    };
+    let encrypted_public_key = encrypt_with_key(&secret_key)?;
+    let encrypted_challenge = encrypt_with_key(challenge)?;
 
     Ok(EncryptResult {
         secret_key,

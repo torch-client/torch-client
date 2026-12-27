@@ -37,12 +37,11 @@ pub fn vex_layer() -> LayerDef {
         Grow::all(-0.1),
         PartPose::offset(1.75, 0.25, 0.0),
     );
-    body.child(
+    body.part_mirror(
         "left_wing",
-        CubeList::new()
-            .tex_offs(16, 14)
-            .mirror()
-            .add_box(0.0, 0.0, 0.0, 0.0, 5.0, 8.0),
+        (16, 14),
+        [0.0, 0.0, 0.0, 0.0, 5.0, 8.0],
+        Grow::NONE,
         PartPose::offset(0.5, 1.0, 1.0),
     );
     body.part(
@@ -55,9 +54,7 @@ pub fn vex_layer() -> LayerDef {
 }
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[model.id("head")].look(st);
 
     let moving_arm_z_bob = (st.age_ticks * 5.5 * DEG_TO_RAD).cos() * 0.1;
     let right_arm = model.id("right_arm");
@@ -68,13 +65,14 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
     let body = model.id("body");
     if st.extras.charging {
         parts[body].x_rot = 0.0;
-        set_arms_charging(
-            model,
-            parts,
+        let mut hands = [
             !st.extras.main_hand.is_empty(),
             !st.extras.off_hand.is_empty(),
-            moving_arm_z_bob,
-        );
+        ];
+        if st.extras.left_handed {
+            hands.swap(0, 1);
+        }
+        set_arms_charging(model, parts, hands[0], hands[1], moving_arm_z_bob);
     } else {
         parts[body].x_rot = 0.157_079_64;
     }

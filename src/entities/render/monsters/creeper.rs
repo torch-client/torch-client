@@ -23,6 +23,8 @@ pub fn register(registry: &mut Registry) {
         .with_root(root)
         .with_visible(is_powered)
         .with_blend(Blend::Additive)
+        .without_hurt_overlay()
+        .with_tint(super::swirl_tint)
         .ignoring_invisibility(),
     );
 }

@@ -382,6 +382,7 @@ pub fn start(username: Option<String>, address: Option<String>) -> eyre::Result<
     run(platform::cli::Args {
         username,
         address,
+        profile: None,
         access_token: None,
     })
 }
@@ -457,7 +458,10 @@ pub(crate) fn finish_and_exit() -> ! {
         None => step("no AndroidApp to finish"),
     }
     std::thread::sleep(std::time::Duration::from_millis(100));
-    std::process::exit(0);
+    unsafe extern "C" {
+        fn _exit(status: core::ffi::c_int) -> !;
+    }
+    unsafe { _exit(0) }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -527,6 +531,16 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
     diag::panic_report::install_panic_hook();
     #[cfg(not(target_arch = "wasm32"))]
     diag::session_log::start();
+    #[cfg(feature = "click_gui")]
+    if let Err(e) = modules::profiles::start(args.profile.as_deref()) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        #[cfg(target_arch = "wasm32")]
+        log_warn!("profile", "{e}");
+    }
     client::bot::install_exit_signal_handlers();
     install_crypto_provider();
     let cli_account = authenticate(&args);
@@ -614,6 +628,8 @@ fn run(args: platform::cli::Args) -> eyre::Result<()> {
 
     let shared = Arc::new(SharedMutex::default());
     SHARED.set(shared.clone()).ok();
+    #[cfg(feature = "click_gui")]
+    modules::profiles::warn_read_only(&shared);
     CHUNK_Q
         .set(client::worker::spawn_chunk_workers(shared.clone()))
         .ok();

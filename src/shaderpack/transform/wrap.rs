@@ -40,7 +40,7 @@ pub(super) fn version(tokens: &mut Vec<Token>) {
 }
 
 pub(super) fn epilogue(tokens: &mut Vec<Token>, interface: &Interface, target: &Target) {
-    rename_main(tokens);
+    rename_main(tokens, "iris_main");
 
     let mut out =
         String::from("\n// Inserted by shaderpack::transform.\nvoid main() {\n    iris_main();\n");
@@ -65,18 +65,18 @@ pub(super) fn epilogue(tokens: &mut Vec<Token>, interface: &Interface, target: &
     tokens.push(Token::raw(&out));
 }
 
-fn rename_main(tokens: &mut [Token]) {
+pub(super) fn rename_main(tokens: &mut [Token], to: &str) {
     for at in 0..tokens.len() {
         if tokens[at].is_word("main")
             && lexer::next_solid(tokens, at + 1).is_some_and(|next| tokens[next].is_punct('('))
         {
-            tokens[at].text = "iris_main".to_owned();
+            tokens[at].text = to.to_owned();
         }
     }
 }
 
 pub(super) fn vertex_epilogue(tokens: &mut Vec<Token>, upright: bool, begin: &str, end: &str) {
-    rename_main(tokens);
+    rename_main(tokens, "iris_main");
     let flip = if upright {
         ""
     } else {

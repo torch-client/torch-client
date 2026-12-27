@@ -1,7 +1,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::registry::{Id, client_spoof as setting};
-use super::{roll, store};
+use super::{roll_range, store};
 use crate::platform::time::Instant;
 
 const VANILLA: &str = "vanilla";
@@ -43,8 +43,7 @@ pub(crate) fn fake_load(size: impl FnOnce() -> Option<Receiver<Option<u64>>>) ->
     if !s.enabled(Id::ClientSpoof) || !s.flag(setting::FAKE_PACKS) {
         return None;
     }
-    let (lo, hi) = s.range(setting::LOAD_TIME);
-    let rolled = roll(lo, hi);
+    let rolled = roll_range(s.range(setting::LOAD_TIME));
     let size = if rolled > 0.0 && s.flag(setting::SCALE) {
         size()
     } else {
@@ -56,7 +55,7 @@ pub(crate) fn fake_load(size: impl FnOnce() -> Option<Receiver<Option<u64>>>) ->
         total: size.is_none().then_some(rolled),
         size,
         full_mb: s.num(setting::FULL_SIZE),
-        download_share: roll(DOWNLOAD_SHARE.0, DOWNLOAD_SHARE.1),
+        download_share: roll_range(DOWNLOAD_SHARE),
         downloaded: false,
     })
 }

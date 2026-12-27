@@ -3,7 +3,7 @@ use std::path::Path;
 
 use image::RgbaImage;
 
-use crate::items::dispatch::ModelTree;
+use crate::items::dispatch::{Definition, Definitions, ModelTree};
 use crate::items::icons::{ItemIcons, PACK_WIDTH, bake_item_icons};
 use crate::text::{Font, UNIHEX_LAYER_SIDE};
 
@@ -19,9 +19,13 @@ const SERVER_ICON_COLUMNS: usize = 8;
 
 pub const BANNER_ICON_PX: u32 = crate::items::icons::MODEL_ICON;
 
-pub const BANNER_ICON_SLOTS: usize = 8;
+pub const BANNER_ICON_SLOTS: usize = if cfg!(target_arch = "wasm32") {
+    40
+} else {
+    128
+};
 
-const BANNER_ICON_COLUMNS: usize = 4;
+const BANNER_ICON_COLUMNS: usize = if cfg!(target_arch = "wasm32") { 8 } else { 16 };
 
 pub const PLAYER_FACE_SLOTS: usize = 80;
 
@@ -149,8 +153,7 @@ pub struct GuiAtlas {
     sheets: HashMap<String, Region>,
     items: HashMap<String, Vec<(u32, Region, bool)>>,
     icon_page_h: u32,
-    item_trees: std::collections::HashMap<String, ModelTree>,
-    font_origin: (u32, u32),
+    item_definitions: std::sync::Arc<Definitions>,
     server_icons: ReservedGrid,
     banner_icons: ReservedGrid,
     player_faces: ReservedGrid,
@@ -190,7 +193,15 @@ impl GuiAtlas {
     }
 
     pub fn item_tree(&self, id: &str) -> Option<&ModelTree> {
-        self.item_trees.get(id)
+        self.item_definition(id).map(|definition| &*definition.tree)
+    }
+
+    pub fn item_definition(&self, id: &str) -> Option<&Definition> {
+        self.item_definitions.get(id)
+    }
+
+    pub(crate) fn item_definitions(&self) -> std::sync::Arc<Definitions> {
+        self.item_definitions.clone()
     }
 
     pub fn banner_icon(&self, slot: usize) -> Option<Region> {
@@ -232,8 +243,8 @@ impl GuiAtlas {
 
     pub fn glyph_region(&self, rect: [u32; 4]) -> Region {
         Region {
-            x: self.font_origin.0 + rect[0],
-            y: self.font_origin.1 + rect[1],
+            x: rect[0],
+            y: rect[1],
             w: rect[2],
             h: rect[3],
         }
@@ -244,11 +255,7 @@ impl GuiAtlas {
         let page = &font_pixels.pages;
         let (w, h) = (page.width(), page.height());
         let mut image = RgbaImage::new(w.max(1), h + 1);
-        for y in 0..h {
-            for x in 0..w {
-                image.put_pixel(x, y, *page.get_pixel(x, y));
-            }
-        }
+        blit(&mut image, page, 0, 0);
         image.put_pixel(0, h, image::Rgba([255, 255, 255, 255]));
 
         GuiAtlas {
@@ -263,8 +270,7 @@ impl GuiAtlas {
             sheets: HashMap::new(),
             items: HashMap::new(),
             icon_page_h: 0,
-            item_trees: std::collections::HashMap::new(),
-            font_origin: (0, 0),
+            item_definitions: Default::default(),
             server_icons: SERVER_ICON_GRID,
             banner_icons: BANNER_ICON_GRID,
             player_faces: PLAYER_FACE_GRID,
@@ -351,167 +357,43 @@ struct Sheet {
     h: u32,
 }
 
+const fn sheet(key: &'static str, w: u32, h: u32) -> Sheet {
+    Sheet { key, w, h }
+}
+
 const SHEETS: &[Sheet] = &[
-    Sheet {
-        key: "container/generic_54",
-        w: 176,
-        h: 222,
-    },
-    Sheet {
-        key: "container/inventory",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/crafting_table",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/furnace",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/blast_furnace",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/smoker",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/creative_inventory/tab_items",
-        w: 195,
-        h: 136,
-    },
-    Sheet {
-        key: "container/creative_inventory/tab_item_search",
-        w: 195,
-        h: 136,
-    },
-    Sheet {
-        key: "container/creative_inventory/tab_inventory",
-        w: 195,
-        h: 136,
-    },
-    Sheet {
-        key: "container/enchanting_table",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/grindstone",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/loom",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/stonecutter",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/cartography_table",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/smithing",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/anvil",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/brewing_stand",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/hopper",
-        w: 176,
-        h: 133,
-    },
-    Sheet {
-        key: "container/shulker_box",
-        w: 176,
-        h: 167,
-    },
-    Sheet {
-        key: "container/dispenser",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/crafter",
-        w: 176,
-        h: 166,
-    },
-    Sheet {
-        key: "container/beacon",
-        w: 230,
-        h: 219,
-    },
-    Sheet {
-        key: "container/villager",
-        w: 276,
-        h: 166,
-    },
-    Sheet {
-        key: crate::gui::gamemode_switcher::SHEET,
-        w: 125,
-        h: 75,
-    },
-    Sheet {
-        key: "book",
-        w: 192,
-        h: 192,
-    },
-    Sheet {
-        key: "recipe_book",
-        w: 148,
-        h: 167,
-    },
-    Sheet {
-        key: "advancements/window",
-        w: 252,
-        h: 140,
-    },
-    Sheet {
-        key: "advancements/backgrounds/stone",
-        w: 16,
-        h: 16,
-    },
-    Sheet {
-        key: "advancements/backgrounds/nether",
-        w: 16,
-        h: 16,
-    },
-    Sheet {
-        key: "advancements/backgrounds/end",
-        w: 16,
-        h: 16,
-    },
-    Sheet {
-        key: "advancements/backgrounds/adventure",
-        w: 16,
-        h: 16,
-    },
-    Sheet {
-        key: "advancements/backgrounds/husbandry",
-        w: 16,
-        h: 16,
-    },
+    sheet("container/generic_54", 176, 222),
+    sheet("container/inventory", 176, 166),
+    sheet("container/crafting_table", 176, 166),
+    sheet("container/furnace", 176, 166),
+    sheet("container/blast_furnace", 176, 166),
+    sheet("container/smoker", 176, 166),
+    sheet("container/creative_inventory/tab_items", 195, 136),
+    sheet("container/creative_inventory/tab_item_search", 195, 136),
+    sheet("container/creative_inventory/tab_inventory", 195, 136),
+    sheet("container/enchanting_table", 176, 166),
+    sheet("container/grindstone", 176, 166),
+    sheet("container/loom", 176, 166),
+    sheet("container/stonecutter", 176, 166),
+    sheet("container/cartography_table", 176, 166),
+    sheet("container/smithing", 176, 166),
+    sheet("container/anvil", 176, 166),
+    sheet("container/brewing_stand", 176, 166),
+    sheet("container/hopper", 176, 133),
+    sheet("container/shulker_box", 176, 167),
+    sheet("container/dispenser", 176, 166),
+    sheet("container/crafter", 176, 166),
+    sheet("container/beacon", 230, 219),
+    sheet("container/villager", 276, 166),
+    sheet(crate::gui::gamemode_switcher::SHEET, 125, 75),
+    sheet("book", 192, 192),
+    sheet("recipe_book", 148, 167),
+    sheet("advancements/window", 252, 140),
+    sheet("advancements/backgrounds/stone", 16, 16),
+    sheet("advancements/backgrounds/nether", 16, 16),
+    sheet("advancements/backgrounds/end", 16, 16),
+    sheet("advancements/backgrounds/adventure", 16, 16),
+    sheet("advancements/backgrounds/husbandry", 16, 16),
 ];
 
 pub const MISSING_TEXTURE: &str = "missingno";
@@ -538,169 +420,85 @@ struct Extra {
 
 pub const GLINT_SPRITE: &str = "enchanted_glint";
 
+const fn extra(key: &'static str, path: &'static str, size: (u32, u32)) -> Extra {
+    Extra {
+        key,
+        path,
+        alt_path: None,
+        size,
+        crop_h: None,
+        nearest: true,
+        scaling: Scaling::Stretch,
+    }
+}
+
 const EXTRAS: &[Extra] = &[
     Extra {
-        key: "menu_background",
-        path: "gui/menu_background.png",
-        alt_path: None,
-        size: (32, 32),
-        crop_h: None,
-        nearest: true,
         scaling: Scaling::Tile { w: 32, h: 32 },
+        ..extra("menu_background", "gui/menu_background.png", (32, 32))
     },
     Extra {
-        key: "menu_list_background",
-        path: "gui/menu_list_background.png",
-        alt_path: None,
-        size: (32, 32),
-        crop_h: None,
-        nearest: true,
         scaling: Scaling::Tile { w: 32, h: 32 },
+        ..extra(
+            "menu_list_background",
+            "gui/menu_list_background.png",
+            (32, 32),
+        )
     },
     Extra {
-        key: "header_separator",
-        path: "gui/header_separator.png",
-        alt_path: None,
-        size: (32, 2),
-        crop_h: None,
-        nearest: true,
         scaling: Scaling::Tile { w: 32, h: 2 },
+        ..extra("header_separator", "gui/header_separator.png", (32, 2))
     },
     Extra {
-        key: "footer_separator",
-        path: "gui/footer_separator.png",
-        alt_path: None,
-        size: (32, 2),
-        crop_h: None,
-        nearest: true,
         scaling: Scaling::Tile { w: 32, h: 2 },
+        ..extra("footer_separator", "gui/footer_separator.png", (32, 2))
     },
     Extra {
-        key: "title/minecraft",
-        path: "gui/title/minecraft.png",
-        alt_path: None,
-        size: (256, 64),
         crop_h: Some(44),
-        nearest: true,
-        scaling: Scaling::Stretch,
+        ..extra("title/minecraft", "gui/title/minecraft.png", (256, 64))
     },
     Extra {
-        key: "title/edition",
-        path: "gui/title/edition.png",
-        alt_path: None,
-        size: (128, 16),
         crop_h: Some(14),
-        nearest: true,
-        scaling: Scaling::Stretch,
+        ..extra("title/edition", "gui/title/edition.png", (128, 16))
     },
     Extra {
-        key: "unknown_server",
-        path: "misc/unknown_server.png",
-        alt_path: None,
-        size: (32, 32),
-        crop_h: None,
         nearest: false,
-        scaling: Scaling::Stretch,
+        ..extra("unknown_server", "misc/unknown_server.png", (32, 32))
     },
+    extra(
+        "powder_snow_outline",
+        "misc/powder_snow_outline.png",
+        (256, 256),
+    ),
     Extra {
-        key: "powder_snow_outline",
-        path: "misc/powder_snow_outline.png",
-        alt_path: None,
-        size: (256, 256),
-        crop_h: None,
-        nearest: true,
-        scaling: Scaling::Stretch,
-    },
-    Extra {
-        key: "vignette",
-        path: "misc/vignette.png",
-        alt_path: None,
-        size: (256, 256),
-        crop_h: None,
         nearest: false,
-        scaling: Scaling::Stretch,
+        ..extra("vignette", "misc/vignette.png", (256, 256))
     },
     Extra {
-        key: "nausea_overlay",
-        path: "misc/nausea.png",
-        alt_path: None,
-        size: (256, 256),
-        crop_h: None,
         nearest: false,
-        scaling: Scaling::Stretch,
+        ..extra("nausea_overlay", "misc/nausea.png", (256, 256))
     },
+    extra("underwater", "misc/underwater.png", (16, 16)),
     Extra {
-        key: "underwater",
-        path: "misc/underwater.png",
-        alt_path: None,
-        size: (16, 16),
-        crop_h: None,
-        nearest: true,
-        scaling: Scaling::Stretch,
-    },
-    Extra {
-        key: "pumpkin_blur",
-        path: "misc/pumpkinblur.png",
-        alt_path: None,
-        size: (256, 256),
-        crop_h: None,
         nearest: false,
-        scaling: Scaling::Stretch,
+        ..extra("pumpkin_blur", "misc/pumpkinblur.png", (256, 256))
     },
+    extra("spyglass_scope", "misc/spyglass_scope.png", (256, 256)),
+    extra(GLINT_SPRITE, "misc/enchanted_glint_item.png", (128, 128)),
     Extra {
-        key: "spyglass_scope",
-        path: "misc/spyglass_scope.png",
-        alt_path: None,
-        size: (256, 256),
-        crop_h: None,
-        nearest: true,
-        scaling: Scaling::Stretch,
-    },
-    Extra {
-        key: GLINT_SPRITE,
-        path: "misc/enchanted_glint_item.png",
-        alt_path: None,
-        size: (128, 128),
-        crop_h: None,
-        nearest: true,
-        scaling: Scaling::Stretch,
-    },
-    Extra {
-        key: "fire_overlay",
-        path: "block/fire_1.png",
-        alt_path: None,
-        size: (16, 512),
         crop_h: Some(16),
-        nearest: true,
-        scaling: Scaling::Stretch,
+        ..extra("fire_overlay", "block/fire_1.png", (16, 512))
     },
+    extra("portal_overlay", "block/nether_portal.png", (16, 512)),
     Extra {
-        key: "portal_overlay",
-        path: "block/nether_portal.png",
-        alt_path: None,
-        size: (16, 512),
-        crop_h: None,
-        nearest: true,
-        scaling: Scaling::Stretch,
-    },
-    Extra {
-        key: "pack_icon",
-        path: "gui/pack.png",
         alt_path: Some("../../../pack.png"),
-        size: (32, 32),
-        crop_h: None,
         nearest: false,
-        scaling: Scaling::Stretch,
+        ..extra("pack_icon", "gui/pack.png", (32, 32))
     },
     #[cfg(resource_packs)]
     Extra {
-        key: "unknown_pack",
-        path: "misc/unknown_pack.png",
-        alt_path: None,
-        size: (32, 32),
-        crop_h: None,
         nearest: false,
-        scaling: Scaling::Stretch,
+        ..extra("unknown_pack", "misc/unknown_pack.png", (32, 32))
     },
 ];
 
@@ -727,73 +525,9 @@ fn bake_banner_layers(assets: &Path) -> Vec<Entry> {
                 SWATCH.1,
                 image::imageops::FilterType::Triangle,
             );
-            Some(Entry {
-                kind: Kind::Sprite,
-                key: format!("banner/{name}"),
-                image: swatch,
-                scaling: Scaling::Stretch,
-            })
+            Some(Entry::new(Kind::Sprite, format!("banner/{name}"), swatch))
         })
         .collect()
-}
-
-fn load_sga(assets: &Path) -> Option<Entry> {
-    let path = assets.join("textures").join("font").join("ascii_sga.png");
-    let image = crate::platform::assets::open_image(&path).ok()?.to_rgba8();
-    Some(Entry {
-        kind: Kind::Sprite,
-        key: SGA_SPRITE.to_string(),
-        image,
-        scaling: Scaling::Stretch,
-    })
-}
-
-pub const SGA_SPRITE: &str = "font/ascii_sga";
-
-pub const SGA_CELL: f32 = 8.0;
-
-static SGA_ADVANCE: crate::util::reload::Reloadable<[u8; 128]> =
-    crate::util::reload::Reloadable::new(|| {
-        let path = crate::assets_root().join("textures/font/ascii_sga.png");
-        crate::platform::assets::open_image(&path)
-            .map_or([0; 128], |image| sga_advances(&image.to_rgba8()))
-    });
-
-pub(crate) fn reset_sga() {
-    SGA_ADVANCE.reset();
-}
-
-pub fn sga_advance(c: char) -> f32 {
-    let table = SGA_ADVANCE.get();
-    let i = c as usize;
-    if i < table.len() {
-        table[i] as f32
-    } else {
-        0.0
-    }
-}
-
-fn sga_advances(image: &RgbaImage) -> [u8; 128] {
-    let mut out = [0u8; 128];
-    let cell = SGA_CELL as u32;
-    for (i, slot) in out.iter_mut().enumerate() {
-        let (cx, cy) = ((i as u32 % 16) * cell, (i as u32 / 16) * cell);
-        if cx + cell > image.width() || cy + cell > image.height() {
-            continue;
-        }
-        let mut used = 0;
-        for x in 0..cell {
-            for y in 0..cell {
-                if image.get_pixel(cx + x, cy + y)[3] != 0 {
-                    used = x + 1;
-                    break;
-                }
-            }
-        }
-        *slot = if used == 0 { 0 } else { (used + 1) as u8 };
-    }
-    out[b' ' as usize] = 4;
-    out
 }
 
 const DIRT_TILE: u32 = 256;
@@ -881,12 +615,11 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
 
     let mut entries: Vec<Entry> = Vec::new();
 
-    entries.push(Entry {
-        kind: Kind::White,
-        key: String::new(),
-        image: RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 255])),
-        scaling: Scaling::Stretch,
-    });
+    entries.push(Entry::new(
+        Kind::White,
+        "",
+        RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 255])),
+    ));
 
     let sprites_dir = gui_dir.join("sprites");
     let mut sprite_files = Vec::new();
@@ -913,12 +646,11 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         let Ok(img) = crate::platform::assets::open_gui_image(&path) else {
             continue;
         };
-        entries.push(Entry {
-            kind: Kind::Sprite,
-            key: crate::play::mob_effects::sprite(&name),
-            image: img,
-            scaling: Scaling::Stretch,
-        });
+        entries.push(Entry::new(
+            Kind::Sprite,
+            crate::play::mob_effects::sprite(&name),
+            img,
+        ));
     }
 
     for extra in EXTRAS {
@@ -956,31 +688,21 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
             if img.width() < sx + SKIN_HEAD_SIZE || img.height() < SKIN_HEAD_V + SKIN_HEAD_SIZE {
                 continue;
             }
-            entries.push(Entry {
-                kind: Kind::Sprite,
-                key: key.to_string(),
-                image: image::imageops::crop(
-                    &mut img,
-                    sx,
-                    SKIN_HEAD_V,
-                    SKIN_HEAD_SIZE,
-                    SKIN_HEAD_SIZE,
-                )
-                .to_image(),
-                scaling: Scaling::Stretch,
-            });
+            let face =
+                image::imageops::crop(&mut img, sx, SKIN_HEAD_V, SKIN_HEAD_SIZE, SKIN_HEAD_SIZE)
+                    .to_image();
+            entries.push(Entry::new(Kind::Sprite, key, face));
         }
     }
 
     for wood in crate::blockentities::render::sign::WOODS {
         let hanging = textures.join(format!("gui/hanging_signs/{wood}.png"));
         match crate::platform::assets::open_gui_image(&hanging) {
-            Ok(img) => entries.push(Entry {
-                kind: Kind::Sprite,
-                key: crate::gui::sign_edit::hanging_sprite(wood),
-                image: img,
-                scaling: Scaling::Stretch,
-            }),
+            Ok(img) => entries.push(Entry::new(
+                Kind::Sprite,
+                crate::gui::sign_edit::hanging_sprite(wood),
+                img,
+            )),
             Err(_) => crate::log_warn!("atlas", "gui: missing {}", hanging.display()),
         }
         let plain = textures.join(format!("gui/signs/{wood}.png"));
@@ -992,18 +714,16 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         let k = (img.width() / width).max(1);
         let rows = (crate::gui::sign_edit::WALL_SIGN_ROWS * k).min(img.height());
         let wall = image::imageops::crop_imm(&img, 0, 0, img.width(), rows).to_image();
-        entries.push(Entry {
-            kind: Kind::Sprite,
-            key: crate::gui::sign_edit::standing_sprite(wood),
-            image: img,
-            scaling: Scaling::Stretch,
-        });
-        entries.push(Entry {
-            kind: Kind::Sprite,
-            key: crate::gui::sign_edit::wall_sprite(wood),
-            image: wall,
-            scaling: Scaling::Stretch,
-        });
+        entries.push(Entry::new(
+            Kind::Sprite,
+            crate::gui::sign_edit::standing_sprite(wood),
+            img,
+        ));
+        entries.push(Entry::new(
+            Kind::Sprite,
+            crate::gui::sign_edit::wall_sprite(wood),
+            wall,
+        ));
     }
 
     for sheet in SHEETS {
@@ -1018,87 +738,44 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         } else {
             image::imageops::crop(&mut img, 0, 0, w, h).to_image()
         };
-        entries.push(Entry {
-            kind: Kind::Sheet,
-            key: sheet.key.to_string(),
-            image,
-            scaling: Scaling::Stretch,
-        });
+        entries.push(Entry::new(Kind::Sheet, sheet.key, image));
     }
-    entries.push(Entry {
-        kind: Kind::Sheet,
-        key: MISSING_TEXTURE.to_string(),
-        image: missing_texture(),
-        scaling: Scaling::Stretch,
-    });
+    entries.push(Entry::new(Kind::Sheet, MISSING_TEXTURE, missing_texture()));
 
     entries.extend(bake_banner_layers(assets));
 
-    entries.push(Entry {
-        kind: Kind::Sheet,
-        key: crate::renderer::maps::DECORATION_ATLAS.to_string(),
-        image: crate::renderer::maps::decoration_pixels(assets),
-        scaling: Scaling::Stretch,
-    });
+    entries.push(Entry::new(
+        Kind::Sheet,
+        crate::renderer::maps::DECORATION_ATLAS,
+        crate::renderer::maps::decoration_pixels(assets),
+    ));
 
-    if let Some(sga) = load_sga(assets) {
-        entries.push(sga);
+    let (mut font, font_pixels) = Font::load(assets);
+    let unihex = font_pixels.unihex;
+    entries.push(Entry::new(Kind::Font, "", font_pixels.pages));
+    for (base, page) in font_pixels.extra {
+        entries.push(Entry::new(Kind::FontPage { base, shift: 0 }, "", page));
     }
 
-    let (font, font_pixels) = Font::load(assets);
-    let unihex = font_pixels.unihex;
-    entries.push(Entry {
-        kind: Kind::Font,
-        key: String::new(),
-        image: font_pixels.pages,
-        scaling: Scaling::Stretch,
-    });
+    entries.push(Entry::new(Kind::ServerIcons, "", SERVER_ICON_GRID.blank()));
 
-    entries.push(Entry {
-        kind: Kind::ServerIcons,
-        key: String::new(),
-        image: SERVER_ICON_GRID.blank(),
-        scaling: Scaling::Stretch,
-    });
-
-    entries.push(Entry {
-        kind: Kind::BannerIcons,
-        key: String::new(),
-        image: BANNER_ICON_GRID.blank(),
-        scaling: Scaling::Stretch,
-    });
+    entries.push(Entry::new(Kind::BannerIcons, "", BANNER_ICON_GRID.blank()));
 
     #[cfg(feature = "skins")]
-    {
-        entries.push(Entry {
-            kind: Kind::PlayerFaces,
-            key: String::new(),
-            image: PLAYER_FACE_GRID.blank(),
-            scaling: Scaling::Stretch,
-        });
-    }
+    entries.push(Entry::new(Kind::PlayerFaces, "", PLAYER_FACE_GRID.blank()));
 
     #[cfg(all(feature = "mobile_ui", feature = "asset_download"))]
-    entries.push(Entry {
-        kind: Kind::TouchArt,
-        key: String::new(),
-        image: RgbaImage::new(TOUCH_ART_W, TOUCH_ART_H),
-        scaling: Scaling::Stretch,
-    });
+    entries.push(Entry::new(
+        Kind::TouchArt,
+        "",
+        RgbaImage::new(TOUCH_ART_W, TOUCH_ART_H),
+    ));
 
     let icons: ItemIcons = bake_item_icons(assets);
     let icon_map = icons.map;
-    let item_trees = icons.trees;
+    let item_definitions = std::sync::Arc::new(icons.definitions);
     let (icon_pages, icon_page_h) = (icons.pages, icons.page_h);
-    entries.push(Entry {
-        kind: Kind::Items,
-        key: String::new(),
-        image: icons.image,
-        scaling: Scaling::Stretch,
-    });
-
-    let mut order: Vec<usize> = (0..entries.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(entries[i].image.height()));
+    entries.push(Entry::new(Kind::Items, "", icons.image));
 
     const WIDTH: u32 = 2048;
     const MAX_SIDE: u32 = if cfg!(target_arch = "wasm32") {
@@ -1107,38 +784,63 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         4096
     };
     const PAD: u32 = 1;
-    let mut placements: Vec<Region> = vec![
-        Region {
-            x: 0,
-            y: 0,
-            w: 0,
-            h: 0
-        };
-        entries.len()
-    ];
-    #[cfg(target_arch = "wasm32")]
-    let (width, height) = pack_web(&entries, &order, &mut placements, WIDTH, PAD);
-    #[cfg(not(target_arch = "wasm32"))]
-    let (width, height) = {
-        let mut shelf_of = vec![0usize; entries.len()];
-        let shelves = shelve_entries(&entries, &order, WIDTH, PAD, &mut placements, &mut shelf_of);
-
-        let total = shelves.iter().sum::<u32>() + PAD * (shelves.len() as u32 - 1);
-        let tallest = shelves.iter().copied().max().unwrap_or(0);
-        let columns = total.div_ceil(MAX_SIDE).max(1);
-        let mut stacked = stack_shelves(&shelves, PAD, total.div_ceil(columns).max(tallest));
-        if stacked.1 > columns {
-            stacked = stack_shelves(&shelves, PAD, MAX_SIDE.max(tallest));
-        }
-        let (shelf_at, columns, stacked_height) = stacked;
-        for (i, placement) in placements.iter_mut().enumerate() {
-            let (column, top) = shelf_at[shelf_of[i]];
-            placement.x += column * WIDTH;
-            placement.y = top;
-        }
-        (columns * WIDTH, stacked_height)
+    const FONT_PAGE_SIDE: u32 = if cfg!(target_arch = "wasm32") {
+        1024
+    } else {
+        WIDTH
     };
-    let height = height.max(64);
+    for entry in &mut entries {
+        while matches!(entry.kind, Kind::FontPage { .. })
+            && entry.image.width().max(entry.image.height()) > FONT_PAGE_SIDE
+        {
+            entry.halve();
+        }
+    }
+    let (placements, width, height) = loop {
+        let mut order: Vec<usize> = (0..entries.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(entries[i].image.height()));
+        let mut placements: Vec<Region> = vec![
+            Region {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0
+            };
+            entries.len()
+        ];
+        #[cfg(target_arch = "wasm32")]
+        let (width, height) = pack_web(&entries, &order, &mut placements, WIDTH, PAD);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (width, height) = {
+            let mut shelf_of = vec![0usize; entries.len()];
+            let shelves =
+                shelve_entries(&entries, &order, WIDTH, PAD, &mut placements, &mut shelf_of);
+
+            let total = shelves.iter().sum::<u32>() + PAD * (shelves.len() as u32 - 1);
+            let tallest = shelves.iter().copied().max().unwrap_or(0);
+            let columns = total.div_ceil(MAX_SIDE).max(1);
+            let mut stacked = stack_shelves(&shelves, PAD, total.div_ceil(columns).max(tallest));
+            if stacked.1 > columns {
+                stacked = stack_shelves(&shelves, PAD, MAX_SIDE.max(tallest));
+            }
+            let (shelf_at, columns, stacked_height) = stacked;
+            for (i, placement) in placements.iter_mut().enumerate() {
+                let (column, top) = shelf_at[shelf_of[i]];
+                placement.x += column * WIDTH;
+                placement.y = top;
+            }
+            (columns * WIDTH, stacked_height)
+        };
+        let height = height.max(64);
+        let column_over = cfg!(target_arch = "wasm32")
+            && entries
+                .iter()
+                .zip(&placements)
+                .any(|(e, r)| matches!(e.kind, Kind::Font) && r.y + r.h > MAX_SIDE);
+        if width.max(height) <= MAX_SIDE || column_over || !halve_font_pages(&mut entries) {
+            break (placements, width, height);
+        }
+    };
     if width.max(height) > MAX_SIDE {
         crate::log_warn!(
             "atlas",
@@ -1150,6 +852,7 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
     let mut sprites = HashMap::new();
     let mut sheets = HashMap::new();
     let mut font_origin = (0, 0);
+    let mut font_pages: Vec<crate::text::PlacedPage> = Vec::new();
     let mut items_origin = (0, 0);
     let mut server_icons = SERVER_ICON_GRID;
     let mut banner_icons = BANNER_ICON_GRID;
@@ -1181,6 +884,14 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
                 sheets.insert(entry.key, r);
             }
             Kind::Font => font_origin = (r.x, r.y),
+            Kind::FontPage { base, shift } => {
+                font_pages.push(crate::text::PlacedPage {
+                    base,
+                    x: r.x,
+                    y: r.y,
+                    shift,
+                });
+            }
             Kind::Items => items_origin = (r.x, r.y),
             Kind::ServerIcons => server_icons = SERVER_ICON_GRID.at((r.x, r.y)),
             Kind::BannerIcons => banner_icons = BANNER_ICON_GRID.at((r.x, r.y)),
@@ -1189,6 +900,8 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
             Kind::TouchArt => touch_art = Some(r),
         }
     }
+
+    font.place(font_origin, &font_pages);
 
     let items = icon_map
         .into_iter()
@@ -1238,8 +951,7 @@ pub fn build_gui_atlas(assets: &Path) -> GuiAtlas {
         sheets,
         items,
         icon_page_h,
-        item_trees,
-        font_origin,
+        item_definitions,
         server_icons,
         banner_icons,
         player_faces,
@@ -1255,6 +967,10 @@ enum Kind {
     Sprite,
     Sheet,
     Font,
+    FontPage {
+        base: u32,
+        shift: u32,
+    },
     Items,
     ServerIcons,
     BannerIcons,
@@ -1270,11 +986,57 @@ struct Entry {
     scaling: Scaling,
 }
 
+impl Entry {
+    fn new(kind: Kind, key: impl Into<String>, image: RgbaImage) -> Entry {
+        Entry {
+            kind,
+            key: key.into(),
+            image,
+            scaling: Scaling::Stretch,
+        }
+    }
+
+    fn halve(&mut self) {
+        let Kind::FontPage { shift, .. } = &mut self.kind else {
+            return;
+        };
+        *shift += 1;
+        let (w, h) = (self.image.width() / 2, self.image.height() / 2);
+        self.image = image::imageops::resize(
+            &self.image,
+            w.max(1),
+            h.max(1),
+            image::imageops::FilterType::Nearest,
+        );
+    }
+}
+
+fn halve_font_pages(entries: &mut [Entry]) -> bool {
+    let area = |e: &Entry| match e.kind {
+        Kind::FontPage { .. } => e.image.width() * e.image.height(),
+        _ => 0,
+    };
+    let largest = entries.iter().map(area).max().unwrap_or(0);
+    if largest < 64 {
+        return false;
+    }
+    for entry in entries
+        .iter_mut()
+        .filter(|e| area(e) >= largest.div_ceil(2))
+    {
+        entry.halve();
+    }
+    true
+}
+
 fn collect_pngs(root: &Path, dir: &Path, out: &mut Vec<(String, std::path::PathBuf)>) {
     for path in crate::platform::assets::walk(dir) {
         if path.extension().and_then(|x| x.to_str()) == Some("png") {
-            let rel = path.strip_prefix(root).unwrap().with_extension("");
-            out.push((rel.to_string_lossy().replace('\\', "/"), path));
+            let Ok(rel) = path.strip_prefix(root) else {
+                continue;
+            };
+            let key = rel.with_extension("").to_string_lossy().replace('\\', "/");
+            out.push((key, path));
         }
     }
 }

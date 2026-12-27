@@ -1,7 +1,6 @@
 #![allow(clippy::approx_constant)]
 
 use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
-use crate::entities::models::aquatic::DEG_TO_RAD;
 use crate::entities::state::EntityState;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,8 +134,7 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
         ParrotPose::Standing | ParrotPose::OnShoulder => {}
     }
 
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+    parts[head].look(st);
 
     match pose {
         ParrotPose::Sitting => {}

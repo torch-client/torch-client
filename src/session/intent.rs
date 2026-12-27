@@ -130,6 +130,9 @@ pub struct SignEditRequest {
     pub kind: SignEditKind,
     pub wood: &'static str,
     pub face: crate::blockentities::feed::SignFace,
+    pub blank: bool,
+    #[cfg(lua_mods)]
+    pub offered: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -218,6 +221,20 @@ pub struct BookEditRequest {
     pub author: String,
 }
 
+#[cfg(feature = "mobile_ui")]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TapRay {
+    pub eye: [f64; 3],
+    pub dir: [f64; 3],
+}
+
+#[cfg(feature = "mobile_ui")]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TapHold {
+    pub ray: TapRay,
+    pub nth: u32,
+}
+
 #[derive(Clone)]
 pub struct EditBookRequest {
     pub slot: u32,
@@ -230,4 +247,5 @@ pub struct SignUpdateRequest {
     pub pos: azalea_core::position::BlockPos,
     pub front: bool,
     pub lines: [String; 4],
+    pub was_blank: bool,
 }

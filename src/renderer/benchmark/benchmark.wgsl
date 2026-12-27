@@ -1,13 +1,19 @@
-#import bevy_pbr::mesh_functions
-#import bevy_pbr::mesh_view_bindings::view
-#import bevy_pbr::view_transformations::position_world_to_clip
+#import client::scene_view::view
+#import client::scene_layer::{layer, layer_position, layer_clip}
 
-struct BenchParams {
-    sky: vec4<f32>,
-    fog: vec4<f32>,
-};
+const TILE: f32 = 256.0;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> params: BenchParams;
+fn spiral(n: u32) -> vec2<f32> {
+    if n == 0u {
+        return vec2(0.0);
+    }
+    let k = i32(floor((1.0 + sqrt(4.0 * f32(n) - 3.0)) * 0.5 + 0.005));
+    let m = i32(n) - k * (k - 1);
+    let odd = (k & 1) == 1;
+    let way = select(-1, 1, odd);
+    let corner = select(k / 2, -(k - 1) / 2, odd);
+    return vec2(f32(corner + way * min(m, k)), f32(corner + way * max(m - k, 0)));
+}
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -25,19 +31,18 @@ struct VertexOutput {
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
-    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    let world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(vertex.position, 1.0));
+    let at = spiral(vertex.instance_index) * TILE;
     let sun = normalize(vec3(0.4, 1.0, 0.25));
     let light = 0.45 + 0.55 * max(dot(vertex.normal, sun), 0.0);
     out.color = vertex.color.rgb * light;
-    out.world_position = world.xyz;
-    out.clip_position = position_world_to_clip(world.xyz);
+    out.world_position = layer_position(vertex.position + vec3(at.x, 0.0, at.y));
+    out.clip_position = layer_clip(out.world_position);
     return out;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dist = length(in.world_position - view.world_position);
-    let fog = clamp((dist - params.fog.x) / (params.fog.y - params.fog.x), 0.0, 1.0);
-    return vec4(mix(in.color, params.sky.rgb, fog), 1.0);
+    let fog = clamp((dist - layer.params[1].x) / (layer.params[1].y - layer.params[1].x), 0.0, 1.0);
+    return vec4(mix(in.color, layer.params[0].rgb, fog), 1.0);
 }

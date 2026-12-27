@@ -21,7 +21,9 @@ impl Frames {
             r: BufReader::with_capacity(64 * 1024, inflated),
         }
     }
+}
 
+impl super::Source for Frames {
     fn read(&mut self, frame: &mut Vec<u8>) -> io::Result<Option<u32>> {
         let mut head = [0u8; 8];
         if !super::read_full(&mut self.r, &mut head)? {
@@ -39,15 +41,6 @@ impl Frames {
         frame.resize(len as usize, 0);
         self.r.read_exact(frame)?;
         Ok(Some(t as u32))
-    }
-}
-
-impl super::Source for Frames {
-    fn next(&mut self, frame: &mut Vec<u8>) -> io::Result<Option<u32>> {
-        match self.read(frame) {
-            Err(e) if super::truncated(&e) => Ok(None),
-            r => r,
-        }
     }
 }
 

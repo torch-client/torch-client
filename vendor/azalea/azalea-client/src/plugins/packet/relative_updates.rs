@@ -34,7 +34,7 @@ pub type EntityUpdateQuery<'world, 'state, 'a> = Query<
     'state,
     (
         &'a MinecraftEntityId,
-        Option<&'a UpdatesReceived>,
+        Option<&'a mut UpdatesReceived>,
         Option<&'a LocalEntity>,
     ),
 >;
@@ -43,7 +43,7 @@ pub fn should_apply_entity_update(
     commands: &mut Commands,
     partial_world: &mut PartialWorld,
     entity: Entity,
-    entity_update_query: EntityUpdateQuery,
+    mut entity_update_query: EntityUpdateQuery,
 ) -> bool {
     let partial_entity_infos = &mut partial_world.entity_infos;
 
@@ -51,7 +51,8 @@ pub fn should_apply_entity_update(
         return true;
     };
 
-    let Ok((minecraft_entity_id, updates_received, local_entity)) = entity_update_query.get(entity)
+    let Ok((minecraft_entity_id, updates_received, local_entity)) =
+        entity_update_query.get_mut(entity)
     else {
         debug!("called should_apply_entity_update on an entity with missing components {entity:?}");
         return false;
@@ -66,8 +67,8 @@ pub fn should_apply_entity_update(
         .get(minecraft_entity_id)
         .copied();
 
-    let can_update = if let Some(updates_received) = updates_received {
-        this_client_updates_received.unwrap_or(1) == **updates_received
+    let can_update = if let Some(updates_received) = &updates_received {
+        this_client_updates_received.unwrap_or(1) == updates_received.0
     } else {
         true
     };
@@ -77,9 +78,14 @@ pub fn should_apply_entity_update(
             .updates_received
             .insert(*minecraft_entity_id, new_updates_received);
 
-        commands
-            .entity(entity)
-            .insert(UpdatesReceived(new_updates_received));
+        match updates_received {
+            Some(mut updates_received) => updates_received.0 = new_updates_received,
+            None => {
+                commands
+                    .entity(entity)
+                    .insert(UpdatesReceived(new_updates_received));
+            }
+        }
 
         return true;
     }

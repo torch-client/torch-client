@@ -83,10 +83,7 @@ impl Sight {
     }
 
     pub(super) fn changed(&mut self, q: BlockPos) {
-        self.forget(q);
-        for n in neighbours(q) {
-            self.forget(n);
-        }
+        self.forget_around(q);
         let eye = self.eye;
         let e = [
             eye[0].floor() as i32,
@@ -98,14 +95,7 @@ impl Sight {
             let q = [q.x, q.y, q.z];
             !(0..3).all(|i| q[i] >= c[i].min(e[i]) - 1 && q[i] <= c[i].max(e[i]) + 1)
         });
-        let air = &self.air;
-        self.clicks.retain(|cell, list| {
-            if air.contains(cell) {
-                return true;
-            }
-            list.retain(|k| !crosses(eye, point(k), q));
-            !list.is_empty()
-        });
+        self.drop_crossing(eye, q);
     }
 
     pub(super) fn tried(&self, p: BlockPos) -> bool {
@@ -137,20 +127,24 @@ impl Sight {
     }
 
     pub(super) fn placed(&mut self, p: BlockPos, eye: [f64; 3]) {
-        self.clicks.remove(&p);
-        self.tried.remove(&p);
-        self.air.remove(&p);
+        self.forget_around(p);
+        self.drop_crossing(eye, p);
+    }
+
+    fn forget_around(&mut self, p: BlockPos) {
+        self.forget(p);
         for n in neighbours(p) {
-            self.clicks.remove(&n);
-            self.tried.remove(&n);
-            self.air.remove(&n);
+            self.forget(n);
         }
+    }
+
+    fn drop_crossing(&mut self, eye: [f64; 3], q: BlockPos) {
         let air = &self.air;
         self.clicks.retain(|cell, list| {
             if air.contains(cell) {
                 return true;
             }
-            list.retain(|k| !crosses(eye, point(k), p));
+            list.retain(|k| !crosses(eye, point(k), q));
             !list.is_empty()
         });
     }

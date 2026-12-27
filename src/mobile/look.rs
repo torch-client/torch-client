@@ -29,6 +29,7 @@ pub struct LookTrack {
     pub last: Vec2,
     pub start_time: f32,
     pub max_dist: f32,
+    pub held: Option<u32>,
 }
 
 impl LookTrack {
@@ -38,6 +39,7 @@ impl LookTrack {
             last: pos,
             start_time: now,
             max_dist: 0.0,
+            held: None,
         }
     }
 
@@ -50,6 +52,16 @@ impl LookTrack {
 
     pub fn attacking(&self, now: f32, cfg: &MobileConfig) -> bool {
         now - self.start_time >= cfg.hold_secs
+    }
+
+    pub fn settle(&mut self, now: f32, cfg: &MobileConfig, holds: &mut u32) -> bool {
+        let began =
+            self.held.is_none() && self.attacking(now, cfg) && self.max_dist <= cfg.drag_threshold;
+        if began {
+            *holds += 1;
+            self.held = Some(*holds);
+        }
+        began
     }
 
     pub fn progress(&self, now: f32, cfg: &MobileConfig) -> f32 {
@@ -200,6 +212,27 @@ mod tests {
         let t = LookTrack::new(Vec2::new(100.0, 100.0), 0.0);
         assert!(t.attacking(c.hold_secs, &c));
         assert!(!t.is_tap(c.hold_secs, &c));
+    }
+
+    #[test]
+    fn a_tap_hold_is_decided_by_what_came_first() {
+        let c = cfg();
+        let far = Vec2::new(100.0 + c.drag_threshold + 1.0, 100.0);
+
+        let mut holds = 0;
+
+        let mut drag = LookTrack::new(Vec2::new(100.0, 100.0), 0.0);
+        drag.advance(far);
+        assert!(!drag.settle(0.1, &c, &mut holds));
+        assert!(!drag.settle(c.hold_secs + 1.0, &c, &mut holds));
+        assert_eq!(drag.held, None);
+
+        let mut hold = LookTrack::new(Vec2::new(100.0, 100.0), 0.0);
+        assert!(!hold.settle(c.hold_secs - 0.01, &c, &mut holds));
+        assert!(hold.settle(c.hold_secs, &c, &mut holds));
+        hold.advance(far);
+        assert!(!hold.settle(c.hold_secs + 1.0, &c, &mut holds));
+        assert_eq!(hold.held, Some(1));
     }
 
     #[test]

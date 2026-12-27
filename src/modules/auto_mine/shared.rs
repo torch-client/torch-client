@@ -5,14 +5,18 @@ use azalea::auto_tool::best_tool_in_hotbar_for_block;
 use azalea::block::fluid_state::{FluidKind, FluidState};
 use azalea::block::{BlockState, BlockTrait};
 use azalea::entity::inventory::Inventory;
+use azalea::interact::BlockStatePredictionHandler;
 use azalea::inventory::LastSentSelectedHotbarSlot;
-use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
+use azalea::mining::MineBlockPos;
 use azalea::physics::collision::BlockWithShape;
-use azalea_core::position::{BlockPos, Vec3};
+use azalea_core::hit_result::{BlockHitResult, HitResult};
+use azalea_core::position::BlockPos;
 use azalea_inventory::ItemStack;
 
+use crate::modules::hotbar::main_stacks;
 use crate::modules::roll;
-use crate::session::{Gamemode, SharedMutex};
+use crate::modules::sent::outline_clip;
+use crate::session::{Gamemode, SharedMutex, SharedState};
 
 pub(in crate::modules) const STALL_TICKS: i64 = 60;
 
@@ -36,15 +40,7 @@ pub(in crate::modules) fn gate(shared: &SharedMutex, in_gui: bool) -> Option<f32
     (!blocked).then_some(st.camera_yaw)
 }
 
-pub(in crate::modules) fn low_health(
-    shared: &SharedMutex,
-    on: bool,
-    limit: f32,
-    label: &str,
-) -> bool {
-    if !on {
-        return false;
-    }
+pub(in crate::modules) fn low_health(shared: &SharedMutex, limit: f32, label: &str) -> bool {
     let mut st = shared.lock().unwrap();
     if !st.session.health_known || st.session.dead || st.session_ended || st.session.health >= limit
     {
@@ -52,12 +48,39 @@ pub(in crate::modules) fn low_health(
     }
     let (health, limit) = (format!("{:.0}", st.session.health), format!("{limit:.0}"));
     let text = crate::lang::trf!("auto_mine.low_health", label, health, limit);
+    leave(&mut st, &text);
+    true
+}
+
+pub(in crate::modules) fn leave(st: &mut SharedState, text: &str) {
     st.end_session(
         crate::lang::tr!("auto_mine.disconnected").to_string(),
-        Some(crate::text::parse_formatted(&text)),
+        Some(crate::text::parse_formatted(text)),
     );
     st.disconnect_requested = true;
-    true
+}
+
+pub(in crate::modules) fn progressing(bot: &Client, pos: BlockPos) -> bool {
+    bot.is_mining() && bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(pos)
+}
+
+pub(in crate::modules) fn mob_in_way(bot: &Client, hit: Option<&BlockHitResult>) -> bool {
+    hit.is_none() && matches!(bot.hit_result(), Ok(HitResult::Entity(_)))
+}
+
+pub(in crate::modules) fn held_up(bot: &Client, hit: Option<&BlockHitResult>) -> bool {
+    crate::play::interaction::is_using_item() || mob_in_way(bot, hit)
+}
+
+pub(in crate::modules) fn predicting(bot: &Client, pos: BlockPos) -> bool {
+    bot.component::<BlockStatePredictionHandler>()
+        .is_ok_and(|h| h.is_predicting(pos))
+}
+
+pub(in crate::modules) fn world_name(bot: &Client) -> Option<azalea_world::WorldName> {
+    bot.component::<azalea_world::WorldName>()
+        .ok()
+        .map(|n| n.clone())
 }
 
 pub(in crate::modules) fn present(bot: &Client, pos: BlockPos) -> bool {
@@ -105,6 +128,7 @@ pub(in crate::modules) fn dist2(a: BlockPos, b: BlockPos) -> i64 {
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
+#[inline]
 pub(in crate::modules) fn eye_d2(p: BlockPos, eye: [f64; 3]) -> f64 {
     let c = [
         f64::from(p.x) + 0.5,
@@ -178,20 +202,14 @@ pub(in crate::modules) fn sees(
         (p[1] - eye[1]) / len,
         (p[2] - eye[2]) / len,
     ];
-    let hit = clip(
+    let hit = outline_clip(
         chunks,
-        ClipContext {
-            from: Vec3::new(eye[0], eye[1], eye[2]),
-            to: Vec3::new(
-                p[0] + dir[0] * 0.05,
-                p[1] + dir[1] * 0.05,
-                p[2] + dir[2] * 0.05,
-            ),
-            block_shape_type: BlockShapeType::Outline,
-            fluid_pick_type: FluidPickType::None,
-            held_item: azalea_registry::builtin::ItemKind::Air,
-            entity: None,
-        },
+        eye,
+        [
+            p[0] + dir[0] * 0.05,
+            p[1] + dir[1] * 0.05,
+            p[2] + dir[2] * 0.05,
+        ],
     );
     !hit.miss && hit.block_pos == t
 }
@@ -247,11 +265,8 @@ pub(in crate::modules) fn inventory_full(bot: &Client) -> bool {
     let Ok(inv) = bot.component::<Inventory>() else {
         return false;
     };
-    let menu = &inv.inventory_menu;
-    menu.player_slots_without_hotbar_range()
-        .chain(menu.hotbar_slots_range())
-        .all(|i| match menu.slot(i) {
-            Some(ItemStack::Present(d)) => d.count >= azalea_inventory::bundle::max_stack_size(d),
-            _ => false,
-        })
+    main_stacks(&inv.inventory_menu).all(|s| match s {
+        ItemStack::Present(d) => d.count >= azalea_inventory::bundle::max_stack_size(d),
+        ItemStack::Empty => false,
+    })
 }

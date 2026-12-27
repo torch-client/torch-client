@@ -6,6 +6,7 @@ use crate::entities::models::aquatic::ghast;
 use crate::entities::registry::Registry;
 use crate::entities::render::add_adult_and_baby;
 use crate::entities::state::EntityState;
+use crate::items::model::path_or;
 
 pub fn register(registry: &mut Registry) {
     registry.add(
@@ -24,13 +25,13 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "happy_ghast",
             ghast::happy_ghast_layer,
-            happy_ghast_texture,
+            |_| "entity/ghast/happy_ghast".into(),
             ghast::happy_ghast_setup,
         ),
         RenderSpec::new(
             "happy_ghast_baby",
             ghast::happy_ghast_baby_layer,
-            happy_ghast_baby_texture,
+            |_| "entity/ghast/happy_ghast_baby".into(),
             ghast::happy_ghast_setup,
         ),
     );
@@ -43,6 +44,7 @@ pub fn register(registry: &mut Registry) {
             ghast::harness_setup,
         )
         .with_visible(shows_adult_harness)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -54,6 +56,7 @@ pub fn register(registry: &mut Registry) {
             ghast::harness_setup,
         )
         .with_visible(shows_baby_harness)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -65,6 +68,7 @@ pub fn register(registry: &mut Registry) {
             ghast::happy_ghast_setup,
         )
         .with_visible(shows_adult_ropes)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -76,6 +80,7 @@ pub fn register(registry: &mut Registry) {
             ghast::happy_ghast_setup,
         )
         .with_visible(shows_baby_ropes)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
 }
@@ -86,14 +91,6 @@ fn ghast_texture(st: &EntityState) -> TexturePath {
     } else {
         "entity/ghast/ghast".into()
     }
-}
-
-fn happy_ghast_texture(_st: &EntityState) -> TexturePath {
-    "entity/ghast/happy_ghast".into()
-}
-
-fn happy_ghast_baby_texture(_st: &EntityState) -> TexturePath {
-    "entity/ghast/happy_ghast_baby".into()
 }
 
 fn shows_adult_harness(st: &EntityState) -> bool {
@@ -117,10 +114,7 @@ fn ropes_texture(_st: &EntityState) -> TexturePath {
 }
 
 fn harness_texture(st: &EntityState) -> TexturePath {
-    let asset = match &st.extras.body_armor {
-        Some(id) => id.rsplit(':').next().unwrap_or("white_harness"),
-        None => "white_harness",
-    };
+    let asset = path_or(st.extras.body_armor, "white_harness");
     let color = asset.strip_suffix("_harness").unwrap_or("white");
     let color = if crate::util::dye::id_by_name(color).is_some() {
         color

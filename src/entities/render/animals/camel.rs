@@ -41,6 +41,7 @@ pub fn register(registry: &mut Registry) {
             camel::saddle_setup_anim,
         )
         .with_visible(|st| st.extras.saddled)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
 }

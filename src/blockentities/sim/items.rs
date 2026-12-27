@@ -2,7 +2,7 @@ use azalea_core::direction::Direction;
 use simdnbt::owned::{Nbt, NbtCompound, NbtTag};
 
 use crate::blocks::facing;
-use crate::items::potions::{self, PotionContents};
+use crate::items::potions::{self, PotionContents, PotionEffectInstance};
 use crate::renderer::anim::HeldItem;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,6 +147,7 @@ pub fn stack(tag: &NbtCompound) -> HeldItem {
         .and_then(|list| list.compounds());
     HeldItem {
         id: def.id,
+        model: crate::items::codec_model_override(def.id, components),
         count: count.clamp(1, u8::MAX as i32) as u8,
         tint: potions::is_potion_item(def.id).then(|| potion_color(components)),
         map_id: components.and_then(|c| c.int("minecraft:map_id")),
@@ -168,6 +169,15 @@ pub fn stack(tag: &NbtCompound) -> HeldItem {
         block_state: components
             .and_then(|c| c.compound("minecraft:block_state"))
             .map_or(0, crate::items::dispatch::block_state_of_codec),
+        dye: components
+            .and_then(|c| c.int("minecraft:dyed_color"))
+            .map(crate::items::dispatch::dye_of_codec),
+        custom: components
+            .and_then(|c| c.compound("minecraft:custom_model_data"))
+            .map(crate::items::dispatch::CustomData::of_codec),
+        painting: components
+            .and_then(|c| c.get("minecraft:painting/variant"))
+            .and_then(crate::items::dispatch::painting_of_codec),
         ..HeldItem::default()
     }
 }
@@ -181,11 +191,24 @@ fn potion_color(components: Option<&NbtCompound>) -> u32 {
         Some(NbtTag::Compound(contents)) => PotionContents {
             potion: contents.string("potion").map(|p| bare(&p.to_str())),
             custom_color: contents.int("custom_color").map(|c| c as u32),
+            custom_effects: contents
+                .list("custom_effects")
+                .and_then(|list| list.compounds())
+                .map(|effects| effects.iter().filter_map(custom_effect).collect())
+                .unwrap_or_default(),
             ..PotionContents::default()
         },
         _ => PotionContents::default(),
     };
     contents.color()
+}
+
+fn custom_effect(tag: &NbtCompound) -> Option<PotionEffectInstance> {
+    let id = bare(&tag.string("id")?.to_str());
+    let amplifier = tag.byte("amplifier").map_or(0, |a| i32::from(a as u8));
+    let mut effect = PotionEffectInstance::new(id, 0, amplifier);
+    effect.details.show_particles = tag.byte("show_particles").is_none_or(|v| v != 0);
+    Some(effect)
 }
 
 fn bare(id: &str) -> String {
@@ -230,6 +253,18 @@ mod tests {
             NbtTag::Compound(compound(vec![("minecraft:map_id", NbtTag::Int(7))])),
         ));
         assert_eq!(stack(&compound(values)).map_id, Some(7));
+    }
+
+    #[test]
+    fn a_potion_is_tinted_by_its_custom_effects() {
+        let effect = compound(vec![("id", string("minecraft:speed"))]);
+        let contents = compound(vec![("custom_effects", items(vec![effect]))]);
+        let components = compound(vec![(
+            "minecraft:potion_contents",
+            NbtTag::Compound(contents),
+        )]);
+        let speed = crate::play::mob_effects::color("speed");
+        assert_eq!(potion_color(Some(&components)), speed);
     }
 
     #[test]

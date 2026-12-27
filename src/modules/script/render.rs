@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use mlua::{Error, Lua, Table, UserData, UserDataMethods, Value};
 
 use super::api::Ctx;
+use super::capture::flag;
 use super::game::game_fn;
 use crate::renderer::world_draw::{self, Image, Label, Node, Shape};
 
@@ -231,24 +232,23 @@ fn read(spec: &Table, base: Option<Node>, what: &str) -> mlua::Result<Node> {
             width: width_of(spec, width, what)?,
         },
     };
-    let argb = match spec.raw_get::<Option<f64>>("color")? {
-        Some(c) if (0.0..=f64::from(u32::MAX)).contains(&c) && c.fract() == 0.0 => c as u32,
-        Some(c) => {
-            return Err(Error::runtime(format!(
-                "{what}: a colour is 0xAARRGGBB, not {c}"
-            )));
-        }
-        None => base.map_or(DEFAULT_COLOR, |n| n.argb),
-    };
-    let flag = |k: &str, default: bool| -> mlua::Result<bool> {
-        Ok(spec.raw_get::<Option<bool>>(k)?.unwrap_or(default))
-    };
+    let argb = argb_of(spec, base.map_or(DEFAULT_COLOR, |n| n.argb), what)?;
     Ok(Node {
         shape,
         argb,
-        outline: flag("outline", base.map_or(true, |n| n.outline))?,
-        through: flag("through", base.is_some_and(|n| n.through))?,
+        outline: flag(spec, "outline", base.map_or(true, |n| n.outline))?,
+        through: flag(spec, "through", base.is_some_and(|n| n.through))?,
     })
+}
+
+fn argb_of(spec: &Table, default: u32, what: &str) -> mlua::Result<u32> {
+    match spec.raw_get::<Option<f64>>("color")? {
+        Some(c) if (0.0..=f64::from(u32::MAX)).contains(&c) && c.fract() == 0.0 => Ok(c as u32),
+        Some(c) => Err(Error::runtime(format!(
+            "{what}: a colour is 0xAARRGGBB, not {c}"
+        ))),
+        None => Ok(default),
+    }
 }
 
 const LABEL_FIELDS: [&str; 8] = [
@@ -289,15 +289,7 @@ fn read_label(spec: &Table, base: Option<Label>, what: &str) -> mlua::Result<Lab
     };
     let sub = keep("sub", base.as_ref().map(|b| &b.sub))?;
     let focus = keep("focus", base.as_ref().map(|b| &b.focus))?;
-    let argb = match spec.raw_get::<Option<f64>>("color")? {
-        Some(c) if (0.0..=f64::from(u32::MAX)).contains(&c) && c.fract() == 0.0 => c as u32,
-        Some(c) => {
-            return Err(Error::runtime(format!(
-                "{what}: a colour is 0xAARRGGBB, not {c}"
-            )));
-        }
-        None => base.as_ref().map_or(0xFFFF_FFFF, |b| b.argb),
-    };
+    let argb = argb_of(spec, base.as_ref().map_or(0xFFFF_FFFF, |b| b.argb), what)?;
     let scale = match spec.raw_get::<Option<f64>>("scale")? {
         None => base.as_ref().map_or(1.0, |b| b.scale),
         Some(v) if (LABEL_SCALE_MIN..=LABEL_SCALE_MAX).contains(&v) => v as f32,
@@ -316,9 +308,7 @@ fn read_label(spec: &Table, base: Option<Label>, what: &str) -> mlua::Result<Lab
             )));
         }
     };
-    let distance = spec
-        .raw_get::<Option<bool>>("distance")?
-        .unwrap_or(base.as_ref().is_some_and(|b| b.distance));
+    let distance = flag(spec, "distance", base.as_ref().is_some_and(|b| b.distance))?;
     Ok(Label {
         pos,
         text,
@@ -328,6 +318,7 @@ fn read_label(spec: &Table, base: Option<Label>, what: &str) -> mlua::Result<Lab
         argb,
         scale,
         range,
+        lift: 0.0,
     })
 }
 

@@ -1,16 +1,4 @@
-macro_rules! material_shader_fns {
-    () => {
-        fn vertex_shader() -> bevy::shader::ShaderRef {
-            shader()
-        }
-
-        fn fragment_shader() -> bevy::shader::ShaderRef {
-            shader()
-        }
-    };
-}
-pub(crate) use material_shader_fns;
-
+#[cfg(feature = "builtin_shaders")]
 macro_rules! material_no_prepass_no_shadows {
     () => {
         fn enable_prepass() -> bool {
@@ -22,27 +10,31 @@ macro_rules! material_no_prepass_no_shadows {
         }
     };
 }
+#[cfg(feature = "builtin_shaders")]
 pub(crate) use material_no_prepass_no_shadows;
 
 pub mod anim;
 mod atlas;
 #[cfg(feature = "animated_textures")]
 pub(crate) mod atlas_anim;
-mod atlas_meta;
+pub(crate) mod atlas_meta;
 #[cfg(feature = "benchmark_feature")]
 pub(crate) mod benchmark;
+mod biome_blend;
 pub mod clouds;
 pub mod dimension;
 mod empty_mesh;
 pub(crate) mod endflash;
+pub(crate) mod entity_draw;
 pub mod entity_material;
 pub mod environment;
 pub mod esp_material;
+pub(crate) mod fog;
 pub mod frame_view;
 pub mod framerate;
 #[cfg(lua_mods)]
 mod ghosts;
-#[cfg(feature = "opengl")]
+#[cfg(all(feature = "opengl", feature = "builtin_shaders"))]
 mod gl_shadow_patch;
 pub(crate) mod glint;
 pub mod gpu_guard;
@@ -50,10 +42,12 @@ pub mod hand;
 pub mod input;
 pub mod intent;
 pub mod item_activation;
+#[cfg(feature = "animated_textures")]
+pub(crate) mod item_anim;
 pub mod item_assets;
 pub mod lighter;
 pub mod lightmap;
-#[cfg(seed_lod)]
+#[cfg(feature = "render_lod")]
 pub mod lod;
 pub mod maps;
 mod mesh;
@@ -71,7 +65,10 @@ pub mod packvertex;
 pub mod panorama;
 pub mod player_model;
 pub mod post;
+#[cfg(feature = "post_effects")]
+pub(crate) mod post_effect;
 pub mod reload;
+pub(crate) mod scene_layer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_pass;
 mod screenshot;
@@ -93,15 +90,17 @@ pub mod world_images;
 pub mod world_text;
 
 pub use anim::{AnimInput, Armor, HeldItem, HumanoidAnim};
-pub(crate) use atlas::is_fully_opaque;
 pub use atlas::{
     AtlasGrid, AtlasTables, MeshTiles, SpriteTile, Sprites, Textures, build_block_atlas,
     placeholder_atlas,
 };
+pub(crate) use atlas::{is_foreign_sprite, is_fully_opaque};
+pub use biome_blend::{BiomeBlend, blend_cell};
 pub use frame_view::{FrameView, FrameViewSystems};
 pub use mesh::{
-    MeshBuf, build_section_mesh, fake_air_pocket, lighting_enabled, set_cutout_leaves,
-    set_fake_air_pocket, set_lighting_enabled, set_smooth_lighting,
+    MeshBuf, biome_blend_enabled, build_section_mesh, fake_air_pocket, lighting_enabled,
+    set_biome_blend, set_cutout_leaves, set_fake_air_pocket, set_lighting_enabled,
+    set_smooth_lighting,
 };
 #[cfg(target_arch = "wasm32")]
 pub use mesh::{cutout_leaves_enabled, smooth_lighting_enabled};
@@ -121,6 +120,30 @@ pub fn embedded_path(path: &str) -> String {
     format!("embedded://{crate_name}/{path}")
 }
 
+pub(crate) fn embed_shader(app: &mut bevy::app::App, path: &str, source: &str) {
+    let source: String = source
+        .lines()
+        .map(|line| {
+            let dropped =
+                cfg!(not(feature = "builtin_shaders")) && line.starts_with("#import bevy_pbr");
+            if dropped {
+                "\n".to_owned()
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect();
+    let path = embedded_path(path);
+    app.world_mut()
+        .resource_mut::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+        .insert_asset(
+            std::path::PathBuf::new(),
+            std::path::Path::new(path.trim_start_matches("embedded://")),
+            source.into_bytes(),
+        );
+}
+
+#[cfg(feature = "builtin_shaders")]
 pub fn embedded_shader(path: &str) -> bevy::shader::ShaderRef {
     bevy::shader::ShaderRef::Path(embedded_path(path).into())
 }

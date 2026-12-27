@@ -65,24 +65,14 @@ mod native {
 #[cfg(target_os = "android")]
 mod android {
     use jni::{
-        Env, JValue, JavaVM,
+        Env, JValue,
         errors::Result,
         jni_sig, jni_str,
         objects::{JObject, JString},
     };
 
     fn with<T>(f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<T>) -> Option<T> {
-        let app = bevy::android::ANDROID_APP.get()?;
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-        vm.attach_current_thread(|env| {
-            let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-            let result = f(env, &activity);
-            if result.is_err() {
-                env.exception_clear();
-            }
-            result
-        })
-        .ok()
+        crate::platform::java::with_activity(f)?.ok()
     }
 
     fn manager<'local>(env: &mut Env<'local>, activity: &JObject<'_>) -> Result<JObject<'local>> {

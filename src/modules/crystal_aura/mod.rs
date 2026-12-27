@@ -14,15 +14,17 @@ use azalea_inventory::ItemStack;
 use azalea_inventory::components::EquipmentSlotGroup as Group;
 use azalea_registry::builtin::ItemKind;
 
-use self::search::{Crystal, NoBase, look_hit, top_click};
+use self::search::{Crystal, look_hit, top_click};
 use super::feedback::Feedback;
+use super::hands::{self, Hold, Owner};
 use super::hotbar::{Restore, held_or_first};
 use super::outline::{Outline, block_box};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, crystal_aura as setting, options};
-use super::sent::{Look, look_at, sent_view};
-use super::turn::{Shape, SilentTurn};
-use super::{Edge, Phase, Store, delay_ticks, roll, store, turn};
+use super::sent::{Look, sent_view};
+use super::turn::SilentTurn;
+use super::{Edge, Phase, Store, delay_ticks, roll_range, store};
+use crate::play::crystals;
 use crate::play::interaction::{module_use_on, select_hotbar_slot};
 use crate::session::{InteractionHand, SharedMutex};
 use crate::util::combat::{self, CRYSTAL_POWER, Defense, Worn};
@@ -45,9 +47,8 @@ options! {
 
 pub(crate) const BLOCK_REACH: f32 = 4.5;
 pub(crate) const ENTITY_REACH: f32 = 3.0;
-const RETRY_TICKS: i64 = 4;
+const RETRY_TICKS: i64 = 3;
 const OWN_TICKS: i64 = 20;
-pub(super) const WHY_TICKS: i64 = 20;
 const OWNER: &str = "crystal_aura";
 const BOX_ARGB: u32 = 0x2DFF_FFFF;
 
@@ -64,11 +65,11 @@ struct Run {
     next_break: i64,
     restore: Option<Restore>,
     hits: Vec<Hit>,
-    placed: Vec<(BlockPos, i64)>,
+    placed: Vec<Placed>,
     base: Option<BlockPos>,
+    kept: Option<BlockPos>,
     outline: Outline,
     feedback: Feedback,
-    next_why: i64,
 }
 
 impl Run {
@@ -83,9 +84,9 @@ impl Run {
         hits: Vec::new(),
         placed: Vec::new(),
         base: None,
+        kept: None,
         outline: Outline::new(OWNER, false),
         feedback: Feedback::NEW,
-        next_why: 0,
     };
 }
 
@@ -94,6 +95,12 @@ enum Spot {
     Base(BlockPos),
     Crystal(i32),
     Cell(BlockPos),
+}
+
+struct Placed {
+    cell: BlockPos,
+    at: i64,
+    sequence: u32,
 }
 
 struct Hit {
@@ -154,6 +161,12 @@ pub fn enabled() -> bool {
     store().enabled(Id::CrystalAura)
 }
 
+pub(crate) fn hides() -> bool {
+    enabled()
+        && store().flag(setting::HIDE)
+        && store().choice(setting::REPLACE) != CrystalReplace::Legit
+}
+
 pub fn busy() -> bool {
     if !enabled() {
         return false;
@@ -165,25 +178,15 @@ pub fn busy() -> bool {
 
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
     let mut run = RUN.lock().unwrap();
-    let want = match run.aim {
-        Some(aim) => {
-            let Ok(eye) = bot.eye_position() else {
-                run.silent.drop_out();
-                return None;
-            };
-            Some(look_at([eye.x, eye.y, eye.z], aim))
-        }
-        None => None,
-    };
-    let rate = run.turn;
-    let next = run
-        .silent
-        .next(bot, Look { yaw, pitch }, want, rate, Shape::Eased)?;
-    Some((
-        next.yaw,
-        next.pitch,
-        turn::walk_keys(flags, yaw, next.yaw, store().flag(setting::MOVE_FIX)),
-    ))
+    let (aim, rate) = (run.aim, run.turn);
+    run.silent.toward(
+        bot,
+        Look { yaw, pitch },
+        flags,
+        aim,
+        rate,
+        store().flag(setting::MOVE_FIX),
+    )
 }
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {
@@ -192,9 +195,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let mut run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             run.outline.reset();
             return;
         }
@@ -221,6 +222,10 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -> bool {
     let strict = s.flag(setting::STRICT);
     run.base = None;
+    if hands::taken(Owner::Crystal, now, hands::ANY) {
+        idle(run);
+        return false;
+    }
     let Some((me, held)) = me(bot, shared, s) else {
         idle(run);
         return false;
@@ -244,7 +249,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     let scene = Scene::gather(bot, &me, &rules, place_reach.max(break_reach));
     run.hits
         .retain(|h| scene.crystals.iter().any(|c| c.id == h.id));
-    run.placed.retain(|&(_, at)| now - at < OWN_TICKS);
+    run.placed.retain(|p| now - p.at < OWN_TICKS);
     let feedback = s.flag(setting::FEEDBACK);
     if scene.targets.is_empty() {
         idle(run);
@@ -256,13 +261,15 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         return false;
     }
 
-    let asking = feedback && now >= run.next_why;
-    let mut why: Option<String> = None;
+    let retry = super::auto_web::ping_ticks(bot) + RETRY_TICKS;
     let plan = {
         let attempts = s.num(setting::ATTEMPTS) as u8;
         let hits = &run.hits;
         let replace = s.choice(setting::REPLACE);
-        let gone = |id: i32| hits.iter().any(|h| h.id == id && now - h.at < RETRY_TICKS);
+        let gone = |id: i32| {
+            hits.iter().any(|h| h.id == id && now - h.at < retry)
+                || scene.crystals.iter().any(|c| c.id == id && c.hidden)
+        };
         let spent = |id: i32| gone(id) || hits.iter().any(|h| h.id == id && h.count >= attempts);
         let cleared = |id: i32| replace != CrystalReplace::Legit && gone(id);
         let views = if strict { judged(bot, shared) } else { None };
@@ -271,7 +278,11 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         };
         let w = world.read();
         let crystal = if s.flag(setting::BREAK) {
-            scene.best_crystal(&w, &me, &rules, break_reach, !strict, &spent)
+            let kept = match run.spot {
+                Some(Spot::Crystal(id)) => Some(id),
+                _ => None,
+            };
+            scene.best_crystal(&w, &me, &rules, break_reach, !strict, &spent, kept)
         } else {
             None
         };
@@ -295,8 +306,16 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     .and_then(|hand| {
                         let reach = Some(break_reach);
                         let free = |id: i32| id == c.id || cleared(id);
-                        let (base, _, _) =
-                            scene.best_base(&w, &me, &rules, place_reach, !strict, reach, free)?;
+                        let (base, _) = scene.best_base(
+                            &w,
+                            &me,
+                            &rules,
+                            place_reach,
+                            !strict,
+                            reach,
+                            free,
+                            run.kept,
+                        )?;
                         let click = if strict {
                             views
                                 .as_ref()
@@ -315,7 +334,16 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
             None if s.flag(setting::PLACE) && held.crystals.is_some() => {
                 let reach = s.flag(setting::BREAK).then_some(break_reach);
-                let base = scene.best_base(&w, &me, &rules, place_reach, !strict, reach, &cleared);
+                let base = scene.best_base(
+                    &w,
+                    &me,
+                    &rules,
+                    place_reach,
+                    !strict,
+                    reach,
+                    &cleared,
+                    run.kept,
+                );
                 let clearing = hits.iter().any(|h| now - h.at < OWN_TICKS);
                 let cell = match &held.obsidian {
                     Some((slot, stack)) if base.is_none() && !clearing => {
@@ -351,7 +379,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     _ => None,
                 };
                 match (base, cell) {
-                    (Some((base, aim, _)), _) => {
+                    (Some((base, aim)), _) => {
                         let click = if strict {
                             views
                                 .as_ref()
@@ -362,50 +390,46 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                         Plan::Place { base, aim, click }
                     }
                     (None, Some(fill)) => fill,
-                    (None, None) => {
-                        if asking {
-                            why = scene
-                                .no_base(&w, &me, &rules, place_reach, !strict, reach, &cleared)
-                                .map(|n| match n {
-                                    NoBase::None
-                                        if s.flag(setting::OBSIDIAN) && held.obsidian.is_none() =>
-                                    {
-                                        crate::lang::tr!("modmsg.crystal_aura.no_obsidian")
-                                            .to_string()
-                                    }
-                                    NoBase::None => {
-                                        crate::lang::tr!("modmsg.crystal_aura.no_base").to_string()
-                                    }
-                                    NoBase::Blocked => {
-                                        crate::lang::tr!("modmsg.crystal_aura.blocked").to_string()
-                                    }
-                                    NoBase::Hidden => {
-                                        crate::lang::tr!("modmsg.crystal_aura.hidden").to_string()
-                                    }
-                                    NoBase::Blast(b) => b.line("CrystalAura", &rules),
-                                });
-                        }
-                        Plan::Idle
-                    }
+                    (None, None) => Plan::Idle,
                 }
             }
-            None => {
-                if asking && s.flag(setting::PLACE) {
-                    why = Some(crate::lang::tr!("modmsg.crystal_aura.no_crystals").to_string());
-                }
-                Plan::Idle
-            }
+            None => Plan::Idle,
         }
     };
+
+    let place = s.range(setting::PLACE_DELAY);
+    let clicks = [place, place, s.range(setting::BREAK_DELAY)];
+    let on = |cell: BlockPos| {
+        [
+            f64::from(cell.x) + 0.5,
+            f64::from(cell.y) + 1.0,
+            f64::from(cell.z) + 0.5,
+        ]
+    };
+    let worth = match &plan {
+        Plan::Idle => None,
+        Plan::Break { crystal, .. } => Some((crystal.body.feet, &clicks[2..])),
+        Plan::Place { base, .. } => Some((on(*base), &clicks[1..])),
+        Plan::Obsidian { cell, .. } => Some((on(*cell), &clicks[..])),
+    }
+    .map(|(center, delays)| hands::worth(scene.bound(&rules, center), 0.0, delays));
+    if let Some(worth) = worth {
+        hands::claim(Owner::Crystal, now, Hold::Working, worth);
+        if hands::taken(Owner::Crystal, now, worth) {
+            idle(run);
+            return false;
+        }
+    }
 
     match plan {
         Plan::Idle => {
             idle(run);
-            if asking {
-                run.next_why = now + WHY_TICKS;
-                if let Some(line) = why {
-                    run.feedback.status(shared, now, line);
-                }
+            if feedback && s.flag(setting::PLACE) && held.crystals.is_none() {
+                run.feedback.status(
+                    shared,
+                    now,
+                    crate::lang::tr!("modmsg.crystal_aura.no_crystals"),
+                );
             }
             false
         }
@@ -416,8 +440,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             follow,
         } => {
             face(run, s, Spot::Crystal(c.id), aim);
-            let own =
-                s.flag(setting::FAST_BREAK) && run.placed.iter().any(|&(cell, _)| cell == c.cell());
+            let own = s.flag(setting::FAST_BREAK) && run.placed.iter().any(|p| p.cell == c.cell());
             if now < run.next_break && !own {
                 return true;
             }
@@ -436,12 +459,8 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     None => return true,
                 }
             }
-            bot.ecs
-                .write()
-                .entity_mut(bot.entity)
-                .insert(AttackQueued { target: c.entity });
-            crate::play::interaction::swing_attack(bot, shared);
-            crate::play::interaction::note_entity_attack(bot);
+            super::auto_mace::queue_attack(bot, shared, c.entity);
+            hands::acted(Owner::Crystal);
             match run.hits.iter_mut().find(|h| h.id == c.id) {
                 Some(h) => {
                     h.count = h.count.saturating_add(1);
@@ -453,22 +472,30 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                     at: now,
                 }),
             }
-            run.placed.retain(|&(cell, _)| cell != c.cell());
+            run.placed.retain(|p| p.cell != c.cell());
             run.next_break = now + delay_ticks(s.range(setting::BREAK_DELAY));
             if let Some((base, hit, hand)) = follow
                 && now >= run.next_place
             {
                 run.base = Some(base);
+                run.kept = Some(base);
                 crate::play::interaction::module_use_on_after_attack(bot, shared, &hit, hand);
-                run.placed.push((base.up(1), now));
+                note_placed(run, bot, base, now);
                 run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
             }
             true
         }
         Plan::Place { base, aim, click } => {
             run.base = Some(base);
+            run.kept = Some(base);
             face(run, s, Spot::Base(base), Some(aim));
-            if now < run.next_place {
+            let acknowledged = crystals::last_acknowledged(bot);
+            let one = s.flag(setting::BREAK);
+            let waiting = run
+                .placed
+                .iter()
+                .any(|p| acknowledged < p.sequence && (one || p.cell == base.up(1)));
+            if now < run.next_place || waiting {
                 return true;
             }
             let Some(hit) = click else {
@@ -489,13 +516,11 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 None => return false,
             };
             module_use_on(bot, shared, &hit, hand);
-            if !strict
-                && silent
-                && let Some(r) = run.restore.take()
-            {
-                r.put_back(bot);
+            note_placed(run, bot, base, now);
+            hands::acted(Owner::Crystal);
+            if !strict && silent {
+                Restore::end(run.restore.take(), bot);
             }
-            run.placed.push((base.up(1), now));
             run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
             true
         }
@@ -525,13 +550,11 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             } else {
                 place::fire_at(bot, shared, &want, &click.hit)
             };
-            if !strict
-                && silent
-                && let Some(r) = run.restore.take()
-            {
-                r.put_back(bot);
+            if !strict && silent {
+                Restore::end(run.restore.take(), bot);
             }
             if fired != Fired::NotAimed {
+                hands::acted(Owner::Crystal);
                 run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
             }
             true
@@ -542,12 +565,20 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
 fn idle(run: &mut Run) {
     run.aim = None;
     run.spot = None;
+    run.kept = None;
+}
+
+fn note_placed(run: &mut Run, bot: &Client, base: BlockPos, now: i64) {
+    run.placed.push(Placed {
+        cell: base.up(1),
+        at: now,
+        sequence: crystals::last_sequence(bot),
+    });
 }
 
 fn face(run: &mut Run, s: &Store, spot: Spot, aim: Option<[f64; 3]>) {
     if run.spot != Some(spot) {
-        let (lo, hi) = s.range(setting::TURN);
-        run.turn = roll(lo, hi);
+        run.turn = roll_range(s.range(setting::TURN));
         run.spot = Some(spot);
     }
     if aim.is_some() {
@@ -555,7 +586,7 @@ fn face(run: &mut Run, s: &Store, spot: Spot, aim: Option<[f64; 3]>) {
     }
 }
 
-fn judged(bot: &Client, shared: &SharedMutex) -> Option<[([f64; 3], Look); 4]> {
+pub(super) fn judged(bot: &Client, shared: &SharedMutex) -> Option<[([f64; 3], Look); 4]> {
     let (last_eye, last) = sent_view(bot)?;
     let next = {
         let l = bot.component::<LookDirection>().ok()?;
@@ -584,7 +615,7 @@ fn judged(bot: &Client, shared: &SharedMutex) -> Option<[([f64; 3], Look); 4]> {
     ])
 }
 
-fn agreed_click(
+pub(super) fn agreed_click(
     w: &azalea_world::World,
     views: &[([f64; 3], Look); 4],
     base: BlockPos,
@@ -600,7 +631,7 @@ fn agreed_click(
         .then_some(hit)
 }
 
-fn agreed_place(
+pub(super) fn agreed_place(
     w: &azalea_world::World,
     views: &[([f64; 3], Look); 4],
     clicks: &[Click],
@@ -619,7 +650,7 @@ fn agreed_place(
         })
 }
 
-fn most_central(clicks: Vec<Click>) -> Option<Click> {
+pub(super) fn most_central(clicks: Vec<Click>) -> Option<Click> {
     let off = |c: &Click| {
         let (p, b) = (c.hit.location, c.hit.block_pos);
         super::sent::distance(
@@ -635,9 +666,6 @@ fn most_central(clicks: Vec<Click>) -> Option<Click> {
 }
 
 fn me(bot: &Client, shared: &SharedMutex, s: &Store) -> Option<(Me, Held)> {
-    if super::escape_web::busy() {
-        return None;
-    }
     if s.flag(setting::PAUSE_EAT) && crate::play::interaction::is_using_item() {
         return None;
     }

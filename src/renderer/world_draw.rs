@@ -52,6 +52,7 @@ pub struct Label {
     pub argb: u32,
     pub scale: f32,
     pub range: f32,
+    pub lift: f32,
 }
 
 #[cfg(lua_mods)]

@@ -59,7 +59,6 @@ fn advance(bot: &Client, emitters: &mut Vec<Emitter>, runs: bool) -> Vec<Trackin
     use azalea_core::entity_id::MinecraftEntityId;
 
     let local = crate::client::tracking::local_entity_id();
-    let attributes = crate::client::tracking::attributes().lock().unwrap();
     let ecs = bot.ecs.read();
     let index = ecs.get::<EntityIdIndex>(bot.entity);
     let mut rounds = Vec::with_capacity(emitters.len());
@@ -91,12 +90,10 @@ fn advance(bot: &Client, emitters: &mut Vec<Emitter>, runs: bool) -> Vec<Trackin
                 });
             crate::audio::play_at(sound, source, feet, 1.0, 1.0);
         }
-        let scale =
-            crate::play::emit::box_scale(&attributes, emitter.entity, emitter.entity == local);
         rounds.push(TrackingEmit {
             particle: emitter.particle.clone(),
             pos: feet,
-            size: [dims.width * scale, dims.height * scale],
+            size: [dims.width, dims.height],
         });
         emitter.life += 1;
         emitter.life < emitter.life_time

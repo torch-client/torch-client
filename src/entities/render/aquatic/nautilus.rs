@@ -7,6 +7,7 @@ use crate::entities::registry::Registry;
 use crate::entities::render::humanoid::armor;
 use crate::entities::render::{add_adult_and_baby, saddle_spec};
 use crate::entities::state::EntityState;
+use crate::items::model::path_or;
 
 pub fn register(registry: &mut Registry) {
     add_adult_and_baby(
@@ -15,13 +16,13 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "nautilus",
             nautilus::nautilus_layer,
-            adult_texture,
+            |_| "entity/nautilus/nautilus".into(),
             nautilus::setup_anim,
         ),
         RenderSpec::new(
             "nautilus_baby",
             nautilus::baby_layer,
-            baby_texture,
+            |_| "entity/nautilus/nautilus_baby".into(),
             nautilus::setup_anim,
         ),
     );
@@ -34,6 +35,7 @@ pub fn register(registry: &mut Registry) {
             nautilus::setup_anim,
         )
         .with_visible(shows_body_armor)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -75,6 +77,7 @@ pub fn register(registry: &mut Registry) {
             nautilus::setup_anim,
         )
         .with_visible(shows_body_armor)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -88,19 +91,8 @@ pub fn register(registry: &mut Registry) {
     );
 }
 
-fn adult_texture(_st: &EntityState) -> TexturePath {
-    "entity/nautilus/nautilus".into()
-}
-
-fn baby_texture(_st: &EntityState) -> TexturePath {
-    "entity/nautilus/nautilus_baby".into()
-}
-
 fn variant(st: &EntityState) -> &str {
-    match &st.extras.variant {
-        Some(id) => id.rsplit(':').next().unwrap_or("temperate"),
-        None => "temperate",
-    }
+    path_or(st.extras.variant.as_deref(), "temperate")
 }
 
 fn is_coral_zombie(st: &EntityState) -> bool {
@@ -120,12 +112,11 @@ fn zombie_texture(st: &EntityState) -> TexturePath {
 }
 
 fn shows_body_armor(st: &EntityState) -> bool {
-    !st.extras.is_baby
-        && armor::has_layer(st.extras.body_armor.as_deref(), armor::LAYER_NAUTILUS_BODY)
+    !st.extras.is_baby && armor::has_layer(st.extras.body_look, armor::LAYER_NAUTILUS_BODY)
 }
 
 fn body_armor_texture(st: &EntityState) -> TexturePath {
-    armor::slot_texture(st.extras.body_armor.as_deref(), armor::LAYER_NAUTILUS_BODY).into()
+    armor::slot_texture(st.extras.body_look, armor::LAYER_NAUTILUS_BODY).into()
 }
 
 fn saddle_texture(_st: &EntityState) -> TexturePath {

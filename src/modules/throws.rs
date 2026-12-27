@@ -1,11 +1,15 @@
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use azalea::Client;
 use azalea::entity::inventory::Inventory;
 use azalea::entity::metadata::FallFlying;
+use azalea_inventory::ItemStackData;
 use azalea_registry::builtin::ItemKind;
 
+use super::hands::{self, Owner};
 use super::hotbar::{Restore, held_or_first};
 use super::registry::options;
-use super::roll;
+use super::roll_range;
 use super::sent::{Look, sent_view, view_vector};
 use super::turn::{self, Shape, SilentTurn};
 use crate::play::interaction::{is_using_item, module_use_item};
@@ -39,8 +43,8 @@ impl Aimer {
         back: None,
     };
 
-    pub fn start(&mut self, (lo, hi): (f32, f32)) {
-        self.turn = roll(lo, hi);
+    pub fn start(&mut self, turn: (f32, f32)) {
+        self.turn = roll_range(turn);
         self.back = None;
     }
 
@@ -165,6 +169,10 @@ pub(super) fn aimed(bot: &Client, pitch: f32) -> bool {
 }
 
 pub(super) fn allowed(bot: &Client, shared: &SharedMutex) -> bool {
+    on_foot(shared) && !bot.component::<FallFlying>().is_ok_and(|f| **f)
+}
+
+pub(super) fn on_foot(shared: &SharedMutex) -> bool {
     let free = {
         let st = shared.lock().unwrap();
         !super::hands_off(&st)
@@ -177,16 +185,30 @@ pub(super) fn allowed(bot: &Client, shared: &SharedMutex) -> bool {
     free && !super::freecam::active()
         && !is_using_item()
         && crate::client::tracking::local_vehicle_id().is_none()
-        && !bot.component::<FallFlying>().is_ok_and(|f| **f)
+}
+
+pub(super) fn hold_hand(out: &AtomicBool, owner: Owner, busy: bool, now: i64) {
+    out.store(busy, Relaxed);
+    if busy {
+        hands::commit(owner, now);
+    }
 }
 
 pub(super) fn find(bot: &Client, selected: u8, kind: ItemKind) -> Option<(Option<u8>, bool)> {
+    find_by(bot, selected, |d| d.kind == kind)
+}
+
+pub(super) fn find_by(
+    bot: &Client,
+    selected: u8,
+    fits: impl Fn(&ItemStackData) -> bool,
+) -> Option<(Option<u8>, bool)> {
     let inv = bot.component::<Inventory>().ok()?;
     let menu = &inv.inventory_menu;
     let stack = |i: usize| {
         menu.slot(i)
             .and_then(|st| st.as_present())
-            .filter(|d| d.kind == kind)
+            .filter(|d| fits(d))
     };
     let (slot, data) = match stack(45) {
         Some(data) => (None, data),
@@ -242,7 +264,8 @@ impl Armed {
 }
 
 pub(crate) fn busy() -> bool {
-    super::auto_wind_charge::busy()
+    super::auto_potion::busy()
+        || super::auto_wind_charge::busy()
         || super::pearl_catch::busy()
         || super::escape_web::busy()
         || super::elytra_swap::busy()

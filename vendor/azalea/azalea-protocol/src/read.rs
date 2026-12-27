@@ -11,8 +11,8 @@ use std::{
 use azalea_buf::{AzBufVar, BufReadError, BufReadErrorRepr};
 use azalea_crypto::Aes128CfbDec;
 use flate2::read::ZlibDecoder;
-use futures::StreamExt;
 use futures_lite::future;
+use futures_util::StreamExt;
 use thiserror::Error;
 use tokio::io::AsyncRead;
 use tokio_util::{

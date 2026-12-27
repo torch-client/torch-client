@@ -1,12 +1,11 @@
 use azalea::Client;
 use azalea::block::BlockState;
 use azalea::entity::inventory::Inventory;
-use azalea_core::game_type::GameMode;
 use azalea_inventory::ItemStack;
 use azalea_inventory::components::EquipmentSlot;
 use azalea_registry::builtin::ItemKind;
 
-use crate::modules::hotbar::held_or_first;
+use crate::modules::hotbar::{held_or_first, main_stacks};
 
 pub fn item_for(state: BlockState) -> Option<ItemKind> {
     crate::items::placed::block_item(state.as_block_kind())
@@ -16,7 +15,6 @@ pub fn count(bot: &Client, item: ItemKind) -> u32 {
     let Ok(inv) = bot.component::<Inventory>() else {
         return 0;
     };
-    let menu = &inv.inventory_menu;
     let of = |stack: &ItemStack| {
         if stack.is_present() && stack.kind() == item {
             stack.count().max(0) as u32
@@ -24,12 +22,7 @@ pub fn count(bot: &Client, item: ItemKind) -> u32 {
             0
         }
     };
-    let slots: u32 = menu
-        .player_slots_without_hotbar_range()
-        .chain(menu.hotbar_slots_range())
-        .filter_map(|i| menu.slot(i))
-        .map(of)
-        .sum();
+    let slots: u32 = main_stacks(&inv.inventory_menu).map(of).sum();
     slots + inv.get_equipment(EquipmentSlot::Offhand).map_or(0, of)
 }
 
@@ -53,9 +46,7 @@ pub fn hold(bot: &Client, item: ItemKind, spare: u8) -> Held {
         return Held::Moving;
     }
     let spare = spare.min(8);
-    let creative = bot
-        .component::<GameMode>()
-        .is_ok_and(|gm| *gm == GameMode::Creative);
+    let creative = crate::modules::creative(bot);
     let selected = bot.selected_hotbar_slot().unwrap_or(0);
     let step = {
         let Ok(inv) = bot.component::<Inventory>() else {

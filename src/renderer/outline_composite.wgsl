@@ -1,7 +1,7 @@
 #import client::vanilla_fog::srgb_decode
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var glow_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var glow_sampler: sampler;
+@group(1) @binding(1) var glow_texture: texture_2d<f32>;
+@group(1) @binding(2) var glow_sampler: sampler;
 
 struct Vertex {
     @location(0) position: vec3<f32>,

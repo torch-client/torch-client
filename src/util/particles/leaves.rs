@@ -141,7 +141,7 @@ fn falling_dust(
     rng: &mut JavaRandom,
     ctx: &SpawnCtx,
 ) -> Option<Recipe> {
-    if is_invisible(state) {
+    if !crate::blocks::state_is_air(state) && crate::play::event_particles::invisible(state) {
         return None;
     }
     let [red, green, blue] = dust_color(state, ctx);
@@ -168,23 +168,6 @@ fn dust_tick(p: &mut Particle, ctx: &mut TickCtx<'_>) {
     let delta = p.velocity;
     ctx.move_by(p, delta);
     p.velocity.y = (p.velocity.y - 0.003).max(-0.14);
-}
-
-fn is_invisible(state: azalea::block::BlockState) -> bool {
-    use azalea::block::BlockTrait;
-    let block: Box<dyn BlockTrait> = Box::<dyn BlockTrait>::from(state);
-    matches!(
-        block.id(),
-        "barrier"
-            | "bubble_column"
-            | "end_gateway"
-            | "end_portal"
-            | "light"
-            | "water"
-            | "lava"
-            | "structure_void"
-            | "moving_piston"
-    )
 }
 
 fn dust_color(state: azalea::block::BlockState, ctx: &SpawnCtx) -> [f32; 3] {

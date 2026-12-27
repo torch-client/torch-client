@@ -7,6 +7,7 @@ use azalea_core::entity_id::MinecraftEntityId;
 use azalea_registry::builtin::EntityKind;
 
 use crate::audio::{LoopId, SoundCategory};
+use crate::entities::feed::is_minecart;
 use crate::session::SideMutex;
 use crate::util::block_model::{EyeFluid, eye_fluid_at};
 
@@ -44,13 +45,7 @@ const NAUTILUS: Sounds = Sounds {
 fn sounds_of(kind: EntityKind) -> Option<&'static Sounds> {
     use EntityKind as K;
     match kind {
-        K::Minecart
-        | K::ChestMinecart
-        | K::CommandBlockMinecart
-        | K::FurnaceMinecart
-        | K::HopperMinecart
-        | K::SpawnerMinecart
-        | K::TntMinecart => Some(&MINECART),
+        k if is_minecart(k) => Some(&MINECART),
         K::HappyGhast => Some(&HAPPY_GHAST),
         K::Nautilus | K::ZombieNautilus => Some(&NAUTILUS),
         _ => None,

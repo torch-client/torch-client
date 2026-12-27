@@ -6,10 +6,12 @@ use azalea::Client;
 use mlua::{Error, Lua, Table, Value};
 
 use super::api::{
-    BUTTON, Ctx, DEATH, FILEREQUEST, JOB, JOIN, KEYDOWN, KEYUP, NONE, OUT, PACKET, PROFILE, SCROLL,
-    SPAWN, UICLICK, UICLOSE, UIKEY, UIPROMPT, view_of,
+    BUTTON, Ctx, DEATH, FILEREQUEST, Fields, JOB, JOIN, KEYDOWN, KEYUP, NONE, OUT, PACKET, PROFILE,
+    SCROLL, SPAWN, UICLICK, UICLOSE, UIDRAG, UIKEY, UIPROMPT, view_of,
 };
+use super::capture::flag;
 use super::profile::Answer;
+use super::render::known;
 use super::{LIVE, QUEUED, WANTS};
 use crate::client::tablist::Profile;
 use crate::session::{
@@ -65,7 +67,7 @@ impl Item {
             return Item::default();
         };
         Item {
-            id: data.kind.to_str().trim_start_matches("minecraft:"),
+            id: crate::util::identifier::item_path(data.kind),
             count: data.count.clamp(0, 255) as u8,
             damage: data.get_component::<comp::Damage>().map_or(0, |c| c.amount) as u16,
             max_damage: data
@@ -185,6 +187,7 @@ pub(super) struct Game {
     pub moves: u8,
     pub releases: u8,
     pub placed: bool,
+    pub signed: bool,
     pub clicks: u32,
     pub block_entities: Option<BlockEntityColumns>,
 }
@@ -370,10 +373,22 @@ pub(super) enum Pending {
         at: [f64; 2],
         screen: [f32; 2],
     },
+    UiDrag {
+        owner: usize,
+        part: DragPart,
+    },
     UiKey {
         owner: usize,
         key: &'static str,
     },
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct DragPart {
+    pub points: Vec<[f64; 4]>,
+    pub first: bool,
+    pub last: bool,
+    pub cancelled: bool,
 }
 
 impl Pending {
@@ -394,6 +409,7 @@ impl Pending {
             Pending::FileRequest { .. } => FILEREQUEST,
             Pending::Button { .. } => BUTTON,
             Pending::CanvasClick { .. } => UICLICK,
+            Pending::UiDrag { .. } => UIDRAG,
             Pending::UiKey { .. } => UIKEY,
         }
     }
@@ -408,6 +424,7 @@ impl Pending {
             | Pending::FileRequest { owner, .. }
             | Pending::Button { owner, .. }
             | Pending::CanvasClick { owner, .. }
+            | Pending::UiDrag { owner, .. }
             | Pending::UiKey { owner, .. } => Some(*owner),
             Pending::Scroll { owner, .. } => *owner,
             _ => None,
@@ -469,6 +486,20 @@ impl Pending {
                 e.raw_set("sx", screen[0] as f64)?;
                 e.raw_set("sy", screen[1] as f64)
             }
+            Pending::UiDrag { part, .. } => {
+                let points = lua.create_table()?;
+                for (i, at) in part.points.iter().enumerate() {
+                    let t = lua.create_table()?;
+                    for (key, v) in ["x", "y", "sx", "sy"].into_iter().zip(*at) {
+                        t.raw_set(key, v)?;
+                    }
+                    points.raw_set(i + 1, t)?;
+                }
+                e.raw_set("points", points)?;
+                e.raw_set("first", part.first)?;
+                e.raw_set("last", part.last)?;
+                e.raw_set("cancelled", part.cancelled)
+            }
             Pending::UiKey { key, .. } => e.raw_set("key", *key),
         }
     }
@@ -498,11 +529,9 @@ pub(super) fn waypoint_fields(
         t.raw_set("color", c(r) << 16 | c(g) << 8 | c(b))?;
     }
     match info.pos {
-        WaypointPos::Block([x, y, z]) => {
+        WaypointPos::Block(pos) => {
             t.raw_set("type", "block")?;
-            t.raw_set("x", x)?;
-            t.raw_set("y", y)?;
-            t.raw_set("z", z)?;
+            set_xyz(t, pos)?;
         }
         WaypointPos::Chunk { x, z } => {
             t.raw_set("type", "chunk")?;
@@ -552,6 +581,42 @@ pub(super) fn push(p: Pending) {
     }
     q.push_back((epoch, p));
     WANTS.fetch_or(QUEUED, Relaxed);
+}
+
+pub(super) fn push_drag(owner: usize, part: DragPart) {
+    let epoch = crate::session::SESSION_EPOCH.load(Relaxed);
+    let joined = join_drag(
+        &mut PENDING.lock().unwrap_or_else(PoisonError::into_inner),
+        epoch,
+        owner,
+        part,
+    );
+    if let Err(part) = joined {
+        push(Pending::UiDrag { owner, part });
+    }
+}
+
+fn join_drag(
+    q: &mut VecDeque<(u64, Pending)>,
+    epoch: u64,
+    owner: usize,
+    part: DragPart,
+) -> Result<(), DragPart> {
+    match q.back_mut() {
+        Some((
+            e,
+            Pending::UiDrag {
+                owner: o,
+                part: waiting,
+            },
+        )) if *e == epoch && *o == owner && !waiting.last && !part.first => {
+            waiting.points.extend(part.points);
+            waiting.last = part.last;
+            waiting.cancelled = part.cancelled;
+            Ok(())
+        }
+        _ => Err(part),
+    }
 }
 
 pub(super) fn take(epoch: u64, out: &mut Vec<Pending>) {
@@ -791,7 +856,7 @@ fn item_kind(id: &str, what: &str) -> mlua::Result<azalea_registry::builtin::Ite
 }
 
 fn item_id(id: &str, what: &str) -> mlua::Result<&'static str> {
-    item_kind(id, what).map(|k| k.to_str().trim_start_matches("minecraft:"))
+    item_kind(id, what).map(crate::util::identifier::item_path)
 }
 
 pub(super) fn clear_hud() {
@@ -832,6 +897,13 @@ pub struct OverPrompt {
     pub default: String,
 }
 
+impl UiList {
+    pub fn same_canvas(&self, old: &UiList) -> bool {
+        let canvas = |l: &UiList| matches!(l.form, UiForm::Canvas(_));
+        self.owner == old.owner && canvas(self) && canvas(old)
+    }
+}
+
 pub(super) fn reshow_canvas(list: &UiList, prompt: Option<OverPrompt>) -> Arc<UiList> {
     Arc::new(UiList {
         serial: UI_SERIAL.fetch_add(1, Relaxed),
@@ -851,6 +923,7 @@ pub struct Camera {
     pub vw: f32,
     pub vh: f32,
     pub mouse: Option<[f32; 2]>,
+    pub draw: bool,
 }
 
 impl Camera {
@@ -861,6 +934,7 @@ impl Camera {
         vw: 0.0,
         vh: 0.0,
         mouse: None,
+        draw: false,
     };
     pub const SCALE: std::ops::RangeInclusive<f64> = 0.0625..=64.0;
 
@@ -1036,6 +1110,12 @@ where
     })
 }
 
+pub(super) fn set_xyz(t: &Table, [x, y, z]: [impl mlua::IntoLua; 3]) -> mlua::Result<()> {
+    t.raw_set("x", x)?;
+    t.raw_set("y", y)?;
+    t.raw_set("z", z)
+}
+
 pub(super) fn whole(v: f64, what: &str) -> mlua::Result<i64> {
     if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
         Ok(v as i64)
@@ -1179,9 +1259,7 @@ pub(super) fn tables(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Tables> {
                         format!("minecraft:{kind}")
                     },
                 )?;
-                t.raw_set("x", pos.x)?;
-                t.raw_set("y", pos.y)?;
-                t.raw_set("z", pos.z)?;
+                set_xyz(&t, [pos.x, pos.y, pos.z])?;
                 Ok(Value::Table(t))
             },
         )?,
@@ -1343,7 +1421,7 @@ pub(super) fn tables(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Tables> {
                 let what = "torch.inventory.components";
                 let slot = super::items::Slot::parse(&slot, what)?;
                 let raw = match &opts {
-                    Some(o) => o.raw_get::<Option<bool>>("raw")?.unwrap_or(false),
+                    Some(o) => flag(o, "raw", false)?,
                     None => false,
                 };
                 super::items::read(lua, &ctx.bot(what)?, slot, raw)
@@ -1391,6 +1469,12 @@ pub(super) fn tables(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Tables> {
         "place",
         game_fn(lua, ctx, "torch.game.place", |_, ctx, spec: Table| {
             place(ctx, spec)
+        })?,
+    )?;
+    game.raw_set(
+        "sign",
+        game_fn(lua, ctx, "torch.game.sign", |_, ctx, spec: Value| {
+            sign(ctx, &spec)
         })?,
     )?;
     game.raw_set(
@@ -1843,23 +1927,10 @@ pub(super) const UI_TEXT: usize = 256;
 
 fn ui_list(ctx: &Ctx, spec: Table) -> mlua::Result<()> {
     let what = "torch.ui.list";
-    let k = ctx.current.load(Relaxed);
-    if k == NONE {
-        return Err(Error::runtime(format!(
-            "{what} works inside a module's handlers"
-        )));
-    }
+    let (k, _) = ctx.caller(what)?;
     let text =
         |v: Option<String>| -> String { v.unwrap_or_default().chars().take(UI_TEXT).collect() };
-    for pair in spec.pairs::<String, Value>() {
-        let (key, _) = pair?;
-        if !["title", "footer", "rows"].contains(&key.as_str()) {
-            return Err(Error::runtime(format!(
-                "{what}: takes {{ title = ..., footer = ..., rows = {{ ... }} }}; `{key}` is not one of them{}",
-                super::api::suggest(&key, &["title", "footer", "rows"])
-            )));
-        }
-    }
+    known(&spec, &["title", "footer", "rows"], what)?;
     let title = text(spec.raw_get("title")?);
     let footer = text(spec.raw_get("footer")?);
     let mut rows = Vec::new();
@@ -1917,22 +1988,13 @@ fn row_buttons(t: &Table, what: &str) -> mlua::Result<Vec<String>> {
 
 fn ui_prompt(ctx: &Ctx, spec: Table) -> mlua::Result<()> {
     let what = "torch.ui.prompt";
-    const KEYS: [&str; 3] = ["title", "default", "over"];
     let (k, _) = ctx.caller(what)?;
-    for pair in spec.pairs::<String, Value>() {
-        let (key, _) = pair?;
-        if !KEYS.contains(&key.as_str()) {
-            return Err(Error::runtime(format!(
-                "{what}: takes {{ title = ..., default = ..., over = ... }}; `{key}` is not one of them{}",
-                super::api::suggest(&key, &KEYS)
-            )));
-        }
-    }
+    known(&spec, &["title", "default", "over"], what)?;
     let text =
         |v: Option<String>| -> String { v.unwrap_or_default().chars().take(UI_TEXT).collect() };
     let title = text(spec.raw_get("title")?);
     let default = text(spec.raw_get("default")?);
-    if spec.raw_get::<Option<bool>>("over")?.unwrap_or(false) {
+    if flag(&spec, "over", false)? {
         let mut ui = UI.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(list) = ui
             .as_ref()
@@ -1988,20 +2050,22 @@ pub(super) fn canvas_open(k: usize) -> bool {
 
 fn ui_canvas(ctx: &Ctx, spec: Option<Table>) -> mlua::Result<()> {
     let what = "torch.ui.canvas";
-    const KEYS: [&str; 4] = ["title", "x", "y", "scale"];
     let (k, _) = ctx.caller(what)?;
     let mut title = String::new();
     let mut set: [Option<f64>; 3] = [None; 3];
+    let mut draw = None;
     if let Some(spec) = &spec {
-        for pair in spec.pairs::<String, Value>() {
-            let (key, _) = pair?;
-            if !KEYS.contains(&key.as_str()) {
+        known(spec, &["title", "x", "y", "scale", "drag"], what)?;
+        draw = match spec.raw_get::<Option<String>>("drag")?.as_deref() {
+            None => None,
+            Some("pan") => Some(false),
+            Some("draw") => Some(true),
+            Some(other) => {
                 return Err(Error::runtime(format!(
-                    "{what}: takes {{ title, x, y, scale }}; `{key}` is not one of them{}",
-                    super::api::suggest(&key, &KEYS)
+                    "{what}: `drag` is \"pan\" or \"draw\", not \"{other}\""
                 )));
             }
-        }
+        };
         title = spec
             .raw_get::<Option<String>>("title")?
             .unwrap_or_default()
@@ -2053,6 +2117,9 @@ fn ui_canvas(ctx: &Ctx, spec: Option<Table>) -> mlua::Result<()> {
         }
         if let Some(s) = set[2] {
             cam.scale = s;
+        }
+        if let Some(d) = draw {
+            cam.draw = d;
         }
     }
     match open {
@@ -2191,17 +2258,11 @@ fn place(ctx: &Ctx, spec: Table) -> mlua::Result<bool> {
     use azalea_core::hit_result::BlockHitResult;
     use azalea_core::position::Vec3;
     let what = "torch.game.place";
-    const FIELDS: [&str; 8] = ["x", "y", "z", "face", "hit", "hand", "slot", "sneak"];
-    for pair in spec.pairs::<String, Value>() {
-        let (key, _) = pair?;
-        if !FIELDS.contains(&key.as_str()) {
-            return Err(Error::runtime(format!(
-                "{what}: `{key}` is not one of {}{}",
-                FIELDS.join(", "),
-                super::api::suggest(&key, &FIELDS)
-            )));
-        }
-    }
+    known(
+        &spec,
+        &["x", "y", "z", "face", "hit", "hand", "slot", "sneak"],
+        what,
+    )?;
     let num = |t: &Table, k: &str| -> mlua::Result<f64> {
         t.raw_get::<Option<f64>>(k)?
             .filter(|v| v.is_finite())
@@ -2251,7 +2312,7 @@ fn place(ctx: &Ctx, spec: Table) -> mlua::Result<bool> {
             Some(s as u8 - 1)
         }
     };
-    let sneak = spec.raw_get::<Option<bool>>("sneak")?.unwrap_or(false);
+    let sneak = flag(&spec, "sneak", false)?;
 
     let bot = ctx.bot(what)?;
     let me = {
@@ -2282,6 +2343,56 @@ fn place(ctx: &Ctx, spec: Table) -> mlua::Result<bool> {
     OUT.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .act(|a| a.swing = Some(offhand));
+    Ok(true)
+}
+
+pub(super) const SIGN_LINE: usize = 384;
+
+fn sign(ctx: &Ctx, spec: &Value) -> mlua::Result<bool> {
+    let what = "torch.game.sign";
+    let f = Fields::read(spec, what, &["x", "y", "z", "front", "lines"])?;
+    let num = |k: &str| f.num(k)?.ok_or_else(|| f.wrong(k, "finite number"));
+    let pos = block_pos(num("x")?, num("y")?, num("z")?, what)?;
+    let is_front_text = f.bool("front")?.unwrap_or(true);
+    let Some(Value::Table(list)) = f.map.get("lines") else {
+        return Err(f.wrong("lines", "list of up to 4 strings"));
+    };
+    if list.raw_len() > 4 {
+        return Err(f.wrong("lines", "list of up to 4 strings"));
+    }
+    let mut lines: [String; 4] = Default::default();
+    for (i, line) in lines.iter_mut().enumerate() {
+        *line = match list.raw_get::<Value>(i + 1)? {
+            Value::Nil => continue,
+            Value::String(s) => s.to_str()?.to_string(),
+            _ => return Err(f.wrong("lines", "list of up to 4 strings")),
+        };
+        let len = line.encode_utf16().count();
+        if len > SIGN_LINE {
+            return Err(Error::runtime(format!(
+                "{what}: line {} is {len} characters; a sign takes {SIGN_LINE}",
+                i + 1
+            )));
+        }
+    }
+    let bot = ctx.bot(what)?;
+    if std::mem::replace(
+        &mut ctx
+            .game
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .signed,
+        true,
+    ) {
+        return Ok(false);
+    }
+    bot.write_packet(
+        azalea_protocol::packets::game::s_sign_update::ServerboundSignUpdate {
+            pos,
+            lines,
+            is_front_text,
+        },
+    );
     Ok(true)
 }
 
@@ -2509,15 +2620,13 @@ fn block_entities(
         .unwrap_or_default();
 
     let out = lua.create_table()?;
-    for ([x, y, z], kind) in found
+    for (pos, kind) in found
         .into_iter()
         .filter(|(_, k)| wanted.as_ref().is_none_or(|w| w.contains(k)))
     {
         let t = lua.create_table_with_capacity(0, 4)?;
         t.raw_set("id", kind.to_str())?;
-        t.raw_set("x", x)?;
-        t.raw_set("y", y)?;
-        t.raw_set("z", z)?;
+        set_xyz(&t, pos)?;
         out.raw_push(t)?;
     }
     Ok(out)
@@ -2622,9 +2731,7 @@ fn entity_row(
     let e = lua.create_table()?;
     e.raw_set("id", id)?;
     e.raw_set("type", kind.to_str())?;
-    e.raw_set("x", pos[0])?;
-    e.raw_set("y", pos[1])?;
-    e.raw_set("z", pos[2])?;
+    set_xyz(&e, pos)?;
     e.raw_set("distance", distance)?;
     if let Some(h) = health {
         e.raw_set("health", h as f64)?;
@@ -2647,9 +2754,7 @@ fn target(lua: &Lua, ctx: &Ctx) -> mlua::Result<Value> {
     };
     let point = |v: azalea_core::position::Vec3| -> mlua::Result<Table> {
         let p = lua.create_table()?;
-        p.raw_set("x", v.x)?;
-        p.raw_set("y", v.y)?;
-        p.raw_set("z", v.z)?;
+        set_xyz(&p, [v.x, v.y, v.z])?;
         Ok(p)
     };
     let t = lua.create_table()?;
@@ -2668,9 +2773,7 @@ fn target(lua: &Lua, ctx: &Ctx) -> mlua::Result<Value> {
                 .map_or("up", |(n, _)| n);
             t.raw_set("kind", "block")?;
             t.raw_set("block", block)?;
-            t.raw_set("x", b.block_pos.x)?;
-            t.raw_set("y", b.block_pos.y)?;
-            t.raw_set("z", b.block_pos.z)?;
+            set_xyz(&t, [b.block_pos.x, b.block_pos.y, b.block_pos.z])?;
             t.raw_set("face", face)?;
             t.raw_set("hit", point(b.location)?)?;
             t.raw_set("inside", b.inside)?;
@@ -2754,6 +2857,69 @@ mod tests {
         ));
         q.push_back((0, Pending::Spawn));
         assert_eq!(droppable(&q), Some(2));
+    }
+
+    #[test]
+    fn a_drag_joins_only_its_own_waiting_part() {
+        use super::{DragPart, Pending, join_drag};
+        let part = |x: f64, first, last| DragPart {
+            points: vec![[x; 4]],
+            first,
+            last,
+            cancelled: false,
+        };
+        let mut q = std::collections::VecDeque::new();
+        assert!(join_drag(&mut q, 0, 1, part(0.0, true, false)).is_err());
+        q.push_back((
+            0,
+            Pending::UiDrag {
+                owner: 1,
+                part: part(0.0, true, false),
+            },
+        ));
+        assert!(
+            join_drag(&mut q, 0, 2, part(1.0, false, false)).is_err(),
+            "another module"
+        );
+        assert!(
+            join_drag(&mut q, 1, 1, part(1.0, false, false)).is_err(),
+            "another session"
+        );
+        assert!(join_drag(&mut q, 0, 1, part(1.0, false, true)).is_ok());
+        let Some((_, Pending::UiDrag { part: joined, .. })) = q.back() else {
+            panic!("the drag is gone")
+        };
+        assert_eq!(
+            *joined,
+            DragPart {
+                points: vec![[0.0; 4], [1.0; 4]],
+                first: true,
+                last: true,
+                cancelled: false
+            }
+        );
+        assert!(
+            join_drag(&mut q, 0, 1, part(2.0, false, false)).is_err(),
+            "that drag has ended"
+        );
+        q.push_back((
+            0,
+            Pending::UiDrag {
+                owner: 1,
+                part: part(3.0, true, false),
+            },
+        ));
+        q.push_back((
+            0,
+            Pending::UiKey {
+                owner: 1,
+                key: "key.keyboard.h",
+            },
+        ));
+        assert!(
+            join_drag(&mut q, 0, 1, part(4.0, false, false)).is_err(),
+            "a key came between"
+        );
     }
 
     #[test]

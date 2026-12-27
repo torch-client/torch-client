@@ -218,6 +218,7 @@ enum Then {
 }
 
 pub(crate) fn phase() -> Option<Phase> {
+    let slot_taken = crate::client::bot::busy();
     let (phase, then) = {
         let mut slot = LOCAL.lock().unwrap();
         let local = slot.as_mut()?;
@@ -276,6 +277,8 @@ pub(crate) fn phase() -> Option<Phase> {
                             total: status.chunks_total,
                         };
                     }
+                    (Stage::Starting | Stage::Generating { .. }, library::TW_READY)
+                        if slot_taken => {}
                     (Stage::Starting | Stage::Generating { .. }, library::TW_READY) => {
                         let now = Instant::now();
                         let since = timing.generating.unwrap_or(timing.opened);

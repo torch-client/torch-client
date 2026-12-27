@@ -54,9 +54,6 @@ fn pose(direction: Direction, dust_progress: u32) -> Transform {
 }
 
 #[cfg(test)]
-pub(super) fn test_states(_out: &mut Vec<BeState>) {}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,33 +1,21 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use crate::blocks::direction::{Direction, Faces};
-use crate::entities::geom::{CubeList, LayerDef, MeshDef, PartPose};
+use crate::entities::geom::{CubeList, Grow, LayerDef, MeshDef, PartPose};
 
 pub fn chest_single() -> LayerDef {
     let mut mesh = MeshDef::new();
     {
         let root = mesh.root();
-        root.child(
+        let hinge = PartPose::offset(0.0, 9.0, 1.0);
+        root.part(
             "bottom",
-            CubeList::new()
-                .tex_offs(0, 19)
-                .add_box(1.0, 0.0, 1.0, 14.0, 10.0, 14.0),
+            (0, 19),
+            [1.0, 0.0, 1.0, 14.0, 10.0, 14.0],
             PartPose::ZERO,
         );
-        root.child(
-            "lid",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(1.0, 0.0, 0.0, 14.0, 5.0, 14.0),
-            PartPose::offset(0.0, 9.0, 1.0),
-        );
-        root.child(
-            "lock",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(7.0, -2.0, 14.0, 2.0, 4.0, 1.0),
-            PartPose::offset(0.0, 9.0, 1.0),
-        );
+        root.part("lid", (0, 0), [1.0, 0.0, 0.0, 14.0, 5.0, 14.0], hinge);
+        root.part("lock", (0, 0), [7.0, -2.0, 14.0, 2.0, 4.0, 1.0], hinge);
     }
     LayerDef::create(mesh, 64, 64)
 }
@@ -94,19 +82,12 @@ pub fn conduit_wind() -> LayerDef {
 }
 
 pub fn conduit_eye() -> LayerDef {
-    use crate::entities::geom::Grow;
     let mut mesh = MeshDef::new();
-    mesh.root().child(
+    mesh.root().part_grow(
         "eye",
-        CubeList::new().tex_offs(0, 0).add_box_grow(
-            -4.0,
-            -4.0,
-            0.0,
-            8.0,
-            8.0,
-            0.0,
-            Grow::all(0.01),
-        ),
+        (0, 0),
+        [-4.0, -4.0, 0.0, 8.0, 8.0, 0.0],
+        Grow::all(0.01),
         PartPose::ZERO,
     );
     LayerDef::create(mesh, 16, 16)
@@ -125,24 +106,22 @@ fn banner_body(standing: bool) -> LayerDef {
     {
         let root = mesh.root();
         if standing {
-            root.child(
+            root.part(
                 "pole",
-                CubeList::new()
-                    .tex_offs(44, 0)
-                    .add_box(-1.0, -42.0, -1.0, 2.0, 42.0, 2.0),
+                (44, 0),
+                [-1.0, -42.0, -1.0, 2.0, 42.0, 2.0],
                 PartPose::ZERO,
             );
         }
-        root.child(
+        let (y, z) = if standing {
+            (-44.0, -1.0)
+        } else {
+            (-20.5, 9.5)
+        };
+        root.part(
             "bar",
-            CubeList::new().tex_offs(0, 42).add_box(
-                -10.0,
-                if standing { -44.0 } else { -20.5 },
-                if standing { -1.0 } else { 9.5 },
-                20.0,
-                2.0,
-                2.0,
-            ),
+            (0, 42),
+            [-10.0, y, z, 20.0, 2.0, 2.0],
             PartPose::ZERO,
         );
     }
@@ -160,11 +139,10 @@ pub fn banner_flag_wall() -> LayerDef {
 fn banner_flag(standing: bool) -> LayerDef {
     let mut mesh = MeshDef::new();
     {
-        mesh.root().child(
+        mesh.root().part(
             "flag",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(-10.0, 0.0, -2.0, 20.0, 40.0, 1.0),
+            (0, 0),
+            [-10.0, 0.0, -2.0, 20.0, 40.0, 1.0],
             PartPose::offset(
                 0.0,
                 if standing { -44.0 } else { -20.5 },
@@ -176,47 +154,15 @@ fn banner_flag(standing: bool) -> LayerDef {
 }
 
 pub fn skull_mob_head() -> LayerDef {
-    let mut mesh = MeshDef::new();
-    {
-        let root = mesh.root();
-        root.child(
-            "head",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(-4.0, -8.0, -4.0, 8.0, 8.0, 8.0),
-            PartPose::ZERO,
-        );
-    }
-    LayerDef::create(mesh, 64, 32)
+    LayerDef::single_box("head", (0, 0), [-4.0, -8.0, -4.0, 8.0, 8.0, 8.0], (64, 32))
 }
 
 pub fn skull_humanoid_head() -> LayerDef {
-    use crate::entities::geom::Grow;
-
+    let head_box = [-4.0, -8.0, -4.0, 8.0, 8.0, 8.0];
     let mut mesh = MeshDef::new();
-    {
-        let root = mesh.root();
-        let head = root.child(
-            "head",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(-4.0, -8.0, -4.0, 8.0, 8.0, 8.0),
-            PartPose::ZERO,
-        );
-        head.child(
-            "hat",
-            CubeList::new().tex_offs(32, 0).add_box_grow(
-                -4.0,
-                -8.0,
-                -4.0,
-                8.0,
-                8.0,
-                8.0,
-                Grow(0.25, 0.25, 0.25),
-            ),
-            PartPose::ZERO,
-        );
-    }
+    mesh.root()
+        .part("head", (0, 0), head_box, PartPose::ZERO)
+        .part_grow("hat", (32, 0), head_box, Grow::all(0.25), PartPose::ZERO);
     LayerDef::create(mesh, 64, 64)
 }
 
@@ -237,18 +183,16 @@ pub fn piglin_head() -> LayerDef {
                 .add_box(-3.0, -2.0, -5.0, 1.0, 2.0, 1.0),
             PartPose::ZERO,
         );
-        head.child(
+        head.part(
             "left_ear",
-            CubeList::new()
-                .tex_offs(51, 6)
-                .add_box(0.0, 0.0, -2.0, 1.0, 5.0, 4.0),
+            (51, 6),
+            [0.0, 0.0, -2.0, 1.0, 5.0, 4.0],
             PartPose::offset_rotation(4.5, -6.0, 0.0, 0.0, 0.0, -0.523_598_8),
         );
-        head.child(
+        head.part(
             "right_ear",
-            CubeList::new()
-                .tex_offs(39, 6)
-                .add_box(-1.0, 0.0, -2.0, 1.0, 5.0, 4.0),
+            (39, 6),
+            [-1.0, 0.0, -2.0, 1.0, 5.0, 4.0],
             PartPose::offset_rotation(-4.5, -6.0, 0.0, 0.0, 0.0, 0.523_598_8),
         );
     }
@@ -256,8 +200,6 @@ pub fn piglin_head() -> LayerDef {
 }
 
 pub fn dragon_head() -> LayerDef {
-    use crate::entities::geom::Grow;
-
     let mut mesh = MeshDef::new();
     {
         let root = mesh.root();
@@ -274,11 +216,10 @@ pub fn dragon_head() -> LayerDef {
                 .add_box_at(3.0, -3.0, -22.0, 2.0, 2.0, 4.0, Grow::NONE, 112, 0),
             PartPose::offset(0.0, -7.986_666, 0.0).scaled(0.75),
         );
-        head.child(
+        head.part(
             "jaw",
-            CubeList::new()
-                .tex_offs(176, 65)
-                .add_box(-6.0, 0.0, -16.0, 12.0, 4.0, 16.0),
+            (176, 65),
+            [-6.0, 0.0, -16.0, 12.0, 4.0, 16.0],
             PartPose::offset(0.0, 4.0, -8.0),
         );
     }
@@ -289,47 +230,41 @@ pub fn book() -> LayerDef {
     let mut mesh = MeshDef::new();
     {
         let root = mesh.root();
-        root.child(
+        root.part(
             "left_lid",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(-6.0, -5.0, -0.005, 6.0, 10.0, 0.005),
+            (0, 0),
+            [-6.0, -5.0, -0.005, 6.0, 10.0, 0.005],
             PartPose::offset(0.0, 0.0, -1.0),
         );
-        root.child(
+        root.part(
             "right_lid",
-            CubeList::new()
-                .tex_offs(16, 0)
-                .add_box(0.0, -5.0, -0.005, 6.0, 10.0, 0.005),
+            (16, 0),
+            [0.0, -5.0, -0.005, 6.0, 10.0, 0.005],
             PartPose::offset(0.0, 0.0, 1.0),
         );
-        root.child(
+        root.part(
             "seam",
-            CubeList::new()
-                .tex_offs(12, 0)
-                .add_box(-1.0, -5.0, 0.0, 2.0, 10.0, 0.005),
+            (12, 0),
+            [-1.0, -5.0, 0.0, 2.0, 10.0, 0.005],
             PartPose::rotation(0.0, FRAC_PI_2, 0.0),
         );
-        root.child(
+        root.part(
             "left_pages",
-            CubeList::new()
-                .tex_offs(0, 10)
-                .add_box(0.0, -4.0, -0.99, 5.0, 8.0, 1.0),
+            (0, 10),
+            [0.0, -4.0, -0.99, 5.0, 8.0, 1.0],
             PartPose::ZERO,
         );
-        root.child(
+        root.part(
             "right_pages",
-            CubeList::new()
-                .tex_offs(12, 10)
-                .add_box(0.0, -4.0, -0.01, 5.0, 8.0, 1.0),
+            (12, 10),
+            [0.0, -4.0, -0.01, 5.0, 8.0, 1.0],
             PartPose::ZERO,
         );
         for page in ["flip_page1", "flip_page2"] {
-            root.child(
+            root.part(
                 page,
-                CubeList::new()
-                    .tex_offs(24, 10)
-                    .add_box(0.0, -4.0, 0.0, 5.0, 8.0, 0.005),
+                (24, 10),
+                [0.0, -4.0, 0.0, 5.0, 8.0, 0.005],
                 PartPose::ZERO,
             );
         }
@@ -340,18 +275,16 @@ pub fn book() -> LayerDef {
 pub fn bell() -> LayerDef {
     let mut mesh = MeshDef::new();
     mesh.root()
-        .child(
+        .part(
             "bell_body",
-            CubeList::new()
-                .tex_offs(0, 0)
-                .add_box(-3.0, -6.0, -3.0, 6.0, 7.0, 6.0),
+            (0, 0),
+            [-3.0, -6.0, -3.0, 6.0, 7.0, 6.0],
             PartPose::offset(8.0, 12.0, 8.0),
         )
-        .child(
+        .part(
             "bell_base",
-            CubeList::new()
-                .tex_offs(0, 13)
-                .add_box(4.0, 4.0, 4.0, 8.0, 2.0, 8.0),
+            (0, 13),
+            [4.0, 4.0, 4.0, 8.0, 2.0, 8.0],
             PartPose::offset(-8.0, -12.0, -8.0),
         );
     LayerDef::create(mesh, 32, 32)
@@ -367,25 +300,9 @@ pub fn decorated_pot_base() -> LayerDef {
         "neck",
         CubeList::new()
             .tex_offs(0, 0)
-            .add_box_grow(
-                4.0,
-                17.0,
-                4.0,
-                8.0,
-                3.0,
-                8.0,
-                crate::entities::geom::Grow::all(-0.1),
-            )
+            .add_box_grow(4.0, 17.0, 4.0, 8.0, 3.0, 8.0, Grow::all(-0.1))
             .tex_offs(0, 5)
-            .add_box_grow(
-                5.0,
-                20.0,
-                5.0,
-                6.0,
-                1.0,
-                6.0,
-                crate::entities::geom::Grow::all(0.2),
-            ),
+            .add_box_grow(5.0, 20.0, 5.0, 6.0, 1.0, 6.0, Grow::all(0.2)),
         PartPose::offset_rotation(0.0, 37.0, 16.0, PI, 0.0, 0.0),
     );
     root.child("top", plane.clone(), PartPose::offset(1.0, 16.0, 1.0));
@@ -431,15 +348,13 @@ pub fn decorated_pot_side(side: usize) -> LayerDef {
 
 #[allow(clippy::approx_constant)]
 pub fn copper_golem_running() -> LayerDef {
-    use crate::entities::geom::Grow;
     let mut mesh = MeshDef::new();
     let root = mesh.root();
     let body = root.child("body", CubeList::new(), PartPose::offset(-1.064, -5.0, 0.0));
-    body.child(
+    body.part(
         "body_r1",
-        CubeList::new()
-            .tex_offs(0, 15)
-            .add_box(-4.02, -6.116, -3.5, 8.0, 6.0, 6.0),
+        (0, 15),
+        [-4.02, -6.116, -3.5, 8.0, 6.0, 6.0],
         PartPose::offset_rotation(1.1, 0.1, 0.7, 0.1204, -0.0064, -0.0779),
     );
     body.child(
@@ -460,11 +375,10 @@ pub fn copper_golem_running() -> LayerDef {
         CubeList::new(),
         PartPose::offset(-4.0, -6.0, 0.0),
     )
-    .child(
+    .part(
         "right_arm_r1",
-        CubeList::new()
-            .tex_offs(36, 16)
-            .add_box(-3.052, -1.11, -2.036, 3.0, 10.0, 4.0),
+        (36, 16),
+        [-3.052, -1.11, -2.036, 3.0, 10.0, 4.0],
         PartPose::offset_rotation(0.7, -0.248, -1.62, 1.0036, 0.0, 0.0),
     );
     body.child(
@@ -472,11 +386,10 @@ pub fn copper_golem_running() -> LayerDef {
         CubeList::new(),
         PartPose::offset(4.0, -6.0, 0.0),
     )
-    .child(
+    .part(
         "left_arm_r1",
-        CubeList::new()
-            .tex_offs(50, 16)
-            .add_box(0.032, -1.1, -2.0, 3.0, 10.0, 4.0),
+        (50, 16),
+        [0.032, -1.1, -2.0, 3.0, 10.0, 4.0],
         PartPose::offset_rotation(0.732, 0.0, 0.0, -0.8715, -0.0535, -0.0449),
     );
     root.child(
@@ -484,11 +397,10 @@ pub fn copper_golem_running() -> LayerDef {
         CubeList::new(),
         PartPose::offset(-3.064, -5.0, 0.0),
     )
-    .child(
+    .part(
         "right_leg_r1",
-        CubeList::new()
-            .tex_offs(0, 27)
-            .add_box(-1.856, -0.1, -1.09, 4.0, 5.0, 4.0),
+        (0, 27),
+        [-1.856, -0.1, -1.09, 4.0, 5.0, 4.0],
         PartPose::offset_rotation(1.048, 0.0, -0.9, -0.8727, 0.0, 0.0),
     );
     root.child(
@@ -496,11 +408,10 @@ pub fn copper_golem_running() -> LayerDef {
         CubeList::new(),
         PartPose::offset(0.936, -5.0, 0.0),
     )
-    .child(
+    .part(
         "left_leg_r1",
-        CubeList::new()
-            .tex_offs(16, 27)
-            .add_box(-2.088, -0.1, -2.0, 4.0, 5.0, 4.0),
+        (16, 27),
+        [-2.088, -0.1, -2.0, 4.0, 5.0, 4.0],
         PartPose::offset_rotation(1.0, 0.0, 0.0, 0.7854, 0.0, 0.0),
     );
     LayerDef::create(mesh, 64, 64)
@@ -508,7 +419,6 @@ pub fn copper_golem_running() -> LayerDef {
 
 #[allow(clippy::approx_constant)]
 pub fn copper_golem_sitting() -> LayerDef {
-    use crate::entities::geom::Grow;
     let mut mesh = MeshDef::new();
     let root = mesh.root();
     let body = root.child(
@@ -520,11 +430,10 @@ pub fn copper_golem_sitting() -> LayerDef {
             .add_box(-4.0, -3.0, -3.525, 8.0, 6.0, 6.0),
         PartPose::offset(0.0, -3.0, 2.325),
     );
-    body.child(
+    body.part(
         "body_r1",
-        CubeList::new()
-            .tex_offs(3, 18)
-            .add_box(-4.0, -3.0, -2.2, 8.0, 6.0, 3.0),
+        (3, 18),
+        [-4.0, -3.0, -2.2, 8.0, 6.0, 3.0],
         PartPose::offset_rotation(0.0, -1.0, -4.325, 0.0, 0.0, -3.1416),
     );
     body.child(
@@ -545,11 +454,10 @@ pub fn copper_golem_sitting() -> LayerDef {
         CubeList::new(),
         PartPose::offset_rotation(-4.0, -5.6, -1.8, 0.4363, 0.0, 0.0),
     )
-    .child(
+    .part(
         "right_arm_r1",
-        CubeList::new()
-            .tex_offs(36, 16)
-            .add_box(-3.075, -0.9733, -1.9966, 3.0, 10.0, 4.0),
+        (36, 16),
+        [-3.075, -0.9733, -1.9966, 3.0, 10.0, 4.0],
         PartPose::offset_rotation(0.0, 0.0893, 0.1198, -1.0472, 0.0, 0.0),
     );
     body.child(
@@ -557,11 +465,10 @@ pub fn copper_golem_sitting() -> LayerDef {
         CubeList::new(),
         PartPose::offset_rotation(4.0, -5.6, -1.7, 0.4363, 0.0, 0.0),
     )
-    .child(
+    .part(
         "left_arm_r1",
-        CubeList::new()
-            .tex_offs(50, 16)
-            .add_box(0.075, -1.0443, -1.8997, 3.0, 10.0, 4.0),
+        (50, 16),
+        [0.075, -1.0443, -1.8997, 3.0, 10.0, 4.0],
         PartPose::offset_rotation(0.0, -0.0015, -0.0808, -1.0472, 0.0, 0.0),
     );
     root.child(
@@ -569,11 +476,10 @@ pub fn copper_golem_sitting() -> LayerDef {
         CubeList::new(),
         PartPose::offset(-2.1, -2.1, -2.075),
     )
-    .child(
+    .part(
         "right_leg_r1",
-        CubeList::new()
-            .tex_offs(0, 27)
-            .add_box(-2.0, 0.975, 0.0, 4.0, 5.0, 4.0),
+        (0, 27),
+        [-2.0, 0.975, 0.0, 4.0, 5.0, 4.0],
         PartPose::offset_rotation(0.05, -1.9, 1.075, -1.5708, 0.0, 0.0),
     );
     root.child(
@@ -581,11 +487,10 @@ pub fn copper_golem_sitting() -> LayerDef {
         CubeList::new(),
         PartPose::offset(2.0, -2.0, -2.075),
     )
-    .child(
+    .part(
         "left_leg_r1",
-        CubeList::new()
-            .tex_offs(16, 27)
-            .add_box(-2.0, 0.975, 0.0, 4.0, 5.0, 4.0),
+        (16, 27),
+        [-2.0, 0.975, 0.0, 4.0, 5.0, 4.0],
         PartPose::offset_rotation(0.05, -2.0, 1.075, -1.5708, 0.0, 0.0),
     );
     LayerDef::create(mesh, 64, 64)
@@ -593,14 +498,12 @@ pub fn copper_golem_sitting() -> LayerDef {
 
 #[allow(clippy::approx_constant)]
 pub fn copper_golem_star() -> LayerDef {
-    use crate::entities::geom::Grow;
     let mut mesh = MeshDef::new();
     let root = mesh.root();
-    let body = root.child(
+    let body = root.part(
         "body",
-        CubeList::new()
-            .tex_offs(0, 15)
-            .add_box(-4.0, -6.0, -3.0, 8.0, 6.0, 6.0),
+        (0, 15),
+        [-4.0, -6.0, -3.0, 8.0, 6.0, 6.0],
         PartPose::offset(0.0, -5.0, 0.0),
     );
     body.child(
@@ -621,11 +524,10 @@ pub fn copper_golem_star() -> LayerDef {
         CubeList::new(),
         PartPose::offset(-4.0, -6.0, 0.0),
     );
-    right_arm.child(
+    right_arm.part(
         "right_arm_r1",
-        CubeList::new()
-            .tex_offs(36, 16)
-            .add_box(-1.5, -5.0, -2.0, 3.0, 10.0, 4.0),
+        (36, 16),
+        [-1.5, -5.0, -2.0, 3.0, 10.0, 4.0],
         PartPose::offset_rotation(1.0, 1.0, 0.0, 0.0, 0.0, 1.9199),
     );
     right_arm.child(
@@ -638,11 +540,10 @@ pub fn copper_golem_star() -> LayerDef {
         CubeList::new(),
         PartPose::offset(4.0, -6.0, 0.0),
     )
-    .child(
+    .part(
         "left_arm_r1",
-        CubeList::new()
-            .tex_offs(50, 16)
-            .add_box(-1.5, -5.0, -2.0, 3.0, 10.0, 4.0),
+        (50, 16),
+        [-1.5, -5.0, -2.0, 3.0, 10.0, 4.0],
         PartPose::offset_rotation(-1.0, 1.0, 0.0, 0.0, 0.0, -1.9199),
     );
     root.child(
@@ -650,11 +551,10 @@ pub fn copper_golem_star() -> LayerDef {
         CubeList::new(),
         PartPose::offset(-3.0, -5.0, 0.0),
     )
-    .child(
+    .part(
         "right_leg_r1",
-        CubeList::new()
-            .tex_offs(0, 27)
-            .add_box(-2.0, -2.5, -2.0, 4.0, 5.0, 4.0),
+        (0, 27),
+        [-2.0, -2.5, -2.0, 4.0, 5.0, 4.0],
         PartPose::offset_rotation(0.35, 2.0, 0.01, 0.0, 0.0, 0.2618),
     );
     root.child(
@@ -662,11 +562,10 @@ pub fn copper_golem_star() -> LayerDef {
         CubeList::new(),
         PartPose::offset(1.0, -5.0, 0.0),
     )
-    .child(
+    .part(
         "left_leg_r1",
-        CubeList::new()
-            .tex_offs(16, 27)
-            .add_box(-2.0, -2.5, -2.0, 4.0, 5.0, 4.0),
+        (16, 27),
+        [-2.0, -2.5, -2.0, 4.0, 5.0, 4.0],
         PartPose::offset_rotation(1.65, 2.0, 0.0, 0.0, 0.0, -0.2618),
     );
     LayerDef::create(mesh, 64, 64)

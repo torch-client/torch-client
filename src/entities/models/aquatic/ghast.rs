@@ -1,7 +1,6 @@
 #![allow(clippy::approx_constant)]
 
 use crate::entities::geom::{BakedModel, Grow, LayerDef, MeshDef, PartPose, PartState};
-use crate::entities::models::aquatic::scaling;
 use crate::entities::state::EntityState;
 
 fn tentacle_name(i: usize) -> &'static str {
@@ -40,7 +39,7 @@ pub fn ghast_layer() -> LayerDef {
             PartPose::offset(xo, 24.6, yo),
         );
     }
-    LayerDef::create(scaling(mesh, 4.5), 64, 32)
+    LayerDef::create(mesh.scaling(4.5), 64, 32)
 }
 
 pub fn animate_tentacles(
@@ -98,7 +97,7 @@ fn happy_ghast_mesh(is_baby: bool, deformation: Grow) -> MeshDef {
             PartPose::offset(*x, 7.0, *z),
         );
     }
-    scaling(mesh, 4.0)
+    mesh.scaling(4.0)
 }
 
 pub fn happy_ghast_layer() -> LayerDef {
@@ -107,7 +106,7 @@ pub fn happy_ghast_layer() -> LayerDef {
 
 pub fn happy_ghast_baby_layer() -> LayerDef {
     LayerDef::create(
-        scaling(happy_ghast_mesh(true, Grow::NONE), BABY_SCALE),
+        happy_ghast_mesh(true, Grow::NONE).scaling(BABY_SCALE),
         64,
         64,
     )
@@ -119,7 +118,7 @@ pub fn happy_ghast_ropes_layer() -> LayerDef {
 
 pub fn happy_ghast_baby_ropes_layer() -> LayerDef {
     LayerDef::create(
-        scaling(happy_ghast_mesh(true, Grow::all(0.2)), BABY_SCALE),
+        happy_ghast_mesh(true, Grow::all(0.2)).scaling(BABY_SCALE),
         64,
         64,
     )
@@ -153,7 +152,7 @@ fn harness_mesh() -> MeshDef {
         Grow::all(0.15),
         PartPose::offset(0.0, 14.0, -5.5),
     );
-    scaling(mesh, 4.0)
+    mesh.scaling(4.0)
 }
 
 pub fn harness_layer() -> LayerDef {
@@ -162,7 +161,7 @@ pub fn harness_layer() -> LayerDef {
 
 pub fn baby_harness_layer() -> LayerDef {
     LayerDef::create(
-        scaling(scaling(harness_mesh(), BABY_SCALE), BABY_SCALE),
+        harness_mesh().scaling(BABY_SCALE).scaling(BABY_SCALE),
         64,
         64,
     )

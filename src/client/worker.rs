@@ -14,7 +14,9 @@ use bevy::platform::collections::HashSet as FastSet;
 use parking_lot::RwLock;
 
 use crate::blocks::Blocks;
-use crate::renderer::{self, Occupancy, PendingSection, RenderedBlock, build_section_mesh};
+use crate::renderer::{
+    self, BiomeBlend, Occupancy, PendingSection, RenderedBlock, build_section_mesh,
+};
 use crate::session::{SharedMutex, SideMutex};
 use crate::util::block_model::block_visual_in;
 
@@ -556,6 +558,7 @@ pub struct Scratch {
     cache: BlockCache,
     occ: Occupancy,
     states: Vec<BlockState>,
+    blend: BiomeBlend,
 }
 
 impl Scratch {
@@ -564,6 +567,7 @@ impl Scratch {
             cache: BlockCache::new(),
             occ: Occupancy::new(0, 0, 0, 1),
             states: Vec::new(),
+            blend: BiomeBlend::default(),
         }
     }
 }
@@ -593,6 +597,7 @@ fn run_job(
             &mut scratch.cache,
             &mut scratch.occ,
             &mut scratch.states,
+            &mut scratch.blend,
             deadline,
         )
     }));
@@ -607,11 +612,7 @@ fn run_job(
         }
         Ok(Pass::Lost) => true,
         Err(payload) => {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
-                .unwrap_or("<non-string panic payload>");
+            let msg = crate::diag::panic_report::payload_text(&*payload);
             crate::diag::bump(crate::diag::Stat::MeshPanics);
             crate::log_error!(
                 "mesh",
@@ -684,23 +685,15 @@ pub fn drain_all(queue: &JobQueue, shared: &SharedMutex, scratch: &mut Scratch, 
     }
 }
 
-pub fn drain_for(
-    queue: &JobQueue,
-    shared: &SharedMutex,
-    scratch: &mut Scratch,
-    budget: Duration,
-) -> usize {
-    let started = Instant::now();
-    let deadline = started + budget;
-    let mut ran = 0;
+pub fn drain_for(queue: &JobQueue, shared: &SharedMutex, scratch: &mut Scratch, budget: Duration) {
+    let deadline = Instant::now() + budget;
     while Instant::now() < deadline {
         let Some(job) = queue.try_pop() else { break };
         run_job(job, queue, shared, scratch, Some(deadline));
-        ran += 1;
     }
-    ran
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_job(
     job: Job,
     queue: &JobQueue,
@@ -708,6 +701,7 @@ fn process_job(
     cache: &mut BlockCache,
     occ: &mut Occupancy,
     states: &mut Vec<BlockState>,
+    blend: &mut BiomeBlend,
     deadline: Option<Instant>,
 ) -> Pass {
     crate::prof_span!("mesh:process_job");
@@ -734,17 +728,7 @@ fn process_job(
         let Some(arc) = world.chunks.get(&pos) else {
             return Pass::Lost;
         };
-        let neighbors = [
-            (-1i32, 0i32),
-            (1, 0),
-            (0, -1),
-            (0, 1),
-            (-1, -1),
-            (1, -1),
-            (-1, 1),
-            (1, 1),
-        ]
-        .map(|(dx, dz)| {
+        let neighbors = super::worldsync::NEIGHBOURS.map(|(dx, dz)| {
             let p = AzChunkPos {
                 x: job.chunk_x + dx,
                 z: job.chunk_z + dz,
@@ -788,9 +772,14 @@ fn process_job(
     });
 
     let mut kinds: Vec<Decoded> = Vec::with_capacity((sec_hi - sec_lo) as usize);
+    let blending = crate::renderer::biome_blend_enabled();
     {
         let chunk = chunk_arc.read();
         decode_sections(&chunk, sec_lo, sec_hi, states, &mut kinds);
+        if blending {
+            blend.begin(kinds.len());
+            gather_biomes(blend, &chunk, &kinds, sec_lo, (0, 0), &biomes);
+        }
         for &[x, y, z] in &hidden_cells {
             let i = (y >> 4) - base_sec - sec_lo;
             if x >> 4 == job.chunk_x
@@ -849,6 +838,9 @@ fn process_job(
             None,
             &hidden_cells,
         );
+        if blending {
+            gather_biomes(blend, &chunk, &kinds, sec_lo, (dx, dz), &biomes);
+        }
     }
     let pocket = crate::renderer::fake_air_pocket();
     if pocket != 0 {
@@ -962,6 +954,11 @@ fn process_job(
                 }
             }
             let resolved: &BlockCache = cache;
+            let blend = if blending && !blocks.is_empty() && blend.select(i) {
+                Some(&mut *blend)
+            } else {
+                None
+            };
             let (mut opaque, water) = build_section_mesh(
                 blocks
                     .iter()
@@ -971,6 +968,7 @@ fn process_job(
                 z_base,
                 tiles,
                 &occ,
+                blend,
             );
             opaque.hidden = hidden.as_ref().map_or(0, |h| h.version);
             let vis = if kind == Decoded::Empty {
@@ -1120,7 +1118,6 @@ fn light_hidden(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 static BIOME_TABLE: RwLock<Option<Arc<Vec<u8>>>> = RwLock::new(None);
 
 pub(crate) fn reset_biome_table() {
@@ -1154,6 +1151,48 @@ pub(crate) fn biome_table(registries: &RegistryHolder) -> Arc<Vec<u8>> {
     table
 }
 
+fn gather_biomes(
+    blend: &mut BiomeBlend,
+    chunk: &Chunk,
+    kinds: &[Decoded],
+    sec_lo: i32,
+    (dx, dz): (i32, i32),
+    biomes: &[u8],
+) {
+    use azalea_registry::DataRegistry;
+    use azalea_world::palette::Palette;
+    let touching = |d: i32| match d {
+        -1 => 3u8..4,
+        1 => 0..1,
+        _ => 0..4,
+    };
+    let row = |id: u32| biomes.get(id as usize).copied().unwrap_or(u8::MAX);
+    for (i, kind) in kinds.iter().enumerate() {
+        if *kind != Decoded::Blocks {
+            continue;
+        }
+        let Some(section) = chunk.sections.get(sec_lo as usize + i) else {
+            continue;
+        };
+        let single = match &section.biomes.palette {
+            Palette::SingleValue(biome) => Some(row(biome.protocol_id())),
+            _ => None,
+        };
+        for (y, layer) in blend.cells_mut(i).iter_mut().enumerate() {
+            for z in touching(dz) {
+                for x in touching(dx) {
+                    layer[renderer::blend_cell(dx, dz, x, z)] = single.unwrap_or_else(|| {
+                        row(section
+                            .get_biome(ChunkSectionBiomePos { x, y: y as u8, z })
+                            .protocol_id())
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn fill_occupancy(
     occ: &mut Occupancy,
     chunk: &Chunk,

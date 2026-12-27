@@ -69,25 +69,30 @@ pub(crate) fn discard(paths: &[PathBuf]) {
 }
 
 pub(crate) fn choose() {
-    match input() {
+    open(
+        hidden_input(INPUT_ID, ".zip,application/zip", true, stage_files),
+        "packs",
+    );
+}
+
+fn open(input: Option<HtmlInputElement>, tag: &'static str) {
+    match input {
         Some(input) => input.click(),
-        None => crate::log_warn!("packs", "could not make the file input"),
+        None => crate::log_warn!(tag, "could not make the file input"),
     }
 }
 
 #[cfg(lua_mods)]
 pub(crate) fn choose_mods() {
-    let input = hidden_input("mc-mod-input", ".lua,.zip,application/zip", true, |files| {
-        wasm_bindgen_futures::spawn_local(async move {
-            for file in files {
-                stage_file(file).await;
-            }
-        });
-    });
-    match input {
-        Some(input) => input.click(),
-        None => crate::log_warn!("mods", "could not make the file input"),
-    }
+    open(
+        hidden_input(
+            "mc-mod-input",
+            ".lua,.zip,application/zip",
+            true,
+            stage_files,
+        ),
+        "mods",
+    );
 }
 
 fn install() {
@@ -242,14 +247,12 @@ async fn bytes_of(blob: &Blob) -> Result<Vec<u8>, JsValue> {
     Ok(Uint8Array::new(&buffer).to_vec())
 }
 
-fn input() -> Option<HtmlInputElement> {
-    hidden_input(INPUT_ID, ".zip,application/zip", true, |files| {
-        wasm_bindgen_futures::spawn_local(async move {
-            for file in files {
-                stage_file(file).await;
-            }
-        });
-    })
+fn stage_files(files: Vec<File>) {
+    wasm_bindgen_futures::spawn_local(async move {
+        for file in files {
+            stage_file(file).await;
+        }
+    });
 }
 
 #[cfg(any(eagler_skins, lua_mods, feature = "asset_download", feature = "replay"))]
@@ -273,12 +276,10 @@ static REPLAY: Chosen = Mutex::new(None);
 
 #[cfg(feature = "replay")]
 pub(crate) fn choose_replay() {
-    match hidden_input("mc-replay-input", ".mcpr,.torchreplay", false, |files| {
+    let input = hidden_input("mc-replay-input", ".mcpr,.torchreplay", false, |files| {
         read_one(files, &REPLAY, "replay")
-    }) {
-        Some(input) => input.click(),
-        None => crate::log_warn!("replay", "could not make the file input"),
-    }
+    });
+    open(input, "replay");
 }
 
 #[cfg(feature = "replay")]
@@ -294,9 +295,7 @@ pub(crate) fn choose_png() {
     let input = hidden_input("mc-skin-input", ".png,image/png", false, |files| {
         read_one(files, &PNG, "skins")
     });
-    if let Some(input) = input {
-        input.click();
-    }
+    open(input, "skins");
 }
 
 #[cfg(eagler_skins)]
@@ -309,12 +308,10 @@ static ASSETS: Chosen = Mutex::new(None);
 
 #[cfg(feature = "asset_download")]
 pub(crate) fn choose_assets() {
-    match hidden_input("mc-assets-input", ".mcasset", false, |files| {
+    let input = hidden_input("mc-assets-input", ".mcasset", false, |files| {
         read_one(files, &ASSETS, "assets")
-    }) {
-        Some(input) => input.click(),
-        None => crate::log_warn!("assets", "could not make the file input"),
-    }
+    });
+    open(input, "assets");
 }
 
 #[cfg(feature = "asset_download")]
@@ -327,15 +324,13 @@ static MOD_FILE: Chosen = Mutex::new(None);
 
 #[cfg(lua_mods)]
 pub(crate) fn choose_mod_file(accept: &[String]) {
-    match hidden_input("mc-modfile-input", "", false, |files| {
+    let input = hidden_input("mc-modfile-input", "", false, |files| {
         read_one(files, &MOD_FILE, "mods")
-    }) {
-        Some(input) => {
-            input.set_accept(&accept.join(","));
-            input.click();
-        }
-        None => crate::log_warn!("mods", "could not make the file input"),
+    });
+    if let Some(input) = &input {
+        input.set_accept(&accept.join(","));
     }
+    open(input, "mods");
 }
 
 #[cfg(lua_mods)]

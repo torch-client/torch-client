@@ -5,15 +5,7 @@ use crate::session::SharedMutex;
 use crate::text::{LINE_HEIGHT, Span, Style};
 
 mod tr {
-    use crate::gui::tooltip::label;
-
-    macro_rules! keys {
-        ($($name:ident = $key:literal),* $(,)?) => {
-            $(pub fn $name() -> &'static str { label!($key) })*
-        };
-    }
-
-    keys! {
+    crate::gui::tooltip::keys! {
         title = "deathScreen.title",
         title_hardcore = "deathScreen.title.hardcore",
         respawn = "deathScreen.respawn",
@@ -74,6 +66,12 @@ fn background(p: &mut Painter, vw: f32, vh: f32) {
     p.gradient_v(0.0, 0.0, vw, vh, BG_TOP, BG_BOTTOM);
 }
 
+pub(in crate::gui) fn request_respawn(shared: &SharedMutex) {
+    let mut s = shared.lock().unwrap();
+    s.respawn_requested = true;
+    s.respawns = s.respawns.wrapping_add(1);
+}
+
 pub fn draw(
     p: &mut Painter,
     state: &mut DeathState,
@@ -122,11 +120,7 @@ pub fn draw(
         )
     };
     if respawn.draw(p, ctx) {
-        {
-            let mut s = shared.lock().unwrap();
-            s.respawn_requested = true;
-            s.respawns = s.respawns.wrapping_add(1);
-        }
+        request_respawn(shared);
         state.respawn_sent = true;
     }
 
@@ -190,11 +184,7 @@ fn draw_confirm(
         )
     };
     if no.draw(p, ctx) {
-        {
-            let mut s = shared.lock().unwrap();
-            s.respawn_requested = true;
-            s.respawns = s.respawns.wrapping_add(1);
-        }
+        request_respawn(shared);
         state.respawn_sent = true;
         state.confirm = None;
     }

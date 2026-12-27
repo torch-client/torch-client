@@ -14,6 +14,7 @@ use crate::play::placement::replaceable;
 use crate::util::combat::{self, Defense, seen_percent, seen_percent_on_new_block};
 
 const FACE_MIN: f32 = 1.5;
+const KEEP: f32 = 1.25;
 
 #[derive(Clone, Copy)]
 pub(in crate::modules) struct Body {
@@ -24,7 +25,7 @@ pub(in crate::modules) struct Body {
 
 impl Body {
     pub fn of(b: &azalea_core::aabb::Aabb) -> Body {
-        let (min, max) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+        let (min, max) = crate::modules::auto_web::corners(b);
         Body {
             feet: [(min[0] + max[0]) * 0.5, min[1], (min[2] + max[2]) * 0.5],
             min,
@@ -40,6 +41,7 @@ pub(in crate::modules) struct Target {
     body: Body,
     defense: Defense,
     min: f32,
+    health: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +49,7 @@ pub(in crate::modules) struct Crystal {
     pub id: i32,
     pub entity: AzEntity,
     pub body: Body,
+    pub hidden: bool,
 }
 
 impl Crystal {
@@ -79,53 +82,7 @@ pub(in crate::modules) fn difficulty(ignore_peaceful: bool) -> u8 {
     }
 }
 
-pub(in crate::modules) enum Why {
-    Peaceful,
-    Weak(f32),
-    Risky(f32),
-}
-
-impl Why {
-    pub fn line(&self, name: &str, rules: &Rules) -> String {
-        match *self {
-            Why::Peaceful => crate::lang::trf!("modmsg.blast.peaceful", name),
-            Why::Weak(d) => {
-                crate::lang::trf!(
-                    "modmsg.blast.weak",
-                    name,
-                    format!("{d:.1}"),
-                    rules.min_damage
-                )
-            }
-            Why::Risky(d) if d > rules.max_self => {
-                crate::lang::trf!(
-                    "modmsg.blast.risky",
-                    name,
-                    format!("{d:.1}"),
-                    rules.max_self
-                )
-            }
-            Why::Risky(_) => crate::lang::trf!("modmsg.blast.suicide", name),
-        }
-    }
-}
-
-pub(in crate::modules) enum NoBase {
-    None,
-    Blocked,
-    Hidden,
-    Blast(Why),
-}
-
-enum Miss {
-    NotBase,
-    Blocked,
-    Hidden,
-}
-
-const WHY_SPOTS: usize = 12;
-
-const CELL_WEIGHS: usize = 24;
+const SPOT_WEIGHS: usize = 24;
 
 #[derive(Clone)]
 pub(in crate::modules) struct Scene {
@@ -172,6 +129,7 @@ impl Scene {
                         id: e.id,
                         entity: e.entity,
                         body,
+                        hidden: crate::play::crystals::hidden(e.world, e.entity),
                     });
                 }
                 return;
@@ -213,6 +171,7 @@ impl Scene {
                     } else {
                         rules.min_damage
                     },
+                    health,
                 }
             })
             .collect();
@@ -267,6 +226,7 @@ impl Scene {
         if !safe(own(1.0)) && !safe(own(seen(&me.body))) {
             return None;
         }
+        let mut cost: Option<f32> = None;
         let mut best: Option<f32> = None;
         for t in &self.targets {
             let bound = hurt(rules.power, &t.body, &t.defense, 1.0);
@@ -274,7 +234,13 @@ impl Scene {
                 continue;
             }
             let d = hurt(rules.power, &t.body, &t.defense, seen(&t.body));
-            if d >= t.min && d > beat && best.is_none_or(|b| d > b) {
+            if d >= t.min
+                && d > beat
+                && best.is_none_or(|b| d > b)
+                && (d >= rules.min_damage
+                    || d >= t.health
+                    || d >= *cost.get_or_insert_with(|| own(seen(&me.body))))
+            {
                 best = Some(d);
             }
         }
@@ -296,54 +262,6 @@ impl Scene {
                 (d >= t.min).then_some(d)
             })
             .fold(0.0, f32::max)
-    }
-
-    pub fn why(
-        &self,
-        w: &World,
-        me: &Me,
-        rules: &Rules,
-        mut spots: Vec<([f64; 3], Option<BlockPos>)>,
-    ) -> Option<Why> {
-        if rules.difficulty == 0 {
-            return Some(Why::Peaceful);
-        }
-        let deals = |t: &Target, center: [f64; 3], exposure: f32| {
-            combat::explosion(
-                rules.power,
-                center,
-                t.body.feet,
-                exposure,
-                &t.defense,
-                rules.difficulty,
-            )
-        };
-        let bound = |c: [f64; 3]| {
-            self.targets
-                .iter()
-                .map(|t| deals(t, c, 1.0))
-                .fold(0.0, f32::max)
-        };
-        spots.sort_by(|a, b| bound(b.0).total_cmp(&bound(a.0)));
-        let (mut most, mut least): (Option<f32>, Option<f32>) = (None, None);
-        for (center, gone) in spots.into_iter().take(WHY_SPOTS) {
-            let seen = |body: &Body| seen_percent(&w.chunks, center, body.min, body.max, gone);
-            let mut enough = false;
-            for t in &self.targets {
-                let d = deals(t, center, seen(&t.body));
-                most = Some(most.map_or(d, |m| m.max(d)));
-                enough |= d >= t.min;
-            }
-            if enough {
-                let own = me.blast(rules, center, seen(&me.body));
-                least = Some(least.map_or(own, |l| l.min(own)));
-            }
-        }
-        match least {
-            Some(own) if me.safe(rules, own) => None,
-            Some(own) => Some(Why::Risky(own)),
-            None => most.map(Why::Weak),
-        }
     }
 
     pub fn moved(&self, to: impl Fn(i32, &Body) -> Body) -> Scene {
@@ -396,6 +314,7 @@ impl Scene {
             .min_by(f64::total_cmp)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn best_crystal(
         &self,
         w: &World,
@@ -404,6 +323,7 @@ impl Scene {
         reach: f64,
         walls: bool,
         skip: impl Fn(i32) -> bool,
+        kept: Option<i32>,
     ) -> Option<(Crystal, Option<[f64; 3]>)> {
         let mut best: Option<(f32, Crystal, Option<[f64; 3]>)> = None;
         for c in &self.crystals {
@@ -423,13 +343,15 @@ impl Scene {
                 continue;
             }
             let beat = best.as_ref().map_or(0.0, |b| b.0);
-            if let Some(d) = self.weigh(w, me, rules, c.body.feet, None, beat) {
-                best = Some((d, *c, aim));
+            let keep = if kept == Some(c.id) { KEEP } else { 1.0 };
+            if let Some(d) = self.weigh(w, me, rules, c.body.feet, None, beat / keep) {
+                best = Some((d * keep, *c, aim));
             }
         }
         best.map(|(_, c, aim)| (c, aim))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn best_base(
         &self,
         w: &World,
@@ -439,18 +361,42 @@ impl Scene {
         walls: bool,
         break_reach: Option<f64>,
         gone: impl Fn(i32) -> bool,
-    ) -> Option<(BlockPos, [f64; 3], f32)> {
+        kept: Option<BlockPos>,
+    ) -> Option<(BlockPos, [f64; 3])> {
+        let mut open: Vec<(f32, BlockPos, [f64; 3])> = bases(me.eye, reach)
+            .filter(|&(base, _)| is_base(w, base))
+            .filter_map(|(base, top)| {
+                let bound = self.bound(rules, top);
+                (bound > 0.0).then_some((bound, base, top))
+            })
+            .collect();
+        open.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut best: Option<(BlockPos, [f64; 3], f32)> = None;
-        for (base, top) in bases(me.eye, reach) {
-            let Ok(aim) = self.base_at(w, me, base, top, reach, walls, break_reach, &gone) else {
+        let kept = kept
+            .and_then(|k| open.iter().position(|o| o.1 == k))
+            .map(|i| open.remove(i));
+        if let Some((_, base, top)) = kept
+            && let Some(aim) = self.base_aim(w, me, base, top, reach, walls, break_reach, &gone)
+            && let Some(d) = self.weigh(w, me, rules, top, None, 0.0)
+        {
+            best = Some((base, aim, d * KEEP));
+        }
+        let mut weighed = 0;
+        for (bound, base, top) in open {
+            let beat = best.as_ref().map_or(0.0, |b| b.2);
+            if weighed >= SPOT_WEIGHS || bound <= beat {
+                break;
+            }
+            let Some(aim) = self.base_aim(w, me, base, top, reach, walls, break_reach, &gone)
+            else {
                 continue;
             };
-            let beat = best.as_ref().map_or(0.0, |b| b.2);
+            weighed += 1;
             if let Some(d) = self.weigh(w, me, rules, top, None, beat) {
                 best = Some((base, aim, d));
             }
         }
-        best
+        best.map(|(base, aim, _)| (base, aim))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -486,7 +432,7 @@ impl Scene {
         let mut weighed = 0;
         for (i, &(bound, cell, top)) in open.iter().enumerate() {
             let beat = best.as_ref().map_or(0.0, |b| b.0);
-            if weighed >= CELL_WEIGHS || bound <= beat {
+            if weighed >= SPOT_WEIGHS || bound <= beat {
                 break;
             }
             if self.occupied(me, cell)
@@ -520,38 +466,8 @@ impl Scene {
         best.map(|(_, cell, clicks)| (cell, clicks))
     }
 
-    pub fn no_base(
-        &self,
-        w: &World,
-        me: &Me,
-        rules: &Rules,
-        reach: f64,
-        walls: bool,
-        break_reach: Option<f64>,
-        gone: impl Fn(i32) -> bool,
-    ) -> Option<NoBase> {
-        let (mut spots, mut blocked, mut hidden) = (Vec::new(), false, false);
-        for (base, top) in bases(me.eye, reach) {
-            match self.base_at(w, me, base, top, reach, walls, break_reach, &gone) {
-                Ok(_) => spots.push((top, None)),
-                Err(Miss::NotBase) => {}
-                Err(Miss::Blocked) => blocked = true,
-                Err(Miss::Hidden) => hidden = true,
-            }
-        }
-        if !spots.is_empty() {
-            self.why(w, me, rules, spots).map(NoBase::Blast)
-        } else if hidden {
-            Some(NoBase::Hidden)
-        } else if blocked {
-            Some(NoBase::Blocked)
-        } else {
-            Some(NoBase::None)
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
-    fn base_at(
+    fn base_aim(
         &self,
         w: &World,
         me: &Me,
@@ -561,27 +477,20 @@ impl Scene {
         walls: bool,
         break_reach: Option<f64>,
         gone: &impl Fn(i32) -> bool,
-    ) -> Result<[f64; 3], Miss> {
-        let based = w.get_block_state(base).is_some_and(|s| {
-            matches!(BlockKind::from(s), BlockKind::Obsidian | BlockKind::Bedrock)
-        });
-        if !based || !w.get_block_state(base.up(1)).is_some_and(|s| s.is_air()) {
-            return Err(Miss::NotBase);
-        }
+    ) -> Option<[f64; 3]> {
         if self.obstructed(me, base, gone) {
-            return Err(Miss::Blocked);
+            return None;
         }
         if let Some(hit) = break_reach
             && !can_hit(me.eye, crystal_box(base), hit)
         {
-            return Err(Miss::Hidden);
+            return None;
         }
-        let aim = if walls {
+        if walls {
             Some(top)
         } else {
             face_point(w, me.eye, base, reach)
-        };
-        aim.ok_or(Miss::Hidden)
+        }
     }
 
     fn obstructed(&self, me: &Me, base: BlockPos, gone: &impl Fn(i32) -> bool) -> bool {
@@ -591,6 +500,12 @@ impl Scene {
         hits(me.body.min, me.body.max)
             || self.boxes.iter().any(|o| hits(o.min, o.max) && !gone(o.id))
     }
+}
+
+fn is_base(w: &World, base: BlockPos) -> bool {
+    w.get_block_state(base)
+        .is_some_and(|s| matches!(BlockKind::from(s), BlockKind::Obsidian | BlockKind::Bedrock))
+        && w.get_block_state(base.up(1)).is_some_and(|s| s.is_air())
 }
 
 fn bases(eye: [f64; 3], reach: f64) -> impl Iterator<Item = (BlockPos, [f64; 3])> {

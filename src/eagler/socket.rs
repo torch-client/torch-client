@@ -10,6 +10,21 @@ pub(super) use native::{Rx, Socket, Tx};
 #[cfg(target_arch = "wasm32")]
 pub(super) use web::{Rx, Socket, Tx};
 
+impl Socket {
+    pub(super) async fn connect_within(
+        url: &str,
+        limit: std::time::Duration,
+    ) -> eyre::Result<Self> {
+        match crate::platform::time::timeout(limit, Socket::connect(url)).await {
+            Ok(socket) => socket,
+            Err(()) => Err(eyre::eyre!(
+                "no websocket handshake from {url} within {} seconds",
+                limit.as_secs()
+            )),
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use futures_util::{

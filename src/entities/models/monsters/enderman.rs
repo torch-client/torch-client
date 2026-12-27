@@ -1,68 +1,9 @@
-#![allow(clippy::approx_constant)]
-
-use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, Grow, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::models::humanoid::humanoid::{self, ArmPoses, Limbs};
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
-
-fn humanoid_mesh(g: Grow, y_offset: f32) -> MeshDef {
-    let mut mesh = MeshDef::new();
-    let root = mesh.root();
-    let head = root.part_grow(
-        "head",
-        (0, 0),
-        [-4.0, -8.0, -4.0, 8.0, 8.0, 8.0],
-        g,
-        PartPose::offset(0.0, y_offset, 0.0),
-    );
-    head.part_grow(
-        "hat",
-        (32, 0),
-        [-4.0, -8.0, -4.0, 8.0, 8.0, 8.0],
-        g.extend(0.5),
-        PartPose::ZERO,
-    );
-    root.part_grow(
-        "body",
-        (16, 16),
-        [-4.0, 0.0, -2.0, 8.0, 12.0, 4.0],
-        g,
-        PartPose::offset(0.0, y_offset, 0.0),
-    );
-    root.part_grow(
-        "right_arm",
-        (40, 16),
-        [-3.0, -2.0, -2.0, 4.0, 12.0, 4.0],
-        g,
-        PartPose::offset(-5.0, 2.0 + y_offset, 0.0),
-    );
-    root.child(
-        "left_arm",
-        CubeList::new()
-            .tex_offs(40, 16)
-            .mirror()
-            .add_box_grow(-1.0, -2.0, -2.0, 4.0, 12.0, 4.0, g),
-        PartPose::offset(5.0, 2.0 + y_offset, 0.0),
-    );
-    root.part_grow(
-        "right_leg",
-        (0, 16),
-        [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
-        g,
-        PartPose::offset(-1.9, 12.0 + y_offset, 0.0),
-    );
-    root.child(
-        "left_leg",
-        CubeList::new()
-            .tex_offs(0, 16)
-            .mirror()
-            .add_box_grow(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0, g),
-        PartPose::offset(1.9, 12.0 + y_offset, 0.0),
-    );
-    mesh
-}
 
 pub fn layer() -> LayerDef {
-    let mut mesh = humanoid_mesh(Grow::NONE, -14.0);
+    let mut mesh = MeshDef::new();
     let root = mesh.root();
     let head = root.part(
         "head",
@@ -89,12 +30,11 @@ pub fn layer() -> LayerDef {
         [-1.0, -2.0, -1.0, 2.0, 30.0, 2.0],
         PartPose::offset(-5.0, -12.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_arm",
-        CubeList::new()
-            .tex_offs(56, 0)
-            .mirror()
-            .add_box(-1.0, -2.0, -1.0, 2.0, 30.0, 2.0),
+        (56, 0),
+        [-1.0, -2.0, -1.0, 2.0, 30.0, 2.0],
+        Grow::NONE,
         PartPose::offset(5.0, -12.0, 0.0),
     );
     root.part(
@@ -103,101 +43,37 @@ pub fn layer() -> LayerDef {
         [-1.0, 0.0, -1.0, 2.0, 30.0, 2.0],
         PartPose::offset(-2.0, -5.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(56, 0)
-            .mirror()
-            .add_box(-1.0, 0.0, -1.0, 2.0, 30.0, 2.0),
+        (56, 0),
+        [-1.0, 0.0, -1.0, 2.0, 30.0, 2.0],
+        Grow::NONE,
         PartPose::offset(2.0, -5.0, 0.0),
     );
     LayerDef::create(mesh, 64, 32)
 }
 
-use crate::entities::models::humanoid::humanoid::bob_model_part;
-
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    let hat = model.id("hat");
-    let body = model.id("body");
-    let right_arm = model.id("right_arm");
-    let left_arm = model.id("left_arm");
-    let right_leg = model.id("right_leg");
-    let left_leg = model.id("left_leg");
-
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-
-    let pos = st.walk_pos;
-    let speed = st.walk_speed;
-    parts[right_arm].x_rot = (pos * 0.6662 + 3.1415927).cos() * 2.0 * speed * 0.5;
-    parts[left_arm].x_rot = (pos * 0.6662).cos() * 2.0 * speed * 0.5;
-    parts[right_leg].x_rot = (pos * 0.6662).cos() * 1.4 * speed;
-    parts[left_leg].x_rot = (pos * 0.6662 + 3.1415927).cos() * 1.4 * speed;
-    parts[right_leg].y_rot = 0.005;
-    parts[left_leg].y_rot = -0.005;
-    parts[right_leg].z_rot = 0.005;
-    parts[left_leg].z_rot = -0.005;
-    parts[right_arm].y_rot = 0.0;
-    parts[left_arm].y_rot = 0.0;
-
-    setup_attack_animation(parts, st, body, head, right_arm, left_arm);
-
-    bob_model_part(&mut parts[right_arm], st.age_ticks, 1.0);
-    bob_model_part(&mut parts[left_arm], st.age_ticks, -1.0);
-
-    parts[head].visible = true;
-    parts[right_arm].x_rot *= 0.5;
-    parts[left_arm].x_rot *= 0.5;
-    parts[right_leg].x_rot *= 0.5;
-    parts[left_leg].x_rot *= 0.5;
-    parts[right_arm].x_rot = parts[right_arm].x_rot.clamp(-0.4, 0.4);
-    parts[left_arm].x_rot = parts[left_arm].x_rot.clamp(-0.4, 0.4);
-    parts[right_leg].x_rot = parts[right_leg].x_rot.clamp(-0.4, 0.4);
-    parts[left_leg].x_rot = parts[left_leg].x_rot.clamp(-0.4, 0.4);
+    let mut l = Limbs::load(model, parts);
+    humanoid::pose_humanoid(&mut l, st, ArmPoses::default());
+    l.head.visible = true;
+    for limb in [
+        &mut l.right_arm,
+        &mut l.left_arm,
+        &mut l.right_leg,
+        &mut l.left_leg,
+    ] {
+        limb.x_rot = (limb.x_rot * 0.5).clamp(-0.4, 0.4);
+    }
     if st.extras.carried_block.is_some() {
-        parts[right_arm].x_rot = -0.5;
-        parts[left_arm].x_rot = -0.5;
-        parts[right_arm].z_rot = 0.05;
-        parts[left_arm].z_rot = -0.05;
+        l.right_arm.x_rot = -0.5;
+        l.left_arm.x_rot = -0.5;
+        l.right_arm.z_rot = 0.05;
+        l.left_arm.z_rot = -0.05;
     }
     if st.extras.creepy {
-        parts[head].y -= 5.0;
-        parts[hat].y += 5.0;
+        l.head.y -= 5.0;
+        parts[model.id("hat")].y += 5.0;
     }
-}
-
-fn setup_attack_animation(
-    parts: &mut [PartState],
-    st: &EntityState,
-    body: usize,
-    head: usize,
-    right_arm: usize,
-    left_arm: usize,
-) {
-    let attack_time = st.attack_time;
-    if attack_time <= 0.0 {
-        return;
-    }
-    let mut body_y_rot = (attack_time.sqrt() * 6.2831855).sin() * 0.2;
-    if st.swing_left {
-        body_y_rot *= -1.0;
-    }
-    parts[body].y_rot = body_y_rot;
-    let age_scale = st.age_scale;
-    parts[right_arm].z = body_y_rot.sin() * 5.0 * age_scale;
-    parts[right_arm].x = -body_y_rot.cos() * 5.0 * age_scale;
-    parts[left_arm].z = -body_y_rot.sin() * 5.0 * age_scale;
-    parts[left_arm].x = body_y_rot.cos() * 5.0 * age_scale;
-    parts[right_arm].y_rot += body_y_rot;
-    parts[left_arm].y_rot += body_y_rot;
-    parts[left_arm].x_rot += body_y_rot;
-
-    let swing = 1.0 - (1.0 - attack_time).powi(4);
-    let a = (swing * 3.1415927).sin();
-    let b = (attack_time * 3.1415927).sin() * -(parts[head].x_rot - 0.7) * 0.75;
-    let arm = if st.swing_left { left_arm } else { right_arm };
-    parts[arm].x_rot -= a * 1.2 + b;
-    parts[arm].y_rot += body_y_rot * 2.0;
-    parts[arm].z_rot += (attack_time * 3.1415927).sin() * -0.4;
+    l.store(parts);
 }

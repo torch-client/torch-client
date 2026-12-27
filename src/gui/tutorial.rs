@@ -85,6 +85,9 @@ struct Step {
     text: Key,
 }
 
+#[cfg(feature = "mobile_ui")]
+const ELSEWHERE: Key = Key::of("tutorial.elsewhere");
+
 static STEPS: std::sync::LazyLock<Vec<Step>> = std::sync::LazyLock::new(steps);
 
 fn steps() -> Vec<Step> {
@@ -163,7 +166,7 @@ fn steps() -> Vec<Step> {
         Step {
             place: Place::Editor(Layer::Areas),
             spot: None,
-            text: const { Key::of("tutorial.elsewhere") },
+            text: ELSEWHERE,
         },
         Step {
             place: Place::Editor(Layer::Areas),
@@ -272,6 +275,8 @@ struct Run {
     home: Screen,
     in_game: bool,
     arrived: bool,
+    #[cfg(feature = "mobile_ui")]
+    tap: bool,
 }
 
 impl Run {
@@ -282,8 +287,19 @@ impl Run {
             #[cfg(feature = "mobile_ui")]
             (Place::Chat, _) => self.in_game && swap,
             (_, Some(Spot::ChatButton)) => swap,
+            #[cfg(all(feature = "mobile_ui", feature = "hud_editor"))]
+            (_, Some(Spot::LookArea | Spot::ZoomArea)) => !self.tap,
             _ => true,
         }
+    }
+
+    fn text(&self) -> &'static str {
+        let text = STEPS[self.step].text;
+        #[cfg(feature = "mobile_ui")]
+        if self.tap && text == ELSEWHERE {
+            return crate::lang::tr!("tutorial.elsewhere_tap");
+        }
+        text.get()
     }
 
     fn next(&self) -> Option<usize> {
@@ -296,6 +312,7 @@ impl Run {
 }
 
 #[cfg(any(
+    feature = "mobile_ui",
     all(feature = "update_checker", not(target_arch = "wasm32")),
     all(feature = "asset_download", target_arch = "wasm32")
 ))]
@@ -331,6 +348,8 @@ fn start(state: &mut GuiState) {
         home: state.screen,
         in_game: !state.in_menu(),
         arrived: false,
+        #[cfg(feature = "mobile_ui")]
+        tap: state.options.touch_aim == crate::gui::TouchAim::Tap,
     });
     show_off(state);
 }
@@ -421,7 +440,11 @@ fn go(state: &mut GuiState, screen: Screen, home: Screen) {
 }
 
 pub fn begin(state: &mut GuiState, input: &GuiInput) -> Option<GuiInput> {
-    if !state.tutorial.checked && state.screen == Screen::Title {
+    #[cfg(feature = "mobile_ui")]
+    let choosing = crate::gui::touchchoice::owed();
+    #[cfg(not(feature = "mobile_ui"))]
+    let choosing = false;
+    if !state.tutorial.checked && !choosing && state.screen == Screen::Title {
         state.tutorial.checked = true;
         if TUTORIAL.load().is_none_or(|s| s.trim().is_empty()) {
             start(state);
@@ -496,7 +519,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, input: &GuiInput) {
     }
 
     let w = CAPTION_W.min(vw - 2.0 * INSET);
-    let lines = crate::gui::widgets::wrap(p, &[step.text.get()], w - INSET);
+    let lines = crate::gui::widgets::wrap(p, &[run.text()], w - INSET);
     let h = lines.len() as f32 * LINE_H + 3.0 * INSET + BUTTON_H;
     let centred = (((vw - w) / 2.0).floor(), ((vh - h) / 2.0).floor());
     let (x, y) = match target {

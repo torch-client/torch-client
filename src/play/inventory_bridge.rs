@@ -92,7 +92,7 @@ pub(crate) fn slot_stack(
         0
     };
 
-    let item = data.kind.to_str().trim_start_matches("minecraft:");
+    let item = crate::util::identifier::item_path(data.kind);
     let (has_lodestone, lodestone) = crate::items::dispatch::lodestone_of(data);
     let cooldown = crate::client::cooldowns::stack_percent(data);
 
@@ -127,6 +127,10 @@ pub(crate) fn slot_stack(
             book: book(data).map(Box::new),
             painting_variant: painting_variant(data, registries),
             instrument: instrument_name(data, registries),
+            model: crate::items::model_override(data),
+            dye: crate::items::dispatch::dye_of(data),
+            custom: crate::items::dispatch::CustomData::of(data),
+            painting: crate::items::dispatch::painting_of(data),
         }
         .into(),
         unbreakable: data.get_component::<comp::Unbreakable>().is_some(),
@@ -242,6 +246,13 @@ pub(crate) fn slot_stack_nbt(item: &simdnbt::owned::NbtCompound) -> Option<SlotS
                 _ => Vec::new(),
             },
             enchantments,
+            model: crate::items::codec_model_override(id, components),
+            dye: int("dyed_color").map(crate::items::dispatch::dye_of_codec),
+            custom: component(components, "custom_model_data")
+                .and_then(NbtTag::compound)
+                .map(crate::items::dispatch::CustomData::of_codec),
+            painting: component(components, "painting/variant")
+                .and_then(crate::items::dispatch::painting_of_codec),
             ..StackExtra::default()
         }
         .into(),
@@ -993,6 +1004,12 @@ pub(crate) fn log_server_answer(packet: &azalea_protocol::packets::game::Clientb
     }
 }
 
+pub(crate) fn window_id(bot: &Client) -> i32 {
+    bot.component::<azalea::entity::inventory::Inventory>()
+        .map(|i| i.id)
+        .unwrap_or(0)
+}
+
 pub(crate) fn apply_inv_actions(
     bot: &Client,
     actions: Vec<InvAction>,
@@ -1100,12 +1117,8 @@ pub(crate) fn apply_inv_actions(
                 });
             }
             InvAction::ButtonClick(button_id) => {
-                let window_id = bot
-                    .component::<azalea::entity::inventory::Inventory>()
-                    .map(|i| i.id)
-                    .unwrap_or(0);
                 bot.write_packet(ServerboundContainerButtonClick {
-                    container_id: window_id,
+                    container_id: window_id(bot),
                     button_id: button_id as u32,
                 });
             }
@@ -1123,10 +1136,7 @@ pub(crate) fn apply_inv_actions(
                 bot.write_packet(ServerboundRenameItem { name });
             }
             InvAction::SlotStateChanged { slot, enabled } => {
-                let window_id = bot
-                    .component::<azalea::entity::inventory::Inventory>()
-                    .map(|i| i.id)
-                    .unwrap_or(0);
+                let container_id = window_id(bot);
                 if let Some(mut inv) = bot
                     .ecs
                     .write()
@@ -1136,7 +1146,7 @@ pub(crate) fn apply_inv_actions(
                 }
                 bot.write_packet(ServerboundContainerSlotStateChanged {
                     slot_id: slot as u32,
-                    container_id: window_id,
+                    container_id,
                     new_state: enabled,
                 });
             }
@@ -1156,10 +1166,7 @@ pub(crate) fn apply_inv_actions(
                 if let InvAction::CloseWindow(asked) = action {
                     let open = match horse.as_ref() {
                         Some(horse) => horse.container_id,
-                        None => bot
-                            .component::<azalea::entity::inventory::Inventory>()
-                            .map(|i| i.id)
-                            .unwrap_or(0),
+                        None => window_id(bot),
                     };
                     if asked == 0 || open != asked {
                         crate::log_info!(
@@ -1175,10 +1182,7 @@ pub(crate) fn apply_inv_actions(
                     });
                     continue;
                 }
-                let id = bot
-                    .component::<azalea::entity::inventory::Inventory>()
-                    .map(|i| i.id)
-                    .unwrap_or(0);
+                let id = window_id(bot);
                 if id == 0 && crate::modules::xcarry::hold_close() {
                     continue;
                 }

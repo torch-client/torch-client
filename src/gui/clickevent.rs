@@ -26,7 +26,7 @@ pub fn dispatch(click: Click, shared: &SharedMutex) -> Followup {
             Followup::None
         }
         Click::CopyToClipboard(value) => {
-            crate::gui::render::clipboard_set(&value);
+            crate::platform::clipboard::set(&value);
             Followup::None
         }
         Click::ChangePage(page) => {

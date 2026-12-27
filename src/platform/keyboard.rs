@@ -536,39 +536,25 @@ mod web {
                     });
                 }
             }
-            match event.key().as_str() {
-                "Enter" => ENTER.store(true, Ordering::Relaxed),
-                "Backspace" => {
-                    BACKSPACE.store(true, Ordering::Relaxed);
-                    event.prevent_default();
+            let latch = match event.key().as_str() {
+                "Enter" => {
+                    ENTER.store(true, Ordering::Relaxed);
+                    return;
                 }
-                "Escape" => {
-                    ESCAPE.store(true, Ordering::Relaxed);
-                    event.prevent_default();
-                }
-                "ArrowUp" => {
-                    UP.store(true, Ordering::Relaxed);
-                    event.prevent_default();
-                }
-                "ArrowDown" => {
-                    DOWN.store(true, Ordering::Relaxed);
-                    event.prevent_default();
-                }
-                "PageUp" => {
-                    PAGE_UP.store(true, Ordering::Relaxed);
-                    event.prevent_default();
-                }
-                "PageDown" => {
-                    PAGE_DOWN.store(true, Ordering::Relaxed);
-                    event.prevent_default();
-                }
+                "Backspace" => &BACKSPACE,
+                "Escape" => &ESCAPE,
+                "ArrowUp" => &UP,
+                "ArrowDown" => &DOWN,
+                "PageUp" => &PAGE_UP,
+                "PageDown" => &PAGE_DOWN,
                 "Tab" => {
                     TAB_SHIFT.store(event.shift_key(), Ordering::Relaxed);
-                    TAB.store(true, Ordering::Relaxed);
-                    event.prevent_default();
+                    &TAB
                 }
-                _ => {}
-            }
+                _ => return,
+            };
+            latch.store(true, Ordering::Relaxed);
+            event.prevent_default();
         });
         let _ = el.add_event_listener_with_callback("keydown", on_keydown.as_ref().unchecked_ref());
         on_keydown.forget();
@@ -617,12 +603,7 @@ mod web {
         if el.value() != text {
             el.set_value(text);
         }
-        let units = |chars: usize| -> u32 {
-            text.chars()
-                .take(chars)
-                .map(|c| c.len_utf16() as u32)
-                .sum::<u32>()
-        };
+        let units = |chars: usize| crate::util::utf16::char_to_units(text, chars) as u32;
         let (a, c) = (units(anchor), units(cursor));
         let dir = if c < a { "backward" } else { "forward" };
         let _ = el.set_selection_range_with_direction(a.min(c), a.max(c), dir);
@@ -700,16 +681,7 @@ mod web {
     pub(super) fn poll() -> Option<(String, usize, usize)> {
         let el = field()?;
         let value = el.value();
-        let to_char = |units: u32| -> usize {
-            let mut seen = 0u32;
-            for (i, c) in value.chars().enumerate() {
-                if seen >= units {
-                    return i;
-                }
-                seen += c.len_utf16() as u32;
-            }
-            value.chars().count()
-        };
+        let to_char = |units: u32| crate::util::utf16::units_to_char(&value, units as usize);
         let start = el.selection_start().ok().flatten().map(to_char);
         let end = el.selection_end().ok().flatten().map(to_char);
         let backward = el
@@ -960,9 +932,8 @@ pub(crate) mod android {
         atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
     };
 
-    use bevy::android::android_activity::AndroidApp;
     use jni::{
-        Env, JValue, JavaVM,
+        Env, JValue,
         errors::Result,
         jni_sig, jni_str,
         objects::{Global, JClass, JObject, JObjectArray, JString},
@@ -1272,23 +1243,13 @@ pub(crate) mod android {
     }
 
     fn read_ime_inset() -> Option<i32> {
-        let app = bevy::android::ANDROID_APP.get()?;
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-        vm.attach_current_thread(|env| {
-            let bottom = ime_bottom(env, app);
-            if bottom.is_err() {
-                env.exception_clear();
-            }
-            bottom
-        })
-        .ok()
+        crate::platform::java::with_activity(ime_bottom)?.ok()
     }
 
-    fn ime_bottom(env: &mut Env<'_>, app: &AndroidApp) -> Result<i32> {
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+    fn ime_bottom(env: &mut Env<'_>, activity: &JObject<'_>) -> Result<i32> {
         let window = env
             .call_method(
-                &activity,
+                activity,
                 jni_str!("getWindow"),
                 jni_sig!("()Landroid/view/Window;"),
                 &[],

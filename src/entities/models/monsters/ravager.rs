@@ -1,8 +1,8 @@
 #![allow(clippy::approx_constant)]
 
-use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::{DEG_TO_RAD, triangle_wave};
+use crate::util::mth::triangle_wave;
 
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new();
@@ -28,12 +28,11 @@ pub fn layer() -> LayerDef {
         [0.0, -14.0, -2.0, 2.0, 14.0, 4.0],
         PartPose::offset_rotation(-10.0, -14.0, -8.0, 1.0995574, 0.0, 0.0),
     );
-    head.child(
+    head.part_mirror(
         "left_horn",
-        CubeList::new()
-            .tex_offs(74, 55)
-            .mirror()
-            .add_box(0.0, -14.0, -2.0, 2.0, 14.0, 4.0),
+        (74, 55),
+        [0.0, -14.0, -2.0, 2.0, 14.0, 4.0],
+        Grow::NONE,
         PartPose::offset_rotation(8.0, -14.0, -8.0, 1.0995574, 0.0, 0.0),
     );
     head.part(
@@ -57,12 +56,11 @@ pub fn layer() -> LayerDef {
         [-4.0, 0.0, -4.0, 8.0, 37.0, 8.0],
         PartPose::offset(-8.0, -13.0, 18.0),
     );
-    root.child(
+    root.part_mirror(
         "left_hind_leg",
-        CubeList::new()
-            .tex_offs(96, 0)
-            .mirror()
-            .add_box(-4.0, 0.0, -4.0, 8.0, 37.0, 8.0),
+        (96, 0),
+        [-4.0, 0.0, -4.0, 8.0, 37.0, 8.0],
+        Grow::NONE,
         PartPose::offset(8.0, -13.0, 18.0),
     );
     root.part(
@@ -71,12 +69,11 @@ pub fn layer() -> LayerDef {
         [-4.0, 0.0, -4.0, 8.0, 37.0, 8.0],
         PartPose::offset(-8.0, -13.0, -5.0),
     );
-    root.child(
+    root.part_mirror(
         "left_front_leg",
-        CubeList::new()
-            .tex_offs(64, 0)
-            .mirror()
-            .add_box(-4.0, 0.0, -4.0, 8.0, 37.0, 8.0),
+        (64, 0),
+        [-4.0, 0.0, -4.0, 8.0, 37.0, 8.0],
+        Grow::NONE,
         PartPose::offset(8.0, -13.0, -5.0),
     );
     LayerDef::create(mesh, 128, 128)
@@ -118,8 +115,7 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
         }
     }
 
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+    parts[head].look(st);
 
     let pos = st.walk_pos;
     let leg = 0.4 * st.walk_speed;

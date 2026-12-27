@@ -188,11 +188,22 @@ fn builtin_children(b: &mut B, shape: Shape, table: &Table) -> (bool, Vec<usize>
             }
             (false, out)
         }
-        Shape::Profile => {
+        Shape::Mode => {
             let mut out = Vec::new();
             for mode in Mode::ALL {
                 out.extend(b.named(Mode::NAMES[mode as usize], mode.label(), true, &[]));
             }
+            (true, out)
+        }
+        Shape::Profile => {
+            use crate::modules::profiles;
+            let names = profiles::list();
+            let mut out = b.lits(
+                std::iter::once(profiles::DEFAULT).chain(names.iter().map(String::as_str)),
+                true,
+                &[],
+            );
+            out.push(b.arg(tr!("commands.arg.name"), greedy(), true, vec![]));
             (true, out)
         }
         Shape::Word => (

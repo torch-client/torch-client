@@ -40,8 +40,8 @@ impl Kind {
                 block.extend_from_slice(&(frame.len() as i32).to_be_bytes());
             }
             Kind::Torch => {
-                super::classes::write_varint(block, t_ms.saturating_sub(*prev_ms));
-                super::classes::write_varint(block, frame.len() as u32);
+                crate::util::wire::write_varint(block, t_ms.saturating_sub(*prev_ms) as i32);
+                crate::util::wire::write_varint(block, frame.len() as i32);
             }
         }
         block.extend_from_slice(frame);
@@ -169,7 +169,14 @@ impl Backing {
 }
 
 pub(crate) trait Source: Send {
-    fn next(&mut self, frame: &mut Vec<u8>) -> io::Result<Option<u32>>;
+    fn read(&mut self, frame: &mut Vec<u8>) -> io::Result<Option<u32>>;
+
+    fn next(&mut self, frame: &mut Vec<u8>) -> io::Result<Option<u32>> {
+        match self.read(frame) {
+            Err(e) if truncated(&e) => Ok(None),
+            r => r,
+        }
+    }
 }
 
 pub(crate) struct Opened {

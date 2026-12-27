@@ -739,6 +739,7 @@ fn block_box(pos: BlockPos) -> Aabb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play::redstone::DIRECTIONS;
 
     const UNIT: Aabb = Aabb {
         min: Vec3 {
@@ -752,15 +753,6 @@ mod tests {
             z: 1.0,
         },
     };
-
-    const DIRECTIONS: [Direction; 6] = [
-        Direction::Down,
-        Direction::Up,
-        Direction::North,
-        Direction::South,
-        Direction::West,
-        Direction::East,
-    ];
 
     #[test]
     fn the_movement_area_is_the_slab_ahead_of_the_face() {

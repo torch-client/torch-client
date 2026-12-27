@@ -354,12 +354,12 @@ pub(super) struct EntityPassState {
 pub(super) fn entity_pass_state(kind: EntityKind, second: bool) -> EntityPassState {
     let cutout = EntityPassState {
         blend: None,
-        depth: Some((true, CompareFunction::Less)),
+        depth: Some((true, CompareFunction::LessEqual)),
         cull: None,
     };
     let blended = EntityPassState {
         blend: Some(BlendState::ALPHA_BLENDING),
-        depth: Some((false, CompareFunction::Less)),
+        depth: Some((false, CompareFunction::LessEqual)),
         cull: None,
     };
     match kind {
@@ -710,7 +710,7 @@ mod tests {
             "fast clouds draw both faces"
         );
         let hand = state(EntityKind::Hand, false);
-        assert!(hand.depth == Some((true, CompareFunction::Less)));
+        assert!(hand.depth == Some((true, CompareFunction::LessEqual)));
         assert_eq!(
             EntityKind::Hand.alpha_tests()[0],
             Some(super::super::compile::ONE_TENTH_ALPHA)
@@ -727,7 +727,15 @@ mod tests {
         );
         let hand_water = state(EntityKind::HandWater, false);
         assert!(
-            hand_water.blend.is_some() && hand_water.depth == Some((false, CompareFunction::Less))
+            hand_water.blend.is_some()
+                && hand_water.depth == Some((false, CompareFunction::LessEqual))
         );
+        for kind in [EntityKind::Entity, EntityKind::Block] {
+            assert_eq!(
+                state(kind, false).depth,
+                Some((true, CompareFunction::LessEqual)),
+                "layers on one surface"
+            );
+        }
     }
 }

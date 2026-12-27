@@ -165,36 +165,28 @@ const MOUSE: &[(MouseButton, &str, &str)] = &[
 const MOUSE_TAG: u32 = 1 << 16;
 
 impl Bound {
-    pub fn serialized_name(self) -> &'static str {
-        match self {
-            Bound::Unbound => "key.keyboard.unknown",
+    fn names(self) -> (&'static str, &'static str) {
+        let found = match self {
+            Bound::Unbound => None,
             Bound::Key(code) => KEYS
                 .iter()
                 .find(|(k, ..)| *k == code)
-                .map(|(_, name, _)| *name)
-                .unwrap_or("key.keyboard.unknown"),
+                .map(|(_, name, display)| (*name, *display)),
             Bound::Mouse(button) => MOUSE
                 .iter()
                 .find(|(b, ..)| *b == button)
-                .map(|(_, name, _)| *name)
-                .unwrap_or("key.keyboard.unknown"),
-        }
+                .map(|(_, name, display)| (*name, *display)),
+        };
+        found.unwrap_or(("key.keyboard.unknown", UNBOUND_NAME))
+    }
+
+    pub fn serialized_name(self) -> &'static str {
+        self.names().0
     }
 
     pub fn display_name(self) -> &'static str {
-        match self {
-            Bound::Unbound => tr_or("key.keyboard.unknown", UNBOUND_NAME),
-            Bound::Key(code) => KEYS
-                .iter()
-                .find(|(k, ..)| *k == code)
-                .map(|(_, name, display)| tr_or(*name, *display))
-                .unwrap_or_else(|| tr_or("key.keyboard.unknown", UNBOUND_NAME)),
-            Bound::Mouse(button) => MOUSE
-                .iter()
-                .find(|(b, ..)| *b == button)
-                .map(|(_, name, display)| tr_or(*name, *display))
-                .unwrap_or_else(|| tr_or("key.keyboard.unknown", UNBOUND_NAME)),
-        }
+        let (name, display) = self.names();
+        tr_or(name, display)
     }
 
     pub(crate) fn from_serialized_name(name: &str) -> Bound {
@@ -300,6 +292,8 @@ impl BindDef {
             Action::WebConsole => crate::lang::tr!("keybinds.web_console"),
             #[cfg(feature = "click_gui")]
             Action::ClickGui => crate::lang::tr!("keybinds.click_gui"),
+            #[cfg(not(feature = "click_gui"))]
+            Action::Zoom => crate::lang::tr!("keybinds.zoom"),
             #[cfg(feature = "hud_editor")]
             Action::HudEditor => crate::lang::tr!("keybinds.hud_editor"),
             #[cfg(voice_chat)]
@@ -397,12 +391,19 @@ pub static BINDS: LazyLock<Vec<BindDef>> = LazyLock::new(|| {
 
     BindDef { action: Action::Freecam, id: "key.client.freecam", name: "Detached Camera", category: CLIENT, default: Bound::Unbound },
     ];
+    #[cfg(feature = "post_effects")]
+    binds.insert(
+        Action::SpectatorEffects as usize,
+        BindDef { action: Action::SpectatorEffects, id: "key.toggleSpectatorShaderEffects", name: "Toggle Spectator Shader Effects", category: MISC, default: Bound::Key(KeyCode::F4) },
+    );
     #[cfg(target_arch = "wasm32")]
     binds.push(BindDef { action: Action::Pause, id: "key.client.pause", name: "Pause Menu", category: CLIENT, default: Bound::Key(KeyCode::Backquote) });
     #[cfg(target_arch = "wasm32")]
     binds.push(BindDef { action: Action::WebConsole, id: "key.client.webConsole", name: "Web Console", category: CLIENT, default: Bound::Key(KeyCode::KeyL) });
     #[cfg(feature = "click_gui")]
     binds.push(BindDef { action: Action::ClickGui, id: "key.client.clickGui", name: "Click GUI", category: CLIENT, default: Bound::Key(KeyCode::ShiftRight) });
+    #[cfg(not(feature = "click_gui"))]
+    binds.push(BindDef { action: Action::Zoom, id: "key.client.zoom", name: "Zoom", category: CLIENT, default: Bound::Unbound });
     #[cfg(feature = "hud_editor")]
     binds.push(BindDef { action: Action::HudEditor, id: "key.client.hudEditor", name: "Edit HUD", category: CLIENT, default: Bound::Unbound });
     #[cfg(voice_chat)]
@@ -443,18 +444,7 @@ pub(crate) fn vanilla_default_name(id: &str) -> Option<&'static str> {
     if id.starts_with("key.client.") {
         return None;
     }
-    let name = match BINDS.iter().find(|def| def.id == id)?.default {
-        Bound::Unbound => None,
-        Bound::Key(code) => KEYS
-            .iter()
-            .find(|(k, ..)| *k == code)
-            .map(|(_, _, name)| *name),
-        Bound::Mouse(button) => MOUSE
-            .iter()
-            .find(|(b, ..)| *b == button)
-            .map(|(_, _, name)| *name),
-    };
-    Some(name.unwrap_or(UNBOUND_NAME))
+    Some(BINDS.iter().find(|def| def.id == id)?.default.names().1)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -471,6 +461,8 @@ pub enum Action {
     Fullscreen,
     Screenshot,
     Advancements,
+    #[cfg(feature = "post_effects")]
+    SpectatorEffects,
     Chat,
     PlayerList,
     Command,
@@ -506,6 +498,8 @@ pub enum Action {
     WebConsole,
     #[cfg(feature = "click_gui")]
     ClickGui,
+    #[cfg(not(feature = "click_gui"))]
+    Zoom,
     #[cfg(feature = "hud_editor")]
     HudEditor,
     #[cfg(voice_chat)]

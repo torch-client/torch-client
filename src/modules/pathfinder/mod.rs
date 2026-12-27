@@ -12,7 +12,6 @@ use azalea::ecs::entity::Entity;
 use azalea::ecs::query::With;
 use azalea::entity::metadata::{Player, Sprinting};
 use azalea::entity::{Physics, Position};
-use azalea::mining::MineBlockPos;
 use azalea::pathfinder::goals::{BlockPosGoal, Goal, RadiusGoal};
 use azalea::pathfinder::moves::{ExecutorIntent, MovesCtx, basic, place, uncommon};
 use azalea::pathfinder::positions::RelBlockPos;
@@ -26,10 +25,10 @@ use azalea_core::hit_result::BlockHitResult;
 use uuid::Uuid;
 
 use super::auto_mine::shared::{
-    STALL_TICKS, aim_at, best_tool, gate, present, sees, select_tool, state_at,
+    STALL_TICKS, aim_at, best_tool, gate, present, progressing, sees, select_tool, state_at,
 };
 use super::registry::pathfinder as setting;
-use super::sent::{Look, WALK_KEYS, keys_toward, look_at, view_vector, walk_of};
+use super::sent::{Look, WALK_KEYS, keys_toward, look_at, view_vector};
 use super::{store, turn};
 use crate::modules::chat_math::{GREEN, RED, say};
 use crate::renderer::world_draw::{self, Node};
@@ -41,7 +40,7 @@ use crate::util::mth::wrap_degrees;
 
 const OWNER: &str = "pathfinder";
 
-const TAKEOVER: u8 =
+pub(super) const TAKEOVER: u8 =
     MOVE_FORWARD | MOVE_BACK | MOVE_LEFT | MOVE_RIGHT | MOVE_JUMP | MOVE_SNEAK | MOVE_DESCEND;
 
 fn turn_rate() -> f32 {
@@ -168,6 +167,33 @@ pub struct QuietOpts {
     pub parkour: bool,
     pub mining: bool,
     pub placing: Option<Arc<dyn PlaceRules>>,
+}
+
+impl QuietOpts {
+    pub const WALK: QuietOpts = QuietOpts {
+        parkour: false,
+        mining: false,
+        placing: None,
+    };
+}
+
+pub const TRAVEL_IDLE: i64 = 300;
+
+pub fn route_watch(
+    bot: &Client,
+    now: i64,
+    idle_at: i64,
+    at: BlockPos,
+    feet: BlockPos,
+) -> Option<(i64, BlockPos)> {
+    if feet != at || mining() || placing() {
+        return Some((now + TRAVEL_IDLE, feet));
+    }
+    if now < idle_at {
+        return Some((idle_at, at));
+    }
+    cancel_quiet(bot);
+    None
 }
 
 impl QuietGoal {
@@ -555,7 +581,7 @@ pub fn note_sprint_key(bot: &Client, keys: u8) {
     if !GOING.load(Relaxed) || !crate::diag::debug_on("pathfinder") {
         return;
     }
-    let down = walk_of(keys).1.is_some();
+    let down = keys & MOVE_SPRINT != 0;
     let changed = {
         let mut s = sprint_keys();
         s.ticks += 1;
@@ -683,16 +709,17 @@ fn clear_mine(route_over: bool) {
     }
 }
 
+fn clear_points(route_over: bool) {
+    clear_mine(route_over);
+    placing::clear(route_over);
+}
+
 pub fn mining() -> bool {
     MINING.load(Relaxed)
 }
 
 pub fn attack(shared: &SharedMutex, hit: Option<&BlockHitResult>) -> bool {
-    if !MINING.load(Relaxed)
-        || !GOING.load(Relaxed)
-        || IDLE.load(Relaxed)
-        || MINE_FAILED.load(Relaxed)
-    {
+    if !MINING.load(Relaxed) || !driving() || MINE_FAILED.load(Relaxed) {
         return false;
     }
     let ready = {
@@ -717,13 +744,16 @@ pub fn drives(bot: &Client, hand_keys: u8) -> bool {
     }
     if hand_keys & TAKEOVER != 0 {
         bot.force_stop_pathfinding();
-        clear_mine(true);
-        placing::clear(true);
+        clear_points(true);
         GOING.store(false, Relaxed);
         JUST_STOPPED.store(true, Relaxed);
         return false;
     }
-    !IDLE.load(Relaxed)
+    driving()
+}
+
+pub(super) fn driving() -> bool {
+    GOING.load(Relaxed) && !IDLE.load(Relaxed)
 }
 
 pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8 {
@@ -769,8 +799,7 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
             (Some(p), true, free)
         }
         (None, None) => {
-            clear_mine(false);
-            placing::clear(false);
+            clear_points(false);
             note_gone(bot);
             let pre = match (&front, feet, eye) {
                 (Some(r), Some(feet), Some(eye)) if on_ground => preaim(r, &intent, feet, eye[1]),
@@ -1049,8 +1078,7 @@ fn preaim(r: &RouteFront, intent: &ExecutorIntent, feet: Vec3, eye_y: f64) -> Op
 
 fn dig_point(bot: &Client, block: BlockPos, eye: Option<[f64; 3]>) -> Vec3 {
     let state = state_at(bot, block);
-    let progressing =
-        bot.is_mining() && bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(block);
+    let progressing = progressing(bot, block) || crate::play::interaction::is_using_item();
     let best = state.and_then(|st| best_tool(bot, st));
     let limit = STALL_TICKS as u32 + mine_extra_ticks();
 
@@ -1108,18 +1136,11 @@ fn note_gone(bot: &Client) {
 static LOOK_OUT: AtomicBool = AtomicBool::new(false);
 
 pub fn publish_look(shared: &SharedMutex, aim: Option<[f64; 3]>) {
-    if aim.is_none() && !LOOK_OUT.load(Relaxed) {
-        return;
-    }
-    LOOK_OUT.store(aim.is_some(), Relaxed);
-    let rate = turn_rate();
-    let mut st = shared.lock().unwrap();
-    if let Some(aim) = aim
-        && super::freecam::active()
-    {
-        turn::body_step(&mut st, aim, rate);
-    }
-    st.session.route_look = aim.map(|aim| CameraAim { aim, turn: rate });
+    let look = aim.map(|aim| CameraAim {
+        aim,
+        turn: turn_rate(),
+    });
+    turn::publish_look(shared, &LOOK_OUT, look, |s| &mut s.route_look);
 }
 
 pub fn drives_camera() -> bool {
@@ -1144,7 +1165,11 @@ pub fn goto_quiet(bot: &Client, goal: QuietGoal, opts: QuietOpts) {
     if wait {
         run().deferred = true;
     }
-    draw(shown, shown, &[]);
+    publish(DrawKey {
+        goal: shown,
+        from: shown,
+        nodes: Vec::new(),
+    });
 }
 
 pub fn user_route() -> bool {
@@ -1180,8 +1205,7 @@ pub fn reset() {
     JUST_STOPPED.store(false, Relaxed);
     BUSY.store(false, Relaxed);
     PARKOUR.store(false, Relaxed);
-    clear_mine(true);
-    placing::clear(true);
+    clear_points(true);
     hops::clear();
     set_travel(Travel::Idle);
     *run() = Run::default();
@@ -1327,6 +1351,17 @@ fn no_parkour(ctx: &mut MovesCtx, node: RelBlockPos) {
 #[cfg(target_arch = "wasm32")]
 fn web_yield() -> std::pin::Pin<Box<dyn Future<Output = ()>>> {
     Box::pin(crate::platform::time::yield_to_browser())
+}
+
+pub(super) fn find_other(bot: &Client, name: &str) -> Result<(Uuid, String), bool> {
+    let own = bot
+        .component::<GameProfileComponent>()
+        .is_ok_and(|g| g.0.name.eq_ignore_ascii_case(name));
+    if own {
+        Err(true)
+    } else {
+        find_player(bot, name).ok_or(false)
+    }
 }
 
 fn find_player(bot: &Client, name: &str) -> Option<(Uuid, String)> {
@@ -1483,7 +1518,11 @@ fn start(bot: &Client, shared: &SharedMutex, req: Request, feet: Vec3) -> bool {
             route.send(bot);
             timeline::note("goal sent");
             begin(Target::Block(route), false, parkour);
-            draw(goal, goal, &[]);
+            publish(DrawKey {
+                goal,
+                from: goal,
+                nodes: Vec::new(),
+            });
             stopped(shared);
             say(
                 shared,
@@ -1502,63 +1541,51 @@ fn start(bot: &Client, shared: &SharedMutex, req: Request, feet: Vec3) -> bool {
             say(shared, RED, crate::lang::tr!("pathfinder.follow_who"));
             keep_or_finish(shared)
         }
-        Request::Follow(Some(name)) => {
-            let own = bot
-                .component::<GameProfileComponent>()
-                .is_ok_and(|g| g.0.name.eq_ignore_ascii_case(&name));
-            let found = if own {
-                Err(true)
-            } else {
-                find_player(bot, &name).ok_or(false)
-            };
-            match found {
-                Ok((uuid, name)) => {
-                    let same = matches!(&run().target, Some(Target::Player(f)) if f.uuid == uuid);
-                    if same {
-                        say(
-                            shared,
-                            GREEN,
-                            crate::lang::trf!("pathfinder.already_following", name),
-                        );
-                        return true;
-                    }
-                    let replacing = GOING.load(Relaxed);
-                    if replacing {
-                        bot.force_stop_pathfinding();
-                    }
-                    let follow = Follow::new(uuid, name.clone(), follow_radius(), feet, replacing);
-                    begin(
-                        Target::Player(follow),
-                        false,
-                        store().flag(setting::PARKOUR),
+        Request::Follow(Some(name)) => match find_other(bot, &name) {
+            Ok((uuid, name)) => {
+                let same = matches!(&run().target, Some(Target::Player(f)) if f.uuid == uuid);
+                if same {
+                    say(
+                        shared,
+                        GREEN,
+                        crate::lang::trf!("pathfinder.already_following", name),
                     );
-                    let text = if was.is_some() {
-                        crate::lang::trf!("pathfinder.following_now", name)
-                    } else {
-                        crate::lang::trf!("pathfinder.following", name)
-                    };
-                    say(shared, GREEN, text);
-                    true
+                    return true;
                 }
-                Err(own) => {
-                    let text = match (own, &was) {
-                        (true, Some(old)) => crate::lang::trf!("pathfinder.self.stopped", old),
-                        (true, None) => crate::lang::tr!("pathfinder.self").to_string(),
-                        (false, Some(old)) => {
-                            crate::lang::trf!("pathfinder.unseen.stopped", name, old)
-                        }
-                        (false, None) => crate::lang::trf!("pathfinder.unseen", name),
-                    };
-                    say(shared, RED, text);
-                    if was.is_some() {
-                        bot.force_stop_pathfinding();
-                        finish(shared, None);
-                        return false;
-                    }
-                    keep_or_finish(shared)
+                let replacing = GOING.load(Relaxed);
+                if replacing {
+                    bot.force_stop_pathfinding();
                 }
+                let follow = Follow::new(uuid, name.clone(), follow_radius(), feet, replacing);
+                begin(
+                    Target::Player(follow),
+                    false,
+                    store().flag(setting::PARKOUR),
+                );
+                let text = if was.is_some() {
+                    crate::lang::trf!("pathfinder.following_now", name)
+                } else {
+                    crate::lang::trf!("pathfinder.following", name)
+                };
+                say(shared, GREEN, text);
+                true
             }
-        }
+            Err(own) => {
+                let text = match (own, &was) {
+                    (true, Some(old)) => crate::lang::trf!("pathfinder.self.stopped", old),
+                    (true, None) => crate::lang::tr!("pathfinder.self").to_string(),
+                    (false, Some(old)) => crate::lang::trf!("pathfinder.unseen.stopped", name, old),
+                    (false, None) => crate::lang::trf!("pathfinder.unseen", name),
+                };
+                say(shared, RED, text);
+                if was.is_some() {
+                    bot.force_stop_pathfinding();
+                    finish(shared, None);
+                    return false;
+                }
+                keep_or_finish(shared)
+            }
+        },
     }
 }
 
@@ -1572,8 +1599,7 @@ fn keep_or_finish(shared: &SharedMutex) -> bool {
 
 fn begin(target: Target, quiet: bool, parkour: bool) {
     report_sprint_keys();
-    clear_mine(true);
-    placing::clear(true);
+    clear_points(true);
     hops::begin_route();
     PARKOUR.store(parkour, Relaxed);
     {
@@ -1679,8 +1705,7 @@ fn tick_follow(bot: &Client, shared: &SharedMutex, feet: Vec3) -> Option<BlockPo
     let calculating = bot.is_calculating_path();
     IDLE.store(!executing, Relaxed);
     if !executing {
-        clear_mine(false);
-        placing::clear(false);
+        clear_points(false);
     }
 
     let radius = follow_radius();
@@ -1737,8 +1762,7 @@ fn end() {
     IDLE.store(false, Relaxed);
     BUSY.store(false, Relaxed);
     PARKOUR.store(false, Relaxed);
-    clear_mine(true);
-    placing::clear(true);
+    clear_points(true);
     if PENDING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1782,20 +1806,6 @@ fn draw_route(bot: &Client, goal: BlockPos) {
     };
     if let Some((from, nodes)) = changed {
         publish(DrawKey { goal, from, nodes });
-    }
-}
-
-fn draw(goal: BlockPos, from: BlockPos, nodes: &[BlockPos]) {
-    let same = run()
-        .drawn
-        .as_ref()
-        .is_some_and(|k| k.goal == goal && k.from == from && k.nodes == nodes);
-    if !same {
-        publish(DrawKey {
-            goal,
-            from,
-            nodes: nodes.to_vec(),
-        });
     }
 }
 

@@ -1979,7 +1979,7 @@ impl ArmorStand {
                     .map_err(|v| e(v, d.index, "<bitfield>"))?;
                 entity.insert(Small(bitfield & 0x1 != 0));
                 entity.insert(ShowArms(bitfield & 0x4 != 0));
-                entity.insert(ShowBasePlate(bitfield & 0x8 != 0));
+                entity.insert(ShowBasePlate(bitfield & 0x8 == 0));
                 entity.insert(ArmorStandMarker(bitfield & 0x10 != 0));
             }
             16 => {
@@ -2052,7 +2052,7 @@ impl Default for ArmorStandMetadataBundle {
             parent: Default::default(),
             small: Small(false),
             show_arms: ShowArms(false),
-            show_base_plate: ShowBasePlate(false),
+            show_base_plate: ShowBasePlate(true),
             armor_stand_marker: ArmorStandMarker(false),
             head_pose: HeadPose(Default::default()),
             body_pose: BodyPose(Default::default()),
@@ -2169,7 +2169,10 @@ impl Default for MannequinMetadataBundle {
     fn default() -> Self {
         Self {
             _marker: Mannequin,
-            parent: Default::default(),
+            parent: AbstractAvatarMetadataBundle {
+                player_mode_customisation: PlayerModeCustomisation(0x7F),
+                ..Default::default()
+            },
             profile: Profile(Default::default()),
             immovable: Immovable(false),
             description: Description(Default::default()),

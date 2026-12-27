@@ -68,19 +68,16 @@ pub fn trident_layer() -> LayerDef {
             [-0.5, -4.0, -0.5, 1.0, 4.0, 1.0],
             PartPose::ZERO,
         );
-        pole.child(
+        pole.part_mirror(
             "right_spike",
-            CubeList::new()
-                .tex_offs(4, 3)
-                .mirror()
-                .add_box(1.5, -3.0, -0.5, 1.0, 4.0, 1.0),
+            (4, 3),
+            [1.5, -3.0, -0.5, 1.0, 4.0, 1.0],
+            Grow::NONE,
             PartPose::ZERO,
         );
     }
     LayerDef::create(mesh, 32, 32)
 }
-
-pub fn no_anim(_model: &BakedModel, _parts: &mut [PartState], _st: &EntityState) {}
 
 pub fn shulker_bullet_layer() -> LayerDef {
     let mut mesh = MeshDef::new();

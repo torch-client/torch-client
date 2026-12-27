@@ -6,7 +6,7 @@ use simdnbt::{
     borrow::{NbtCompound, NbtTag},
 };
 
-use crate::registry_holder::get_in_compound;
+use crate::registry_holder::{codec_f32, get_f32_in_compound, get_in_compound};
 
 #[derive(Clone, Debug)]
 pub enum FloatProvider {
@@ -28,7 +28,7 @@ pub enum FloatProvider {
 }
 impl FromNbtTag for FloatProvider {
     fn from_nbt_tag(tag: NbtTag) -> Option<Self> {
-        if let Some(f) = tag.float() {
+        if let Some(f) = codec_f32(&tag) {
             return Some(Self::Constant(f));
         }
         if let Some(c) = tag.compound() {
@@ -41,19 +41,19 @@ impl FloatProvider {
     fn from_compound(nbt: NbtCompound) -> Result<Self, DeserializeError> {
         let kind = get_in_compound(&nbt, "type")?;
         match kind {
-            FloatProviderKind::Constant => Ok(Self::Constant(get_in_compound(&nbt, "value")?)),
+            FloatProviderKind::Constant => Ok(Self::Constant(get_f32_in_compound(&nbt, "value")?)),
             FloatProviderKind::Uniform => {
-                let min_inclusive = get_in_compound(&nbt, "min_inclusive")?;
-                let max_exclusive = get_in_compound(&nbt, "max_exclusive")?;
+                let min_inclusive = get_f32_in_compound(&nbt, "min_inclusive")?;
+                let max_exclusive = get_f32_in_compound(&nbt, "max_exclusive")?;
                 Ok(Self::Uniform {
                     range: min_inclusive..max_exclusive,
                 })
             }
             FloatProviderKind::ClampedNormal => {
-                let mean = get_in_compound(&nbt, "mean")?;
-                let deviation = get_in_compound(&nbt, "deviation")?;
-                let min = get_in_compound(&nbt, "min")?;
-                let max = get_in_compound(&nbt, "max")?;
+                let mean = get_f32_in_compound(&nbt, "mean")?;
+                let deviation = get_f32_in_compound(&nbt, "deviation")?;
+                let min = get_f32_in_compound(&nbt, "min")?;
+                let max = get_f32_in_compound(&nbt, "max")?;
                 Ok(Self::ClampedNormal {
                     mean,
                     deviation,
@@ -62,9 +62,9 @@ impl FloatProvider {
                 })
             }
             FloatProviderKind::Trapezoid => {
-                let min = get_in_compound(&nbt, "min")?;
-                let max = get_in_compound(&nbt, "max")?;
-                let plateau = get_in_compound(&nbt, "plateau")?;
+                let min = get_f32_in_compound(&nbt, "min")?;
+                let max = get_f32_in_compound(&nbt, "max")?;
+                let plateau = get_f32_in_compound(&nbt, "plateau")?;
                 Ok(Self::Trapezoid { min, max, plateau })
             }
         }

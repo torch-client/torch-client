@@ -8,7 +8,7 @@ const MESSAGE_MARGIN: f32 = 50.0;
 const BUTTON_SPACING: f32 = 4.0;
 const BUTTON_PADDING_TOP: f32 = 16.0;
 pub(crate) const LINK_BUTTON_WIDTH: f32 = 100.0;
-const WARNING_COLOR: u32 = 0xFFCC_CC;
+pub(crate) const WARNING_COLOR: u32 = 0xFFCC_CC;
 const MAX_MESSAGE_ROWS: usize = 15;
 
 pub(crate) fn draw_box(
@@ -99,7 +99,7 @@ pub(crate) fn draw(p: &mut Painter, ctx: &ScreenCtx, url: &str) -> bool {
     );
     match chosen {
         Some(0) => crate::platform::url::open(url),
-        Some(1) => crate::gui::render::clipboard_set(url),
+        Some(1) => crate::platform::clipboard::set(url),
         Some(_) => {}
         None => return false,
     }

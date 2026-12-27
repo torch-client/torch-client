@@ -340,6 +340,22 @@ fn report_event_load() {
     );
 }
 
+static LEAVING_SINCE_MS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(target_arch = "wasm32"))]
+const LEAVE_WITHIN: Duration = Duration::from_secs(1);
+
+pub fn note_leaving() {
+    let _ =
+        LEAVING_SINCE_MS.compare_exchange(0, now_ms().max(1), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn leave_overdue() -> bool {
+    let since = LEAVING_SINCE_MS.load(Ordering::Relaxed);
+    since != 0 && now_ms().saturating_sub(since) > LEAVE_WITHIN.as_millis() as u64
+}
+
 pub fn force_disconnect_pending() -> bool {
     FORCE_DISCONNECT.load(Ordering::Relaxed)
 }
@@ -455,6 +471,9 @@ fn start_watchdog_thread() {
                 if passes.is_multiple_of(TRIM_EVERY) {
                     crate::diag::alloc::trim();
                 }
+                if leave_overdue() {
+                    FORCE_DISCONNECT.store(true, Ordering::Relaxed);
+                }
                 if force_disconnect_pending() {
                     if crate::client::bot::force_disconnect() {
                         clear_force_disconnect();
@@ -496,6 +515,7 @@ static WAKE: parking_lot::Condvar = parking_lot::Condvar::new();
 
 pub fn set_watching(on: bool) {
     clear_force_disconnect();
+    LEAVING_SINCE_MS.store(0, Ordering::Relaxed);
     *WATCHING.lock() = on;
     WAKE.notify_all();
 }

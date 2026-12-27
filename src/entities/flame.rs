@@ -3,7 +3,9 @@ use bevy::prelude::*;
 
 use super::CameraView;
 use super::quads::QuadMesh;
-use crate::renderer::entity_material::{EntityMaterial, LightMode, Lit, diffuse_lights};
+use crate::renderer::entity_material::{
+    EntityLook, EntityMaterial, EntityMesh, LightMode, Lit, diffuse_lights,
+};
 use crate::renderer::lightmap::{FIRE_BLOCK_LIGHT, cell_light, entity_light};
 
 const WIDTH_SCALE: f32 = 1.4;
@@ -88,7 +90,7 @@ pub(crate) fn sync_flames(
     atlas: Option<Res<crate::renderer::systems::BlockAtlasHandle>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<EntityMaterial>>,
-    mut roots: Query<(&mut Transform, &mut Visibility, &mut Mesh3d), With<FlameRoot>>,
+    mut roots: Query<(&mut Transform, &mut Visibility, &mut EntityMesh), With<FlameRoot>>,
     mut burning: Local<Vec<Burning>>,
 ) {
     crate::prof_span!("render:sync_flames");
@@ -172,13 +174,7 @@ pub(crate) fn sync_flames(
                 .entry(key)
                 .or_insert_with(|| flame_mesh(h, *rects).map(|mesh| meshes.add(mesh)))
                 .clone();
-            let lit = Lit {
-                tint: [1.0; 4],
-                light: flame.light,
-                dirs,
-                overlay_alpha: 1.0,
-                overlay_white: false,
-            };
+            let lit = super::lit_by(flame.light, dirs);
             let place = Transform {
                 translation: flame.pos,
                 rotation,
@@ -198,9 +194,7 @@ pub(crate) fn sync_flames(
                 continue;
             };
             if let Ok((mut transform, mut vis, mut slot)) = roots.get_mut(node.entity) {
-                if *transform != place {
-                    *transform = place;
-                }
+                transform.set_if_neq(place);
                 if node.key != Some(key) {
                     node.key = Some(key);
                     if let Some(mesh) = &mesh
@@ -209,11 +203,7 @@ pub(crate) fn sync_flames(
                         slot.0 = mesh.clone();
                     }
                 }
-                vis.set_if_neq(if mesh.is_some() {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                });
+                vis.set_if_neq(super::shown(mesh.is_some()));
             }
             super::relight_unlit(&mut materials, &node.material, lit, LightMode::Cardinal);
         }
@@ -252,8 +242,8 @@ fn spawn_node(
     };
     #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
     let mut node = commands.spawn((
-        Mesh3d(mesh.unwrap_or_default()),
-        MeshMaterial3d(material.clone()),
+        EntityMesh(mesh.unwrap_or_default()),
+        EntityLook(material.clone()),
         place,
         vis,
         FlameRoot,

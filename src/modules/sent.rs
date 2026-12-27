@@ -5,7 +5,7 @@ use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
 use azalea::{Client, SprintDirection, WalkDirection};
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::Vec3;
-use azalea_world::World;
+use azalea_world::{ChunkStorage, World};
 
 use crate::session::{MOVE_BACK, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT, MOVE_SPRINT};
 use crate::util::mth::wrap_degrees;
@@ -54,6 +54,28 @@ pub fn sent_view(bot: &Client) -> Option<([f64; 3], Look)> {
         }
     };
     Some(([pos.x, pos.y + eye_height, pos.z], look))
+}
+
+pub fn pick_along(
+    bot: &Client,
+    eye: Vec3,
+    look: Look,
+    range: f64,
+    held_item: azalea_registry::builtin::ItemKind,
+    skip: &[azalea::ecs::entity::Entity],
+) -> Option<azalea_core::hit_result::HitResult> {
+    let mut ecs = bot.ecs.write();
+    azalea::interact::pick::pick_from(
+        &mut ecs,
+        bot.entity,
+        eye,
+        azalea::entity::LookDirection::new(look.yaw, look.pitch),
+        azalea_core::aabb::Aabb { min: eye, max: eye },
+        range,
+        range,
+        held_item,
+        skip,
+    )
 }
 
 pub fn sent_ray(bot: &Client) -> Option<([f64; 3], [f64; 3])> {
@@ -145,9 +167,15 @@ pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
+#[inline]
 pub fn outline_trace(w: &World, from: [f64; 3], to: [f64; 3]) -> BlockHitResult {
+    outline_clip(&w.chunks, from, to)
+}
+
+#[inline]
+pub fn outline_clip(chunks: &ChunkStorage, from: [f64; 3], to: [f64; 3]) -> BlockHitResult {
     clip(
-        &w.chunks,
+        chunks,
         ClipContext {
             from: Vec3::new(from[0], from[1], from[2]),
             to: Vec3::new(to[0], to[1], to[2]),

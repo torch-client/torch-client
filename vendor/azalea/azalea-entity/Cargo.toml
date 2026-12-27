@@ -17,7 +17,6 @@ azalea-world = { workspace = true, optional = true }
 bevy_app = { workspace = true, optional = true }
 bevy_ecs = { workspace = true, optional = true }
 derive_more.workspace = true
-enum-as-inner.workspace = true
 nohash-hasher.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

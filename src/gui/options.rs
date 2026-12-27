@@ -10,15 +10,7 @@ use crate::lang::Key;
 use crate::text::LINE_HEIGHT;
 
 mod tr {
-    use crate::gui::tooltip::label;
-
-    macro_rules! keys {
-        ($($(#[$meta:meta])* $name:ident = $key:literal),* $(,)?) => {
-            $($(#[$meta])* pub fn $name() -> &'static str { label!($key) })*
-        };
-    }
-
-    keys! {
+    crate::gui::tooltip::keys! {
         title = "options.title",
         video_title = "options.videoTitle",
         video = "options.video",
@@ -38,6 +30,7 @@ mod tr {
         off = "options.off",
         smooth_lighting = "options.ao",
         cutout_leaves = "options.cutoutLeaves",
+        biome_blend = "options.biomeBlendRadius",
         max_framerate = "options.framerateLimit",
         unlimited = "options.framerateLimit.max",
         auto_jump = "options.autoJump",
@@ -142,8 +135,22 @@ const SHADERS: Key = Key::of("options_screen.shaders");
 const PLAYER_SHADOWS: Key = Key::of("options_screen.player_shadows");
 
 const ANTIALIASING: Key = Key::of("options_screen.antialiasing");
+#[cfg(feature = "shader_support")]
+const ANTIALIASING_TOOLTIP: [Key; 2] = [
+    Key::of("options_screen.antialiasing.tip_1"),
+    Key::of("options_screen.antialiasing.tip_2"),
+];
 
 const MENU_BLUR: Key = Key::of("options_screen.menu_blur");
+
+#[cfg(feature = "post_effects")]
+const POST_EFFECTS: Key = Key::of("options_screen.post_effects");
+
+#[cfg(feature = "animated_textures")]
+const ANIMATED_TEXTURES: Key = Key::of("options_screen.animated_textures");
+
+#[cfg(feature = "animated_textures")]
+const ANIMATED_ITEMS: Key = Key::of("options_screen.animated_items");
 
 const LIGHTING_ENGINE: Key = Key::of("options_screen.lighting_engine");
 const VSYNC: Key = Key::of("options_screen.vsync");
@@ -161,6 +168,9 @@ const TOUCH_MOVEMENT: Key = Key::of("options_screen.touch_movement");
 
 #[cfg(feature = "mobile_ui")]
 const TOUCH_SNEAK: Key = Key::of("options_screen.touch_sneak");
+
+#[cfg(feature = "mobile_ui")]
+const TOUCH_AIM: Key = Key::of("options_screen.touch_aim");
 
 #[cfg(all(feature = "mobile_ui", target_os = "android"))]
 const KEYBOARD_SUGGESTIONS: Key = Key::of("options_screen.keyboard_suggestions");
@@ -355,18 +365,54 @@ const Y_CLOUDS_ROW: f32 = Y_QUALITY_ROW_2;
 #[cfg(all(feature = "render_lod", feature = "builtin_shaders"))]
 const Y_CLOUDS_ROW: f32 = Y_CHUNK_FADE_ROW + ROW_H;
 
-#[cfg(not(all(feature = "render_lod", feature = "builtin_shaders")))]
+#[cfg(not(any(feature = "render_lod", feature = "builtin_shaders")))]
+const BIOME_BLEND_CELL: (f32, f32) = (1.0, Y_QUALITY_ROW_2);
+#[cfg(any(feature = "render_lod", feature = "builtin_shaders"))]
+const BIOME_BLEND_CELL: (f32, f32) = (0.0, Y_CHUNK_FADE_ROW + ROW_H);
+
+#[cfg(not(any(feature = "render_lod", feature = "builtin_shaders")))]
 const Y_QUALITY_GRID_LAST: f32 = Y_CHUNK_FADE_ROW;
-#[cfg(all(feature = "render_lod", feature = "builtin_shaders"))]
-const Y_QUALITY_GRID_LAST: f32 = Y_CLOUDS_ROW;
+#[cfg(any(feature = "render_lod", feature = "builtin_shaders"))]
+const Y_QUALITY_GRID_LAST: f32 = BIOME_BLEND_CELL.1;
+
+#[cfg(any(feature = "post_effects", feature = "animated_textures"))]
+const fn own_toggle_cell(n: usize) -> (f32, f32) {
+    let n = match (cfg!(target_arch = "wasm32"), n) {
+        (true, 0) => return (1.0, Y_CHUNK_FADE_ROW),
+        (true, n) => n - 1,
+        (false, n) => n,
+    };
+    (
+        (n % 2) as f32,
+        Y_QUALITY_GRID_LAST + (n / 2 + 1) as f32 * ROW_H,
+    )
+}
+
+#[cfg(feature = "post_effects")]
+const POST_EFFECTS_CELL: (f32, f32) = own_toggle_cell(0);
+#[cfg(feature = "animated_textures")]
+const ANIMATED_TEXTURES_CELL: (f32, f32) = own_toggle_cell(cfg!(feature = "post_effects") as usize);
+#[cfg(feature = "animated_textures")]
+const ANIMATED_ITEMS_CELL: (f32, f32) =
+    own_toggle_cell(cfg!(feature = "post_effects") as usize + 1);
+
+const OWN_TOGGLE_ROWS: usize = {
+    let toggles =
+        cfg!(feature = "post_effects") as usize + 2 * cfg!(feature = "animated_textures") as usize;
+    toggles
+        .saturating_sub(cfg!(target_arch = "wasm32") as usize)
+        .div_ceil(2)
+};
+
+const Y_TOGGLES_LAST: f32 = Y_QUALITY_GRID_LAST + OWN_TOGGLE_ROWS as f32 * ROW_H;
 
 #[cfg(feature = "render_scale")]
-const Y_RENDER_SCALE_ROW: f32 = Y_QUALITY_GRID_LAST + ROW_H;
+const Y_RENDER_SCALE_ROW: f32 = Y_TOGGLES_LAST + ROW_H;
 
 #[cfg(feature = "render_scale")]
 const Y_QUALITY_LAST: f32 = Y_RENDER_SCALE_ROW;
 #[cfg(not(feature = "render_scale"))]
-const Y_QUALITY_LAST: f32 = Y_QUALITY_GRID_LAST;
+const Y_QUALITY_LAST: f32 = Y_TOGGLES_LAST;
 
 const Y_RESET_ROW: f32 = Y_QUALITY_LAST + ROW_H;
 
@@ -509,7 +555,6 @@ pub(in crate::gui) fn mask_input(
     input
 }
 
-#[cfg_attr(not(any(feature = "shader_support", resource_packs)), allow(dead_code))]
 pub(in crate::gui) fn scroll_masked(
     scroll: &mut f32,
     drag: &mut Option<f32>,
@@ -719,6 +764,16 @@ const LOD_OPTIONS: Key = Key::of("options_screen.lod.options");
 const LOD: Key = Key::of("options_screen.lod.enabled");
 #[cfg(feature = "render_lod")]
 const LOD_CHUNKS: Key = Key::of("options_screen.lod.chunks");
+#[cfg(feature = "render_lod")]
+const LOD_CACHE_CHUNKS: Key = Key::of("options_screen.lod.cache_chunks");
+#[cfg(all(feature = "render_lod", not(target_arch = "wasm32")))]
+const LOD_SAVE: Key = Key::of("options_screen.lod.save");
+#[cfg(feature = "render_lod")]
+const LOD_CACHE_CHUNKS_SLIDER_ID: u32 = 40;
+#[cfg(feature = "render_lod")]
+const LOD_DETAIL: Key = Key::of("options_screen.lod.detail");
+#[cfg(feature = "render_lod")]
+const LOD_DETAIL_SLIDER_ID: u32 = 41;
 #[cfg(seed_lod)]
 const LOD_SEED_CHUNKS: Key = Key::of("options_screen.lod.seed_chunks");
 #[cfg(seed_lod)]
@@ -903,11 +958,18 @@ const VIDEO_KEYS: &[&str] = &[
     "gamma",
     "antialiasing",
     "menuBlur",
+    #[cfg(feature = "post_effects")]
+    "postEffects",
+    #[cfg(feature = "animated_textures")]
+    crate::gui::ANIMATED_TEXTURES_KEY,
+    #[cfg(feature = "animated_textures")]
+    crate::gui::ANIMATED_ITEMS_KEY,
     crate::gui::RENDER_SCALE_KEY,
     crate::gui::UPSCALING_KEY,
     "ao",
     "lightingEnabled",
     "cutoutLeaves",
+    "biomeBlend",
     crate::gui::CHUNK_FADE_KEY,
     "maxFps",
     "vsync",
@@ -921,6 +983,14 @@ const VIDEO_KEYS: &[&str] = &[
     "lodEnabled",
     #[cfg(feature = "render_lod")]
     "lodChunks",
+    #[cfg(feature = "render_lod")]
+    "lodCacheChunks",
+    #[cfg(feature = "render_lod")]
+    "lodSave",
+    #[cfg(feature = "render_lod")]
+    "lodDetail",
+    #[cfg(feature = "render_lod")]
+    "lodSeedChunks",
 ];
 
 const GAME_KEYS: &[&str] = &[
@@ -958,43 +1028,19 @@ fn reset_game_options(o: &mut crate::gui::GuiOptions) {
 }
 
 #[cfg(feature = "mobile_ui")]
-fn touch_movement_changed(o: &crate::gui::GuiOptions) -> bool {
-    o.touch_movement != crate::gui::TouchMovement::default()
-}
-
-#[cfg(feature = "mobile_ui")]
-fn reset_touch_movement(o: &mut crate::gui::GuiOptions) {
-    crate::gui::reset_options(o, |key| key == "touchMovement");
-    crate::gui::save_options(o);
-}
-
-#[cfg(feature = "mobile_ui")]
-fn touch_sneak_changed(o: &crate::gui::GuiOptions) -> bool {
-    o.touch_sneak != crate::gui::TouchSneak::default()
-}
-
-#[cfg(feature = "mobile_ui")]
-fn reset_touch_sneak(o: &mut crate::gui::GuiOptions) {
-    crate::gui::reset_options(o, |key| key == "touchSneak");
-    crate::gui::save_options(o);
-}
-
-#[cfg(all(feature = "mobile_ui", target_os = "android"))]
 #[allow(clippy::too_many_arguments)]
-fn on_by_default_row(
+fn resettable_row(
     p: &mut Painter,
     ctx: &ScreenCtx,
     options: &mut crate::gui::GuiOptions,
-    x: f32,
-    y: f32,
-    name: Key,
+    (x, y): (f32, f32),
+    label: &str,
     key: &str,
-    field: fn(&mut crate::gui::GuiOptions) -> &mut bool,
+    changed: impl FnOnce(&crate::gui::GuiOptions) -> bool,
+    press: impl FnOnce(&mut crate::gui::GuiOptions),
 ) -> f32 {
-    let on = *field(options);
-    let label = generic_value(name.get(), if on { tr::on() } else { tr::off() });
-    if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &label).draw(p, ctx) {
-        *field(options) = !on;
+    if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, label).draw(p, ctx) {
+        press(options);
         crate::gui::save_options(options);
     }
     let reset = Button {
@@ -1003,7 +1049,7 @@ fn on_by_default_row(
         w: RESET_W,
         h: WIDGET_HEIGHT,
         label: tr::reset(),
-        active: !on,
+        active: changed(options),
     };
     if reset.draw(p, ctx) {
         crate::gui::reset_options(options, |k| k == key);
@@ -1174,7 +1220,6 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     }
 }
 
-#[allow(unused_assignments)]
 pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     #[cfg(all(not(target_arch = "wasm32"), feature = "asset_download"))]
     if state.confirm_clear_assets {
@@ -1188,204 +1233,99 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
 
     draw_title(p, ctx, MANAGE_STORAGE_TITLE.get());
 
-    let mut count = 3;
-    if cfg!(not(target_arch = "wasm32")) {
-        count += 1;
+    enum Entry {
+        ResetAll,
+        ExportLog,
+        Networking,
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        ClientFolder,
+        #[cfg(target_os = "android")]
+        GameFiles,
+        #[cfg(feature = "tutorial")]
+        RestartTutorial,
+        #[cfg(feature = "asset_download")]
+        CheckAssets,
+        #[cfg(all(not(target_arch = "wasm32"), feature = "asset_download"))]
+        ClearAssets,
+        #[cfg(self_update)]
+        EnableSelfUpdate,
+        #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+        ResetUpdateChecker,
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        ExportAssets,
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        ImportAssets,
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        ResetImportPrompt,
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        ExportData,
     }
-    if cfg!(feature = "asset_download") {
-        count += 1;
-    }
-    if cfg!(all(not(target_arch = "wasm32"), feature = "asset_download")) {
-        count += 1;
-    }
-    if cfg!(feature = "tutorial") {
-        count += 1;
-    }
-    if cfg!(self_update) {
-        count += 1;
-    }
-    if cfg!(all(feature = "update_checker", not(target_arch = "wasm32"))) {
-        count += 1;
-    }
-    if cfg!(all(target_arch = "wasm32", feature = "asset_download")) {
-        count += 3;
-    }
-    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-    let local_page = crate::platform::url::page_is_local();
-    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-    if local_page {
-        count += 1;
-    }
-    let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
-    let top = LAYOUT.content_y(ctx.vh, menu_content_h(count));
-    #[allow(unused)]
-    let cell = |i: usize| {
+
+    let mut entries = vec![
+        (RESET_ALL.get(), Entry::ResetAll),
         (
-            left + (i % 2) as f32 * COLUMN_STEP,
-            top + (i / 2) as f32 * (WIDGET_HEIGHT + ROW_SPACING),
-        )
-    };
-    #[allow(unused)]
-    let mut next = 1;
-
-    let (x, y) = cell(0);
-    if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, RESET_ALL.get()).draw(p, ctx) {
-        state.confirm_reset_all = true;
-    }
-
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(
-            x,
-            y,
-            COLUMN_W,
-            WIDGET_HEIGHT,
             crate::lang::tr!("options_screen.export_log"),
-        )
-        .draw(p, ctx)
-        {
-            state.log_export.line = None;
-            state.nav = Some(Screen::ExportLog);
-        }
-    }
-
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(
-            x,
-            y,
-            COLUMN_W,
-            WIDGET_HEIGHT,
+            Entry::ExportLog,
+        ),
+        (
             crate::lang::tr!("options_screen.networking"),
-        )
-        .draw(p, ctx)
-        {
-            state.networking = Default::default();
-            state.nav = Some(Screen::Networking);
-        }
-    }
-
+            Entry::Networking,
+        ),
+    ];
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, OPEN_CLIENT_FOLDER.get()).draw(p, ctx) {
-            crate::platform::url::open_folder(&crate::platform::storage::dir());
-        }
-    }
-
+    entries.push((OPEN_CLIENT_FOLDER.get(), Entry::ClientFolder));
     #[cfg(target_os = "android")]
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(
-            x,
-            y,
-            COLUMN_W,
-            WIDGET_HEIGHT,
-            crate::lang::tr!("options_screen.open_game_files"),
-        )
-        .draw(p, ctx)
-            && !crate::platform::gamefiles::open()
-        {
-            crate::log_warn!("files", "no app opened the game files");
-        }
-    }
-
+    entries.push((
+        crate::lang::tr!("options_screen.open_game_files"),
+        Entry::GameFiles,
+    ));
     #[cfg(feature = "tutorial")]
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        crate::gui::tutorial::mark(
-            crate::gui::tutorial::Spot::Restart,
-            crate::gui::hud_layout::Rect::new(x, y, COLUMN_W, WIDGET_HEIGHT),
-        );
-        if Button::new(
-            x,
-            y,
-            COLUMN_W,
-            WIDGET_HEIGHT,
-            crate::lang::tr!("options_screen.restart_tutorial"),
-        )
-        .draw(p, ctx)
-        {
-            crate::gui::tutorial::restart(state);
-        }
-    }
-
+    entries.push((
+        crate::lang::tr!("options_screen.restart_tutorial"),
+        Entry::RestartTutorial,
+    ));
     #[cfg(feature = "asset_download")]
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        let label = if state.storage_nothing_missing {
+    entries.push((
+        if state.storage_nothing_missing {
             NOTHING_MISSING.get()
         } else {
             CHECK_ASSETS.get()
-        };
-        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, label).draw(p, ctx) {
-            state.storage_nothing_missing = !crate::gui::assetdownload::check_missing(state);
-        }
-    }
-
+        },
+        Entry::CheckAssets,
+    ));
     #[cfg(all(not(target_arch = "wasm32"), feature = "asset_download"))]
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, CLEAR_ASSETS.get()).draw(p, ctx) {
-            state.confirm_clear_assets = true;
-        }
-    }
-
+    entries.push((CLEAR_ASSETS.get(), Entry::ClearAssets));
     #[cfg(self_update)]
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        let enable = Button {
-            active: crate::client::self_update::skipping(),
-            ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, ENABLE_SELF_UPDATE.get())
-        };
-        if enable.draw(p, ctx) {
-            crate::client::self_update::enable();
-        }
-    }
-
+    entries.push((ENABLE_SELF_UPDATE.get(), Entry::EnableSelfUpdate));
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
-    {
-        use crate::client::update_checker::{self, Consent};
-        let (x, y) = cell(next);
-        next += 1;
-        let label = if state.storage_update_checker_reset {
+    entries.push((
+        if state.storage_update_checker_reset {
             UPDATE_CHECKER_RESET.get()
         } else {
             RESET_UPDATE_CHECKER.get()
-        };
-        let reset = Button {
-            active: !state.storage_update_checker_reset
-                && update_checker::consent() != Consent::Unanswered,
-            ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, label)
-        };
-        if reset.draw(p, ctx) {
-            update_checker::reset();
-            state.storage_update_checker_reset = true;
+        },
+        Entry::ResetUpdateChecker,
+    ));
+    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+    {
+        entries.push((EXPORT_ASSETS.get(), Entry::ExportAssets));
+        entries.push((IMPORT_ASSETS.get(), Entry::ImportAssets));
+        if crate::platform::url::page_is_local() {
+            let label = if state.asset_import.reset {
+                crate::lang::tr!("options_screen.update_checker_reset")
+            } else {
+                crate::lang::tr!("options_screen.reset_import_prompt")
+            };
+            entries.push((label, Entry::ResetImportPrompt));
         }
+        entries.push((EXPORT_DATA.get(), Entry::ExportData));
     }
+
+    let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
+    let top = LAYOUT.content_y(ctx.vh, menu_content_h(entries.len()));
 
     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
     {
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, EXPORT_ASSETS.get()).draw(p, ctx) {
-            state.asset_transfer.open();
-            state.asset_transfer.import_line = None;
-            state.nav = Some(Screen::ExportAssets);
-        }
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, IMPORT_ASSETS.get()).draw(p, ctx) {
-            crate::platform::upload::choose_assets();
-        }
         if let Some(bytes) = crate::platform::upload::take_assets() {
             state.asset_transfer.import_line = Some(
                 match crate::client::assets::transfer::import_into_running(&bytes) {
@@ -1398,46 +1338,111 @@ pub fn draw_manage_storage(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCt
             );
         }
         if let Some((line, failed)) = &state.asset_transfer.import_line {
-            let rows = count.div_ceil(2) as f32;
+            let rows = entries.len().div_ceil(2) as f32;
             let below = top + rows * (WIDGET_HEIGHT + ROW_SPACING) + 2.0;
             let rgb = if *failed { 0xFF5555 } else { 0x55FF55 };
             p.text_centered(line, ctx.vw / 2.0, below, rgb, true);
         }
     }
 
-    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-    if local_page {
-        use crate::gui::assetimport;
-        let (x, y) = cell(next);
-        next += 1;
-        let label = if state.asset_import.reset {
-            crate::lang::tr!("options_screen.update_checker_reset")
-        } else {
-            crate::lang::tr!("options_screen.reset_import_prompt")
-        };
-        let reset = Button {
-            active: !state.asset_import.reset && assetimport::dismissed(),
-            ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, label)
-        };
-        if reset.draw(p, ctx) {
-            assetimport::reset();
-            state.asset_import.reset = true;
-        }
-    }
+    let cell = |i: usize| {
+        (
+            left + (i % 2) as f32 * COLUMN_STEP,
+            top + (i / 2) as f32 * (WIDGET_HEIGHT + ROW_SPACING),
+        )
+    };
 
-    #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
-    {
-        let (x, y) = cell(next);
-        next += 1;
-        if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, EXPORT_DATA.get()).draw(p, ctx) {
-            export_client_data();
+    for (i, (label, entry)) in entries.into_iter().enumerate() {
+        let (x, y) = cell(i);
+        #[cfg(feature = "tutorial")]
+        if matches!(entry, Entry::RestartTutorial) {
+            crate::gui::tutorial::mark(
+                crate::gui::tutorial::Spot::Restart,
+                crate::gui::hud_layout::Rect::new(x, y, COLUMN_W, WIDGET_HEIGHT),
+            );
         }
-        if let Some(m) = ctx
-            .mouse()
-            .filter(|_| ctx.hovering(x, y, COLUMN_W, WIDGET_HEIGHT))
+        let active = match entry {
+            #[cfg(self_update)]
+            Entry::EnableSelfUpdate => crate::client::self_update::skipping(),
+            #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+            Entry::ResetUpdateChecker => {
+                use crate::client::update_checker::{self, Consent};
+                !state.storage_update_checker_reset
+                    && update_checker::consent() != Consent::Unanswered
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Entry::ResetImportPrompt => {
+                !state.asset_import.reset && crate::gui::assetimport::dismissed()
+            }
+            _ => true,
+        };
+        let clicked = Button {
+            active,
+            ..Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, label)
+        }
+        .draw(p, ctx);
+        #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+        if matches!(entry, Entry::ExportData)
+            && let Some(m) = ctx
+                .mouse()
+                .filter(|_| ctx.hovering(x, y, COLUMN_W, WIDGET_HEIGHT))
         {
             let lines = EXPORT_TOOLTIP.map(|k| k.get().to_owned());
             draw_bind_tooltip(p, &lines, m.x, m.y, ctx.vw);
+        }
+        if !clicked {
+            continue;
+        }
+        match entry {
+            Entry::ResetAll => state.confirm_reset_all = true,
+            Entry::ExportLog => {
+                state.log_export.line = None;
+                state.nav = Some(Screen::ExportLog);
+            }
+            Entry::Networking => {
+                state.networking = Default::default();
+                state.nav = Some(Screen::Networking);
+            }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Entry::ClientFolder => {
+                crate::platform::url::open_folder(&crate::platform::storage::dir())
+            }
+            #[cfg(target_os = "android")]
+            Entry::GameFiles => {
+                if !crate::platform::gamefiles::open() {
+                    crate::log_warn!("files", "no app opened the game files");
+                }
+            }
+            #[cfg(feature = "tutorial")]
+            Entry::RestartTutorial => crate::gui::tutorial::restart(state),
+            #[cfg(feature = "asset_download")]
+            Entry::CheckAssets => {
+                state.storage_nothing_missing = !crate::gui::assetdownload::check_missing(state);
+            }
+            #[cfg(all(not(target_arch = "wasm32"), feature = "asset_download"))]
+            Entry::ClearAssets => state.confirm_clear_assets = true,
+            #[cfg(self_update)]
+            Entry::EnableSelfUpdate => crate::client::self_update::enable(),
+            #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
+            Entry::ResetUpdateChecker => {
+                crate::client::update_checker::reset();
+                state.storage_update_checker_reset = true;
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Entry::ExportAssets => {
+                state.asset_transfer.open();
+                state.asset_transfer.import_line = None;
+                state.nav = Some(Screen::ExportAssets);
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Entry::ImportAssets => crate::platform::upload::choose_assets(),
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Entry::ResetImportPrompt => {
+                crate::gui::assetimport::reset();
+                state.asset_import.reset = true;
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+            Entry::ExportData => export_client_data(),
         }
     }
 
@@ -1475,23 +1480,16 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         crate::gui::hud_layout::Rect::new(list_x, list_y, list_w, list_h),
     );
     let content_h = VIDEO_LIST_H;
-    scroll_input(
+    let list_input = scroll_masked(
         &mut state.video_scroll,
         &mut state.video_scroll_drag,
         ctx,
         left,
         BIG_W,
-        list_y,
-        list_h,
+        (list_x, list_y, list_w, list_h),
         content_h,
     );
     let top = (list_y - state.video_scroll).floor();
-
-    let list_input = masked_input(
-        ctx,
-        (list_x, list_y, list_w, list_h),
-        state.video_scroll_drag.is_some(),
-    );
     let list_ctx = &ctx.with_input(&list_input);
     let screen_ctx = ctx;
     let ctx = list_ctx;
@@ -1562,22 +1560,7 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     }
 
     let (x, y) = cell(1.0, Y_DISPLAY_ROW_0);
-    let gui_scale = Slider {
-        id: GUI_SCALE_SLIDER_ID,
-        x,
-        y,
-        w: COLUMN_W,
-        h: WIDGET_HEIGHT,
-        min: 0,
-        max,
-        value: state.options.gui_scale as i32,
-        label: gui_scale_label,
-    };
-    let new_gui_scale = gui_scale.draw(p, ctx).max(0) as u32;
-    if new_gui_scale != state.options.gui_scale {
-        state.options.gui_scale = new_gui_scale;
-        crate::gui::save_options(&state.options);
-    }
+    opt_slider!(p, ctx, state; x, y, GUI_SCALE_SLIDER_ID, gui_scale, 0, max, gui_scale_label);
 
     let (x, y) = cell(0.0, Y_DISPLAY_ROW_1);
     opt_slider!(p, ctx, state; x, y, BRIGHTNESS_SLIDER_ID, gamma, 0, GAMMA_MAX as i32, brightness_label);
@@ -1659,31 +1642,20 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     draw_clouds(p, ctx, state, cell(1.0, Y_QUALITY_ROW_0));
 
     let (x, y) = cell(0.0, Y_QUALITY_ROW_1);
-    if toggle(
-        p,
-        ctx,
-        x,
-        y,
-        tr::smooth_lighting(),
-        &mut state.options.smooth_lighting,
-    ) {
-        crate::gui::save_options(&state.options);
-    }
+    opt_toggle!(p, ctx, state; x, y, tr::smooth_lighting(), smooth_lighting);
 
     let (x, y) = cell(1.0, Y_QUALITY_ROW_1);
     opt_toggle!(p, ctx, state; x, y, ANTIALIASING.get(), antialiasing);
+    #[cfg(feature = "shader_support")]
+    let antialiasing_hover = ctx
+        .mouse()
+        .filter(|_| ctx.hovering(x, y, COLUMN_W, WIDGET_HEIGHT));
 
     let (x, y) = cell(0.0, Y_QUALITY_ROW_2);
-    if toggle(
-        p,
-        ctx,
-        x,
-        y,
-        LIGHTING_ENGINE.get(),
-        &mut state.options.lighting_enabled,
-    ) {
-        crate::gui::save_options(&state.options);
-    }
+    opt_toggle!(p, ctx, state; x, y, LIGHTING_ENGINE.get(), lighting_enabled);
+
+    let (x, y) = cell(BIOME_BLEND_CELL.0, BIOME_BLEND_CELL.1);
+    opt_toggle!(p, ctx, state; x, y, tr::biome_blend(), biome_blend);
 
     #[cfg(feature = "render_lod")]
     draw_clouds(p, ctx, state, cell(1.0, Y_CLOUDS_ROW));
@@ -1704,6 +1676,20 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let (x, y) = cell(1.0, Y_LEAVES_ROW);
     opt_toggle!(p, ctx, state; x, y, MENU_BLUR.get(), menu_blur);
+
+    #[cfg(feature = "post_effects")]
+    {
+        let (x, y) = cell(POST_EFFECTS_CELL.0, POST_EFFECTS_CELL.1);
+        opt_toggle!(p, ctx, state; x, y, POST_EFFECTS.get(), post_effects);
+    }
+
+    #[cfg(feature = "animated_textures")]
+    {
+        let (x, y) = cell(ANIMATED_TEXTURES_CELL.0, ANIMATED_TEXTURES_CELL.1);
+        opt_toggle!(p, ctx, state; x, y, ANIMATED_TEXTURES.get(), animated_textures);
+        let (x, y) = cell(ANIMATED_ITEMS_CELL.0, ANIMATED_ITEMS_CELL.1);
+        opt_toggle!(p, ctx, state; x, y, ANIMATED_ITEMS.get(), animated_items);
+    }
 
     let (x, y) = cell(0.0, Y_CHUNK_FADE_ROW);
     opt_slider!(p, ctx, state; x, y, CHUNK_FADE_SLIDER_ID, chunk_fade, 0,
@@ -1808,6 +1794,11 @@ pub fn draw_video(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         list_h,
         content_h,
     );
+    #[cfg(feature = "shader_support")]
+    if let Some(m) = antialiasing_hover {
+        let lines = ANTIALIASING_TOOLTIP.map(|k| k.get().to_owned());
+        draw_bind_tooltip(p, &lines, m.x, m.y, ctx.vw);
+    }
 
     if draw_done(p, screen_ctx) {
         state.nav = Some(Screen::Options);
@@ -1960,16 +1951,48 @@ pub fn draw_lod(
 ) {
     draw_title(p, ctx, LOD_OPTIONS.get());
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
-    let rows = if cfg!(seed_lod) { 3.0 } else { 1.0 };
+    let third_row = cfg!(any(seed_lod, not(target_arch = "wasm32")));
+    let rows = if cfg!(seed_lod) {
+        6.0
+    } else if third_row {
+        4.0
+    } else {
+        3.0
+    };
     let y = LAYOUT.content_y(ctx.vh, ROW_H * rows);
     opt_toggle!(p, ctx, state; left, y, LOD.get(), lod_enabled);
-    opt_slider!(p, ctx, state; left + COLUMN_STEP, y, LOD_CHUNKS_SLIDER_ID, lod_chunks,
+    opt_slider!(p, ctx, state; left + COLUMN_STEP, y, LOD_DETAIL_SLIDER_ID, lod_detail,
+        crate::gui::LOD_DETAIL_MIN as i32, crate::gui::LOD_DETAIL_MAX as i32, |v| more_chunks(LOD_DETAIL, v));
+    let y = y + ROW_H;
+    opt_slider!(p, ctx, state; left, y, LOD_CHUNKS_SLIDER_ID, lod_chunks,
         0, crate::gui::LOD_CHUNKS_MAX as i32, |v| more_chunks(LOD_CHUNKS, v));
+    opt_slider!(p, ctx, state; left + COLUMN_STEP, y, LOD_CACHE_CHUNKS_SLIDER_ID, lod_cache_chunks,
+        0, crate::gui::LOD_CACHE_CHUNKS_MAX as i32, |v| more_chunks(LOD_CACHE_CHUNKS, v));
+    let y = y + ROW_H;
+    #[cfg(seed_lod)]
+    opt_slider!(p, ctx, state; left, y, LOD_SEED_CHUNKS_SLIDER_ID, lod_seed_chunks,
+        0, crate::gui::LOD_SEED_CHUNKS_MAX as i32, |v| more_chunks(LOD_SEED_CHUNKS, v));
+    #[cfg(not(target_arch = "wasm32"))]
+    opt_toggle!(p, ctx, state; if cfg!(seed_lod) { left + COLUMN_STEP } else { left }, y, LOD_SAVE.get(), lod_save);
+    let y = if third_row { y + ROW_H } else { y };
+    let [near, middle, far] = state.options.lod_bands();
+    if crate::renderer::terrain::pack_hides_distant() {
+        p.text_centered(
+            crate::lang::tr!("options_screen.lod.pack_on"),
+            ctx.vw / 2.0,
+            y,
+            0xFF5555,
+            true,
+        );
+    } else {
+        let cache = crate::lang::trf!("options_screen.lod.cache_bands", near, middle, far);
+        p.text_centered(&cache, ctx.vw / 2.0, y, 0xA0A0A0, true);
+    }
     #[cfg(seed_lod)]
     {
-        opt_slider!(p, ctx, state; left, y + ROW_H, LOD_SEED_CHUNKS_SLIDER_ID, lod_seed_chunks,
-            0, crate::gui::LOD_SEED_CHUNKS_MAX as i32, |v| more_chunks(LOD_SEED_CHUNKS, v));
-        draw_lod_seed(p, &mut state.lod_seed, ctx, shared, y + ROW_H * 2.0);
+        let seed = crate::lang::trf!("options_screen.lod.seed_bands", near, middle, far);
+        p.text_centered(&seed, ctx.vw / 2.0, y + 11.0, 0xA0A0A0, true);
+        draw_lod_seed(p, &mut state.lod_seed, ctx, shared, y + ROW_H);
     }
     if draw_done(p, ctx) {
         state.nav = Some(Screen::VideoSettings);
@@ -2040,6 +2063,17 @@ pub fn draw_controls(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     }
     let advance = WIDGET_HEIGHT + ROW_SPACING;
     let (list_y, list_h) = (list_y + advance, (list_h - advance).max(0.0));
+    #[cfg(feature = "mobile_ui")]
+    let (list_y, list_h) = {
+        let label = generic_value(TOUCH_AIM.get(), state.options.touch_aim.caption());
+        let row_left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
+        if Button::new(row_left, list_y, BIG_W, WIDGET_HEIGHT, &label).draw(p, screen_ctx) {
+            state.keybinds.capturing = None;
+            state.options.touch_aim = state.options.touch_aim.next();
+            crate::gui::save_options(&state.options);
+        }
+        (list_y + advance, (list_h - advance).max(0.0))
+    };
     #[cfg(feature = "gamepad")]
     let (list_y, list_h) =
         crate::gui::gamepad_menu::controls_row(p, state, screen_ctx, list_y, list_h);
@@ -2237,23 +2271,16 @@ pub fn draw_mouse(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
     let content_h = MOUSE_LIST_H;
-    scroll_input(
+    let list_input = scroll_masked(
         &mut state.mouse_scroll,
         &mut state.mouse_scroll_drag,
         ctx,
         left,
         BIG_W,
-        list_y,
-        list_h,
+        (list_x, list_y, list_w, list_h),
         content_h,
     );
     let top = (list_y - state.mouse_scroll).floor();
-
-    let list_input = masked_input(
-        ctx,
-        (list_x, list_y, list_w, list_h),
-        state.mouse_scroll_drag.is_some(),
-    );
     let list_ctx = &ctx.with_input(&list_input);
     let screen_ctx = ctx;
     let ctx = list_ctx;
@@ -2359,40 +2386,28 @@ pub fn draw_touch_layout(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx)
         crate::gui::tutorial::Spot::TouchMovement,
         crate::gui::hud_layout::Rect::new(x, y, COLUMN_W, WIDGET_HEIGHT),
     );
-    if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &label).draw(p, ctx) {
-        state.options.touch_movement = state.options.touch_movement.next();
-        crate::gui::save_options(&state.options);
-    }
-    let reset = Button {
-        x: x + COLUMN_W + BIND_BUTTON_GAP,
-        y,
-        w: RESET_W,
-        h: WIDGET_HEIGHT,
-        label: tr::reset(),
-        active: touch_movement_changed(&state.options),
-    };
-    if reset.draw(p, ctx) {
-        reset_touch_movement(&mut state.options);
-    }
+    let y = resettable_row(
+        p,
+        ctx,
+        &mut state.options,
+        (x, y),
+        &label,
+        "touchMovement",
+        |o| o.touch_movement != crate::gui::TouchMovement::default(),
+        |o| o.touch_movement = o.touch_movement.next(),
+    );
 
-    let y = y + WIDGET_HEIGHT + ROW_SPACING;
     let label = generic_value(TOUCH_SNEAK.get(), state.options.touch_sneak.caption());
-    if Button::new(x, y, COLUMN_W, WIDGET_HEIGHT, &label).draw(p, ctx) {
-        state.options.touch_sneak = state.options.touch_sneak.next();
-        crate::gui::save_options(&state.options);
-    }
-    let reset = Button {
-        x: x + COLUMN_W + BIND_BUTTON_GAP,
-        y,
-        w: RESET_W,
-        h: WIDGET_HEIGHT,
-        label: tr::reset(),
-        active: touch_sneak_changed(&state.options),
-    };
-    if reset.draw(p, ctx) {
-        reset_touch_sneak(&mut state.options);
-    }
-    let y = y + WIDGET_HEIGHT + ROW_SPACING;
+    let y = resettable_row(
+        p,
+        ctx,
+        &mut state.options,
+        (x, y),
+        &label,
+        "touchSneak",
+        |o| o.touch_sneak != crate::gui::TouchSneak::default(),
+        |o| o.touch_sneak = o.touch_sneak.next(),
+    );
 
     #[cfg(target_os = "android")]
     let y = {
@@ -2406,7 +2421,19 @@ pub fn draw_touch_layout(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx)
             }),
         ];
         rows.into_iter().fold(y, |y, (name, key, field)| {
-            on_by_default_row(p, ctx, &mut state.options, x, y, name, key, field)
+            let options = &mut state.options;
+            let on = *field(options);
+            let label = generic_value(name.get(), if on { tr::on() } else { tr::off() });
+            resettable_row(
+                p,
+                ctx,
+                options,
+                (x, y),
+                &label,
+                key,
+                |_| !on,
+                |o| *field(o) = !on,
+            )
         })
     };
 
@@ -2572,23 +2599,16 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
     let content_h = GAME_LIST_H;
-    scroll_input(
+    let list_input = scroll_masked(
         &mut state.game_scroll,
         &mut state.game_scroll_drag,
         ctx,
         left,
         BIG_W,
-        list_y,
-        list_h,
+        (list_x, list_y, list_w, list_h),
         content_h,
     );
     let top = (list_y - state.game_scroll).floor();
-
-    let list_input = masked_input(
-        ctx,
-        (list_x, list_y, list_w, list_h),
-        state.game_scroll_drag.is_some(),
-    );
     let list_ctx = &ctx.with_input(&list_input);
     let screen_ctx = ctx;
     let ctx = list_ctx;
@@ -2648,16 +2668,7 @@ pub fn draw_game(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let (x, y) = cell(0.0, Y_CHAT_ROW_0);
     let can_sign = signing_available(state);
     if can_sign {
-        if toggle(
-            p,
-            ctx,
-            x,
-            y,
-            SIGNED_CHAT.get(),
-            &mut state.options.allow_signed_chat,
-        ) {
-            crate::gui::save_options(&state.options);
-        }
+        opt_toggle!(p, ctx, state; x, y, SIGNED_CHAT.get(), allow_signed_chat);
     } else {
         let caption = generic_value(SIGNED_CHAT.get(), tr::off());
         Button {
@@ -2803,22 +2814,16 @@ pub fn draw_audio(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
     let content_h = AUDIO_LIST_H;
-    scroll_input(
+    let list_input = scroll_masked(
         &mut state.video_scroll,
         &mut state.video_scroll_drag,
         ctx,
         left,
         BIG_W,
-        list_y,
-        list_h,
+        (list_x, list_y, list_w, list_h),
         content_h,
     );
     let top = (list_y - state.video_scroll).floor();
-    let list_input = masked_input(
-        ctx,
-        (list_x, list_y, list_w, list_h),
-        state.video_scroll_drag.is_some(),
-    );
     let screen_ctx = ctx;
     let ctx = &ctx.with_input(&list_input);
     let clip = p.push_clip(list_x, list_y, list_w, list_h);
@@ -3027,7 +3032,8 @@ mod tests {
         assert_eq!(Y_QUALITY_HEADER, 163.0 + TOP);
         assert_eq!(Y_QUALITY_ROW_0, 194.0 + TOP);
         const EXTRA_ROWS: f32 = cfg!(feature = "builtin_shaders") as u32 as f32
-            + cfg!(all(feature = "builtin_shaders", feature = "render_lod")) as u32 as f32
+            + cfg!(any(feature = "builtin_shaders", feature = "render_lod")) as u32 as f32
+            + OWN_TOGGLE_ROWS as f32
             + cfg!(feature = "render_scale") as u32 as f32;
         assert_eq!(Y_RESET_ROW, 344.0 + TOP + EXTRA_ROWS * ROW_H);
         assert_eq!(VIDEO_CONTENT_H, Y_RESET_ROW + ROW_H);

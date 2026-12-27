@@ -21,10 +21,6 @@ impl Key {
         }
     }
 
-    pub(crate) fn lookup(key: &str) -> Option<Key> {
-        search(key.as_bytes()).map(|i| Key(i as u16))
-    }
-
     pub(crate) const fn index(self) -> usize {
         self.0 as usize
     }
@@ -401,10 +397,9 @@ mod tests {
         assert!(KEYS.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes()));
         for (i, key) in KEYS.iter().enumerate() {
             assert_eq!(Key::of(key).index(), i);
-            assert_eq!(Key::lookup(key), Some(Key::of(key)));
         }
-        assert_eq!(Key::lookup("clickgui.no_such_key"), None);
-        assert_eq!(Key::lookup(""), None);
+        assert_eq!(search(b"clickgui.no_such_key"), None);
+        assert_eq!(search(b""), None);
         const DISMISS: Key = Key::of("clickgui.dismiss");
         assert_eq!(DISMISS.english(), "Dismiss");
     }

@@ -12,14 +12,10 @@ use bevy::core_pipeline::prepass::{OpaqueNoLightmap3dBatchSetKey, OpaqueNoLightm
 use bevy::ecs::query::Has;
 use bevy::ecs::system::SystemParamItem;
 use bevy::ecs::system::lifetimeless::{Read, SRes};
-use bevy::mesh::{
-    MeshVertexBufferLayout, MeshVertexBufferLayoutRef, MeshVertexBufferLayouts, VertexBufferLayout,
-};
-use bevy::pbr::{
-    DistanceFog, FogFalloff, MeshPipeline, MeshPipelineKey, SetMeshViewBindGroup,
-    SetMeshViewBindingArrayBindGroup, ViewKeyCache,
-};
+use bevy::mesh::VertexBufferLayout;
 use bevy::prelude::*;
+#[cfg(not(feature = "builtin_shaders"))]
+use bevy::render::batching::sort_binned_render_phase;
 use bevy::render::mesh::allocator::MeshSlabs;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_phase::{
@@ -30,10 +26,9 @@ use bevy::render::render_phase::{
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer_sized};
 use bevy::render::render_resource::{
     BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
-    BufferDescriptor, BufferUsages, Face, IndexFormat, PipelineCache, PrimitiveTopology,
-    RenderPipelineDescriptor, SamplerBindingType, ShaderStages, SpecializedRenderPipeline,
-    SpecializedRenderPipelines, TextureSampleType, TextureViewId, VertexAttribute, VertexFormat,
-    VertexStepMode,
+    BufferDescriptor, BufferUsages, Face, IndexFormat, PipelineCache, RenderPipelineDescriptor,
+    SamplerBindingType, ShaderStages, SpecializedRenderPipeline, SpecializedRenderPipelines,
+    TextureSampleType, TextureViewId, VertexAttribute, VertexFormat, VertexStepMode,
 };
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::sync_world::MainEntity;
@@ -42,6 +37,7 @@ use bevy::render::view::{ExtractedView, RetainedViewEntity};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
 
+use super::super::fog::WorldFog;
 use super::cull::{CullBuffers, DirectLists, TerrainViews};
 use super::pools::{SlotTable, TerrainPools};
 use super::{
@@ -49,20 +45,36 @@ use super::{
     TerrainShaders, TerrainTextures, TerrainTier, TerrainView,
 };
 
-#[cfg(feature = "builtin_shaders")]
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
-#[cfg(feature = "builtin_shaders")]
-use bevy::pbr::{
-    LightEntity, LightKeyCache, PrepassPipeline, SetPrepassViewBindGroup,
-    SetPrepassViewEmptyBindGroup, Shadow, ShadowBatchSetKey, ShadowBinKey, ViewLightEntities,
-};
-#[cfg(feature = "builtin_shaders")]
 use bevy::render::render_resource::{
     CompareFunction, DepthStencilState, FragmentState, MultisampleState, PrimitiveState,
-    StencilFaceState, StencilState, VertexState,
+    VertexState,
 };
 
-pub const TERRAIN_GROUP: usize = 2;
+use super::super::scene_layer::{SetView, ViewKey};
+
+#[cfg(not(feature = "builtin_shaders"))]
+use bevy::render::render_resource::{BlendState, ColorTargetState, ColorWrites};
+
+#[cfg(not(feature = "builtin_shaders"))]
+use super::super::scene_layer::{SceneView, platform_defs};
+
+#[cfg(feature = "builtin_shaders")]
+use bevy::mesh::{MeshVertexBufferLayout, MeshVertexBufferLayoutRef, MeshVertexBufferLayouts};
+#[cfg(feature = "builtin_shaders")]
+use bevy::pbr::{
+    LightEntity, LightKeyCache, MeshPipeline, MeshPipelineKey, PrepassPipeline,
+    SetPrepassViewBindGroup, SetPrepassViewEmptyBindGroup, Shadow, ShadowBatchSetKey, ShadowBinKey,
+    ViewKeyCache, ViewLightEntities,
+};
+#[cfg(feature = "builtin_shaders")]
+use bevy::render::render_resource::{PrimitiveTopology, StencilFaceState, StencilState};
+
+pub const TERRAIN_GROUP: usize = if cfg!(feature = "builtin_shaders") {
+    2
+} else {
+    1
+};
 
 const VERTEX_STRIDE: u64 = 20;
 
@@ -136,6 +148,8 @@ impl TerrainItem for AlphaMask3d {
     }
 }
 
+pub(crate) const WATER_SORT_BIAS: f32 = -1.0e30;
+
 impl TerrainItem for Transparent3d {
     fn pool_stream(&self) -> (u32, u32) {
         match self.extra_index {
@@ -200,12 +214,16 @@ pub struct TerrainBindGroup {
 
 #[derive(Resource)]
 pub struct TerrainPipeline {
+    #[cfg(not(feature = "builtin_shaders"))]
+    view_layout: BindGroupLayoutDescriptor,
+    #[cfg(feature = "builtin_shaders")]
     mesh_pipeline: MeshPipeline,
     #[cfg(feature = "builtin_shaders")]
     prepass: PrepassPipeline,
     shader: Handle<Shader>,
     #[cfg_attr(not(feature = "builtin_shaders"), allow(dead_code))]
     shadow_shader: Handle<Shader>,
+    #[cfg(feature = "builtin_shaders")]
     vertex_layout_ref: MeshVertexBufferLayoutRef,
     layout_indirect: BindGroupLayoutDescriptor,
     layout_direct: BindGroupLayoutDescriptor,
@@ -216,7 +234,7 @@ pub struct PackTakeover(pub bool);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TerrainPipelineKey {
-    pub view: MeshPipelineKey,
+    pub view: ViewKey,
     pub stream: u32,
     pub direct: bool,
     pub shadow: bool,
@@ -241,7 +259,7 @@ impl KeyInputs {
         }
     }
 
-    pub(crate) fn main(self, view: MeshPipelineKey, stream: u32) -> TerrainPipelineKey {
+    pub(crate) fn main(self, view: ViewKey, stream: u32) -> TerrainPipelineKey {
         TerrainPipelineKey {
             view,
             stream,
@@ -299,7 +317,9 @@ impl FromWorld for TerrainPipeline {
     fn from_world(world: &mut World) -> Self {
         let shaders = world.resource::<TerrainShaders>().clone();
         let (layout_indirect, layout_direct) = terrain_layouts();
+        #[cfg(feature = "builtin_shaders")]
         let mut layouts = MeshVertexBufferLayouts::default();
+        #[cfg(feature = "builtin_shaders")]
         let vertex_layout_ref = layouts.insert(MeshVertexBufferLayout::new(
             vec![Mesh::ATTRIBUTE_POSITION.id],
             VertexBufferLayout {
@@ -313,11 +333,15 @@ impl FromWorld for TerrainPipeline {
             },
         ));
         Self {
+            #[cfg(not(feature = "builtin_shaders"))]
+            view_layout: world.resource::<SceneView>().layout.clone(),
+            #[cfg(feature = "builtin_shaders")]
             mesh_pipeline: world.resource::<MeshPipeline>().clone(),
             #[cfg(feature = "builtin_shaders")]
             prepass: world.resource::<PrepassPipeline>().clone(),
             shader: shaders.terrain,
             shadow_shader: shaders.prepass,
+            #[cfg(feature = "builtin_shaders")]
             vertex_layout_ref,
             layout_indirect,
             layout_direct,
@@ -335,7 +359,10 @@ impl TerrainPipeline {
     }
 
     fn terrain_defs(key: TerrainPipelineKey) -> Vec<ShaderDefVal> {
-        let mut defs = Vec::new();
+        let mut defs = vec![ShaderDefVal::UInt(
+            "TERRAIN_GROUP".into(),
+            TERRAIN_GROUP as u32,
+        )];
         if key.fancy {
             defs.push("FANCY_SHADERS".into());
         }
@@ -354,6 +381,58 @@ impl TerrainPipeline {
         defs
     }
 
+    fn main_label(stream: u32) -> &'static str {
+        match stream {
+            STREAM_SOLID => "terrain_solid",
+            STREAM_CUTOUT => "terrain_cutout",
+            _ => "terrain_water",
+        }
+    }
+
+    #[cfg(not(feature = "builtin_shaders"))]
+    fn specialize_main(&self, key: TerrainPipelineKey) -> RenderPipelineDescriptor {
+        let (format, samples) = key.view;
+        let mut shader_defs = platform_defs();
+        shader_defs.extend(Self::terrain_defs(key));
+        RenderPipelineDescriptor {
+            label: Some(Self::main_label(key.stream).into()),
+            layout: vec![self.view_layout.clone(), self.terrain_layout(key.direct)],
+            vertex: VertexState {
+                shader: self.shader.clone(),
+                shader_defs: shader_defs.clone(),
+                entry_point: Some("vertex".into()),
+                buffers: vec![packed_vertex_layout()],
+            },
+            primitive: PrimitiveState {
+                cull_mode: Some(Face::Back),
+                ..default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: CORE_3D_DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::GreaterEqual),
+                stencil: default(),
+                bias: default(),
+            }),
+            multisample: MultisampleState {
+                count: samples,
+                ..default()
+            },
+            fragment: Some(FragmentState {
+                shader: self.shader.clone(),
+                shader_defs,
+                entry_point: Some("fragment".into()),
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    blend: (key.stream == STREAM_WATER).then_some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            ..default()
+        }
+    }
+
+    #[cfg(feature = "builtin_shaders")]
     fn specialize_main(&self, key: TerrainPipelineKey) -> RenderPipelineDescriptor {
         let mut view_key = key.view
             | MeshPipelineKey::from_primitive_topology_and_strip_index(
@@ -371,14 +450,7 @@ impl TerrainPipeline {
             )
             .expect("terrain vertex layout is missing ATTRIBUTE_POSITION");
 
-        descriptor.label = Some(
-            match key.stream {
-                STREAM_SOLID => "terrain_solid",
-                STREAM_CUTOUT => "terrain_cutout",
-                _ => "terrain_water",
-            }
-            .into(),
-        );
+        descriptor.label = Some(Self::main_label(key.stream).into());
         descriptor.vertex.shader = self.shader.clone();
         descriptor.vertex.buffers = vec![packed_vertex_layout()];
         if let Some(fragment) = descriptor.fragment.as_mut() {
@@ -393,7 +465,10 @@ impl TerrainPipeline {
             depth.depth_write_enabled = Some(true);
         }
 
-        for def in Self::terrain_defs(key) {
+        for def in Self::terrain_defs(key)
+            .into_iter()
+            .chain(["BUILTIN_SHADERS".into()])
+        {
             descriptor.vertex.shader_defs.push(def.clone());
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push(def);
@@ -689,8 +764,7 @@ const INDIRECT_ARGS_SIZE: u64 = 20;
 
 pub type DrawTerrainMain = (
     SetItemPipeline,
-    SetMeshViewBindGroup<0>,
-    SetMeshViewBindingArrayBindGroup<1>,
+    SetView,
     SetTerrainBindGroup<TERRAIN_GROUP>,
     DrawTerrain,
 );
@@ -716,14 +790,14 @@ pub fn queue_terrain(
     terrain_pipeline: Res<TerrainPipeline>,
     pipeline_cache: Res<PipelineCache>,
     mut pipelines: ResMut<SpecializedRenderPipelines<TerrainPipeline>>,
-    view_key_cache: Res<ViewKeyCache>,
+    #[cfg(feature = "builtin_shaders")] view_key_cache: Res<ViewKeyCache>,
     opaque_draws: Res<DrawFunctions<Opaque3d>>,
     alpha_draws: Res<DrawFunctions<AlphaMask3d>>,
     transparent_draws: Res<DrawFunctions<Transparent3d>>,
     mut opaque_phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     mut alpha_phases: ResMut<ViewBinnedRenderPhases<AlphaMask3d>>,
     mut transparent_phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
-    views: Query<(&ExtractedView, Has<TerrainView>, ViewLights)>,
+    views: Query<(&ExtractedView, &Msaa, Has<TerrainView>, ViewLights)>,
     #[cfg(feature = "builtin_shaders")]
     (light_key_cache, shadow_draws, mut shadow_phases, light_views): (
         Res<LightKeyCache>,
@@ -734,7 +808,7 @@ pub fn queue_terrain(
     mut queued_pools: Local<u32>,
     #[cfg(feature = "shader_support")] takeover: Option<Res<PackTakeover>>,
 ) {
-    for (view, is_terrain, lights) in views.iter() {
+    for (view, _, is_terrain, lights) in views.iter() {
         if !is_terrain {
             continue;
         }
@@ -782,11 +856,15 @@ pub fn queue_terrain(
         return;
     }
 
-    for (view, is_terrain, lights) in views.iter() {
+    for (view, msaa, is_terrain, lights) in views.iter() {
         if !is_terrain {
             continue;
         }
+        #[cfg(not(feature = "builtin_shaders"))]
+        let view_key = (view.target_format, msaa.samples());
+        #[cfg(feature = "builtin_shaders")]
         let Some(&view_key) = view_key_cache.get(&view.retained_view_entity) else {
+            let _ = msaa;
             continue;
         };
 
@@ -838,9 +916,9 @@ pub fn queue_terrain(
                 phase.add_transient(Transparent3d {
                     sorting_info: TransparentSortingInfo3d::Sorted {
                         mesh_center: Vec3::ZERO,
-                        depth_bias: f32::MIN,
+                        depth_bias: WATER_SORT_BIAS,
                     },
-                    distance: f32::MIN,
+                    distance: WATER_SORT_BIAS,
                     pipeline: specialize(STREAM_WATER),
                     entity: item_entity(pool, STREAM_WATER),
                     draw_function: transparent_draw,
@@ -909,7 +987,7 @@ pub fn prepare_params(
     buffer: Res<TerrainParamsBuffer>,
     params: Option<Res<TerrainParams>>,
     origin: Res<crate::renderer::RenderOrigin>,
-    fog: Query<&DistanceFog, With<TerrainView>>,
+    fog: Query<&WorldFog, With<TerrainView>>,
 ) {
     let params = params.as_deref().copied().unwrap_or_default();
     let origin = origin.block();
@@ -932,19 +1010,11 @@ pub fn prepare_params(
     queue.write_buffer(&buffer.0, 0, bytemuck::bytes_of(&values));
 }
 
-fn fog_values(fog: &DistanceFog) -> ([f32; 4], [f32; 4]) {
+fn fog_values(fog: &WorldFog) -> ([f32; 4], [f32; 4]) {
     let encode = |c: f32| c.max(0.0).powf(1.0 / 2.2);
     let color = LinearRgba::from(fog.color);
-    let environmental = LinearRgba::from(fog.directional_light_color);
-    let render = match fog.falloff {
-        FogFalloff::Linear { start, end } => (start, end),
-        FogFalloff::Exponential { density } | FogFalloff::ExponentialSquared { density } => {
-            (density, 0.0)
-        }
-        FogFalloff::Atmospheric { extinction, .. } => (extinction.x, extinction.y),
-    };
-    let environmental = fog_ramp(environmental.red, environmental.green);
-    let render = fog_ramp(render.0, render.1);
+    let environmental = fog_ramp(fog.environmental.0, fog.environmental.1);
+    let render = fog_ramp(fog.render.0, fog.render.1);
     (
         [
             encode(color.red),
@@ -1055,10 +1125,16 @@ pub fn build(app: &mut App) {
             init_terrain_pipeline.after(bevy::pbr::init_prepass_pipeline),
         );
     #[cfg(not(feature = "builtin_shaders"))]
-    render_app.add_systems(
-        RenderStartup,
-        init_terrain_pipeline.after(bevy::pbr::MeshPipelineSystems),
-    );
+    render_app
+        .add_systems(RenderStartup, init_terrain_pipeline)
+        .add_systems(
+            Render,
+            (
+                sort_binned_render_phase::<Opaque3d>,
+                sort_binned_render_phase::<AlphaMask3d>,
+            )
+                .in_set(RenderSystems::PhaseSort),
+        );
 }
 
 pub fn finish(app: &mut App) {

@@ -15,8 +15,8 @@ const STEPS: usize = 8;
 pub fn register(registry: &mut Registry) {
     registry.add(
         EntityKind::LightningBolt,
-        RenderSpec::built("lightning_bolt", seed_key, bolt_mesh, untextured)
-            .with_root(bolt_root)
+        RenderSpec::built("lightning_bolt", seed_key, bolt_mesh, |_| None)
+            .with_root(|_| RootPose::default())
             .with_blend(Blend::Additive)
             .with_tint(|_| COLOR)
             .ignoring_invisibility(),
@@ -29,14 +29,6 @@ fn seed(st: &EntityState) -> i64 {
 
 fn seed_key(st: &EntityState) -> TexturePath {
     seed(st).to_string().into()
-}
-
-fn untextured(_st: &EntityState) -> Option<TexturePath> {
-    None
-}
-
-fn bolt_root(_st: &EntityState) -> RootPose {
-    RootPose::default()
 }
 
 fn jitter(random: &mut JavaRandom, range: u32) -> f32 {

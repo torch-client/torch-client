@@ -3,7 +3,7 @@ use std::time::Duration;
 use crate::gui::options::LAYOUT;
 use crate::gui::painter::Painter;
 use crate::gui::widgets::{
-    self, Button, FOOTER_GAP, FOOTER_W, WIDGET_HEIGHT, WIDGET_WIDTH_BIG, centered_row_x,
+    self, BAR_H, Button, FOOTER_GAP, FOOTER_W, WIDGET_HEIGHT, WIDGET_WIDTH_BIG, centered_row_x,
 };
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::lang::Key;
@@ -116,12 +116,7 @@ const DONE: Key = Key::of("benchmark.done");
 
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
-const BAR_W: f32 = 220.0;
-const BAR_H: f32 = 10.0;
 const BAR_GAP: f32 = 8.0;
-const BAR_TRACK: u32 = 0xFF0A_0A0C;
-const BAR_FILL: u32 = 0xFF4C_C46A;
-const BAR_EDGE: u32 = 0xFF6E_6E7A;
 const STRIP: u32 = 0xA000_0000;
 const STRIP_PAD: f32 = 6.0;
 
@@ -174,7 +169,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             y += LINE_HEIGHT;
             p.text_centered(stage, ctx.vw / 2.0, y, GREY, true);
             y += LINE_HEIGHT + BAR_GAP;
-            bar(p, ctx, y, state.benchmark.progress);
+            widgets::bar(p, ctx, y, state.benchmark.progress.clamp(0.0, 1.0));
 
             let x = widgets::centered_x(ctx.vw);
             if Button::new(x, footer_y, WIDGET_WIDTH_BIG, WIDGET_HEIGHT, CANCEL.get()).draw(p, ctx)
@@ -403,15 +398,4 @@ fn system(cores: Option<u32>) -> String {
 fn block_top(ctx: &ScreenCtx, h: f32) -> f32 {
     let (_, content_y, _, content_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
     (content_y + (content_h - h) * 0.5).floor().max(content_y)
-}
-
-fn bar(p: &mut Painter, ctx: &ScreenCtx, y: f32, frac: f32) {
-    let w = BAR_W.min(ctx.vw - 40.0).max(60.0).floor();
-    let x = ((ctx.vw - w) * 0.5).floor();
-    p.fill(x, y, w, BAR_H, BAR_TRACK);
-    let filled = ((w - 2.0) * frac.clamp(0.0, 1.0)).floor();
-    if filled >= 1.0 {
-        p.fill(x + 1.0, y + 1.0, filled, BAR_H - 2.0, BAR_FILL);
-    }
-    p.outline(x, y, w, BAR_H, BAR_EDGE);
 }

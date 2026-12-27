@@ -12,13 +12,14 @@ use azalea_registry::builtin::{BlockKind, ItemKind};
 use azalea_world::World;
 
 use super::crystal_aura::{self, Me, Rules, Scene, click_on, face_point};
+use super::hands::{self, Hold, Owner};
 use super::hotbar::{Restore, held_or_first};
 use super::outline::{Outline, block_box};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, auto_anchor as setting};
 use super::sent::{Look, distance, outline_trace, sent_view, view_vector};
 use super::turn::SilentTurn;
-use super::{Edge, Phase, Store, delay_ticks, roll, store};
+use super::{Edge, Phase, Store, delay_ticks, roll_range, store};
 use crate::play::interaction::{is_using_item, module_click_block, module_use_on};
 use crate::play::placement::replaceable;
 use crate::session::{InteractionHand, SharedMutex};
@@ -48,7 +49,6 @@ struct Run {
     gone: Vec<(BlockPos, i64)>,
     outline: Outline,
     feedback: super::feedback::Feedback,
-    next_why: i64,
 }
 
 impl Run {
@@ -65,7 +65,6 @@ impl Run {
         gone: Vec::new(),
         outline: Outline::new(OWNER, false),
         feedback: super::feedback::Feedback::NEW,
-        next_why: 0,
     };
 
     fn idle(&mut self) {
@@ -75,8 +74,7 @@ impl Run {
 
     fn face(&mut self, s: &Store, cell: BlockPos, aim: [f64; 3]) {
         if self.cell != Some(cell) {
-            let (lo, hi) = s.range(setting::TURN);
-            self.turn = roll(lo, hi);
+            self.turn = roll_range(s.range(setting::TURN));
             self.cell = Some(cell);
         }
         self.aim = Some(aim);
@@ -85,10 +83,6 @@ impl Run {
 
 pub fn enabled() -> bool {
     store().enabled(Id::AutoAnchor)
-}
-
-pub(super) fn working() -> bool {
-    enabled() && RUN.lock().unwrap().cell.is_some()
 }
 
 pub fn masks_use() -> bool {
@@ -114,9 +108,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let mut run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             run.outline.reset();
             return;
         }
@@ -188,8 +180,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         || is_using_item()
         || crate::play::riding::hands_busy()
         || bot.is_mining()
-        || crystal_aura::busy()
-        || super::escape_web::busy()
+        || hands::taken(Owner::Anchor, now, hands::ANY)
     {
         return false;
     }
@@ -242,8 +233,6 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     let view = sent_view(bot);
 
     run.charged.retain(|&(_, at)| now - at < CHARGE_TICKS);
-    let asking = feedback && now >= run.next_why && now >= run.next_place;
-    let mut why: Option<String> = None;
     let plan = {
         let Ok(world) = bot.world() else {
             return false;
@@ -257,34 +246,42 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         let placing = anchors
             .as_ref()
             .filter(|_| now >= run.next_place && stock.glowstone.is_some());
-        let plan = choose(&w, &scene, &me, &rules, &stock, placing, run, view, shift);
-        if asking && matches!(plan, Plan::Idle) {
-            why = if anchors.is_none() || stock.glowstone.is_none() {
-                Some(crate::lang::tr!("modmsg.auto_anchor.missing").to_string())
-            } else {
-                let spots: Vec<_> = cells_around(me.eye, REACH + HALF_DIAGONAL)
-                    .filter(|&c| {
-                        w.get_block_state(c)
-                            .is_some_and(|b| replaceable(b, BlockKind::RespawnAnchor) == Some(true))
-                    })
-                    .filter(|&c| !scene.occupied(&me, c))
-                    .map(|c| (middle(c), Some(c)))
-                    .collect();
-                scene
-                    .why(&w, &me, &rules, spots)
-                    .map(|y| y.line("AutoAnchor", &rules))
-            };
-        }
-        plan
+        choose(&w, &scene, &me, &rules, &stock, placing, run, view, shift)
     };
+
+    let clicks = [
+        s.range(setting::CHARGE_DELAY),
+        s.range(setting::DETONATE_DELAY),
+    ];
+    let work = match &plan {
+        Plan::Idle => None,
+        Plan::Place { cell, .. } => Some((*cell, 0)),
+        Plan::Anchor { cell, charged, .. } => Some((*cell, if *charged { 2 } else { 1 })),
+    };
+    if let Some((cell, done)) = work {
+        let worth = hands::worth(scene.bound(&rules, middle(cell)), 0.0, &clicks[done..]);
+        let spent = run.charged.iter().any(|&(p, _)| p == cell);
+        hands::claim(
+            Owner::Anchor,
+            now,
+            if spent {
+                Hold::Committed
+            } else {
+                Hold::Working
+            },
+            worth,
+        );
+        if hands::taken(Owner::Anchor, now, worth) {
+            return false;
+        }
+    }
 
     match plan {
         Plan::Idle => {
-            if asking {
-                run.next_why = now + crystal_aura::WHY_TICKS;
-                if let Some(line) = why {
-                    run.feedback.status(shared, now, line);
-                }
+            if feedback && now >= run.next_place && (anchors.is_none() || stock.glowstone.is_none())
+            {
+                run.feedback
+                    .status(shared, now, crate::lang::tr!("modmsg.auto_anchor.missing"));
             }
             false
         }
@@ -309,6 +306,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             if slot != me.selected {
                 Restore::take(&mut run.restore, bot, me.selected, slot, now);
             }
+            hands::acted(Owner::Anchor);
             if charged {
                 module_click_block(bot, shared, &hit);
                 run.charged.retain(|&(p, _)| p != cell);
@@ -329,6 +327,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 Restore::take(&mut run.restore, bot, me.selected, slot, now);
             }
             if place::fire(bot, shared, &Want { cell, state: None }, REACH) == Fired::Placed {
+                hands::acted(Owner::Anchor);
                 run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
                 run.next_charge = now + delay_ticks(s.range(setting::CHARGE_DELAY));
             }
@@ -452,7 +451,7 @@ pub(super) fn lands_on(w: &World, view: Option<([f64; 3], Look)>, clicks: &[Clic
             .any(|c| c.hit.block_pos == hit.block_pos && c.hit.direction == hit.direction)
 }
 
-fn middle(cell: BlockPos) -> [f64; 3] {
+pub(super) fn middle(cell: BlockPos) -> [f64; 3] {
     [
         f64::from(cell.x) + 0.5,
         f64::from(cell.y) + 0.5,
@@ -466,7 +465,7 @@ fn has_charge(state: BlockState) -> bool {
         .is_some_and(|c| c != Charges::_0)
 }
 
-fn cells_around(eye: [f64; 3], reach: f64) -> impl Iterator<Item = BlockPos> {
+pub(super) fn cells_around(eye: [f64; 3], reach: f64) -> impl Iterator<Item = BlockPos> {
     let r = reach.ceil() as i32;
     let at = eye.map(|v| v.floor() as i32);
     (-r..=r)

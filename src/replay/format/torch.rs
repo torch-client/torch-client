@@ -87,7 +87,9 @@ impl Frames {
         self.prev_ms = head.start_ms;
         Ok(true)
     }
+}
 
+impl super::Source for Frames {
     fn read(&mut self, frame: &mut Vec<u8>) -> io::Result<Option<u32>> {
         while self.pos >= self.block.len() {
             if !self.next_block()? {
@@ -96,8 +98,8 @@ impl Frames {
         }
         let bad = || io::Error::new(io::ErrorKind::InvalidData, "a damaged frame");
         let rest = &self.block[self.pos..];
-        let (dt, a) = super::super::classes::read_varint(rest).ok_or_else(bad)?;
-        let (len, b) = super::super::classes::read_varint(&rest[a..]).ok_or_else(bad)?;
+        let (dt, a) = crate::util::wire::read_varint(rest).ok_or_else(bad)?;
+        let (len, b) = crate::util::wire::read_varint(&rest[a..]).ok_or_else(bad)?;
         let start = a + b;
         let body = rest.get(start..start + len as usize).ok_or_else(bad)?;
         frame.clear();
@@ -105,15 +107,6 @@ impl Frames {
         self.pos += start + len as usize;
         self.prev_ms = self.prev_ms.saturating_add(dt);
         Ok(Some(self.prev_ms))
-    }
-}
-
-impl super::Source for Frames {
-    fn next(&mut self, frame: &mut Vec<u8>) -> io::Result<Option<u32>> {
-        match self.read(frame) {
-            Err(e) if super::truncated(&e) => Ok(None),
-            r => r,
-        }
     }
 }
 

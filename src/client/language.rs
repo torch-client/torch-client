@@ -177,9 +177,7 @@ pub(crate) fn fetch() -> Fetch {
 }
 
 async fn fetch_file(hash: &str) -> Result<String, Failure> {
-    let bytes = assets::get_object(hash, &|| false)
-        .await?
-        .ok_or_else(|| Failure::plain("The download was interrupted"))?;
+    let bytes = assets::get_whole_object(hash).await?;
     let text =
         String::from_utf8(bytes).map_err(|e| Failure::new("The language file is not text", e))?;
     match serde_json::from_str::<serde_json::Value>(&text) {
@@ -252,12 +250,7 @@ async fn fetch_list() -> Result<String, Failure> {
 }
 
 pub(super) async fn fetch_index() -> Result<serde_json::Value, Failure> {
-    let manifest = assets::get_json(assets::VERSION_MANIFEST).await?;
-    let meta = assets::get_json(&assets::pick_version(&manifest, crate::ASSET_VERSION)?).await?;
-    let index_url = meta["assetIndex"]["url"]
-        .as_str()
-        .ok_or_else(|| Failure::plain("Mojang sent no asset index"))?;
-    assets::get_json(index_url).await
+    assets::asset_index(crate::ASSET_VERSION).await
 }
 
 pub(crate) fn retry() {
@@ -303,16 +296,10 @@ pub(super) async fn table_from_index(
     index: &serde_json::Value,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Vec<u8>>, Failure> {
-    let objects = index["objects"]
-        .as_object()
-        .ok_or_else(|| Failure::plain("Mojang sent something unreadable"))?;
-    let hash_of = |name: &str| {
-        objects
-            .get(name)
-            .and_then(|o| o["hash"].as_str())
-            .filter(|h| h.len() >= 2)
-            .map(str::to_owned)
-    };
+    if !index["objects"].is_object() {
+        return Err(Failure::plain("Mojang sent something unreadable"));
+    }
+    let hash_of = |name: &str| assets::index_object(index, name).map(|(hash, _)| hash);
 
     let meta_hash = hash_of("pack.mcmeta")
         .ok_or_else(|| Failure::plain("The asset index lists no languages"))?;

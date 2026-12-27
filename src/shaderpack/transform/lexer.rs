@@ -254,6 +254,16 @@ pub(crate) fn uniform_declarations(
         })
 }
 
+pub(crate) fn uniform_names(tokens: &[Token], is_type: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut names = Vec::new();
+    for (_, ty, name) in uniform_declarations(tokens) {
+        if is_type(&tokens[ty].text) && !names.contains(&tokens[name].text) {
+            names.push(tokens[name].text.clone());
+        }
+    }
+    names
+}
+
 pub(crate) fn is_version(token: &Token) -> bool {
     token.kind == Kind::Directive && token.text.trim_start().starts_with("#version")
 }
@@ -274,6 +284,16 @@ pub(crate) fn in_define(token: &mut Token, mut rename: impl FnMut(&mut Token)) {
             rename(word);
         }
     });
+}
+
+pub(crate) fn rename_words(tokens: &mut [Token], mut rename: impl FnMut(&mut Token)) {
+    for token in tokens.iter_mut() {
+        match token.kind {
+            Kind::Word => rename(token),
+            Kind::Directive => in_define(token, &mut rename),
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn in_define_body(token: &mut Token, rewrite: impl FnOnce(&mut Vec<Token>)) {

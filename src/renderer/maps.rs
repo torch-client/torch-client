@@ -240,7 +240,6 @@ pub fn decoration_mesh(decorations: &[MapDecoration]) -> Mesh {
 }
 
 const LABEL_GLYPH_Z: f32 = -0.025 - 0.1;
-const LABEL_PLATE_Z: f32 = -0.025 - 0.1 + 0.01;
 const LABEL_BACKGROUND: u32 = 0x8000_0000;
 const LABEL_MAX_SCALE: f32 = 6.0 / 9.0;
 const LABEL_DROP: f32 = 4.0;
@@ -273,16 +272,12 @@ pub fn paint_labels(
         };
         let width = painter.atlas.font.width(name);
         let (x, y, scale) = label_place(decoration, width);
-        let plate = painter.positions.len();
+        let start = painter.positions.len();
+        painter.depth = Some(crate::gui::painter::PLATE_DEPTH);
         paint_label_plate(painter, width);
-        let glyphs = painter.positions.len();
         painter.text(name, 0.0, 0.0, false);
-        for (i, position) in painter.positions[plate..].iter_mut().enumerate() {
-            let z = if plate + i < glyphs {
-                LABEL_PLATE_Z
-            } else {
-                LABEL_GLYPH_Z
-            };
+        for position in &mut painter.positions[start..] {
+            let z = LABEL_GLYPH_Z - position[2];
             let local = Vec3::new(x + position[0] * scale, y + position[1] * scale, z);
             *position = pose.transform_point3(local).to_array();
         }

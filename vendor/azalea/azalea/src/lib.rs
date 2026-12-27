@@ -57,7 +57,7 @@ pub use bevy_app as app;
 pub use bevy_ecs as ecs;
 use bevy_ecs::{component::Component, resource::Resource};
 pub use builder::ClientBuilder;
-use futures::future::BoxFuture;
+use futures_util::future::BoxFuture;
 pub use join_opts::JoinOpts;
 
 pub use crate::{

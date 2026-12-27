@@ -4,6 +4,7 @@ use bevy::math::{Mat4, Quat, Vec3};
 use crate::entities::TexturePath;
 use crate::entities::models::objects::misc;
 use crate::entities::registry::Registry;
+use crate::entities::render::no_anim;
 use crate::entities::render::objects::{hook_for, mirror};
 use crate::entities::state::EntityState;
 use crate::entities::{MODEL_Y_OFFSET, RenderSpec, RootPose};
@@ -36,19 +37,14 @@ pub fn register(registry: &mut Registry) {
             "leash_knot",
             misc::leash_knot_layer,
             leash_knot_texture,
-            misc::no_anim,
+            no_anim,
         )
         .with_root(leash_knot_root),
     );
     registry.add(
         EntityKind::Cushion,
-        RenderSpec::new(
-            "cushion",
-            misc::cushion_layer,
-            cushion_texture,
-            misc::no_anim,
-        )
-        .with_root(cushion_root),
+        RenderSpec::new("cushion", misc::cushion_layer, cushion_texture, no_anim)
+            .with_root(cushion_root),
     );
 }
 
@@ -63,7 +59,6 @@ fn cushion_root(st: &EntityState) -> RootPose {
     let quarter = ((st.body_rot / 90.0 + 0.5).floor() as i32 & 3) as f32;
     RootPose {
         rotation: Quat::from_rotation_y((180.0 - quarter * 90.0).to_radians()),
-        scale: 1.0,
         hook: hook_for(
             Mat4::from_rotation_x(std::f32::consts::PI)
                 * Mat4::from_translation(Vec3::new(0.0, -0.25, 0.0)),
@@ -86,7 +81,6 @@ fn leash_knot_texture(_st: &EntityState) -> TexturePath {
 
 fn end_crystal_root(_st: &EntityState) -> RootPose {
     RootPose {
-        scale: 1.0,
         hook: hook_for(
             Mat4::from_scale(Vec3::splat(2.0)) * Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0)),
         ),
@@ -97,7 +91,6 @@ fn end_crystal_root(_st: &EntityState) -> RootPose {
 fn evoker_fangs_root(st: &EntityState) -> RootPose {
     RootPose {
         rotation: Quat::from_rotation_y((90.0 - st.body_rot).to_radians()),
-        scale: 1.0,
         hook: hook_for(mirror() * Mat4::from_translation(Vec3::new(0.0, MODEL_Y_OFFSET, 0.0))),
         ..RootPose::default()
     }
@@ -109,7 +102,6 @@ fn evoker_fangs_visible(st: &EntityState) -> bool {
 
 fn leash_knot_root(_st: &EntityState) -> RootPose {
     RootPose {
-        scale: 1.0,
         hook: hook_for(mirror()),
         ..RootPose::default()
     }

@@ -1,10 +1,11 @@
 use azalea_registry::builtin::EntityKind;
 
-use super::living::{LivingCore, MAX_HEAD_ROTATION, SwimAmount, SwingAnimation};
-use super::physics::{Body, Level, Motion, RestMemo, Shape, Void};
+use super::display::DisplayAnim;
+use super::living::{Cloak, LivingCore, MAX_HEAD_ROTATION, SwimAmount, SwingAnimation};
+use super::physics::{Body, Level, Motion, RestMemo, Shape};
 use super::state::{
-    AnimationState, Direction, EntityState, Extras, ExtrasShared, NewCartPose, Pose, RailPose,
-    TargetBody, anim_slot,
+    AnimationState, Avatar, Direction, EntityState, Extras, ExtrasShared, NewCartPose, Pose,
+    RailPose, TargetBody, anim_slot,
 };
 use crate::util::interp::{DEFAULT_INTERPOLATION_STEPS, Interpolation};
 use crate::util::javarandom::JavaRandom;
@@ -40,7 +41,7 @@ pub struct TickInput {
     pub dead: bool,
     pub is_in_water: bool,
     pub is_in_lava: bool,
-    pub is_fully_frozen: bool,
+    pub is_shaking: bool,
     pub is_auto_spin_attack: bool,
     pub is_invisible: bool,
     pub display_fire: bool,
@@ -112,7 +113,7 @@ impl TickInput {
             dead: false,
             is_in_water: false,
             is_in_lava: false,
-            is_fully_frozen: false,
+            is_shaking: false,
             is_auto_spin_attack: false,
             is_invisible: false,
             display_fire: false,
@@ -361,21 +362,38 @@ fn fuse_synced(k: &mut KindAnim, input: &TickInput) {
     }
 }
 
-fn dash_synced(k: &mut KindAnim, input: &TickInput) {
-    if input.shared.dash != k.dash_old && k.dash_cooldown == 0 {
+fn dash_synced(k: &mut KindAnim, input: &TickInput, first_tick: bool) {
+    if !first_tick && input.shared.dash != k.dash_old && k.dash_cooldown == 0 {
         k.dash_cooldown = CAMEL_DASH_COOLDOWN;
     }
     k.dash_old = input.shared.dash;
 }
 
-fn in_ground_synced(k: &mut KindAnim, input: &TickInput) {
-    if input.shared.in_ground && !k.was_in_ground && k.shake_time <= 0 {
+fn in_ground_synced(k: &mut KindAnim, input: &TickInput, first_tick: bool) {
+    if !first_tick && input.shared.in_ground && !k.was_in_ground && k.shake_time <= 0 {
         k.shake_time = ARROW_SHAKE_TICKS;
     }
     k.was_in_ground = input.shared.in_ground;
 }
 
+fn max_head_y_rot(kind: EntityKind) -> f32 {
+    match kind {
+        EntityKind::Axolotl | EntityKind::Dolphin => 1.0,
+        EntityKind::Frog => 5.0,
+        EntityKind::Goat => 15.0,
+        EntityKind::Breeze | EntityKind::Camel | EntityKind::CamelHusk => 30.0,
+        EntityKind::Armadillo => 32.0,
+        EntityKind::Ravager => 45.0,
+        EntityKind::Sniffer => 50.0,
+        EntityKind::Shulker => 180.0,
+        _ => 75.0,
+    }
+}
+
 pub(crate) fn interpolation_for(kind: EntityKind, is_living: bool) -> Option<Interpolation> {
+    if is_display(kind) {
+        return Some(Interpolation::linear(0));
+    }
     if matches!(kind, EntityKind::Shulker) {
         return None;
     }
@@ -407,6 +425,13 @@ impl Default for TickInput {
     fn default() -> Self {
         TickInput::new()
     }
+}
+
+pub(crate) fn is_display(kind: EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::BlockDisplay | EntityKind::ItemDisplay | EntityKind::TextDisplay
+    )
 }
 
 pub(crate) fn is_minecart(kind: EntityKind) -> bool {
@@ -547,6 +572,7 @@ struct KindAnim {
     vehicle_damage: f32,
     out_of_control_ticks: f32,
     eat_ticks: i32,
+    wet: bool,
     shaking: bool,
     shake_anim: f32,
     shake_anim_old: f32,
@@ -577,6 +603,9 @@ struct KindAnim {
     horse_eat_old: f32,
     mouth_anim: f32,
     mouth_anim_old: f32,
+    tail_counter: i32,
+    fall_fly_ticks: u32,
+    cloak: Option<Box<Cloak>>,
     tentacle_speed: f32,
     tentacle_movement: f32,
     tentacle_angle: f32,
@@ -636,6 +665,9 @@ struct KindAnim {
     idle_timeout: i32,
     idle_start_tick: i32,
     invulnerable_ticks: i32,
+    teardown_ticks: i32,
+    next_flicker_time: i32,
+    eyes_glowing: bool,
     in_state_ticks: i64,
     peek_received: bool,
 }
@@ -660,6 +692,7 @@ impl KindAnim {
         vehicle_damage: 0.0,
         out_of_control_ticks: 0.0,
         eat_ticks: 0,
+        wet: false,
         shaking: false,
         shake_anim: 0.0,
         shake_anim_old: 0.0,
@@ -690,6 +723,9 @@ impl KindAnim {
         horse_eat_old: 0.0,
         mouth_anim: 0.0,
         mouth_anim_old: 0.0,
+        tail_counter: 0,
+        fall_fly_ticks: 0,
+        cloak: None,
         tentacle_speed: 0.0,
         tentacle_movement: 0.0,
         tentacle_angle: 0.0,
@@ -749,6 +785,9 @@ impl KindAnim {
         idle_timeout: 0,
         idle_start_tick: 0,
         invulnerable_ticks: 0,
+        teardown_ticks: 0,
+        next_flicker_time: 0,
+        eyes_glowing: false,
         in_state_ticks: 0,
         peek_received: false,
     };
@@ -757,10 +796,14 @@ impl KindAnim {
 static EMPTY_KIND_ANIM: KindAnim = KindAnim::EMPTY;
 
 fn has_kind_state(kind: EntityKind) -> bool {
-    !matches!(
-        kind,
-        EntityKind::Tnt | EntityKind::FallingBlock | EntityKind::Item | EntityKind::ExperienceOrb
-    )
+    !is_display(kind)
+        && !matches!(
+            kind,
+            EntityKind::Tnt
+                | EntityKind::FallingBlock
+                | EntityKind::Item
+                | EntityKind::ExperienceOrb
+        )
 }
 
 fn tick_animation_states(
@@ -790,6 +833,19 @@ fn tick_animation_states(
             k.anim[s::ATTACK].animate_when(k.attack_ticks > 0, tick);
             k.anim[s::INVULNERABILITY].animate_when(k.invulnerable_ticks > 0, tick);
             k.anim[s::DEATH].animate_when(input.shared.tearing_down, tick);
+            if input.dead {
+                k.teardown_ticks += 1;
+            }
+            let time = k.teardown_ticks;
+            if time > k.next_flicker_time {
+                let (min, max) = if k.eyes_glowing {
+                    (2, 8)
+                } else {
+                    (time / 4, time / 2)
+                };
+                k.next_flicker_time = time + min + rng.next_int((max - min + 1) as u32) as i32;
+                k.eyes_glowing = !k.eyes_glowing;
+            }
         }
         EntityKind::Rabbit => {
             use crate::entities::state::anim_slot::rabbit as s;
@@ -970,7 +1026,7 @@ struct Sampled {
     eye_height: f32,
     is_invisible: bool,
     is_in_water: bool,
-    is_fully_frozen: bool,
+    is_shaking: bool,
     is_auto_spin_attack: bool,
     display_fire: bool,
     pose: Pose,
@@ -994,7 +1050,7 @@ impl Sampled {
             eye_height: input.eye_height,
             is_invisible: input.is_invisible,
             is_in_water: input.is_in_water,
-            is_fully_frozen: input.is_fully_frozen,
+            is_shaking: input.is_shaking,
             is_auto_spin_attack: input.is_auto_spin_attack,
             display_fire: input.display_fire,
             pose: input.pose,
@@ -1012,7 +1068,28 @@ pub struct SeatBody {
     pub y_rot: f32,
     pub scale: f64,
     pub width: f64,
+    pub height: f64,
     pub stand: f32,
+}
+
+pub(crate) struct BlockDisplay<'a> {
+    pub block: u32,
+    pub state: &'a std::sync::Arc<super::display::RenderState>,
+    pub key: DisplayGroup,
+    pub plain: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct DisplayGroup {
+    pos: [[u64; 3]; 2],
+    yaw: [u32; 2],
+    pitch: [u32; 2],
+    frozen: bool,
+    billboard: u8,
+    view_range: u32,
+    size: [u32; 2],
+    brightness: i32,
+    eye_height: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -1038,6 +1115,8 @@ pub struct EntityAnim {
     cart_lerp: Option<Box<LerpView>>,
     cart_ride: Option<Box<CartRide>>,
     frozen: bool,
+    display: Option<Box<DisplayAnim>>,
+    walked: bool,
 }
 
 impl EntityAnim {
@@ -1111,7 +1190,103 @@ impl EntityAnim {
             cart_lerp: None,
             cart_ride: None,
             frozen: false,
+            display: is_display(kind).then(|| Box::new(DisplayAnim::new())),
+            walked: false,
         }
+    }
+
+    pub(crate) fn start_display(
+        &mut self,
+        handler: &Interpolation,
+        (pos, y_rot, x_rot): ([f64; 3], f32, f32),
+        old: ([f64; 3], f32, f32),
+    ) {
+        if self.started {
+            return;
+        }
+        let core = &mut self.core;
+        core.start(pos, y_rot, x_rot, y_rot, Some(handler.clone()));
+        (core.pos_old, core.y_rot_old, core.x_rot_old) = old;
+        core.body_rot_old = core.y_rot_old;
+        core.head_rot_old = core.y_rot_old;
+        self.started = true;
+        self.walked = true;
+    }
+
+    pub fn is_started(&self) -> bool {
+        self.started
+    }
+
+    pub(crate) fn set_display(&mut self, anim: &DisplayAnim) {
+        if let Some(display) = self.display.as_deref_mut() {
+            display.clone_from(anim);
+        }
+    }
+
+    pub(crate) fn display_state(
+        &self,
+        frame: f32,
+    ) -> Option<(&std::sync::Arc<super::display::RenderState>, f32)> {
+        self.display
+            .as_deref()?
+            .render_state(self.own_partial(frame))
+    }
+
+    pub(crate) fn block_display(&self) -> Option<BlockDisplay<'_>> {
+        if self.kind != EntityKind::BlockDisplay {
+            return None;
+        }
+        let shared = self.shared();
+        let display = shared.display.as_deref()?;
+        let upside_down = matches!(shared.name.as_deref(), Some("Dinnerbone" | "Grumm"));
+        Some(BlockDisplay {
+            block: shared.display_block?,
+            state: self.display_state(0.0)?.0,
+            key: DisplayGroup {
+                pos: [self.core.pos_old, self.core.pos].map(|p| p.map(f64::to_bits)),
+                yaw: [self.core.body_rot_old, self.core.body_rot].map(f32::to_bits),
+                pitch: [self.core.x_rot_old, self.core.x_rot].map(f32::to_bits),
+                frozen: self.frozen,
+                billboard: display.billboard as u8,
+                view_range: display.view_range.to_bits(),
+                size: [display.width, display.height].map(f32::to_bits),
+                brightness: shared.brightness_override,
+                eye_height: self.sampled.eye_height.to_bits(),
+            },
+            plain: self.sampled.outline == 0
+                && !self.sampled.display_fire
+                && !self.core.has_red_overlay()
+                && !upside_down,
+        })
+    }
+
+    pub(crate) fn display_placement(&self, frame: f32) -> ([f64; 3], f32, f32) {
+        let partial = self.own_partial(frame);
+        (
+            self.core.position(partial),
+            rot_lerp(partial, self.core.body_rot_old, self.core.body_rot),
+            lerp(partial, self.core.x_rot_old, self.core.x_rot),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_block_display(
+        id: i32,
+        pos: [f64; 3],
+        block: u32,
+        outline: u32,
+    ) -> EntityAnim {
+        let mut anim = EntityAnim::new(id, EntityKind::BlockDisplay);
+        anim.core.pos_old = pos;
+        anim.core.pos = pos;
+        anim.sampled.outline = outline;
+        let shared = std::sync::Arc::make_mut(&mut anim.sampled.shared);
+        shared.display_block = Some(block);
+        shared.display = Some(Box::default());
+        let mut tracked = super::display::Tracked::new(0);
+        tracked.tick(1);
+        anim.set_display(tracked.anim());
+        anim
     }
 
     pub fn set_frozen(&mut self, frozen: bool) {
@@ -1161,6 +1336,8 @@ impl EntityAnim {
             cart_lerp,
             cart_ride,
             frozen,
+            display,
+            walked,
         } = src;
         self.id = *id;
         self.kind = *kind;
@@ -1182,6 +1359,8 @@ impl EntityAnim {
         self.cart_lerp.clone_from(cart_lerp);
         self.cart_ride.clone_from(cart_ride);
         self.frozen = *frozen;
+        self.display.clone_from(display);
+        self.walked = *walked;
     }
 
     pub(crate) fn set_cart_lerp(&mut self, view: Option<&LerpView>) {
@@ -1205,7 +1384,7 @@ impl EntityAnim {
     }
 
     fn solve_body_rot(&self, head_rot: f32, partial: f32) -> f32 {
-        let Some((old, new)) = self.vehicle_body_rot else {
+        let Some((old, new)) = self.vehicle_body_rot.filter(|_| self.is_living) else {
             return rot_lerp(partial, self.core.body_rot_old, self.core.body_rot);
         };
         let mount = rot_lerp(partial, old, new);
@@ -1262,12 +1441,9 @@ impl EntityAnim {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "the empty-world tick, used by this module's tests"
-    )]
+    #[cfg(test)]
     pub fn tick(&mut self, input: TickInput) {
-        self.tick_in(&input, &Void);
+        self.tick_in(&input, &super::physics::Void);
     }
 
     pub fn tick_in(&mut self, input: &TickInput, level: &dyn Level) {
@@ -1295,6 +1471,7 @@ impl EntityAnim {
 
     pub fn tick_frozen(&mut self, input: &TickInput, level: &dyn Level) {
         self.start(input);
+        self.walked = false;
         if !input.is_passenger {
             self.cart_ride = None;
         }
@@ -1305,13 +1482,13 @@ impl EntityAnim {
         if let Some(k) = self.kind_state.as_deref_mut() {
             vehicle_synced(k, &self.sampled.shared, &input.shared);
             fuse_synced(k, input);
-            dash_synced(k, input);
+            dash_synced(k, input, self.ticks == 0);
             if input.shared.in_ground {
                 self.body.in_ground = true;
             } else if k.was_in_ground {
                 self.body.in_ground = false;
             }
-            in_ground_synced(k, input);
+            in_ground_synced(k, input, self.ticks == 0);
         }
         self.square_to_yaw();
         self.capture_rails(level);
@@ -1370,6 +1547,9 @@ impl EntityAnim {
                 },
                 interpolation_for(self.kind, input.is_living),
             );
+            if self.kind == EntityKind::Shulker {
+                self.core.body_rot = 0.0;
+            }
             self.set_pos(input.pos, input.is_passenger);
             self.core.pos_old = self.core.pos;
             if let Some(k) = self.kind_state.as_deref_mut() {
@@ -1398,14 +1578,23 @@ impl EntityAnim {
         level: &dyn Level,
         cart_step: Option<crate::util::minecart_lerp::Step>,
     ) {
-        self.core.latch();
+        let walked = std::mem::take(&mut self.walked);
+        if !walked {
+            self.core.latch();
+        }
+        if self.display.is_some() {
+            self.core.body_rot_old = self.core.y_rot_old;
+            self.core.head_rot_old = self.core.y_rot_old;
+        }
         if let Some(k) = self.kind_state.as_deref_mut() {
             k.swell_old = k.swell;
             k.peek_old = k.peek;
             k.jump_old = k.jump;
             k.paddle_old = k.paddle;
         }
-        self.core.step_interpolation();
+        if !walked {
+            self.core.step_interpolation();
+        }
 
         if input.driven {
             self.set_pos(input.pos, input.is_passenger);
@@ -1475,9 +1664,9 @@ impl EntityAnim {
             k.swell = k.swell_counter as f32 / (MAX_SWELL - 2) as f32;
 
             if k.peek > input.peek_target {
-                k.peek = (k.peek - 0.05).clamp(input.peek_target, 1.0);
+                k.peek = crate::util::mth::clamp(k.peek - 0.05, input.peek_target, 1.0);
             } else if k.peek < input.peek_target {
-                k.peek = (k.peek + 0.05).clamp(0.0, input.peek_target);
+                k.peek = crate::util::mth::clamp(k.peek + 0.05, 0.0, input.peek_target);
             }
 
             k.jump = stand_anim_step(k.jump, input.shared.rearing);
@@ -1527,9 +1716,17 @@ impl EntityAnim {
             k.interest += (interest_target - k.interest) * 0.4;
 
             k.shake_anim_old = k.shake_anim;
-            if k.shaking {
+            if input.dead {
+                k.wet = false;
+                k.shaking = false;
+                k.shake_anim = 0.0;
+                k.shake_anim_old = 0.0;
+            } else if input.is_in_water {
+                k.wet = true;
+            } else if k.shaking {
                 k.shake_anim += 0.05;
                 if k.shake_anim_old >= 2.0 {
+                    k.wet = false;
                     k.shaking = false;
                     k.shake_anim = 0.0;
                     k.shake_anim_old = 0.0;
@@ -1633,6 +1830,42 @@ impl EntityAnim {
                 k.mouth_anim = (k.mouth_anim + (1.0 - k.mouth_anim) * 0.7 + 0.05).min(1.0);
             } else {
                 k.mouth_anim = (k.mouth_anim + (0.0 - k.mouth_anim) * 0.7 - 0.05).max(0.0);
+            }
+
+            match self.kind {
+                EntityKind::Horse
+                | EntityKind::Donkey
+                | EntityKind::Mule
+                | EntityKind::SkeletonHorse
+                | EntityKind::ZombieHorse => {
+                    if self.rng.next_int(200) == 0 {
+                        k.tail_counter = 1;
+                    }
+                    if k.tail_counter > 0 {
+                        k.tail_counter += 1;
+                        if k.tail_counter > 8 {
+                            k.tail_counter = 0;
+                        }
+                    }
+                }
+                EntityKind::Mannequin => {
+                    k.fall_fly_ticks = if input.shared.fall_flying {
+                        k.fall_fly_ticks + 1
+                    } else {
+                        0
+                    };
+                    if input
+                        .shared
+                        .avatar
+                        .as_deref()
+                        .is_some_and(|a| a.shown_cape().is_some())
+                    {
+                        k.cloak.get_or_insert_default().tick(self.core.pos);
+                    } else {
+                        k.cloak = None;
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -1845,9 +2078,9 @@ impl EntityAnim {
                 k.spinning = false;
             }
 
-            dash_synced(k, input);
+            dash_synced(k, input, self.ticks == 0);
             k.dash_cooldown = (k.dash_cooldown - 1).max(0);
-            in_ground_synced(k, input);
+            in_ground_synced(k, input, self.ticks == 0);
             k.shake_time = (k.shake_time - 1).max(0);
 
             if k.fangs_started {
@@ -1900,10 +2133,52 @@ impl EntityAnim {
         self.core.tick_counters(input.dead);
 
         if self.is_living {
-            self.core.turn_body();
+            self.tick_head_turn(input);
         }
 
         self.sampled = Sampled::from_input(input);
+    }
+
+    fn tick_head_turn(&mut self, input: &TickInput) {
+        use EntityKind as K;
+        let core = &mut self.core;
+        let max_head = max_head_y_rot(self.kind);
+        core.carries_mob &= input.shared.ridden;
+        match self.kind {
+            K::Player | K::Mannequin => return core.turn_body(),
+            K::ArmorStand => {
+                core.body_rot_old = core.y_rot_old;
+                core.body_rot = core.y_rot;
+            }
+            K::Shulker => {
+                if !input.is_passenger {
+                    core.body_rot = 0.0;
+                }
+            }
+            K::EnderDragon => core.body_rot = core.y_rot,
+            K::Squid | K::GlowSquid if input.is_in_water => core.body_rot = core.y_rot,
+            K::Phantom => {
+                core.head_rot = core.body_rot;
+                core.body_rot = core.y_rot;
+            }
+            K::Creaking if !input.shared.can_move => {}
+            K::Camel | K::CamelHusk if input.camel_pose.0 || input.camel_pose.1 < 52 => {
+                core.clamp_head_to_body(max_head);
+            }
+            K::Armadillo if input.shared.armadillo_state != 0 => core.clamp_head_to_body(0.0),
+            _ => {
+                match self.kind {
+                    K::HappyGhast if input.shared.ridden => {
+                        core.head_rot = core.y_rot;
+                        core.body_rot = core.y_rot;
+                    }
+                    K::Endermite | K::Silverfish => core.body_rot = core.y_rot_old,
+                    _ => {}
+                }
+                core.turn_mob(max_head);
+            }
+        }
+        core.range_checks();
     }
 
     fn k(&self) -> &KindAnim {
@@ -1923,6 +2198,11 @@ impl EntityAnim {
     pub fn swing_hand(&mut self, off_hand: bool, animation: SwingAnimation) {
         self.core
             .swing(off_hand != self.sampled.shared.left_handed, animation);
+    }
+
+    pub fn follow_held_swing(&mut self, held: [SwingAnimation; 2]) {
+        self.core
+            .follow_held_swing(held, self.sampled.shared.left_handed);
     }
 
     pub fn hurt(&mut self) {
@@ -1945,6 +2225,7 @@ impl EntityAnim {
 
     pub fn shake_wetness(&mut self) {
         self.with_kind(|k| {
+            k.wet = true;
             k.shaking = true;
             k.shake_anim = 0.0;
             k.shake_anim_old = 0.0;
@@ -2196,6 +2477,7 @@ impl EntityAnim {
             y_rot: self.core.y_rot,
             scale: (self.sampled.scale * self.age_scale()) as f64,
             width: self.sampled.bounding_box_width as f64,
+            height: self.sampled.bounding_box_height as f64,
             stand: self.kind_state.as_deref().map_or(0.0, |k| k.jump_old),
         }
     }
@@ -2209,7 +2491,18 @@ impl EntityAnim {
     }
 
     pub fn turn_in_boat(&mut self, boat_y_rot: f32, animal_offset: Option<f32>) {
-        boat_rider_turn(&mut self.core, self.is_living, boat_y_rot, animal_offset);
+        if crate::play::entity_feed::is_mob(self.kind) {
+            let body = boat_y_rot + animal_offset.unwrap_or(0.0);
+            self.core.body_rot = body;
+            self.core.y_rot = body;
+            self.core.clamp_head_to_body(max_head_y_rot(self.kind));
+        } else {
+            boat_rider_turn(&mut self.core, self.is_living, boat_y_rot, animal_offset);
+        }
+    }
+
+    pub fn set_carries_mob(&mut self, carries: bool) {
+        self.core.carries_mob = carries;
     }
 }
 
@@ -2278,6 +2571,9 @@ impl EntityAnim {
         let x_rot = lerp(partial, self.core.x_rot_old, self.core.x_rot);
         let mut extras = Extras::with_shared(self.sampled.shared.clone());
         extras.eating = self.sampled.eating;
+        extras.display_state = self
+            .display_state(frame)
+            .map(|(state, progress)| (state.clone(), progress));
         extras.ticks_since_kinetic_hit = self
             .kinetic_hit_at
             .map_or(0.0, |at| self.ticks.wrapping_sub(at) as f32 + partial);
@@ -2296,6 +2592,9 @@ impl EntityAnim {
         };
         extras.on_ground = self.sampled.on_ground && self.speed_sqr < 1.0e-7;
         extras.attack_target_body = self.sampled.attack_target;
+        if self.kind == EntityKind::Tnt {
+            extras.fuse_remaining = self.sampled.shared.fuse as f32 - partial + 1.0;
+        }
 
         if let Some(k) = self.kind_state.as_deref() {
             extras.swell = lerp(partial, k.swell_old, k.swell);
@@ -2335,7 +2634,7 @@ impl EntityAnim {
             };
 
             extras.shake_anim = lerp(partial, k.shake_anim_old, k.shake_anim);
-            extras.wet_shade = if k.shaking {
+            extras.wet_shade = if k.wet {
                 (0.75 + extras.shake_anim / 2.0 * 0.25).min(1.0)
             } else {
                 1.0
@@ -2369,6 +2668,22 @@ impl EntityAnim {
             extras.wiggle = k.wiggle_ticks as f32 + partial;
 
             extras.swim_amount = k.swim.get(partial);
+            if extras.fall_flying {
+                let ticks = k.fall_fly_ticks as f32 + partial;
+                extras.fall_flying_scale = (ticks * ticks / 100.0).min(1.0);
+                if self.kind == EntityKind::Mannequin {
+                    let c = &self.core;
+                    extras.flying_y_rot = crate::entities::living::flying_y_rot(
+                        rot_lerp(partial, c.head_rot_old, c.head_rot),
+                        lerp(partial, c.x_rot_old, c.x_rot),
+                        self.body.velocity,
+                    )
+                    .unwrap_or(0.0);
+                }
+            }
+            if let Some(cloak) = k.cloak.as_deref() {
+                extras.cape = cloak.cape(&self.core, body_rot, extras.fall_flying_scale, partial);
+            }
             extras.elytra = std::array::from_fn(|i| lerp(partial, k.elytra_old[i], k.elytra[i]));
             extras.ticks_using_item = if extras.using_item {
                 k.use_ticks as f32 + partial
@@ -2390,6 +2705,7 @@ impl EntityAnim {
             extras.eat_animation = lerp(partial, k.horse_eat_old, k.horse_eat);
             extras.stand_animation = extras.jump_progress;
             extras.feeding_animation = lerp(partial, k.mouth_anim_old, k.mouth_anim);
+            extras.animate_tail = k.tail_counter > 0;
 
             extras.tentacle_angle = lerp(partial, k.tentacle_angle_old, k.tentacle_angle);
             extras.squid_x_body_rot = lerp(partial, k.squid_x_rot_old, k.squid_x_rot);
@@ -2475,6 +2791,11 @@ impl EntityAnim {
             extras.jump_cooldown = (k.dash_cooldown as f32 - partial).max(0.0);
 
             extras.anim = k.anim;
+            extras.eyes_glowing = if extras.tearing_down {
+                k.eyes_glowing
+            } else {
+                extras.active
+            };
             extras.hiding_in_shell = match extras.armadillo_state {
                 1 => k.in_state_ticks > ARMADILLO_ROLLING_HIDE_AFTER,
                 2 => true,
@@ -2538,16 +2859,24 @@ impl EntityAnim {
         let (death_time, has_red_overlay) = match self.k().dragon.as_deref() {
             Some(d) if d.death_time > 0 => (d.death_time as f32 + partial, false),
             Some(_) => (0.0, self.core.hurt_time(0.0) > 0.0),
+            None if self.sampled.shared.tearing_down => (0.0, false),
             None => (self.core.death_time(partial), self.core.has_red_overlay()),
         };
+
+        let is_upside_down = matches!(extras.name.as_deref(), Some("Dinnerbone") | Some("Grumm"))
+            && extras
+                .avatar
+                .as_deref()
+                .is_none_or(|a| a.shows(Avatar::CAPE_BIT));
+        let look_sign = if is_upside_down { -1.0 } else { 1.0 };
 
         EntityState {
             id: self.id,
             kind: self.kind,
             pos: self.core.position(partial),
             body_rot,
-            y_rot: wrap_degrees(head_rot - body_rot),
-            x_rot,
+            y_rot: wrap_degrees(head_rot - body_rot) * look_sign,
+            x_rot: x_rot * look_sign,
             age_ticks: self.ticks as f32 + partial,
             walk_pos: self.core.walk.position(partial),
             walk_speed: self.core.walk.speed(partial),
@@ -2563,8 +2892,8 @@ impl EntityAnim {
             eye_height: self.sampled.eye_height,
             is_invisible: self.sampled.is_invisible,
             is_in_water: self.sampled.is_in_water,
-            is_fully_frozen: self.sampled.is_fully_frozen,
-            is_upside_down: matches!(extras.name.as_deref(), Some("Dinnerbone") | Some("Grumm")),
+            is_shaking: self.sampled.is_shaking,
+            is_upside_down,
             is_auto_spin_attack: self.sampled.is_auto_spin_attack,
             has_red_overlay,
             display_fire: self.sampled.display_fire,
@@ -2599,6 +2928,50 @@ mod tests {
     }
 
     #[test]
+    fn a_display_made_mid_run_stays_with_its_walk() {
+        use crate::util::interp::Target;
+        use azalea_protocol::packets::game::c_entity_position_sync::PositionPath;
+        for steps_before in [0, 1, 2] {
+            let mut handler = Interpolation::linear(4);
+            let (mut pos, mut y_rot, mut x_rot) = ([0.0; 3], 0.0, 0.0);
+            let path = PositionPath::Linear(azalea_core::position::Vec3::new(4.0, 0.0, 0.0));
+            let target = Target {
+                pos: &mut pos,
+                y_rot: &mut y_rot,
+                x_rot: &mut x_rot,
+            };
+            handler.interpolate_to(target, Some(&path), Some((40.0, 0.0)));
+            let mut old = (pos, y_rot, x_rot);
+            let step = |pos: &mut [f64; 3],
+                        y_rot: &mut f32,
+                        x_rot: &mut f32,
+                        handler: &mut Interpolation| {
+                handler.interpolate_with(Target { pos, y_rot, x_rot }, 1.0, |_| true);
+            };
+            for _ in 0..steps_before {
+                old = (pos, y_rot, x_rot);
+                step(&mut pos, &mut y_rot, &mut x_rot, &mut handler);
+            }
+
+            let mut anim = EntityAnim::new(1, EntityKind::ItemDisplay);
+            anim.start_display(&handler, (pos, y_rot, x_rot), old);
+            let mut input = TickInput::new();
+            input.is_living = false;
+            input.pos = [4.0, 0.0, 0.0];
+            input.y_rot = 40.0;
+            for _ in 0..5 {
+                anim.tick(input.clone());
+                assert!((anim.position(0.0)[0] - old.0[0]).abs() < 1e-5);
+                assert!((anim.position(1.0)[0] - pos[0]).abs() < 1e-5);
+                assert!((anim.look(0.0).0 - old.1).abs() < 1e-3);
+                assert!((anim.look(1.0).0 - y_rot).abs() < 1e-3);
+                old = (pos, y_rot, x_rot);
+                step(&mut pos, &mut y_rot, &mut x_rot, &mut handler);
+            }
+        }
+    }
+
+    #[test]
     fn a_frozen_mob_waits_with_its_target() {
         let mut anim = EntityAnim::new(1, EntityKind::Zombie);
         let mut input = TickInput::new();
@@ -2607,7 +2980,7 @@ mod tests {
         anim.tick(input.clone());
         anim.set_frozen(true);
         for _ in 0..3 {
-            anim.tick_frozen(&input, &Void);
+            anim.tick_frozen(&input, &crate::entities::physics::Void);
             assert!((anim.position(0.25)[0] - 1.0).abs() < 1e-5);
         }
         anim.set_frozen(false);
@@ -2685,35 +3058,44 @@ mod tests {
     }
 
     #[test]
-    fn a_standing_mob_turns_its_body_only_as_far_as_the_clamp() {
+    fn a_standing_mob_turns_its_body_after_its_head_holds_still() {
         let mut anim = EntityAnim::new(1, EntityKind::Zombie);
         let mut input = TickInput::new();
         anim.tick(input.clone());
-        input.y_rot = 90.0;
-        for _ in 0..10 {
-            anim.tick(input.clone());
-        }
-        assert!(
-            (anim.body_rot_pair().1 - 40.0).abs() < 1e-3,
-            "{}",
+        input.head_rot = Some(90.0);
+        let mut body_after = |ticks: usize| {
+            for _ in 0..ticks {
+                anim.tick(input.clone());
+            }
             anim.body_rot_pair().1
-        );
+        };
+        let waiting = body_after(3 + 10);
+        assert!((waiting - 15.0).abs() < 1e-3, "{waiting}");
+        let half = body_after(5);
+        assert!((half - 52.5).abs() < 1e-3, "{half}");
+        let square = body_after(5);
+        assert!((square - 90.0).abs() < 1e-3, "{square}");
     }
 
     #[test]
-    fn the_body_follows_the_direction_of_travel() {
-        let mut anim = EntityAnim::new(1, EntityKind::Zombie);
+    fn a_moving_mob_squares_its_body_with_its_yaw() {
+        let mut core = LivingCore::default();
+        core.pos[0] = 0.1;
+        core.y_rot = -90.0;
+        core.turn_mob(75.0);
+        assert_eq!(core.body_rot, -90.0);
+        assert!((core.head_rot + 15.0).abs() < 1e-3, "{}", core.head_rot);
+    }
+
+    #[test]
+    fn a_shulker_never_turns_its_body() {
+        let mut anim = EntityAnim::new(1, EntityKind::Shulker);
         let mut input = TickInput::new();
-        anim.tick(input.clone());
-        for step in 1..30 {
-            input.pos[0] = step as f64;
+        input.head_rot = Some(90.0);
+        for _ in 0..30 {
             anim.tick(input.clone());
         }
-        assert!(
-            (anim.body_rot_pair().1 + 50.0).abs() < 1e-3,
-            "{}",
-            anim.body_rot_pair().1
-        );
+        assert_eq!(anim.body_rot_pair(), (0.0, 0.0));
     }
 
     #[test]
@@ -2761,9 +3143,12 @@ mod tests {
         let mut anim = EntityAnim::new(1, EntityKind::Zombie);
         let mut input = TickInput::new();
         input.y_rot = 350.0;
-        input.head_rot = Some(10.0);
+        input.head_rot = Some(350.0);
         anim.tick(input.clone());
-        anim.tick(input);
+        input.head_rot = Some(10.0);
+        for _ in 0..3 {
+            anim.tick(input.clone());
+        }
         let st = anim.sample(1.0);
         assert!((st.y_rot - 20.0).abs() < 1e-3, "{}", st.y_rot);
     }
@@ -3009,13 +3394,6 @@ mod tests {
             moving.pos[0] += step;
             anim.tick(moving.clone());
         }
-    }
-
-    #[test]
-    fn java_random_reproduces_the_jdk_lcg() {
-        let mut rng = JavaRandom::new(0);
-        let f = rng.next_f32();
-        assert!((f - 12_263_604.0 / 16_777_216.0).abs() < 1e-7, "{f}");
     }
 
     #[test]

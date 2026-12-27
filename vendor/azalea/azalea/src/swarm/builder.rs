@@ -13,7 +13,7 @@ use azalea_protocol::address::{ResolvableAddr, ResolvedAddr};
 use azalea_world::Worlds;
 use bevy_app::{App, AppExit, Plugins, SubApp};
 use bevy_ecs::{component::Component, resource::Resource};
-use futures::future::join_all;
+use futures_util::future::join_all;
 use parking_lot::RwLock;
 use tokio::{sync::mpsc, task};
 use tracing::{debug, error, warn};
@@ -357,16 +357,18 @@ where
                         let ecs_mutex = first_bot.ecs.clone();
                         let mut ecs = ecs_mutex.write();
                         let mut query = ecs.query::<Option<&S>>();
-                        let Ok(Some(first_bot_state)) = query.get(&ecs, first_bot.entity) else {
-                            error!(
-                                "the first bot ({} / {}) is missing the required state component! none of the client handler functions will be called.",
-                                first_bot.username(),
-                                first_bot.entity
-                            );
-                            continue;
+                        let first_bot_state = match query.get(&ecs, first_bot.entity) {
+                            Ok(Some(state)) => state.clone(),
+                            Ok(None) => {
+                                error!(
+                                    "the first bot ({}) is missing the required state component! none of the client handler functions will be called.",
+                                    first_bot.entity
+                                );
+                                continue;
+                            }
+                            Err(_) => continue,
                         };
                         let first_bot_entity = first_bot.entity;
-                        let first_bot_state = first_bot_state.clone();
 
                         task::spawn_local((handler)(first_bot, first_event, first_bot_state.clone()));
 
@@ -376,15 +378,17 @@ where
                             let state = match states.entry(bot.entity) {
                                 hash_map::Entry::Occupied(e) => e.into_mut(),
                                 hash_map::Entry::Vacant(e) => {
-                                    let Ok(Some(state)) = query.get(&ecs, bot.entity) else {
-                                        error!(
-                                            "one of our bots ({} / {}) is missing the required state component! its client handler function will not be called.",
-                                            bot.username(),
-                                            bot.entity
-                                        );
-                                        continue;
+                                    let state = match query.get(&ecs, bot.entity) {
+                                        Ok(Some(state)) => state.clone(),
+                                        Ok(None) => {
+                                            error!(
+                                                "one of our bots ({}) is missing the required state component! its client handler function will not be called.",
+                                                bot.entity
+                                            );
+                                            continue;
+                                        }
+                                        Err(_) => continue,
                                     };
-                                    let state = state.clone();
                                     e.insert(state)
                                 }
                             };

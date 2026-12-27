@@ -145,6 +145,14 @@ impl MenuDef {
     }
 }
 
+const STANDARD: MenuDef = MenuDef {
+    size: (INV_W, INV_H),
+    own: &[],
+    inv: (8.0, 84.0),
+    past_end: None,
+    tail: &[],
+};
+
 static CRAFTING: MenuDef = MenuDef {
     size: (INV_W, INV_H),
     own: &[
@@ -210,31 +218,22 @@ static SHULKER_BOX: MenuDef = MenuDef {
 };
 
 static DISPENSER: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &grid::<9>(62.0, 17.0, 3, SlotRule::Any),
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static CRAFTER: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &grid::<9>(26.0, 17.0, 3, SlotRule::Any),
-    inv: (8.0, 84.0),
-    past_end: None,
     tail: &[special(134.0, 35.0, None, SlotRule::Display)],
+    ..STANDARD
 };
 
 static GRINDSTONE: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[slot(49.0, 19.0), slot(49.0, 40.0), output(129.0, 34.0)],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static ENCHANTMENT: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[
         special(15.0, 47.0, None, SlotRule::One),
         special(
@@ -244,13 +243,10 @@ static ENCHANTMENT: MenuDef = MenuDef {
             SlotRule::Only(&["lapis_lazuli"]),
         ),
     ],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static LOOM: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[
         special(13.0, 26.0, Some("container/slot/banner"), SlotRule::Any),
         special(33.0, 26.0, Some("container/slot/dye"), SlotRule::Any),
@@ -262,29 +258,20 @@ static LOOM: MenuDef = MenuDef {
         ),
         output(143.0, 57.0),
     ],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static STONECUTTER: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[slot(20.0, 33.0), output(143.0, 33.0)],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static CARTOGRAPHY: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[slot(15.0, 15.0), slot(15.0, 52.0), output(145.0, 39.0)],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static SMITHING: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[
         special(
             8.0,
@@ -296,17 +283,12 @@ static SMITHING: MenuDef = MenuDef {
         slot(44.0, 48.0),
         output(98.0, 48.0),
     ],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static ANVIL: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[slot(27.0, 47.0), slot(76.0, 47.0), output(134.0, 47.0)],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static BEACON: MenuDef = MenuDef {
@@ -323,7 +305,6 @@ static BEACON: MenuDef = MenuDef {
 };
 
 static BREWING_STAND: MenuDef = MenuDef {
-    size: (INV_W, INV_H),
     own: &[
         special(
             56.0,
@@ -351,9 +332,7 @@ static BREWING_STAND: MenuDef = MenuDef {
             SlotRule::Only(&BREWING_FUEL),
         ),
     ],
-    inv: (8.0, 84.0),
-    past_end: None,
-    tail: &[],
+    ..STANDARD
 };
 
 static MERCHANT: MenuDef = MenuDef {
@@ -2072,6 +2051,7 @@ pub fn draw_stack_held(
             0
         },
         fishing_cast: hand.is_some_and(|offhand| p.fishing_cast[usize::from(offhand)]),
+        selected: hand == Some(false),
         owner: p.owner_at(x, y),
         ..stack.item_use()
     };

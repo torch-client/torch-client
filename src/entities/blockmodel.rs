@@ -2,21 +2,28 @@ use bevy::prelude::Mesh;
 
 use crate::blocks::BakedQuad;
 use crate::blocks::state::Rot;
-use crate::entities::BlockRef;
 use crate::entities::quads::QuadMesh;
+use crate::entities::{Blend, BlockRef};
 
-pub fn mesh(block: BlockRef) -> Option<Mesh> {
+pub struct BlockMesh {
+    pub mesh: Mesh,
+    pub blend: Blend,
+}
+
+pub fn mesh(block: BlockRef) -> Option<BlockMesh> {
     mesh_in(&crate::blocks::registry(), block)
 }
 
-pub fn mesh_in(blocks: &crate::blocks::Blocks, block: BlockRef) -> Option<Mesh> {
+pub fn mesh_in(blocks: &crate::blocks::Blocks, block: BlockRef) -> Option<BlockMesh> {
     let mut out = QuadMesh::new();
+    let mut translucent = false;
     match block {
         BlockRef::State(id) => {
             let baked = state_model(blocks, id)?;
             for part in &baked.parts {
                 let model = part.choices.first()?;
                 for quad in &model.quads {
+                    translucent |= quad.translucent;
                     push(&mut out, quad);
                 }
             }
@@ -29,11 +36,20 @@ pub fn mesh_in(blocks: &crate::blocks::Blocks, block: BlockRef) -> Option<Mesh> 
                 blocks.sprites(),
             );
             for quad in &baked.quads {
+                translucent |= quad.translucent;
                 push(&mut out, quad);
             }
         }
     }
-    (!out.is_empty()).then(|| out.finish())
+    let blend = if translucent {
+        Blend::Translucent
+    } else {
+        Blend::Cutout
+    };
+    (!out.is_empty()).then(|| BlockMesh {
+        mesh: out.finish(),
+        blend,
+    })
 }
 
 pub(crate) fn state_model(

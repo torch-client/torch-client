@@ -208,7 +208,7 @@ impl Tab {
 pub struct AdvancementsUi {
     pub parent: Screen,
     fresh: bool,
-    built: Option<u32>,
+    built: Option<(u32, u32)>,
     tabs: Vec<Tab>,
     drag_last: Option<Vec2>,
     scrolling: bool,
@@ -661,7 +661,8 @@ pub fn draw(
 
     let empty = AdvancementTree::default();
     let tree = snap.advancements.as_deref().unwrap_or(&empty);
-    if ui.built != Some(tree.generation) {
+    let built = Some((tree.generation, crate::renderer::reload::generation()));
+    if ui.built != built {
         let mut tabs = build(p, tree);
         for tab in &mut tabs {
             if let Some(old) = ui.tabs.iter().find(|t| t.root_id == tab.root_id) {
@@ -671,7 +672,7 @@ pub fn draw(
             }
         }
         ui.tabs = tabs;
-        ui.built = Some(tree.generation);
+        ui.built = built;
     }
 
     let mut selected = snap.advancement_tab;

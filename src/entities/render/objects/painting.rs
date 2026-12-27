@@ -21,9 +21,11 @@ pub fn register(registry: &mut Registry) {
     );
     registry.add(
         EntityKind::Painting,
-        RenderSpec::built("painting_back", variant_key, back_mesh, back_texture)
-            .with_root(painting_root)
-            .ignoring_invisibility(),
+        RenderSpec::built("painting_back", variant_key, back_mesh, |_| {
+            Some("painting/back".into())
+        })
+        .with_root(painting_root)
+        .ignoring_invisibility(),
     );
 }
 
@@ -40,10 +42,6 @@ fn variant_key(st: &EntityState) -> TexturePath {
 
 fn front_texture(st: &EntityState) -> Option<TexturePath> {
     variant(st).map(|v| format!("painting/{}", v.asset_id).into())
-}
-
-fn back_texture(_st: &EntityState) -> Option<TexturePath> {
-    Some("painting/back".into())
 }
 
 fn size_offset(size: u32) -> f32 {

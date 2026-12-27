@@ -33,7 +33,7 @@ pub(crate) fn username() -> String {
 
 async fn run_client(
     account: Account,
-    address: impl azalea_protocol::address::ResolvableAddr,
+    address: &azalea_protocol::address::ResolvedAddr,
     generation: u64,
     bridged: bool,
     local: bool,
@@ -72,12 +72,15 @@ async fn run_client(
         .add_plugins(crate::play::geyser::GeyserPlugin)
         .add_plugins(crate::play::push::PushPlugin)
         .add_plugins(crate::play::reach::ReachPlugin)
+        .add_plugins(crate::play::crystals::CrystalsPlugin)
         .add_plugins(crate::play::piston_push::PistonPushPlugin)
         .add_plugins(no_fall::NoFallPlugin)
         .add_plugins(crate::play::criticals::CriticalsPlugin)
-        .add_plugins(crate::play::auto_spear::AutoSpearPlugin)
+        .add_plugins(crate::play::spear_kill::SpearKillPlugin)
+        .add_plugins(crate::play::god_reach::GodReachPlugin)
         .add_plugins(crate::play::vclip::VClipPlugin)
         .add_plugins(crate::play::dash::DashPlugin)
+        .add_plugins(crate::play::fly_follower::FlyFollowerPlugin)
         .add_plugins(crate::play::riding::RidingPlugin)
         .add_plugins(crate::play::speed::SpeedPlugin)
         .add_plugins(crate::play::air_jump::AirJumpPlugin)
@@ -186,10 +189,8 @@ impl azalea::app::Plugin for PacketRelayPlugin {
     fn build(&self, app: &mut azalea::app::App) {
         azalea::connection::set_game_packet_observer(relay_packet);
         app.add_observer(on_transfer);
-        #[cfg(fight_log)]
-        app.add_observer(crate::modules::fight_log::sent);
         app.add_systems(azalea::app::Last, carry_cookies);
-        app.add_systems(azalea::app::Update, leave_before_game);
+        app.add_systems(azalea::app::Update, leave);
         app.add_systems(azalea::app::Update, crate::client::level_load::publish);
         #[cfg(feature = "audio")]
         app.add_systems(
@@ -284,6 +285,19 @@ pub(crate) fn relay_packet(
     }
     crate::client::server_packs::game_packet(shared, packet);
     wake_up(ecs, entity, packet);
+    use azalea_protocol::packets::game::ClientboundGamePacket;
+    if matches!(
+        packet,
+        ClientboundGamePacket::PlayerRotation(_)
+            | ClientboundGamePacket::PlayerPosition(_)
+            | ClientboundGamePacket::PlayerLookAt(_)
+    ) && let Ok(mut player) = ecs.get_entity_mut(entity)
+        && let Some(look) = player.take::<azalea::movement::ServerSetLook>()
+        && !(matches!(packet, ClientboundGamePacket::PlayerPosition(_))
+            && crate::client::tracking::local_vehicle_id().is_some())
+    {
+        crate::client::tick::adopt_server_look(shared, look, None);
+    }
     #[cfg(feature = "click_gui")]
     crate::modules::fake_player::incoming(packet);
     let Some(world) = ecs
@@ -407,24 +421,35 @@ fn carry_cookies(query: azalea::ecs::prelude::Query<(&State, &azalea::cookies::S
     }
 }
 
-fn leave_before_game(
-    query: azalea::ecs::prelude::Query<
-        (azalea::ecs::prelude::Entity, &State),
-        azalea::ecs::prelude::Without<azalea::InGameState>,
-    >,
+fn leave(
+    query: azalea::ecs::prelude::Query<(azalea::ecs::prelude::Entity, &State)>,
+    mut exits: azalea::ecs::prelude::ResMut<azalea::ecs::message::Messages<azalea::app::AppExit>>,
     mut disconnect: azalea::ecs::prelude::MessageWriter<azalea::disconnect::DisconnectEvent>,
 ) {
+    if !exits.is_empty() {
+        return;
+    }
     let Ok((entity, state)) = query.single() else {
         return;
     };
     let Some(shared) = SHARED.get() else { return };
-    if state.over() || !std::mem::take(&mut shared.lock().unwrap().disconnect_requested) {
+    if stale_generation(state) {
+        exits.write(azalea::app::AppExit::Success);
         return;
     }
-    disconnect.write(azalea::disconnect::DisconnectEvent {
-        entity,
-        reason: None,
-    });
+    if state.over() {
+        return;
+    }
+    let asked = {
+        let Ok(mut s) = shared.try_lock() else { return };
+        std::mem::take(&mut s.disconnect_requested) | std::mem::take(&mut s.quit_requested)
+    };
+    if asked {
+        disconnect.write(azalea::disconnect::DisconnectEvent {
+            entity,
+            reason: None,
+        });
+    }
 }
 
 fn transfer_ready() {
@@ -512,6 +537,47 @@ fn bot_heartbeat(
     }
 }
 
+pub(crate) fn busy() -> bool {
+    BOT_STARTED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub(crate) fn closing() -> bool {
+    busy()
+        && SHARED
+            .get()
+            .is_some_and(|shared| shared.lock().unwrap().session_ended)
+}
+
+static LEFT: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+async fn left(generation: u64) {
+    loop {
+        let mut woken = std::pin::pin!(LEFT.notified());
+        woken.as_mut().enable();
+        let over = SHARED
+            .get()
+            .is_none_or(|shared| shared.lock().unwrap().session_ended)
+            || generation != BOT_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+        if over {
+            return;
+        }
+        woken.await;
+    }
+}
+
+async fn until_left<F: Future>(generation: u64, work: F) -> Option<F::Output> {
+    use std::task::Poll;
+    let mut work = std::pin::pin!(work);
+    let mut left = std::pin::pin!(left(generation));
+    std::future::poll_fn(move |cx| {
+        if left.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        work.as_mut().poll(cx).map(Some)
+    })
+    .await
+}
+
 pub(crate) fn start_bot(address: String) -> Result<(), String> {
     if let Err(reason) = crate::platform::address::check(&address) {
         log_error!("net", "{reason}");
@@ -569,8 +635,9 @@ fn start(
                 host: t.host,
                 port: t.port,
             };
+            let cookies = azalea::cookies::ServerCookies { map: t.cookies };
             (
-                Some((server, t.cookies)),
+                Some((server, cookies)),
                 Some((t.server_packs, t.pack_address)),
             )
         }
@@ -611,6 +678,7 @@ fn start(
         s.remesh_chunks_requested = false;
         s.session_ended = false;
         s.end_notice = None;
+        azalea::connection::STOP_READING.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     #[cfg(target_arch = "wasm32")]
     let spawn_connection = |body: Box<dyn FnOnce() + 'static>| {
@@ -642,12 +710,6 @@ fn start(
         }
         impl Drop for BotThreadObituary {
             fn drop(&mut self) {
-                if let Ok(mut live) = LIVE_CLIENT.try_lock() {
-                    *live = None;
-                }
-                #[cfg(all(unix, not(target_arch = "wasm32")))]
-                azalea_protocol::connect::forget_last_tcp();
-                crate::diag::note_bot_stopped();
                 if std::thread::panicking() {
                     log_error!(
                         "net",
@@ -670,6 +732,12 @@ fn start(
                     );
                     return;
                 }
+                if let Ok(mut live) = LIVE_CLIENT.try_lock() {
+                    *live = None;
+                }
+                #[cfg(all(unix, not(target_arch = "wasm32")))]
+                azalea_protocol::connect::forget_last_tcp();
+                crate::diag::note_bot_stopped();
                 let (first, notice, transferring) =
                     SHARED.get().map_or((false, None, false), |shared| {
                         let mut s = shared.lock().unwrap();
@@ -700,120 +768,33 @@ fn start(
         }
         crate::platform::executor::spawn(async move {
             let _obituary = BotThreadObituary { generation };
-            #[cfg(feature = "online_mode")]
-            let fetched = if local {
-                Ok(Account::offline(&username()))
-            } else {
-                crate::client::auth::account().await
+            let prepared = until_left(generation, prepare_connection(&address, dial, local, lan));
+            let Some(prepared) = prepared.await else {
+                log_info!("net", "left before the connection to {address} was made");
+                return;
             };
-            #[cfg(feature = "online_mode")]
-            let account = match fetched {
-                Ok(account) => account,
-                Err(reason) if lan => {
-                    log_warn!("net", "joining the LAN world without a session: {reason}");
-                    let name = crate::gui::accountlist::active_username().unwrap_or_else(username);
-                    Account::offline(&name)
-                }
-                Err(reason) => {
-                    log_error!("net", "{reason}");
-                    if let Some(shared) = SHARED.get() {
-                        let spans = crate::text::parse_formatted(&reason);
-                        shared.lock().unwrap().end_session(reason, Some(spans));
-                    }
-                    return;
-                }
-            };
-            #[cfg(not(feature = "online_mode"))]
-            let account = Account::offline(&username());
-            #[cfg(feature = "multiversion")]
-            if local {
-                crate::protocol::set_session(None);
-            } else if dial.is_none() {
-                crate::protocol::detect(&address).await;
-            }
-            #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
-            let prepared = if dial.is_some() || local {
-                Ok(None)
-            } else {
-                crate::eagler::prepare(
-                    &crate::platform::address::normalize(&address),
-                    account.username(),
-                )
-                .await
-            };
-            #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
-            let bridged = match prepared {
-                Ok(bridged) => bridged,
-                Err(e) => {
-                    let (status, spans) = match e.downcast_ref::<crate::eagler::Refused>() {
-                        Some(refused) => {
-                            log_warn!("net", "{address} refused the login: {refused}");
-                            (
-                                crate::lang::trf!("client.status.refused", refused),
-                                refused.reason.clone(),
-                            )
-                        }
-                        None => {
-                            log_warn!("net", "could not reach {address}: {e}");
-                            let status = crate::lang::trf!("client.status.could_not_connect", e);
-                            let spans = crate::text::parse_formatted(&status);
-                            (status, spans)
-                        }
-                    };
+            let Prepared {
+                account,
+                target,
+                cookies,
+                bridged,
+            } = match prepared {
+                Ok(prepared) => prepared,
+                Err((status, spans)) => {
                     if let Some(shared) = SHARED.get() {
                         shared.lock().unwrap().end_session(status, Some(spans));
                     }
                     return;
                 }
             };
-            #[cfg(not(any(feature = "eagler", target_arch = "wasm32")))]
-            let bridged: Option<azalea_protocol::address::ResolvedAddr> = None;
-
-            let result = if let Some((server, cookies)) = dial {
-                let resolved = match azalea_protocol::address::ResolvedAddr::new(server).await {
-                    Ok(resolved) => resolved,
-                    Err(e) => {
-                        log_warn!("net", "could not resolve {address}: {e}");
-                        let reason = crate::gui::tooltip::translate(
-                            "disconnect.genericReason",
-                            &[crate::gui::tooltip::translate(
-                                "disconnect.unknownHost",
-                                &[],
-                            )],
-                        );
-                        if let Some(shared) = SHARED.get() {
-                            let spans = crate::text::parse_formatted(&reason);
-                            shared.lock().unwrap().end_session(reason, Some(spans));
-                        }
-                        return;
-                    }
-                };
-                let cookies = azalea::cookies::ServerCookies { map: cookies };
-                if !arm_connection(generation, Some(cookies), false, false) {
-                    return;
+            if !arm_connection(generation, cookies, bridged || local, lan) {
+                #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
+                if bridged {
+                    crate::client::parked::discard();
                 }
-                run_client(account, &resolved, generation, false, false).await
-            } else if local {
-                if !arm_connection(generation, None, true, false) {
-                    return;
-                }
-                let resolved = azalea_protocol::address::ResolvedAddr {
-                    server: azalea_protocol::address::ServerAddr {
-                        host: "localhost".to_string(),
-                        port: 0,
-                    },
-                    socket: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
-                };
-                run_client(account, &resolved, generation, false, true).await
-            } else {
-                if !arm_connection(generation, None, bridged.is_some(), lan) {
-                    return;
-                }
-                match &bridged {
-                    Some(resolved) => run_client(account, resolved, generation, true, false).await,
-                    None => run_client(account, address.as_str(), generation, false, false).await,
-                }
-            };
+                return;
+            }
+            let result = run_client(account, &target, generation, bridged, local).await;
             match result {
                 azalea::app::AppExit::Success => log_warn!(
                     "net",
@@ -835,6 +816,132 @@ fn start(
         }
     }
     Ok(())
+}
+
+struct Prepared {
+    account: Account,
+    target: azalea_protocol::address::ResolvedAddr,
+    cookies: Option<azalea::cookies::ServerCookies>,
+    bridged: bool,
+}
+
+type NotConnected = (String, Vec<crate::text::Span>);
+
+async fn prepare_connection(
+    address: &str,
+    dial: Option<(
+        azalea_protocol::address::ServerAddr,
+        azalea::cookies::ServerCookies,
+    )>,
+    local: bool,
+    lan: bool,
+) -> Result<Prepared, NotConnected> {
+    use azalea_protocol::address::{ResolvableAddr, ResolvedAddr, ServerAddr};
+
+    fn plain(reason: String) -> NotConnected {
+        let spans = crate::text::parse_formatted(&reason);
+        (reason, spans)
+    }
+
+    #[cfg(feature = "online_mode")]
+    let account = if local {
+        Account::offline(&username())
+    } else {
+        match crate::client::auth::account().await {
+            Ok(account) => account,
+            Err(reason) if lan => {
+                log_warn!("net", "joining the LAN world without a session: {reason}");
+                let name = crate::gui::accountlist::active_username().unwrap_or_else(username);
+                Account::offline(&name)
+            }
+            Err(reason) => {
+                log_error!("net", "{reason}");
+                return Err(plain(reason));
+            }
+        }
+    };
+    #[cfg(not(feature = "online_mode"))]
+    let account = {
+        let _ = lan;
+        Account::offline(&username())
+    };
+
+    #[cfg(feature = "multiversion")]
+    if local {
+        crate::protocol::set_session(None);
+    } else if dial.is_none() {
+        crate::protocol::detect(address).await;
+    }
+
+    if local {
+        let target = ResolvedAddr {
+            server: ServerAddr {
+                host: "localhost".to_string(),
+                port: 0,
+            },
+            socket: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
+        };
+        return Ok(Prepared {
+            account,
+            target,
+            cookies: None,
+            bridged: false,
+        });
+    }
+
+    #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
+    if dial.is_none() {
+        let url = crate::platform::address::normalize(address);
+        match crate::eagler::prepare(&url, account.username()).await {
+            Ok(Some(target)) => {
+                return Ok(Prepared {
+                    account,
+                    target,
+                    cookies: None,
+                    bridged: true,
+                });
+            }
+            Ok(None) => {}
+            Err(e) => {
+                if let Some(refused) = e.downcast_ref::<crate::eagler::Refused>() {
+                    log_warn!("net", "{address} refused the login: {refused}");
+                    let status = crate::lang::trf!("client.status.refused", refused);
+                    return Err((status, refused.reason.clone()));
+                }
+                log_warn!("net", "could not reach {address}: {e}");
+                return Err(plain(crate::lang::trf!(
+                    "client.status.could_not_connect",
+                    e
+                )));
+            }
+        }
+    }
+
+    let (resolved, cookies) = match dial {
+        Some((server, cookies)) => (ResolvedAddr::new(server).await, Some(cookies)),
+        None => {
+            let name = crate::platform::address::normalize(address);
+            (ResolvableAddr::resolve(name).await, None)
+        }
+    };
+    match resolved {
+        Ok(target) => Ok(Prepared {
+            account,
+            target,
+            cookies,
+            bridged: false,
+        }),
+        Err(e) => {
+            log_warn!("net", "could not resolve {address}: {e}");
+            Err(plain(crate::gui::tooltip::translate(
+                "disconnect.genericReason",
+                &[crate::gui::tooltip::translate(
+                    "disconnect.unknownHost",
+                    &[],
+                )],
+            )))
+        }
+    }
 }
 
 fn arm_connection(
@@ -952,7 +1059,9 @@ async fn handle_event(
                 );
             }
         }
-        Event::Tick => tick::handle_tick(&bot, shared),
+        Event::Tick => {
+            tick::handle_tick(&bot, shared);
+        }
         Event::ReceiveChunk(_) => {}
         Event::Chat(m) => chat_recv::handle_chat(&bot, shared, m),
         Event::Death(packet) => {
@@ -1030,16 +1139,26 @@ fn reset_session_side_tables(blocking: bool) {
 }
 
 fn reset_side_tables(blocking: bool) {
+    fn clear<T: Default>(table: &crate::session::SideMutex<T>, blocking: bool) {
+        let guard = if blocking {
+            table.lock().ok()
+        } else {
+            table.try_lock().ok()
+        };
+        if let Some(mut guard) = guard {
+            *guard = T::default();
+        }
+    }
+
     azalea::registry::unknown::reset();
     crate::blockentities::transient_blocks::clear();
     crate::client::tracking::set_post_effects(Vec::new());
     #[cfg(feature = "seed_cracker")]
     crate::modules::seed_cracker::disconnected();
     crate::modules::sound_esp::disconnected();
+    crate::modules::locator_esp::disconnected();
     crate::modules::basefinder::disconnected();
     crate::modules::auto_totem::disconnected();
-    #[cfg(fight_log)]
-    crate::modules::fight_log::disconnected();
     crate::modules::message_aura::disconnected();
     #[cfg(feature = "click_gui")]
     crate::modules::locate::disconnected();
@@ -1056,50 +1175,29 @@ fn reset_side_tables(blocking: bool) {
     }
     worldsync::send_light(lighting::LightJob::Reset);
 
-    if blocking {
-        *current_world().lock().unwrap() = None;
-        anim_states().lock().unwrap().clear();
-        head_yaws().lock().unwrap().clear();
-        equipment().lock().unwrap().clear();
-        attributes().lock().unwrap().clear();
-    } else {
-        if let Ok(mut world) = current_world().try_lock() {
-            *world = None;
-        }
-        if let Ok(mut m) = anim_states().try_lock() {
-            m.clear();
-        }
-        if let Ok(mut m) = head_yaws().try_lock() {
-            m.clear();
-        }
-        if let Ok(mut m) = equipment().try_lock() {
-            m.clear();
-        }
-        if let Ok(mut m) = attributes().try_lock() {
-            m.clear();
-        }
-    }
+    clear(current_world(), blocking);
+    clear(anim_states(), blocking);
+    clear(head_yaws(), blocking);
+    clear(equipment(), blocking);
+    clear(attributes(), blocking);
     {
-        fn clear<T: Default>(map: &crate::session::SideMutex<T>) {
-            if let Ok(mut guard) = map.try_lock() {
-                *guard = T::default();
-            }
-        }
         use crate::client::tracking::{
-            add_entity_data, cart_lerps, entity_anims, leashes, meta_dirty, meta_index_18,
-            on_grounds, passengers, velocities,
+            add_entity_data, cart_lerps, displays, entity_anims, leashes, meta_dirty,
+            meta_index_18, on_grounds, passengers, velocities,
         };
-        clear(cart_lerps());
+        clear(cart_lerps(), false);
         crate::client::tracking::MINECART_IMPROVEMENTS
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        clear(entity_anims());
-        clear(meta_index_18());
-        clear(meta_dirty());
-        clear(on_grounds());
-        clear(velocities());
-        clear(add_entity_data());
-        clear(passengers());
-        clear(leashes());
+        crate::client::tracking::VANILLA_FEATURES.store(true, std::sync::atomic::Ordering::Relaxed);
+        clear(entity_anims(), false);
+        clear(displays(), false);
+        clear(meta_index_18(), false);
+        clear(meta_dirty(), false);
+        clear(on_grounds(), false);
+        clear(velocities(), false);
+        clear(add_entity_data(), false);
+        clear(passengers(), false);
+        clear(leashes(), false);
         crate::play::tracking_emitter::reset();
         crate::play::item_use::reset();
         crate::play::arrow_particles::reset();
@@ -1134,11 +1232,22 @@ pub(crate) fn request_disconnect() {
 
     let mut s = shared.lock().unwrap();
     s.disconnect_requested = true;
-    s.session_ended = true;
+    let live = !std::mem::replace(&mut s.session_ended, true);
+    azalea::connection::STOP_READING.store(true, std::sync::atomic::Ordering::Relaxed);
     s.transfer_unseen = false;
     let cancelled = s.transfer.take();
     s.clear_session(crate::lang::tr!("client.status.disconnected").to_string());
     drop(s);
+    LEFT.notify_waiters();
+    if busy() {
+        crate::diag::note_leaving();
+    }
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    if live {
+        azalea_protocol::connect::force_close_last_tcp();
+    }
+    #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+    let _ = live;
     if cancelled.is_some() {
         crate::platform::notify::disconnected(None);
     }
@@ -1179,6 +1288,7 @@ pub(crate) fn force_disconnect() -> bool {
     }
     crate::platform::notify::disconnected(notice.as_deref());
     crate::diag::set_watching(false);
+    crate::diag::note_bot_stopped();
     BOT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     BOT_STARTED.store(false, std::sync::atomic::Ordering::SeqCst);
     LEAKED_BOT_THREADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

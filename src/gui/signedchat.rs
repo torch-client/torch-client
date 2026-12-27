@@ -22,10 +22,9 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, shared: &SharedMutex) -> Option<Sc
 
     let cy = (ctx.vh / 2.0).floor();
     for (i, line) in BODY.get().split('\n').enumerate() {
-        let w = p.atlas.font.width_str(line);
-        p.text_plain(
+        p.text_centered(
             line,
-            ((ctx.vw - w) / 2.0).floor(),
+            ctx.vw / 2.0,
             cy - 40.0 + i as f32 * crate::text::LINE_HEIGHT,
             GREY,
             true,

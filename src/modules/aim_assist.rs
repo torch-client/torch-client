@@ -2,13 +2,13 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering::Relaxed};
 
 use azalea::Client;
-use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
-use azalea_core::position::Vec3 as AzVec3;
+use azalea_core::position::Vec3;
 use azalea_registry::builtin::EntityKind;
 
 use super::registry::{Id, aim_assist as setting};
 use super::{Edge, Phase, delay_ticks, store, turn};
 use crate::session::{SharedMutex, SharedState};
+use crate::util::combat::clear;
 use crate::util::mth::wrap_degrees;
 use crate::util::offset_f32 as offset;
 
@@ -115,7 +115,7 @@ fn pick(s: &SharedState, eye: [f64; 3], range: f32, fov: f32, held: i32) -> Opti
     let mut consider = |id: i32, core: Core| {
         let to = offset(eye, core.centre());
         let dist_sq = to[0] * to[0] + to[1] * to[1] + to[2] * to[2];
-        if dist_sq > range_sq || dist_sq < f32::EPSILON {
+        if !dist_sq.is_finite() || dist_sq > range_sq || dist_sq < f32::EPSILON {
             return;
         }
         let cos = (forward[0] * to[0] + forward[1] * to[1] + forward[2] * to[2]) / dist_sq.sqrt();
@@ -164,23 +164,8 @@ pub(super) fn visible(bot: &Client, eye: [f64; 3], point: [f64; 3]) -> bool {
     let Ok(world) = bot.world() else {
         return false;
     };
-    let vec = |p: [f64; 3]| AzVec3 {
-        x: p[0],
-        y: p[1],
-        z: p[2],
-    };
-    let hit = clip(
-        &world.read().chunks,
-        ClipContext {
-            from: vec(eye),
-            to: vec(point),
-            block_shape_type: BlockShapeType::Collider,
-            fluid_pick_type: FluidPickType::None,
-            held_item: azalea_registry::builtin::ItemKind::Air,
-            entity: None,
-        },
-    );
-    hit.miss
+    let vec = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+    clear(&world.read().chunks, vec(eye), vec(point))
 }
 
 pub fn nudge(s: &SharedState, yaw: f32, pitch: f32, dt: f32, hand: (f32, f32)) -> (f32, f32) {
@@ -324,16 +309,18 @@ impl Flat {
 }
 
 fn target_core(s: &SharedState, id: i32, partial: f32) -> Option<Core> {
-    if let Some(p) = s.session.other_players.iter().find(|p| p.id == id) {
-        return Some(player_core(p.anim.position(partial), p.discrete));
-    }
-    let e = s.session.entities.iter().find(|e| e.id == id)?;
-    Some(Core::around(
-        e.position(partial),
-        e.bounding_box_width(),
-        e.bounding_box_height(),
-        e.eye_height(),
-    ))
+    let core = if let Some(p) = s.session.other_players.iter().find(|p| p.id == id) {
+        player_core(p.anim.position(partial), p.discrete)
+    } else {
+        let e = s.session.entities.iter().find(|e| e.id == id)?;
+        Core::around(
+            e.position(partial),
+            e.bounding_box_width(),
+            e.bounding_box_height(),
+            e.eye_height(),
+        )
+    };
+    core.centre().iter().all(|v| v.is_finite()).then_some(core)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

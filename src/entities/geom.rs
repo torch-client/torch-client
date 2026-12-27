@@ -4,6 +4,8 @@ use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 
 use super::quads::QuadMesh;
+use super::state::EntityState;
+use crate::util::mth::DEG_TO_RAD;
 
 pub use crate::blocks::direction::{Direction, Faces};
 
@@ -19,14 +21,6 @@ impl Grow {
 
     pub const fn extend(self, factor: f32) -> Grow {
         Grow(self.0 + factor, self.1 + factor, self.2 + factor)
-    }
-
-    #[allow(
-        dead_code,
-        reason = "CubeDeformation.extend(x, y, z), kept so the builder matches the Java one to one"
-    )]
-    pub const fn extend_xyz(self, x: f32, y: f32, z: f32) -> Grow {
-        Grow(self.0 + x, self.1 + y, self.2 + z)
     }
 }
 
@@ -323,6 +317,10 @@ impl PartDef {
         &mut self.children[last].1
     }
 
+    pub fn graft(&mut self, name: &str, mesh: MeshDef) {
+        self.children.push((name.to_string(), mesh.root));
+    }
+
     pub fn part(
         &mut self,
         name: &str,
@@ -356,24 +354,37 @@ impl PartDef {
         )
     }
 
-    #[allow(dead_code, reason = "PartDefinition methods no ported model needs yet")]
-    pub fn child_def(&mut self, name: &str, mut child: PartDef) -> &mut PartDef {
-        if let Some(idx) = self.children.iter().position(|(n, _)| n == name) {
-            let (_, previous) = self.children.remove(idx);
-            for (n, node) in previous.children {
-                if !child.children.iter().any(|(existing, _)| *existing == n) {
-                    child.children.push((n, node));
-                }
-            }
-        }
-        self.children.push((name.to_string(), child));
-        let last = self.children.len() - 1;
-        &mut self.children[last].1
+    pub fn part_mirror(
+        &mut self,
+        name: &str,
+        tex: (i32, i32),
+        b: [f32; 6],
+        grow: Grow,
+        pose: PartPose,
+    ) -> &mut PartDef {
+        self.child(
+            name,
+            CubeList::new()
+                .mirror()
+                .tex_offs(tex.0, tex.1)
+                .add_box_grow(b[0], b[1], b[2], b[3], b[4], b[5], grow),
+            pose,
+        )
     }
 
-    #[allow(dead_code, reason = "PartDefinition methods no ported model needs yet")]
-    pub fn detached(pose: PartPose) -> PartDef {
-        PartDef::new(Vec::new(), pose)
+    pub fn legs(&mut self, right: CubeList, left: CubeList, x: [f32; 2], y: f32, z: [f32; 2]) {
+        self.child(
+            "right_hind_leg",
+            right.clone(),
+            PartPose::offset(x[0], y, z[0]),
+        );
+        self.child(
+            "left_hind_leg",
+            left.clone(),
+            PartPose::offset(x[1], y, z[0]),
+        );
+        self.child("right_front_leg", right, PartPose::offset(x[0], y, z[1]));
+        self.child("left_front_leg", left, PartPose::offset(x[1], y, z[1]));
     }
 
     pub fn get(&mut self, path: &str) -> &mut PartDef {
@@ -433,15 +444,13 @@ impl PartDef {
         self
     }
 
-    #[allow(dead_code, reason = "PartDefinition methods no ported model needs yet")]
-    pub fn inflate(&mut self, grow: f32) -> &mut PartDef {
-        for cube in &mut self.cubes {
-            cube.grow = cube.grow.extend(grow);
+    fn retain_cubes(&mut self, keep: fn(&str) -> bool) {
+        for (name, child) in &mut self.children {
+            if !keep(name) {
+                child.cubes.clear();
+            }
+            child.retain_cubes(keep);
         }
-        for (_, child) in &mut self.children {
-            child.inflate(grow);
-        }
-        self
     }
 }
 
@@ -467,6 +476,16 @@ impl MeshDef {
 
     pub fn transformed(mut self, f: impl FnOnce(PartPose) -> PartPose) -> MeshDef {
         self.root.pose = f(self.root.pose);
+        self
+    }
+
+    pub fn scaling(self, factor: f32) -> MeshDef {
+        let y_offset = 24.016 * (1.0 - factor);
+        self.transformed(|pose| pose.scaled(factor).translated(0.0, y_offset, 0.0))
+    }
+
+    pub fn retain(mut self, keep: fn(&str) -> bool) -> MeshDef {
+        self.root.retain_cubes(keep);
         self
     }
 }
@@ -564,6 +583,12 @@ impl PartState {
         self.z_rot = z_rot;
     }
 
+    #[inline]
+    pub fn look(&mut self, st: &EntityState) {
+        self.x_rot = st.x_rot * DEG_TO_RAD;
+        self.y_rot = st.y_rot * DEG_TO_RAD;
+    }
+
     pub fn offset_pos(&mut self, x: f32, y: f32, z: f32) {
         self.x += x;
         self.y += y;
@@ -646,11 +671,6 @@ pub struct PosedPart {
 pub struct BakedModel {
     pub parts: Vec<BakedPart>,
     lookup: HashMap<String, PartId>,
-    #[allow(
-        dead_code,
-        reason = "LayerDefinition's declared texture size, carried for the models that will scale UVs by it"
-    )]
-    pub tex_size: [u32; 2],
 }
 
 impl BakedModel {
@@ -721,7 +741,6 @@ pub fn bake(layer: &LayerDef) -> BakedModel {
     let mut model = BakedModel {
         parts: Vec::new(),
         lookup: HashMap::new(),
-        tex_size: [layer.tex_w, layer.tex_h],
     };
     let root = bake_part(
         &mut model,

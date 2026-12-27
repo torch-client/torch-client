@@ -119,16 +119,10 @@ pub(super) fn tokenize(text: &str) -> Vec<Token> {
             }
         } else {
             let two: String = chars[at..(at + 2).min(chars.len())].iter().collect();
-            let op = match two.as_str() {
-                "||" => Some("||"),
-                "&&" => Some("&&"),
-                "==" => Some("=="),
-                "!=" => Some("!="),
-                "<=" => Some("<="),
-                ">=" => Some(">="),
-                _ => None,
-            };
-            if let Some(op) = op {
+            if let Some(op) = ["||", "&&", "==", "!=", "<=", ">="]
+                .into_iter()
+                .find(|op| *op == two)
+            {
                 tokens.push(Token::Op(op));
                 at += 2;
                 continue;

@@ -30,7 +30,7 @@ pub fn register(registry: &mut BeRegistry) {
         BeSpec::model(
             "conduit_cage",
             active_key,
-            cage_layer,
+            |_| models::conduit_cage(),
             cage_texture,
             no_anim,
         )
@@ -56,8 +56,14 @@ pub fn register(registry: &mut BeRegistry) {
     );
     registry.add(
         BlockEntityKind::Conduit,
-        BeSpec::model("conduit_eye", eye_key, eye_layer, eye_texture, no_anim)
-            .with_transform(eye_transform),
+        BeSpec::model(
+            "conduit_eye",
+            eye_key,
+            |_| models::conduit_eye(),
+            eye_texture,
+            no_anim,
+        )
+        .with_transform(eye_transform),
     );
 }
 
@@ -110,16 +116,8 @@ fn shell_layer(_st: &BeState) -> LayerDef {
     models::conduit_shell()
 }
 
-fn cage_layer(_st: &BeState) -> LayerDef {
-    models::conduit_cage()
-}
-
 fn wind_layer(_st: &BeState) -> LayerDef {
     models::conduit_wind()
-}
-
-fn eye_layer(_st: &BeState) -> LayerDef {
-    models::conduit_eye()
 }
 
 fn shell_texture(_st: &BeState) -> String {

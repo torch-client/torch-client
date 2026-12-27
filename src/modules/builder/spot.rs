@@ -11,7 +11,7 @@ use super::fly::HOVER_LIFT;
 use super::plan::{Job, Plan, dist2, holds};
 use super::rules::{self, Stock};
 use crate::blocks::state_is_air;
-use crate::modules::auto_mine::shared::{EYE, REACH, aim_at};
+use crate::modules::auto_mine::shared::{EYE, REACH, aim_at, eye_d2};
 use crate::modules::place::Click;
 use crate::platform::time::Instant;
 
@@ -75,12 +75,7 @@ pub(super) fn spot_cells(cell: BlockPos, feet: BlockPos, job: Job) -> Vec<BlockP
                     f64::from(p.y) + EYE,
                     f64::from(p.z) + 0.5,
                 ];
-                let c = [
-                    f64::from(cell.x) + 0.5,
-                    f64::from(cell.y) + 0.5,
-                    f64::from(cell.z) + 0.5,
-                ];
-                if (0..3).map(|i| (eye[i] - c[i]).powi(2)).sum::<f64>() <= limit {
+                if eye_d2(cell, eye) <= limit {
                     out.push(p);
                 }
             }

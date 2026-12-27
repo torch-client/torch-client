@@ -1,45 +1,27 @@
-#import bevy_pbr::mesh_functions
-#import bevy_pbr::mesh_view_bindings::view
-#ifdef DISTANCE_FOG
-#import bevy_pbr::mesh_view_bindings::fog
+#ifdef BUILTIN_SHADERS
+#import bevy_pbr::mesh_view_bindings::{view, globals}
+#else
+#import client::scene_view::{view, globals}
 #endif
-#import bevy_pbr::view_transformations::position_world_to_clip
 
 #ifdef FANCY_SHADERS
 #import bevy_pbr::mesh_view_bindings::lights
 #import bevy_pbr::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT
-#import bevy_pbr::shadows
+#import bevy_pbr::shadows::fetch_directional_shadow
 #endif
 
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping::tone_mapping
-#endif
-
-#import client::vanilla_fog::{srgb_encode, srgb_decode}
-#ifdef DISTANCE_FOG
-#import client::vanilla_fog::vanilla_fog
-#endif
+#import client::entity_common::{
+    instances, frame, entity_texture, entity_sampler, entity_position, entity_normal,
+}
+#import client::vanilla_fog::{srgb_encode, srgb_decode, vanilla_fog_of}
 
 const MINECRAFT_LIGHT_POWER: f32 = 0.6;
 const MINECRAFT_AMBIENT_LIGHT: f32 = 0.4;
 
 const MODE_CARDINAL: u32 = 0u;
-const MODE_FLAT: u32 = 1u;
 const MODE_EMISSIVE: u32 = 2u;
 const MODE_TEXT: u32 = 3u;
 const MODE_OUTLINE: u32 = 4u;
-
-struct Params {
-    tint: vec4<f32>,
-    light: vec4<f32>,
-    light0: vec4<f32>,
-    light1: vec4<f32>,
-    light_floor: vec4<f32>,
-    light_block: vec4<f32>,
-    light_sky: vec4<f32>,
-    glint: vec4<f32>,
-    mode: u32,
-};
 
 #ifdef FANCY_SHADERS
 const SUN_GAIN: f32 = 1.60;
@@ -49,18 +31,10 @@ const AMBIENT_SHADE_MIX: f32 = 0.55;
 const GROUND_TINT: vec3<f32> = vec3(0.85, 0.80, 0.68);
 #endif
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var entity_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var entity_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> params: Params;
-
 #ifdef ENTITY_GLINT
 #import client::glint::add_glint
-@group(#{MATERIAL_BIND_GROUP}) @binding(3) var glint_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4) var glint_sampler: sampler;
-#endif
-
-#ifdef VERTEX_LIGHT
-@group(#{MATERIAL_BIND_GROUP}) @binding(5) var lightmap_texture: texture_2d<f32>;
+@group(#{TEXTURE_GROUP}) @binding(2) var glint_texture: texture_2d<f32>;
+@group(#{TEXTURE_GROUP}) @binding(3) var glint_sampler: sampler;
 #endif
 
 struct Vertex {
@@ -73,18 +47,16 @@ struct Vertex {
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) world_position: vec4<f32>,
+    @location(0) rel: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
     @location(3) accum: vec2<f32>,
+    @location(4) @interpolate(flat) light: vec4<f32>,
+    @location(5) @interpolate(flat) glint_overlay: vec4<f32>,
+    @location(6) @interpolate(flat) bits: vec2<u32>,
 #ifdef FANCY_SHADERS
-    @location(4) world_normal: vec3<f32>,
-#endif
-#ifdef VERTEX_LIGHT
-    @location(5) light: vec3<f32>,
-#ifdef FANCY_SHADERS
-    @location(6) light_sky: vec3<f32>,
-#endif
+    @location(7) world_normal: vec3<f32>,
+    @location(8) @interpolate(flat) instance: u32,
 #endif
 };
 
@@ -99,10 +71,10 @@ fn mix_light_separate(light: vec2<f32>) -> f32 {
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
-    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    out.world_position =
-        mesh_functions::mesh_position_local_to_world(world_from_local, vec4(vertex.position, 1.0));
-    out.clip_position = position_world_to_clip(out.world_position.xyz);
+    let index = vertex.instance_index;
+    let position = entity_position(index, vertex.position);
+    out.rel = position - view.world_position;
+    out.clip_position = view.clip_from_world * vec4(position, 1.0);
 #ifdef SEE_THROUGH
     out.clip_position.z = out.clip_position.w * bitcast<f32>(#{HAND_BAND_FLOOR_BITS}u);
 #endif
@@ -111,41 +83,44 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
     out.uv = vertex.uv;
 
-    let normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
-    out.color = vertex.color;
-    if params.mode == MODE_CARDINAL {
-        let light = vec2(dot(params.light0.xyz, normal), dot(params.light1.xyz, normal));
+    out.light = instances[index].light;
+    out.glint_overlay = instances[index].glint_overlay;
+    let bits = instances[index].bits;
+    out.bits = bits.xy;
+    let tint = instances[index].tint;
+    out.color = vertex.color * tint;
+#ifdef FANCY_SHADERS
+    out.world_normal = entity_normal(index, vertex.normal);
+    out.instance = index;
+#endif
+    if bits.x == MODE_CARDINAL {
+#ifdef FANCY_SHADERS
+        let normal = out.world_normal;
+#else
+        let normal = entity_normal(index, vertex.normal);
+#endif
+        let pair = 2u * bits.z;
+        let light = vec2(dot(frame.diffuse[pair].xyz, normal), dot(frame.diffuse[pair + 1u].xyz, normal));
         out.accum = vec2(mix_light_separate(light), mix_light_separate(-light));
-    } else if params.mode == MODE_TEXT {
+    } else if bits.x == MODE_TEXT {
         out.accum = vec2(1.0, 1.0);
-        out.color = vertex.color;
+    } else if bits.x == MODE_OUTLINE {
+        out.accum = vec2(1.0, 1.0);
+        out.color = vec4(tint.rgb, 1.0);
     } else {
         out.accum = vec2(vertex.color.a, vertex.color.a);
-        out.color = vec4(vertex.color.rgb, 1.0);
+        out.color = vec4(vertex.color.rgb, 1.0) * tint;
     }
-#ifdef FANCY_SHADERS
-    out.world_normal = normal;
-#endif
-#ifdef VERTEX_LIGHT
-    let light_code = u32(max(round(length(vertex.normal)), 1.0)) - 1u;
-    let levels = vec2<i32>(i32((light_code >> 4u) & 15u), i32(light_code & 15u));
-#ifdef FANCY_SHADERS
-    let floor_light = textureLoad(lightmap_texture, vec2<i32>(0, 0), 0).rgb;
-    let block_light =
-        max(textureLoad(lightmap_texture, vec2<i32>(levels.x, 0), 0).rgb - floor_light, vec3(0.0));
-    out.light = floor_light + block_light * BLOCK_GAIN;
-    out.light_sky =
-        max(textureLoad(lightmap_texture, vec2<i32>(0, levels.y), 0).rgb - floor_light, vec3(0.0));
-#else
-    out.light = textureLoad(lightmap_texture, levels, 0).rgb;
-#endif
-#endif
     return out;
 }
 
 #ifdef FANCY_SHADERS
 fn lighting(in: VertexOutput, is_front: bool, shade: f32) -> vec3<f32> {
     let n = normalize(select(-in.world_normal, in.world_normal, is_front));
+
+    let world_position = vec4(in.rel + view.world_position, 1.0);
+    let light_floor = instances[in.instance].light_floor.rgb;
+    let light_block = instances[in.instance].light_block.rgb;
 
     var sun_visibility = 0.0;
     var sun_color = vec3(0.0);
@@ -161,21 +136,16 @@ fn lighting(in: VertexOutput, is_front: bool, shade: f32) -> vec3<f32> {
                     view.view_from_world[1].z,
                     view.view_from_world[2].z,
                     view.view_from_world[3].z,
-                ), in.world_position);
-                shadow = shadows::fetch_directional_shadow(
-                    0u, in.world_position, n, view_z, in.clip_position.xy);
+                ), world_position);
+                shadow = fetch_directional_shadow(
+                    0u, world_position, n, view_z, in.clip_position.xy);
             }
             sun_visibility = n_o_l * shadow;
         }
     }
 
-#ifdef VERTEX_LIGHT
-    let sky = in.light_sky;
-    let base = in.light;
-#else
-    let sky = params.light_sky.rgb;
-    let base = params.light_floor.rgb + params.light_block.rgb * BLOCK_GAIN;
-#endif
+    let sky = instances[in.instance].light_sky.rgb;
+    let base = light_floor + light_block * BLOCK_GAIN;
     let hemisphere = mix(GROUND_TINT, lights.ambient_color.rgb, n.y * 0.5 + 0.5);
     let ambient = sky * AMBIENT_GAIN * hemisphere * mix(1.0, shade, AMBIENT_SHADE_MIX);
     let direct = sky * SUN_GAIN * sun_color * sun_visibility;
@@ -188,51 +158,40 @@ fn lighting(in: VertexOutput, is_front: bool, shade: f32) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     var color = textureSampleLevel(entity_texture, entity_sampler, in.uv, 0.0);
-    if params.mode == MODE_OUTLINE {
+    if in.bits.x == MODE_OUTLINE {
         if color.a == 0.0 {
             discard;
         }
-        return vec4(params.tint.rgb, 1.0);
+        return in.color;
     }
-    if color.a < params.light.a {
+    let tested = select(color.a, color.a * in.color.a, in.bits.x == MODE_TEXT);
+    if tested < in.light.a {
         discard;
     }
     let shade = select(in.accum.y, in.accum.x, is_front);
-    color = color * in.color * params.tint;
+    color = color * in.color;
 #ifndef FANCY_SHADERS
     color = vec4(color.rgb * shade, color.a);
 #endif
-    if params.light1.w < 1.0 {
-        let overlay_color = mix(vec3(1.0, 0.0, 0.0), vec3(1.0), params.light0.w);
-        let mixed_srgb = mix(overlay_color, srgb_encode(color.rgb), params.light1.w);
+    if in.glint_overlay.w < 1.0 {
+        let overlay_color = mix(vec3(1.0, 0.0, 0.0), vec3(1.0), f32(in.bits.y));
+        let mixed_srgb = mix(overlay_color, srgb_encode(color.rgb), in.glint_overlay.w);
         color = vec4(srgb_decode(mixed_srgb), color.a);
     }
-    if params.mode != MODE_EMISSIVE {
+    if in.bits.x != MODE_EMISSIVE {
 #ifdef FANCY_SHADERS
         color = vec4(color.rgb * lighting(in, is_front, shade), color.a);
 #else
-#ifdef VERTEX_LIGHT
-        color = vec4(color.rgb * in.light, color.a);
-#else
-        color = vec4(color.rgb * params.light.rgb, color.a);
-#endif
+        color = vec4(color.rgb * in.light.rgb, color.a);
 #endif
     }
 #ifdef ENTITY_GLINT
     color = vec4(
-        add_glint(color.rgb, in.uv, params.glint.xy, params.glint.z, glint_texture, glint_sampler),
-        max(color.a, params.glint.z),
+        add_glint(
+            color.rgb, in.uv, in.glint_overlay.xy, in.glint_overlay.z, globals.time, glint_texture, glint_sampler,
+        ),
+        max(color.a, in.glint_overlay.z),
     );
 #endif
-#ifdef DISTANCE_FOG
-    if fog.mode != 0u {
-        color = vanilla_fog(color, in.world_position.xyz - view.world_position);
-    }
-#endif
-#ifdef TONEMAP_IN_SHADER
-#ifndef TONEMAP_METHOD_NONE
-    color = tone_mapping(color, view.color_grading);
-#endif
-#endif
-    return color;
+    return vanilla_fog_of(color, in.rel, frame.fog_color, frame.fog_ramps.xy, frame.fog_ramps.zw);
 }

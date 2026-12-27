@@ -2,11 +2,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::gui::menu;
-use crate::gui::options::{
-    SCROLLBAR_GAP, SCROLLBAR_W, draw_scrollbar, row_visible, scroll_input, scroll_masked,
+use crate::gui::options::{SCROLLBAR_W, draw_scrollbar, row_visible, scroll_input, scroll_masked};
+use crate::gui::packlist::{
+    Action, BAR_ROW_W, HEADER_H, HOVER_FILL, ICON, LAYOUT, LIST_GAP, LIST_W, PADDING, RELOAD,
+    ROW_H, ROW_W, SEARCH_H, SEARCH_MAX_LEN, SEARCH_Y, Search, TEXT_W, TITLE_Y, control, decorate,
+    entry_text, header,
 };
 use crate::gui::painter::Painter;
-use crate::gui::ping::IconPixels;
+use crate::gui::ping::{self, IconPixels};
 use crate::gui::tooltip::{label, translate};
 use crate::gui::widgets::{
     Button, FOOTER_GAP, FOOTER_W, HeaderFooter, TextBox, WIDGET_HEIGHT, centered_row_x,
@@ -16,24 +19,6 @@ use crate::singleplayer::backed::{Control, is_backed};
 use crate::text::{LINE_HEIGHT, Span, Style};
 
 use super::hover_tooltip;
-
-const TITLE_Y: f32 = 4.0;
-const SEARCH_Y: f32 = TITLE_Y + LINE_HEIGHT + 4.0 + LINE_HEIGHT + 4.0;
-const SEARCH_H: f32 = 15.0;
-const LAYOUT: HeaderFooter = HeaderFooter::new(SEARCH_Y + SEARCH_H + 4.0, HeaderFooter::DEFAULT_H);
-const LIST_W: f32 = 200.0;
-const LIST_GAP: f32 = 15.0;
-const SEARCH_MAX_LEN: usize = 32;
-const ROW_H: f32 = 36.0;
-const LIST_HEADER_H: f32 = 13.0;
-const ROW_W: f32 = LIST_W - 4.0;
-const PADDING: f32 = 2.0;
-const ICON: f32 = 32.0;
-const TEXT_W: f32 = 157.0;
-const BAR_ROW_W: f32 = LIST_W - SCROLLBAR_W - SCROLLBAR_GAP;
-const HOVER_FILL: u32 = 0xA090_9090;
-const GRAY: u32 = crate::text::GRAY;
-const RELOAD: &str = "R";
 
 const CONFIRM_COLUMN_SPACING: f32 = 10.0;
 const CONFIRM_ROW_SPACING: f32 = 20.0;
@@ -104,29 +89,9 @@ impl Pack {
     }
 }
 
-fn decorate(mut description: Vec<Span>, source: &str) -> Vec<Span> {
-    for span in &mut description {
-        if span.style.color == Style::default().color {
-            span.style.color = GRAY;
-        }
-    }
-    description.push(Span::colored(
-        format!(" ({})", translate(source, &[])),
-        GRAY,
-    ));
-    description
-}
-
 enum Prompt {
     Warning,
     Details,
-}
-
-enum Action {
-    Select(usize),
-    Unselect(usize),
-    Up(usize),
-    Down(usize),
 }
 
 #[derive(Default)]
@@ -348,12 +313,11 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         (ctx.vw / 2.0 + LIST_GAP).floor(),
     ];
 
-    let needle = packs.search.text.to_lowercase();
-    let blank = needle.trim().is_empty();
+    let search = Search::of(&packs.search);
     let shown = |list: &[usize]| -> Vec<usize> {
         list.iter()
             .copied()
-            .filter(|&i| blank || packs.packs[i].haystack.contains(&needle))
+            .filter(|&i| search.matches(&packs.packs[i].haystack))
             .collect()
     };
     let lists = [shown(&packs.available), shown(&packs.selected)];
@@ -366,7 +330,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let mut unsupported = false;
     for (side, left) in lefts.into_iter().enumerate() {
         let list = &lists[side];
-        let content_h = LIST_HEADER_H + list.len() as f32 * ROW_H;
+        let content_h = HEADER_H + list.len() as f32 * ROW_H;
         let rect = (left, list_y, list_w, list_h);
         let input = scroll_masked(
             &mut packs.scroll[side],
@@ -380,20 +344,20 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         let list_ctx = ctx.with_input(&input);
         let clip = p.push_clip(left, list_y, list_w, list_h);
         let top = (list_y - packs.scroll[side]).floor();
-        list_header(p, titles[side], left, top, list_w);
+        header(p, titles[side], left, top, list_w);
 
         let row_x = left + (list_w - row_w) / 2.0;
         let text_w =
             list_w - (LIST_W - TEXT_W) - if content_h > list_h { SCROLLBAR_W } else { 0.0 };
         for (slot, &index) in list.iter().enumerate() {
-            let y = top + LIST_HEADER_H + slot as f32 * ROW_H;
+            let y = top + HEADER_H + slot as f32 * ROW_H;
             if !row_visible(y, ROW_H, list_y, list_h) {
                 continue;
             }
             let (cx, cy) = (row_x + PADDING, y + PADDING);
             let pack = &packs.packs[index];
             draw_icon(p, pack, cx, cy);
-            entry_text(p, &pack.title, &pack.description, cx, cy, text_w);
+            entry_text(p, &pack.title, &pack.description, cx, cy, text_w, text_w);
             if index == VANILLA || !list_ctx.hovering(row_x, y, row_w, ROW_H) {
                 continue;
             }
@@ -650,49 +614,6 @@ fn draw_icon(p: &mut Painter, pack: &Pack, x: f32, y: f32) {
     let slot = pack
         .icon
         .as_ref()
-        .and_then(|pixels| crate::gui::ping::ensure_icon(&key, pixels));
-    match slot.and_then(|slot| p.atlas.server_icon(slot)) {
-        Some(region) => p.region(region, x, y, ICON, ICON),
-        None => p.sprite("unknown_pack", x, y, ICON, ICON),
-    }
-}
-
-fn list_header(p: &mut Painter, title: &str, left: f32, top: f32, list_w: f32) {
-    let spans = [Span {
-        text: title.to_owned(),
-        style: Style {
-            bold: true,
-            underline: true,
-            ..Style::colored(0xFF_FFFF)
-        },
-    }];
-    let w = p.atlas.font.width(&spans);
-    p.text(
-        &spans,
-        (left + (list_w - w) / 2.0).floor(),
-        top + (LIST_HEADER_H - LINE_HEIGHT) / 2.0 + 1.0,
-        true,
-    );
-}
-
-fn entry_text(p: &mut Painter, title: &str, description: &[Span], cx: f32, cy: f32, w: f32) {
-    let x = cx + ICON + PADDING;
-    let title = p
-        .atlas
-        .font
-        .trim_to_width(&[Span::colored(title, 0xFF_FFFF)], w);
-    p.text(&title, x, cy + 1.0, true);
-    let lines = p.atlas.font.wrap(description, w);
-    for (i, line) in lines.iter().take(2).enumerate() {
-        p.text(line, x, cy + 12.0 + i as f32 * LINE_HEIGHT, true);
-    }
-}
-
-fn control(p: &mut Painter, name: &str, highlighted: bool, x: f32, y: f32) {
-    let sprite = if highlighted {
-        format!("transferable_list/{name}_highlighted")
-    } else {
-        format!("transferable_list/{name}")
-    };
-    p.sprite(&sprite, x, y, ICON, ICON);
+        .and_then(|pixels| ping::ensure_icon(&key, pixels));
+    ping::draw_icon(p, slot, "unknown_pack", x, y);
 }

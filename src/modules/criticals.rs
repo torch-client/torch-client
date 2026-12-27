@@ -68,6 +68,10 @@ impl Hops {
         &self.heights[..self.len]
     }
 
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.len = self.len.min(len.max(1));
+    }
+
     pub fn top(&self) -> f64 {
         self.heights[self.len - 1]
     }

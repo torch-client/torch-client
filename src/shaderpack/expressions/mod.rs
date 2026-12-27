@@ -14,27 +14,21 @@ pub(crate) enum Resolved {
     Constant(f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CustomType {
-    Float,
-    Int,
-    Bool,
-    Vec2,
-    Vec3,
-    Vec4,
+crate::util::indexed_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum CustomType {
+        Float,
+        Int,
+        Bool,
+        Vec2,
+        Vec3,
+        Vec4,
+    }
 }
 
 impl CustomType {
     fn parse(name: &str) -> Option<CustomType> {
-        match name {
-            "float" => Some(CustomType::Float),
-            "int" => Some(CustomType::Int),
-            "bool" => Some(CustomType::Bool),
-            "vec2" => Some(CustomType::Vec2),
-            "vec3" => Some(CustomType::Vec3),
-            "vec4" => Some(CustomType::Vec4),
-            _ => None,
-        }
+        CustomType::ALL.into_iter().find(|ty| ty.glsl() == name)
     }
 
     pub(crate) fn components(self) -> usize {

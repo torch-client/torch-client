@@ -2,31 +2,16 @@ use azalea::Client;
 
 use super::turn::{self, Shape};
 use super::{
-    aim_assist, auto_anchor, auto_bow, auto_cart, auto_mace, auto_mine, auto_spear, auto_totem,
-    auto_walk, auto_web, auto_wind_charge, builder, crystal_aura, crystal_macro, elytra_fly,
-    escape_web, farmer, kill_aura, ore_miner, pathfinder, pearl_catch, safe_anchor, scaffold,
-    sneak, sprint_reset, villager_roller,
+    aim_assist, anti_afk, auto_anchor, auto_bow, auto_cart, auto_dodge, auto_dtap, auto_mace,
+    auto_mine, auto_potion, auto_shield, auto_totem, auto_w_tap, auto_walk, auto_web,
+    auto_wind_charge, builder, crystal_aura, crystal_macro, elytra_fly, escape_web, farmer, hands,
+    kill_aura, ore_miner, pathfinder, pearl_catch, safe_anchor, scaffold, sneak, spacing,
+    spear_kill, sprint_reset, villager_roller,
 };
 use crate::session::{SharedMutex, SharedState};
 
 pub fn shapes_look() -> bool {
-    aim_assist::enabled()
-        || auto_mine::enabled()
-        || auto_mace::drives_camera()
-        || kill_aura::drives_camera()
-        || auto_bow::drives_camera()
-        || safe_anchor::drives_camera()
-        || auto_cart::drives_camera()
-        || auto_web::drives_camera()
-        || auto_wind_charge::drives_camera()
-        || pearl_catch::drives_camera()
-        || escape_web::drives_camera()
-        || pathfinder::drives_camera()
-        || ore_miner::drives_camera()
-        || builder::drives_camera()
-        || farmer::drives_camera()
-        || villager_roller::drives_camera()
-        || elytra_fly::drives_camera()
+    aim_assist::enabled() || drives_look()
 }
 
 pub fn drives_look() -> bool {
@@ -39,6 +24,7 @@ pub fn drives_look() -> bool {
         || auto_web::drives_camera()
         || auto_wind_charge::drives_camera()
         || pearl_catch::drives_camera()
+        || auto_potion::drives_camera()
         || escape_web::drives_camera()
         || pathfinder::drives_camera()
         || ore_miner::drives_camera()
@@ -90,6 +76,11 @@ pub fn look_delta(
             Shape::Capped,
         ),
         (
+            auto_potion::drives_camera(),
+            s.session.auto_potion,
+            Shape::Capped,
+        ),
+        (
             escape_web::drives_camera(),
             s.session.escape_web,
             Shape::Capped,
@@ -128,7 +119,7 @@ pub fn look_delta(
         hand
     };
     let d = aims.into_iter().fold(d, |d, (on, aim, shape)| match aim {
-        Some(a) if on => turn::look_toward_by(s, yaw, pitch, dt, d, a.aim, a.turn, shape),
+        Some(a) if on => turn::look_toward(s, yaw, pitch, dt, d, a.aim, a.turn, shape),
         _ => d,
     });
     let d = if elytra_fly::drives_camera() {
@@ -185,19 +176,50 @@ pub fn sent_look(
     pitch: f32,
     flags: u8,
 ) -> (f32, f32, u8) {
-    let (yaw, pitch, mut flags) = sent_look_aims(bot, shared, yaw, pitch, flags);
+    let (yaw, pitch, hand) = sent_look_aims(bot, shared, yaw, pitch, flags);
+    let held = flags;
+    let hand = hand | anti_afk::keys();
+    let mut flags = hand;
+    if spacing::enabled() {
+        flags = spacing::keys(bot, shared, yaw, held, flags);
+    }
+    if sprint_reset::enabled() {
+        flags = sprint_reset::keys(bot, shared, yaw, flags);
+    }
+    flags = auto_w_tap::keys(bot, flags);
+    if auto_dodge::enabled()
+        && let Some(keys) = auto_dodge::keys(bot, shared, yaw, hand)
+    {
+        flags = keys;
+    }
     if auto_cart::standing() || auto_totem::standing() {
         use crate::session::{
             MOVE_BACK, MOVE_FORWARD, MOVE_JUMP, MOVE_LEFT, MOVE_RIGHT, MOVE_SPRINT,
         };
         flags &= !(MOVE_FORWARD | MOVE_BACK | MOVE_LEFT | MOVE_RIGHT | MOVE_JUMP | MOVE_SPRINT);
     }
-    if sprint_reset::enabled() {
-        (yaw, pitch, sprint_reset::keys(bot, shared, yaw, flags))
-    } else {
-        (yaw, pitch, flags)
-    }
+    (yaw, pitch, flags)
 }
+
+type Steer = fn(&Client, f32, f32, u8) -> Option<(f32, f32, u8)>;
+
+const STEERS: [(fn() -> bool, Steer); 15] = [
+    (auto_potion::enabled, auto_potion::steer),
+    (auto_shield::enabled, auto_shield::steer),
+    (auto_dodge::enabled, auto_dodge::steer),
+    (auto_wind_charge::enabled, auto_wind_charge::steer),
+    (pearl_catch::enabled, pearl_catch::steer),
+    (escape_web::enabled, escape_web::steer),
+    (auto_dtap::enabled, auto_dtap::steer),
+    (crystal_aura::enabled, crystal_aura::steer),
+    (auto_anchor::enabled, auto_anchor::steer),
+    (auto_cart::enabled, auto_cart::steer),
+    (safe_anchor::enabled, safe_anchor::steer),
+    (auto_web::enabled, auto_web::steer),
+    (crystal_macro::enabled, crystal_macro::steer),
+    (spear_kill::enabled, spear_kill::steer),
+    (kill_aura::enabled, kill_aura::steer),
+];
 
 fn sent_look_aims(
     bot: &Client,
@@ -210,64 +232,45 @@ fn sent_look_aims(
     if let Some(l) = look {
         return (l.yaw, l.pitch, flags);
     }
-    if auto_wind_charge::enabled()
-        && let Some(sent) = auto_wind_charge::steer(bot, yaw, pitch, flags)
-    {
+    if let Some(sent) = holder_look(bot, yaw, pitch, flags) {
         return sent;
     }
-    if pearl_catch::enabled()
-        && let Some(sent) = pearl_catch::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
+    for (enabled, steer) in STEERS {
+        if enabled()
+            && let Some(sent) = steer(bot, yaw, pitch, flags)
+        {
+            return sent;
+        }
     }
-    if escape_web::enabled()
-        && let Some(sent) = escape_web::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if crystal_aura::enabled()
-        && let Some(sent) = crystal_aura::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if auto_anchor::enabled()
-        && let Some(sent) = auto_anchor::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if auto_cart::enabled()
-        && let Some(sent) = auto_cart::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if safe_anchor::enabled()
-        && let Some(sent) = safe_anchor::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if auto_web::enabled()
-        && let Some(sent) = auto_web::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if crystal_macro::enabled()
-        && let Some(sent) = crystal_macro::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if auto_spear::enabled()
-        && let Some(sent) = auto_spear::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if kill_aura::enabled()
-        && let Some(sent) = kill_aura::steer(bot, yaw, pitch, flags)
-    {
-        return sent;
-    }
-    if auto_mace::enabled() {
+    let sent = if auto_mace::enabled() {
         auto_mace::steer(bot, yaw, pitch, flags)
     } else {
         (yaw, pitch, flags)
+    };
+    if anti_afk::steers() && (sent.0, sent.1) == (yaw, pitch) {
+        return anti_afk::steer(bot, yaw, pitch, sent.2);
     }
+    sent
+}
+
+fn holder_look(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
+    use hands::Owner;
+    let steer = match hands::holder(crate::client::tracking::client_ticks())? {
+        Owner::Potion => auto_potion::steer,
+        Owner::Shield => auto_shield::steer,
+        Owner::Dodge => auto_dodge::steer,
+        Owner::EscapeWeb => escape_web::steer,
+        Owner::Pearl => pearl_catch::steer,
+        Owner::WindCharge => auto_wind_charge::steer,
+        Owner::Dtap => auto_dtap::steer,
+        Owner::SafeAnchor => safe_anchor::steer,
+        Owner::Crystal => crystal_aura::steer,
+        Owner::Anchor => auto_anchor::steer,
+        Owner::Cart => auto_cart::steer,
+        Owner::Spear => spear_kill::steer,
+        Owner::Web => auto_web::steer,
+        Owner::Mace => return Some(auto_mace::steer(bot, yaw, pitch, flags)),
+        Owner::ElytraSwap | Owner::FastElytra | Owner::Eat | Owner::Aura => return None,
+    };
+    steer(bot, yaw, pitch, flags)
 }

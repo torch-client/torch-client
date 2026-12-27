@@ -273,17 +273,16 @@ pub fn draw_grindstone(
     if (filled(snap, 0) || filled(snap, 1)) && !filled(snap, 2) {
         error_icon(p, "container/grindstone/error", left + 92.0, top + 31.0);
     }
-    let hovered = slots::panel(
+    close_window(
         p,
-        Layout::Grindstone,
-        (left, top),
+        state,
         ctx,
         snap,
-        &mut state.slots,
         out,
-    );
-    draw_labels(p, snap, left, top, INV_H, 8.0);
-    hovered
+        Layout::Grindstone,
+        (left, top),
+        (8.0, 6.0),
+    )
 }
 
 pub fn draw_smithing(

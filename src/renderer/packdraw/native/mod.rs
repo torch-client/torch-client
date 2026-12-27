@@ -1,5 +1,7 @@
 mod bind;
 mod cascade;
+#[cfg(feature = "render_lod")]
+mod distant;
 #[cfg(feature = "click_gui")]
 mod esp;
 mod geometry;
@@ -38,6 +40,16 @@ pub(super) fn build(app: &mut App) {
     render_app
         .init_resource::<esp::EspDraws>()
         .add_systems(ExtractSchedule, esp::extract_esp);
+    #[cfg(feature = "render_lod")]
+    render_app
+        .init_resource::<distant::DistantDraws>()
+        .add_systems(ExtractSchedule, distant::extract_distant)
+        .add_systems(
+            Render,
+            distant::prepare_distant
+                .in_set(RenderSystems::PrepareResources)
+                .after(render::prepare_native),
+        );
     render_app
         .init_resource::<render::NativeRender>()
         .add_systems(

@@ -149,6 +149,43 @@ fn handle_auto_mine(
 
 pub static HOLD_TO_MINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+pub static PAUSE_MINING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub static MINING_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn breaks_at_once(ecs: &bevy_ecs::world::World, player: Entity, pos: BlockPos) -> bool {
+    let (
+        Some(world_holder),
+        Some(inventory),
+        Some(fluid_on_eyes),
+        Some(physics),
+        Some(attributes),
+        Some(active_effects),
+    ) = (
+        ecs.get::<WorldHolder>(player),
+        ecs.get::<Inventory>(player),
+        ecs.get::<FluidOnEyes>(player),
+        ecs.get::<Physics>(player),
+        ecs.get::<Attributes>(player),
+        ecs.get::<ActiveEffects>(player),
+    )
+    else {
+        return false;
+    };
+    let world = world_holder.shared.read();
+    let state = world.get_block_state(pos).unwrap_or_default();
+    !state.outline_shape(pos).is_empty()
+        && get_mine_progress(
+            Box::<dyn BlockTrait>::from(state).as_ref(),
+            inventory.held_item(),
+            fluid_on_eyes,
+            physics,
+            attributes,
+            active_effects,
+            has_aqua_affinity(inventory, &world.registries),
+        ) >= 1.
+}
+
 #[allow(clippy::type_complexity)]
 fn start_held_mining(
     mut commands: Commands,
@@ -308,6 +345,9 @@ pub fn handle_mining_queued(
     {
         trace!("handle_mining_queued {mining_queued:?}");
         commands.entity(entity).remove::<MiningQueued>();
+        if mining_queued.continuing && PAUSE_MINING.load(std::sync::atomic::Ordering::Relaxed) {
+            continue;
+        }
 
         let world = world_holder.shared.read();
         if check_is_interaction_restricted(&world, mining_queued.position, &game_mode, inventory) {
@@ -339,6 +379,17 @@ pub fn handle_mining_queued(
             });
             **mine_delay = 5;
             commands.trigger(SwingArmEvent { entity });
+            if !mining_queued.continuing {
+                let pos = mining_queued.position;
+                commands.queue(move |ecs: &mut bevy_ecs::world::World| {
+                    let stays = ecs.get::<WorldHolder>(entity).is_some_and(|holder| {
+                        holder.shared.read().get_block_state(pos).is_some_and(|s| !s.is_air())
+                    });
+                    if stays {
+                        ecs.trigger(SwingArmEvent { entity });
+                    }
+                });
+            }
         } else if mining.is_none()
             || !is_same_mining_target(
                 mining_queued.position,
@@ -532,13 +583,15 @@ pub fn handle_finish_mining_block_observer(
         return;
     }
 
-    if game_mode == GameMode::Creative {
-        let held_item = inventory.held_item().kind();
-        if matches!(held_item, ItemKind::Trident | ItemKind::DebugStick)
-            || azalea_registry::tags::items::SWORDS.contains(&held_item)
-        {
-            return;
-        }
+    let held_item = inventory.held_item();
+    if held_item.kind() == ItemKind::DebugStick
+        || (game_mode == GameMode::Creative
+            && held_item
+                .as_present()
+                .and_then(|item| item.get_unless_removed::<azalea_inventory::components::Tool>())
+                .is_some_and(|tool| !tool.can_destroy_blocks_in_creative))
+    {
+        return;
     }
 
     let Some(block_state) = world.get_block_state(event.position) else {
@@ -642,6 +695,9 @@ pub fn continue_mining_block(
     worlds: Res<Worlds>,
     borders: Query<&azalea_world::WorldBorder>,
 ) {
+    if PAUSE_MINING.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     for (
         entity,
         world_name,
@@ -687,6 +743,8 @@ pub fn continue_mining_block(
                 .is_air()
         }) {
             commands.entity(entity).remove::<Mining>();
+        } else if MINING_WAITS.load(std::sync::atomic::Ordering::Relaxed) {
+            commands.trigger(SwingArmEvent { entity });
         } else if is_same_mining_target(
             mining.pos,
             inventory,

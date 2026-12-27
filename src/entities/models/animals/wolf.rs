@@ -1,6 +1,5 @@
 use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
 
 fn adult_mesh(g: Grow) -> MeshDef {
     let mut mesh = MeshDef::new();
@@ -40,26 +39,7 @@ fn adult_mesh(g: Grow) -> MeshDef {
         .mirror()
         .tex_offs(0, 18)
         .add_box_grow(0.0, 0.0, -1.0, 2.0, 8.0, 2.0, g);
-    root.child(
-        "right_hind_leg",
-        right_leg.clone(),
-        PartPose::offset(-2.5, 16.0, 7.0),
-    );
-    root.child(
-        "left_hind_leg",
-        left_leg.clone(),
-        PartPose::offset(0.5, 16.0, 7.0),
-    );
-    root.child(
-        "right_front_leg",
-        right_leg,
-        PartPose::offset(-2.5, 16.0, -4.0),
-    );
-    root.child(
-        "left_front_leg",
-        left_leg,
-        PartPose::offset(0.5, 16.0, -4.0),
-    );
+    root.legs(right_leg, left_leg, [-2.5, 0.5], 16.0, [7.0, -4.0]);
     let tail = root.child(
         "tail",
         CubeList::new(),
@@ -230,19 +210,13 @@ fn common(
         parts[left_front].y += 1.0 * age_scale;
         extra_sitting(parts, st);
     } else {
-        parts[right_hind].x_rot = (pos * 0.6662).cos() * 1.4 * speed;
-        parts[left_hind].x_rot = (pos * 0.6662 + std::f32::consts::PI).cos() * 1.4 * speed;
-        parts[right_front].x_rot = (pos * 0.6662 + std::f32::consts::PI).cos() * 1.4 * speed;
-        parts[left_front].x_rot = (pos * 0.6662).cos() * 1.4 * speed;
+        super::quadruped::walk(parts, [right_hind, left_hind, right_front, left_front], st);
     }
 
     parts[body].z_rot = body_roll_angle(st, -0.16);
 }
 
 fn tail_of_setup(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    let tail = model.id("tail");
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[tail].x_rot = st.extras.tail_angle;
+    parts[model.id("head")].look(st);
+    parts[model.id("tail")].x_rot = st.extras.tail_angle;
 }

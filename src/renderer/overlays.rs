@@ -3,6 +3,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use super::frame_view::FrameView;
+use super::scene_layer::{LayerKind, SceneLayer};
 use crate::renderer::RenderOrigin;
 use crate::session::{BreakingBlock, TargetedBlock};
 
@@ -19,7 +20,7 @@ pub(crate) struct BlockOutlineMarker;
 #[derive(Resource)]
 pub struct BreakOverlay {
     pub(super) pool: Vec<(Entity, Handle<Mesh>)>,
-    pub material: Handle<StandardMaterial>,
+    pub(super) layer: SceneLayer,
     pub(super) shown: Option<Vec<BreakingBlock>>,
 }
 
@@ -42,8 +43,11 @@ pub(super) struct ChunkBorderOverlay {
 #[derive(Component)]
 pub(super) struct ChunkBorderMarker;
 
-#[derive(Resource, Clone)]
-pub(crate) struct LineMaterial(pub(crate) Handle<StandardMaterial>);
+pub(crate) fn flat_layer(tint: LinearRgba) -> SceneLayer {
+    let mut layer = SceneLayer::new(LayerKind::Flat, None);
+    layer.params[0] = tint.to_vec4();
+    layer
+}
 
 #[cfg(feature = "click_gui")]
 #[derive(Resource)]
@@ -98,11 +102,10 @@ pub(crate) fn line_mesh(positions: Vec<[f32; 3]>, colors: Option<Vec<[f32; 4]>>)
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; n]);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; n]);
 
-    if let Some(colors) = colors {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    } else if cfg!(feature = "shader_support") {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32, 1.0, 1.0, 1.0]; n]);
-    }
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_COLOR,
+        colors.unwrap_or_else(|| vec![[1.0; 4]; n]),
+    );
 
     mesh
 }
@@ -411,7 +414,6 @@ fn quads_mesh(quads: Vec<([[f32; 3]; 4], [f32; 3], [[f32; 2]; 4])>) -> Mesh {
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     );
-    #[cfg(feature = "shader_support")]
     mesh.insert_attribute(
         Mesh::ATTRIBUTE_COLOR,
         vec![[1.0f32, 1.0, 1.0, 1.0]; pos.len()],
@@ -473,7 +475,7 @@ pub(super) fn update_break_overlay(
                     &mut commands,
                     &mut meshes,
                     mesh,
-                    overlay.material.clone(),
+                    overlay.layer.clone(),
                     BreakOverlayMarker,
                 );
                 commands.entity(spawned.0).insert((
@@ -579,9 +581,6 @@ const FACES: [Face; 6] = {
 
 #[cfg(feature = "click_gui")]
 fn esp_mesh(frame: &crate::modules::esp::EspFrame, origin: RenderOrigin) -> Mesh {
-    use crate::renderer::esp_material::{ATTRIBUTE_COLOR, ATTRIBUTE_PACKED};
-    use bevy::mesh::VertexAttributeValues;
-
     let guess = frame.boxes.len() * 3;
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(guess * 4);
     let mut colors: Vec<[u8; 4]> = Vec::with_capacity(guess * 4);
@@ -631,10 +630,7 @@ fn esp_mesh(frame: &crate::modules::esp::EspFrame, origin: RenderOrigin) -> Mesh
 
     let mut mesh = empty_esp_mesh();
     mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(ATTRIBUTE_COLOR, VertexAttributeValues::Unorm8x4(colors));
-    mesh.insert_attribute(ATTRIBUTE_PACKED, VertexAttributeValues::Uint32(packed));
-    mesh.insert_indices(Indices::U32(indices));
+    put_esp_buffers(&mut mesh, (positions, colors, packed, indices));
     mesh
 }
 
@@ -732,9 +728,7 @@ fn world_draw_mesh(
     through: bool,
     origin: RenderOrigin,
 ) -> Mesh {
-    use crate::renderer::esp_material::{ATTRIBUTE_COLOR, ATTRIBUTE_PACKED};
     use crate::renderer::world_draw::Shape;
-    use bevy::mesh::VertexAttributeValues;
 
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut colors: Vec<[u8; 4]> = Vec::new();
@@ -791,11 +785,32 @@ fn world_draw_mesh(
     }
     let mut mesh = empty_esp_mesh();
     mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(ATTRIBUTE_COLOR, VertexAttributeValues::Unorm8x4(colors));
-    mesh.insert_attribute(ATTRIBUTE_PACKED, VertexAttributeValues::Uint32(packed));
-    mesh.insert_indices(Indices::U32(indices));
+    put_esp_buffers(&mut mesh, (positions, colors, packed, indices));
     mesh
+}
+
+#[cfg(feature = "click_gui")]
+fn show_nodes(
+    nodes: &[crate::renderer::world_draw::Node],
+    tested: &(Entity, Handle<Mesh>),
+    through: &(Entity, Handle<Mesh>),
+    origin: RenderOrigin,
+    meshes: &mut ResMut<Assets<Mesh>>,
+    targets: &mut Query<&mut Visibility, With<WorldDrawMarker>>,
+) {
+    for (through, (entity, mesh)) in [(false, tested), (true, through)] {
+        let any = nodes.iter().any(|n| n.through == through);
+        if let Ok(mut visibility) = targets.get_mut(*entity) {
+            *visibility = if any {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+        if any && let Some(mut m) = meshes.get_mut(mesh) {
+            *m = world_draw_mesh(nodes, through, origin);
+        }
+    }
 }
 
 #[cfg(feature = "click_gui")]
@@ -817,22 +832,14 @@ pub(super) fn update_world_draw(
     }
     *shown_origin = *origin;
     let nodes = scene.as_deref().map_or(&[][..], Vec::as_slice);
-    for (through, (entity, mesh)) in [
-        (false, overlay.tested.clone()),
-        (true, overlay.through.clone()),
-    ] {
-        let any = nodes.iter().any(|n| n.through == through);
-        if let Ok(mut visibility) = targets.get_mut(entity) {
-            *visibility = if any {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
-        }
-        if any && let Some(mut m) = meshes.get_mut(&mesh) {
-            *m = world_draw_mesh(nodes, through, *origin);
-        }
-    }
+    show_nodes(
+        nodes,
+        &overlay.tested,
+        &overlay.through,
+        *origin,
+        &mut meshes,
+        &mut targets,
+    );
     overlay.shown = scene;
 }
 
@@ -863,22 +870,14 @@ pub(super) fn update_trajectory(
         return;
     }
     overlay.shown = !nodes.is_empty();
-    for (through, (entity, mesh)) in [
-        (false, overlay.tested.clone()),
-        (true, overlay.through.clone()),
-    ] {
-        let any = nodes.iter().any(|n| n.through == through);
-        if let Ok(mut visibility) = targets.get_mut(entity) {
-            *visibility = if any {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
-        }
-        if any && let Some(mut m) = meshes.get_mut(&mesh) {
-            *m = world_draw_mesh(&nodes, through, *origin);
-        }
-    }
+    show_nodes(
+        &nodes,
+        &overlay.tested,
+        &overlay.through,
+        *origin,
+        &mut meshes,
+        &mut targets,
+    );
 }
 
 #[cfg(feature = "click_gui")]
@@ -968,6 +967,9 @@ pub(super) fn update_player_esp(
 
     let white = [0xFF, 0xFF, 0xFF];
     let accent = gui.clickgui.look().accent();
+    if cfg.locator {
+        crate::modules::locator_esp::note_accent(accent);
+    }
     let accent = [(accent >> 16) as u8, (accent >> 8) as u8, accent as u8];
     let rgb = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8];
 
@@ -989,6 +991,21 @@ pub(super) fn update_player_esp(
                 let size = [e.bounding_box_width(), e.bounding_box_height()];
                 players.push((e.position(view.partial), size, rgb(c)));
             }
+        }
+    }
+
+    if cfg.locator
+        && let Some(markers) = crate::modules::locator_esp::markers()
+    {
+        use crate::modules::locator_esp::{SIZE, drawn_feet};
+        let eye = view.camera_world.to_array();
+        for m in markers.iter() {
+            let friend = cfg.friend_color && crate::modules::friends::is_friend(&m.name);
+            players.push((
+                drawn_feet(m.feet, eye),
+                SIZE,
+                if friend { accent } else { white },
+            ));
         }
     }
 

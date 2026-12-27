@@ -5,13 +5,14 @@ use bevy::prelude::*;
 use crate::blockentities::feed::BlockEntityData;
 use crate::blockentities::sim::bounds::{Data, Mode};
 use crate::renderer::RenderOrigin;
-use crate::renderer::overlays::{LineMaterial, box_faces_mesh, line_mesh, outline_edges};
+use crate::renderer::overlays::{box_faces_mesh, flat_layer, line_mesh, outline_edges};
+use crate::renderer::scene_layer::SceneLayer;
 use crate::session::Gamemode;
 
 const VIEW_DISTANCE: f64 = 96.0;
 const TEST_VIEW_DISTANCE: f64 = 256.0;
 const ERROR_PADDING: f32 = 0.02;
-const ERROR_FILL: [f32; 4] = [1.0, 0.0, 0.0, 0.375];
+const ERROR_FILL: LinearRgba = LinearRgba::new(1.0, 0.0, 0.0, 0.375);
 const GAME_MASTER_LEVEL: u8 = 2;
 
 pub fn plugin(app: &mut App) {
@@ -43,30 +44,20 @@ struct BoundsOverlay {
     scratch: Vec<usize>,
 }
 
-fn spawn(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    lines: Res<LineMaterial>,
-) {
-    let fill = materials.add(StandardMaterial {
-        base_color: Color::srgba(ERROR_FILL[0], ERROR_FILL[1], ERROR_FILL[2], ERROR_FILL[3]),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        cull_mode: None,
-        ..default()
-    });
+fn spawn(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+    let mut layer = |mesh: Mesh, tint: LinearRgba| SceneLayer {
+        mesh: Some(meshes.add(mesh)),
+        ..flat_layer(tint)
+    };
     commands.spawn((
-        Mesh3d(meshes.add(line_mesh(Vec::new(), Some(Vec::new())))),
-        MeshMaterial3d(lines.0.clone()),
+        layer(line_mesh(Vec::new(), None), LinearRgba::WHITE),
         Transform::default(),
         Visibility::Hidden,
         NoFrustumCulling,
         BoundsLines,
     ));
     commands.spawn((
-        Mesh3d(meshes.add(fill_mesh(&[]))),
-        MeshMaterial3d(fill),
+        layer(fill_mesh(&[]), ERROR_FILL),
         Transform::default(),
         Visibility::Hidden,
         NoFrustumCulling,
@@ -104,8 +95,8 @@ fn update(
     mut overlay: ResMut<BoundsOverlay>,
     mut meshes: ResMut<Assets<Mesh>>,
     origin: Res<RenderOrigin>,
-    mut lines: Query<(&Mesh3d, &mut Visibility), (With<BoundsLines>, Without<BoundsFill>)>,
-    mut fills: Query<(&Mesh3d, &mut Visibility), (With<BoundsFill>, Without<BoundsLines>)>,
+    mut lines: Query<(&SceneLayer, &mut Visibility), (With<BoundsLines>, Without<BoundsFill>)>,
+    mut fills: Query<(&SceneLayer, &mut Visibility), (With<BoundsFill>, Without<BoundsLines>)>,
 ) {
     let camera = view.camera_world;
     let origin = *origin;
@@ -158,27 +149,27 @@ fn update(
         );
     }
 
-    if let Ok((mesh, mut visibility)) = lines.single_mut() {
+    if let Ok((layer, mut visibility)) = lines.single_mut() {
         *visibility = if edges.is_empty() {
             Visibility::Hidden
         } else {
             Visibility::Visible
         };
         if !edges.is_empty()
-            && let Some(mut slot) = meshes.get_mut(&mesh.0)
+            && let Some(mut slot) = layer.mesh.as_ref().and_then(|mesh| meshes.get_mut(mesh))
         {
             let colors = vec![[0.9, 0.9, 0.9, 1.0]; edges.len()];
             *slot = line_mesh(edges, Some(colors));
         }
     }
-    if let Ok((mesh, mut visibility)) = fills.single_mut() {
+    if let Ok((layer, mut visibility)) = fills.single_mut() {
         *visibility = if fills_boxes.is_empty() {
             Visibility::Hidden
         } else {
             Visibility::Visible
         };
         if !fills_boxes.is_empty()
-            && let Some(mut slot) = meshes.get_mut(&mesh.0)
+            && let Some(mut slot) = layer.mesh.as_ref().and_then(|mesh| meshes.get_mut(mesh))
         {
             *slot = fill_mesh(&fills_boxes);
         }

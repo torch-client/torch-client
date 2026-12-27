@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
-use super::{LANGUAGES_KEY, META_KEY, Stage, call_page, download, pack, store};
+use super::{LANGUAGES_KEY, META_KEY, Stage, call_page, download, fold, pack, store};
 use crate::log_warn;
 
 const EXPORT_KEY: &str = ".export";
@@ -385,10 +385,7 @@ pub(crate) fn import_into_running(bytes: &[u8]) -> Result<String, Refused> {
         if part_of(&key) == Some(Part::Languages) {
             super::super::language::adopt(&bytes);
         }
-        match entries.iter().position(|(k, _)| *k == key) {
-            Some(at) => entries[at].1 = bytes,
-            None => entries.push((key, bytes)),
-        }
+        fold(&mut entries, [(key, bytes)]);
     }
     if !entries.iter().any(|(k, _)| k == META_KEY) {
         entries.push((
@@ -402,7 +399,8 @@ pub(crate) fn import_into_running(bytes: &[u8]) -> Result<String, Refused> {
     let mut reload = parts & (Part::Jar.bit() | Part::Panorama.bit() | Part::Unifont.bit()) != 0;
     #[cfg(feature = "audio")]
     if !sounds.is_empty() {
-        if crate::audio::installed() {
+        if crate::audio::running_set() == Some(crate::audio::subset::Set::Full) {
+        } else if crate::audio::installed() {
             reload = true;
         } else if let Some(set) = crate::audio::store::Sounds::from_entries(sounds) {
             crate::audio::adopt(set);

@@ -52,19 +52,8 @@ impl ChunkSources {
     {
         for z in 0..16usize {
             for x in 0..16usize {
-                let mut top = props::air();
-                let mut y = top_y;
-                let mut found = self.min_y;
-                while y > self.min_y {
-                    let bottom = state_at(x, y - 1, z);
-                    if props::edge_occluded(top, bottom) {
-                        found = y;
-                        break;
-                    }
-                    top = bottom;
-                    y -= 1;
-                }
-                self.set(x, z, found.max(self.min_y));
+                let found = self.find_lowest_source_below(x, top_y, z, props::air(), &mut state_at);
+                self.set(x, z, found);
             }
         }
     }
@@ -112,6 +101,7 @@ impl ChunkSources {
         false
     }
 
+    #[inline]
     fn find_lowest_source_below<F>(
         &self,
         x: usize,

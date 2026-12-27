@@ -41,7 +41,7 @@ const AZALEA_AIR_SPEED: f32 = 0.02;
 const AZALEA_AIR_SPEED_SPRINTING: f32 = 0.025999999;
 
 #[derive(Resource, Default)]
-pub(crate) struct PreTravelVelocityY(HashMap<Entity, f64>);
+pub(crate) struct PreTravelVelocityY(pub(crate) HashMap<Entity, f64>);
 
 #[derive(Resource, Default)]
 pub(crate) struct JustToggledFlight {
@@ -50,7 +50,7 @@ pub(crate) struct JustToggledFlight {
 }
 
 #[derive(Resource)]
-pub(crate) struct FlightDemand(module::State);
+pub(crate) struct FlightDemand(pub(crate) module::State);
 
 impl Default for FlightDemand {
     fn default() -> Self {

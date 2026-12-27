@@ -1,6 +1,8 @@
 use azalea::block::{BlockState, BlockTrait};
 use parking_lot::RwLock;
 
+use crate::blocks::direction::Direction;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Flame {
     Flame,
@@ -349,12 +351,7 @@ pub(crate) fn is_falling(name: &str) -> bool {
 }
 
 fn facing_step(value: &str) -> [f32; 3] {
-    match value {
-        "north" => [0.0, 0.0, -1.0],
-        "south" => [0.0, 0.0, 1.0],
-        "west" => [-1.0, 0.0, 0.0],
-        "east" => [1.0, 0.0, 0.0],
-        "down" => [0.0, -1.0, 0.0],
-        _ => [0.0, 1.0, 0.0],
-    }
+    Direction::from_name(value)
+        .unwrap_or(Direction::Up)
+        .normal()
 }

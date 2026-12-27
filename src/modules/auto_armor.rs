@@ -13,11 +13,12 @@ use azalea_inventory::{ItemStack, Menu};
 use azalea_registry::Registry;
 use azalea_registry::builtin::Attribute;
 
+use super::auto_totem::{Screen, screen};
 use super::hotbar::{Borrow, Pace};
 use super::registry::{Id, auto_armor as setting, options};
 use super::store;
 use crate::play::interaction::{is_using_item, send_use_item, swing_hand};
-use crate::session::{Gamemode, InteractionHand, SharedMutex};
+use crate::session::{InteractionHand, SharedMutex};
 use crate::util::combat::modifier_total;
 
 options! {
@@ -56,13 +57,6 @@ pub fn enabled() -> bool {
     store().enabled(Id::AutoArmor)
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Screen {
-    Hand,
-    Slots,
-    Other,
-}
-
 pub fn tick(bot: &Client, shared: &SharedMutex) {
     BORROW.put_back(bot);
     if !enabled() {
@@ -74,24 +68,9 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         return;
     }
 
-    let screen = {
-        let st = shared.lock().unwrap();
-        if !st.in_world
-            || st.session.dead
-            || matches!(
-                st.session.gamemode,
-                Gamemode::Creative | Gamemode::Spectator
-            )
-        {
-            return;
-        }
-        if !st.screen_open || st.chat_screen {
-            Screen::Hand
-        } else if st.slot_screen {
-            Screen::Slots
-        } else {
-            Screen::Other
-        }
+    let screen = screen(&shared.lock().unwrap());
+    let Some(screen) = screen else {
+        return;
     };
 
     let Some(inv) = read(bot) else {

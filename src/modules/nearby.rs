@@ -58,6 +58,10 @@ pub fn each(bot: &Client, mut visit: impl FnMut(Seen<'_>)) {
         if *name != world_name {
             continue;
         }
+        let (min, max) = super::auto_web::corners(&physics.bounding_box);
+        if !min.iter().chain(&max).all(|v| v.is_finite()) {
+            continue;
+        }
         visit(Seen {
             entity,
             id: id.0,

@@ -58,6 +58,23 @@ pub(super) fn load(s: &Store, mods: &[Mod]) {
     }
 }
 
+pub(super) fn apply(s: &Store, mods: &[Mod]) {
+    let empty = Map::new();
+    for m in mods {
+        let root = match m.doc.load().map(|text| serde_json::from_str(&text)) {
+            Some(Ok(Json::Object(root))) => root,
+            _ => Map::new(),
+        };
+        for module in &m.modules {
+            let saved = root
+                .get(module.name)
+                .and_then(Json::as_object)
+                .unwrap_or(&empty);
+            persist::apply_module(s, module.ix, saved, module.keyed(), &[]);
+        }
+    }
+}
+
 pub(super) fn save(s: &Store, mods: &[Mod]) {
     for m in mods {
         let mut root = Map::new();

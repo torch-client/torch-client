@@ -31,7 +31,7 @@ pub fn on_hit(bot: &Client, target: AzEntity) {
     *TARGET.lock().unwrap() = Some(target);
     FOLLOW.store((s.num(setting::FOLLOW_TIME) * 20.0).round() as u32, Relaxed);
     let sprinting = bot.component::<Sprinting>().is_ok_and(|sp| **sp);
-    if sprinting && s.flag(setting::SPRINT_RESET) {
+    if sprinting && s.flag(setting::SPRINT_RESET) && !super::auto_w_tap::enabled() {
         RELEASE.store(
             s.num(setting::RELEASE_TICKS).round().max(1.0) as u32,
             Relaxed,
@@ -56,6 +56,7 @@ pub fn keys(bot: &Client, shared: &SharedMutex, yaw: f32, flags: u8) -> u8 {
     if follow > 0
         && flags & MOVE_BACK == 0
         && store().flag(setting::CLOSE_IN)
+        && !super::spacing::enabled()
         && closes_in(bot, shared, yaw)
     {
         flags |= MOVE_FORWARD | MOVE_SPRINT;
@@ -80,10 +81,11 @@ fn closes_in(bot: &Client, shared: &SharedMutex, yaw: f32) -> bool {
         FOLLOW.store(0, Relaxed);
         return false;
     }
-    let Some((min, max)) = bot.entity_component::<Physics>(target).ok().map(|p| {
-        let b = &p.bounding_box;
-        ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z])
-    }) else {
+    let Some((min, max)) = bot
+        .entity_component::<Physics>(target)
+        .ok()
+        .map(|p| super::auto_web::corners(&p.bounding_box))
+    else {
         FOLLOW.store(0, Relaxed);
         return false;
     };

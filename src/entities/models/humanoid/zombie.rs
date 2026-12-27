@@ -7,34 +7,22 @@ use crate::renderer::anim::ArmPose;
 use super::humanoid::{self, ArmPoses, Limbs, rot_lerp_rad};
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let poses = arm_poses(st);
+    let poses = humanoid::mob_arm_poses(st);
     let mut l = Limbs::load(model, parts);
     humanoid::pose_humanoid_with(&mut l, st, poses, humanoid::zombie_setup_attack);
     l.store(parts);
 }
 
-pub fn arm_poses(st: &EntityState) -> ArmPoses {
-    humanoid::mob_arm_poses(st)
-}
-
-pub fn zombie_layer() -> LayerDef {
-    humanoid::humanoid_layer()
-}
-
 pub fn husk_layer() -> LayerDef {
     LayerDef::create(
-        humanoid::scaling(humanoid::create_mesh(Grow::NONE, 0.0), 1.0625),
+        humanoid::create_mesh(Grow::NONE, 0.0).scaling(1.0625),
         64,
         64,
     )
 }
 
 pub fn giant_layer() -> LayerDef {
-    LayerDef::create(
-        humanoid::scaling(humanoid::create_mesh(Grow::NONE, 0.0), 6.0),
-        64,
-        64,
-    )
+    LayerDef::create(humanoid::create_mesh(Grow::NONE, 0.0).scaling(6.0), 64, 64)
 }
 
 pub fn baby_zombie_layer_grow(g: Grow) -> LayerDef {
@@ -120,10 +108,6 @@ pub fn drowned_outer_layer() -> LayerDef {
     drowned_layer_grow(Grow::all(humanoid::OVERLAY_SCALE))
 }
 
-pub fn baby_drowned_layer() -> LayerDef {
-    baby_zombie_layer_grow(Grow::NONE)
-}
-
 pub fn baby_drowned_outer_layer() -> LayerDef {
     baby_zombie_layer_grow(Grow::all(humanoid::OVERLAY_SCALE))
 }
@@ -204,12 +188,11 @@ pub fn zombie_villager_layer() -> LayerDef {
         [-3.0, -2.0, -2.0, 4.0, 12.0, 4.0],
         PartPose::offset(-5.0, 2.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_arm",
-        CubeList::new()
-            .tex_offs(44, 22)
-            .mirror()
-            .add_box(-1.0, -2.0, -2.0, 4.0, 12.0, 4.0),
+        (44, 22),
+        [-1.0, -2.0, -2.0, 4.0, 12.0, 4.0],
+        Grow::NONE,
         PartPose::offset(5.0, 2.0, 0.0),
     );
     root.part(
@@ -218,12 +201,11 @@ pub fn zombie_villager_layer() -> LayerDef {
         [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
         PartPose::offset(-2.0, 12.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(0, 22)
-            .mirror()
-            .add_box(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0),
+        (0, 22),
+        [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+        Grow::NONE,
         PartPose::offset(2.0, 12.0, 0.0),
     );
     LayerDef::create(mesh, 64, 64)

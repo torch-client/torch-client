@@ -126,9 +126,27 @@ pub fn builtin_shaders_enabled() -> bool {
     cfg!(feature = "builtin_shaders") && BUILTIN_SHADERS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[inline]
 pub fn pack_drawing() -> bool {
     #[cfg(feature = "shader_support")]
     if crate::renderer::packvertex::active() {
+        return true;
+    }
+    false
+}
+
+#[cfg(feature = "render_lod")]
+pub fn pack_hides_distant() -> bool {
+    #[cfg(feature = "shader_support")]
+    if pack_drawing() && !crate::renderer::packvertex::draws_distant() {
+        return true;
+    }
+    false
+}
+
+pub fn pack_draws_hand() -> bool {
+    #[cfg(feature = "shader_support")]
+    if crate::renderer::packdraw::hand_taken() {
         return true;
     }
     false
@@ -139,15 +157,11 @@ pub fn builtin_world_shading() -> bool {
 }
 
 #[cfg(feature = "builtin_shaders")]
-fn sync_builtin_shaders(
-    gui: Res<crate::gui::GuiState>,
-    mut entity_materials: ResMut<Assets<super::entity_material::EntityMaterial>>,
-) {
-    let wanted = gui.options.shaders_enabled;
-    if BUILTIN_SHADERS.swap(wanted, std::sync::atomic::Ordering::Relaxed) == wanted {
-        return;
-    }
-    for _ in entity_materials.iter_mut() {}
+fn sync_builtin_shaders(gui: Res<crate::gui::GuiState>) {
+    BUILTIN_SHADERS.store(
+        gui.options.shaders_enabled,
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -428,11 +442,7 @@ fn drive_sun(
     };
 
     let sunlit = crate::renderer::dimension::current().has_sun();
-    let wanted = if sunlit && builtin_world_shading() {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
+    let wanted = crate::entities::shown(sunlit && builtin_world_shading());
     if *visibility != wanted {
         *visibility = wanted;
     }
@@ -502,6 +512,7 @@ fn drive_sun(
     *transform = Transform::from_translation(to_light).looking_at(Vec3::ZERO, Vec3::Z);
 }
 
+#[cfg(feature = "builtin_shaders")]
 const UNUSED_SHADOW_MAP_SIZE: usize = 1;
 
 pub struct TerrainMaterialPlugin;
@@ -509,14 +520,11 @@ pub struct TerrainMaterialPlugin;
 impl Plugin for TerrainMaterialPlugin {
     fn build(&self, app: &mut App) {
         bevy::shader::load_shader_library!(app, "terrain_common.wgsl");
-        embedded_asset!(app, "terrain.wgsl");
+        super::embed_shader(app, "renderer/terrain.wgsl", include_str!("terrain.wgsl"));
         embedded_asset!(app, "terrain_prepass.wgsl");
 
+        #[cfg(feature = "builtin_shaders")]
         app.insert_resource(bevy::light::PointLightShadowMap {
-            size: UNUSED_SHADOW_MAP_SIZE,
-        });
-        #[cfg(not(feature = "builtin_shaders"))]
-        app.insert_resource(bevy::light::DirectionalLightShadowMap {
             size: UNUSED_SHADOW_MAP_SIZE,
         });
 
@@ -576,13 +584,21 @@ impl Plugin for TerrainMaterialPlugin {
                 .init_resource::<super::atlas_anim::AtlasClock>()
                 .init_resource::<super::atlas_anim::AtlasAnimator>()
                 .init_resource::<super::atlas_anim::AtlasFrameCopies>()
+                .init_resource::<super::item_anim::ItemAnimator>()
                 .add_systems(
                     bevy::render::ExtractSchedule,
-                    super::atlas_anim::extract_atlas_clock,
+                    (
+                        super::atlas_anim::extract_atlas_clock,
+                        super::item_anim::extract_item_frames,
+                    )
+                        .chain(),
                 )
                 .add_systems(
                     bevy::render::Render,
-                    super::atlas_anim::upload_atlas_frames
+                    (
+                        super::atlas_anim::upload_atlas_frames,
+                        super::item_anim::upload_item_frames,
+                    )
                         .in_set(bevy::render::RenderSystems::PrepareResources),
                 );
             #[cfg(all(feature = "shader_support", gl_backend))]

@@ -322,13 +322,7 @@ pub(super) fn wrap_matrix_varyings(
             }
         }
     }
-    for at in 0..tokens.len() {
-        if tokens[at].is_word("main")
-            && lexer::next_solid(tokens, at + 1).is_some_and(|next| tokens[next].is_punct('('))
-        {
-            tokens[at].text = "iris_matrix_main".to_owned();
-        }
-    }
+    super::wrap::rename_main(tokens, "iris_matrix_main");
     let (before, after) = if stage == Stage::Fragment {
         (body.as_str(), "")
     } else {

@@ -13,6 +13,7 @@ contributors keep the license they came with.
 | --- | --- | --- |
 | `azalea` | https://github.com/azalea-rs/azalea | `azalea/LICENSE.md` (MIT) |
 | `bevy_camera` | bevy_camera 0.19.1 on crates.io | `bevy_camera/LICENSE-MIT` or `bevy_camera/LICENSE-APACHE` |
+| `idna_adapter` | none, written for Torch to the interface of idna_adapter 1.2.2 | - |
 | `mlua` | mlua 0.11.6 on crates.io | `mlua/LICENSE` (MIT) |
 | `mlua-sys` | mlua-sys 0.10.0 on crates.io | `mlua/LICENSE` (MIT) |
 | `mlua-sys/luau` | https://github.com/luau-lang/luau | `mlua-sys/luau/LICENSE` (MIT) |

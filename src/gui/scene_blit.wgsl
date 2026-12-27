@@ -20,6 +20,33 @@ fn blit_fragment(in: BlitOutput) -> @location(0) vec4<f32> {
     return vec4(textureSampleLevel(scene_texture, scene_sampler, in.uv, 0.0).rgb, 1.0);
 }
 
+fn from_bottom(uv: vec2<f32>) -> vec2<f32> {
+    return vec2(uv.x, 1.0 - uv.y);
+}
+
+@fragment
+fn post_encode_fragment(in: BlitOutput) -> @location(0) vec4<f32> {
+    let c = saturate(textureSampleLevel(scene_texture, scene_sampler, from_bottom(in.uv), 0.0).rgb);
+    let curve = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return vec4(select(curve, c * 12.92, c <= vec3(0.0031308)), 1.0);
+}
+
+@fragment
+fn post_blit_fragment(in: BlitOutput) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(scene_texture, scene_sampler, from_bottom(in.uv), 0.0).rgb;
+    let curve = pow((c + 0.055) / 1.055, vec3(2.4));
+    return vec4(select(curve, c / 12.92, c <= vec3(0.04045)), 1.0);
+}
+
+@group(0) @binding(2) var<uniform> depth_curve: vec4<f32>;
+
+@fragment
+fn post_depth_fragment(in: BlitOutput) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(scene_texture));
+    let depth = textureLoad(scene_texture, vec2<i32>(from_bottom(in.uv) * size), 0).r;
+    return vec4(saturate(depth * depth_curve.x + depth_curve.y), 0.0, 0.0, 1.0);
+}
+
 const KAWASE_OFFSET: f32 = 1.0;
 
 fn kawase_texel() -> vec2<f32> {

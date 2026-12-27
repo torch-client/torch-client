@@ -22,6 +22,7 @@ pub fn register(registry: &mut Registry) {
         )
         .with_root(root)
         .with_blend(Blend::Additive)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
 }

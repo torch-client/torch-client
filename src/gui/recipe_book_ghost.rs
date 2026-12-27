@@ -95,7 +95,14 @@ impl GhostSlots {
             } else {
                 p.fill(x, y, 16.0, 16.0, GHOST_BACK);
             }
-            p.item_icon_for(&item.model_key(), item.item, item.item_use(), x, y, false);
+            p.item_icon_for(
+                &item.model_key(),
+                item.model_id(),
+                item.item_use(),
+                x,
+                y,
+                false,
+            );
             p.fill(x, y, 16.0, 16.0, GHOST_FRONT);
             if g.result {
                 p.item_decorations(x, y, item.count, item.damage, item.max_damage);
@@ -240,7 +247,7 @@ pub fn draw_screen(
     );
 
     let over_book = ctx.mouse().is_some_and(|m| {
-        recipe_book::blocks_container_click(&state.recipe_book, &bctx, m.x, m.y, left, top, w, h)
+        recipe_book::blocks_container_click(&state.recipe_book, m.x, m.y, left, top, w, h)
     });
     let mut masked: GuiInput = ctx.input.clone();
     if keys_taken {

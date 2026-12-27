@@ -18,10 +18,3 @@ pub mod sniffer;
 pub mod strider;
 pub mod turtle;
 pub mod wolf;
-
-use crate::entities::geom::MeshDef;
-
-pub fn scaling(mesh: MeshDef, factor: f32) -> MeshDef {
-    let y_offset = 24.016 * (1.0 - factor);
-    mesh.transformed(|pose| pose.scaled(factor).translated(0.0, y_offset, 0.0))
-}

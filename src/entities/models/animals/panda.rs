@@ -30,22 +30,7 @@ pub fn layer() -> LayerDef {
     let leg = CubeList::new()
         .tex_offs(40, 0)
         .add_box(-3.0, 0.0, -3.0, 6.0, 9.0, 6.0);
-    root.child(
-        "right_hind_leg",
-        leg.clone(),
-        PartPose::offset(-5.5, 15.0, 9.0),
-    );
-    root.child(
-        "left_hind_leg",
-        leg.clone(),
-        PartPose::offset(5.5, 15.0, 9.0),
-    );
-    root.child(
-        "right_front_leg",
-        leg.clone(),
-        PartPose::offset(-5.5, 15.0, -9.0),
-    );
-    root.child("left_front_leg", leg, PartPose::offset(5.5, 15.0, -9.0));
+    root.legs(leg.clone(), leg, [-5.5, 5.5], 15.0, [9.0, -9.0]);
     LayerDef::create(mesh, 64, 64)
 }
 

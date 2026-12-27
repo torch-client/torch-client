@@ -69,6 +69,7 @@ pub fn parse(input: &str) -> Result<NbtTag, Error> {
     Ok(tag)
 }
 
+#[cfg(test)]
 pub fn to_snbt(tag: &NbtTag) -> String {
     let mut out = String::new();
     snbt(&mut out, view(tag));
@@ -81,6 +82,7 @@ pub fn compound_to_snbt(c: &NbtCompound) -> String {
     out
 }
 
+#[cfg(test)]
 pub fn to_spans(tag: &NbtTag) -> Vec<Span> {
     let mut printer = SpanPrinter::default();
     printer.visit(view(tag));
@@ -1206,7 +1208,9 @@ fn java_double(v: f64) -> String {
     } else if v.is_infinite() {
         (if v > 0.0 { "Infinity" } else { "-Infinity" }).to_string()
     } else {
-        java_decimal(&format!("{v:e}"))
+        java_decimal(&two_digits(format!("{v:e}"), v.is_subnormal(), || {
+            format!("{v:.1e}")
+        }))
     }
 }
 
@@ -1216,11 +1220,21 @@ fn java_float(v: f32) -> String {
     } else if v.is_infinite() {
         (if v > 0.0 { "Infinity" } else { "-Infinity" }).to_string()
     } else {
-        java_decimal(&format!("{v:e}"))
+        java_decimal(&two_digits(format!("{v:e}"), v.is_subnormal(), || {
+            format!("{v:.1e}")
+        }))
     }
 }
 
-fn push_control_escape(out: &mut String, c: char) -> bool {
+fn two_digits(shortest: String, subnormal: bool, rounded: impl Fn() -> String) -> String {
+    if subnormal && !shortest.contains('.') {
+        rounded()
+    } else {
+        shortest
+    }
+}
+
+pub(crate) fn push_control_escape(out: &mut String, c: char) -> bool {
     match c {
         '\u{8}' => out.push('b'),
         '\t' => out.push('t'),
@@ -1743,6 +1757,8 @@ mod tests {
         assert_eq!(to_snbt(&NbtTag::Double(1e-4)), "1.0E-4d");
         assert_eq!(to_snbt(&NbtTag::Double(-0.0)), "-0.0d");
         assert_eq!(to_snbt(&NbtTag::Double(-2.5e-7)), "-2.5E-7d");
+        assert_eq!(to_snbt(&NbtTag::Double(f64::from_bits(1))), "4.9E-324d");
+        assert_eq!(to_snbt(&NbtTag::Float(f32::from_bits(1))), "1.4E-45f");
         assert_eq!(to_snbt(&s("a'b")), r#""a'b""#);
         assert_eq!(to_snbt(&s("a\"b")), r#"'a"b'"#);
         assert_eq!(to_snbt(&s("it's \"x\"")), r#""it's \"x\"""#);

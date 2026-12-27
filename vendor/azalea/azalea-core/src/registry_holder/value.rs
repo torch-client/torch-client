@@ -12,7 +12,9 @@ use simdnbt::{
 
 use crate::{
     attribute_modifier_operation::AttributeModifierOperation,
-    registry_holder::{components::impl_from_effect_nbt_tag, get_in_compound},
+    registry_holder::{
+        codec_f32, components::impl_from_effect_nbt_tag, get_f32_in_compound, get_in_compound,
+    },
 };
 
 #[derive(Clone, Debug)]
@@ -150,7 +152,7 @@ impl Default for LevelBasedValue {
 
 impl FromNbtTag for LevelBasedValue {
     fn from_nbt_tag(tag: NbtTag) -> Option<Self> {
-        if let Some(f) = tag.float() {
+        if let Some(f) = codec_f32(&tag) {
             return Some(Self::Constant(f));
         }
         if let Some(c) = tag.compound() {
@@ -169,21 +171,21 @@ impl LevelBasedValue {
                 return Ok(Self::Exponent { base, power });
             }
             LevelBasedValueKind::Linear => {
-                let base = get_in_compound(&nbt, "base")?;
-                let per_level_above_first = get_in_compound(&nbt, "per_level_above_first")?;
+                let base = get_f32_in_compound(&nbt, "base")?;
+                let per_level_above_first = get_f32_in_compound(&nbt, "per_level_above_first")?;
                 Self::Linear {
                     base,
                     per_level_above_first,
                 }
             }
             LevelBasedValueKind::LevelsSquared => {
-                let added = get_in_compound(&nbt, "added")?;
+                let added = get_f32_in_compound(&nbt, "added")?;
                 Self::LevelsSquared { added }
             }
             LevelBasedValueKind::Clamped => {
                 let value = Box::new(get_in_compound(&nbt, "value")?);
-                let min = get_in_compound(&nbt, "min")?;
-                let max = get_in_compound(&nbt, "max")?;
+                let min = get_f32_in_compound(&nbt, "min")?;
+                let max = get_f32_in_compound(&nbt, "max")?;
                 Self::Clamped { value, min, max }
             }
             LevelBasedValueKind::Fraction => {
@@ -195,11 +197,12 @@ impl LevelBasedValue {
                 }
             }
             LevelBasedValueKind::Lookup => {
-                let values = nbt
-                    .list("values")
-                    .ok_or(DeserializeError::MissingField)?
+                let list = nbt.list("values").ok_or(DeserializeError::MissingField)?;
+                let values = list
                     .floats()
-                    .ok_or(DeserializeError::MissingField)?;
+                    .or_else(|| Some(list.doubles()?.into_iter().map(|v| v as f32).collect()))
+                    .or_else(|| Some(list.ints()?.into_iter().map(|v| v as f32).collect()))
+                    .ok_or_else(|| DeserializeError::MismatchedFieldType("values".to_owned()))?;
                 let fallback = Box::new(get_in_compound(&nbt, "fallback")?);
                 Self::Lookup { values, fallback }
             }

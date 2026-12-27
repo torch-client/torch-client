@@ -76,17 +76,8 @@ pub(super) fn fireworks_rows(fireworks: &Fireworks, out: &mut Vec<Line>) {
         );
         out.push(gray(text));
     }
-    let mut runs: Vec<(&FireworkExplosion, usize)> = Vec::new();
-    for explosion in &fireworks.explosions {
-        if let Some(last) = runs.last_mut()
-            && last.0 == explosion
-        {
-            last.1 += 1;
-        } else {
-            runs.push((explosion, 1));
-        }
-    }
-    for (explosion, count) in runs {
+    for run in fireworks.explosions.chunk_by(|a, b| a == b) {
+        let (explosion, count) = (&run[0], run.len());
         let shape = shape_name(explosion.shape);
         let text = if count == 1 {
             translate("item.minecraft.firework_rocket.single_star", &[shape])

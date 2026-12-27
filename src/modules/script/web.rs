@@ -10,6 +10,7 @@ use super::game::{Pending, game_fn};
 use super::nbt::{self, JobResult};
 use super::perm;
 use crate::platform::time::Instant;
+use crate::renderer::mod_capture::Ticket;
 
 const MAX_RESPONSE: usize = 4 << 20;
 const MAX_REQUEST: usize = 1 << 20;
@@ -190,13 +191,6 @@ impl Drop for Slot {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Ticket {
-    owner: usize,
-    id: u64,
-    generation: u64,
-}
-
 static ANSWERS: Mutex<Vec<(Ticket, Answer)>> = Mutex::new(Vec::new());
 
 fn deliver(ticket: Ticket, answer: Answer) {
@@ -318,10 +312,7 @@ fn ask(
     body: Option<Vec<u8>>,
     opts: Option<Table>,
 ) -> mlua::Result<(Option<u64>, Option<String>)> {
-    let (owner, mod_id) = ctx.caller(what)?;
-    if !perm::declared(ctx, perm::WEB, mod_id) {
-        return Err(perm::undeclared(what, perm::WEB));
-    }
+    let (owner, mod_id) = perm::caller(ctx, perm::WEB, what)?;
     let bad = |why: String| Error::runtime(format!("{what}: {why}"));
     let hosts = ctx.web_hosts(mod_id);
     let any = any_host(&hosts);

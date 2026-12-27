@@ -1,20 +1,19 @@
 use bevy::platform::collections::HashMap;
 
-use bevy::asset::{Asset, RenderAssetUsages, embedded_asset};
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera::{CameraUpdateSystems, ClearColorConfig, RenderTarget};
 use bevy::image::ImageSampler;
-use bevy::mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology};
-use bevy::pbr::{Material, MaterialPipeline, MaterialPlugin};
+use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, BlendFactor as F, ColorWrites, CompareFunction, RenderPipelineDescriptor,
-    SpecializedMeshPipelineError, TextureFormat,
-};
-use bevy::shader::ShaderRef;
+use bevy::render::extract_component::ExtractComponent;
+use bevy::render::render_resource::TextureFormat;
 use bevy::transform::TransformSystems;
 
-use super::entity_material::{ALPHA_CUTOUT, EntityMaterial, LightMode, Lit};
+use super::entity_material::{
+    ALPHA_CUTOUT, EntityLook, EntityMaterial, EntityMesh, LightMode, Lit,
+};
+use super::scene_layer::{LayerKind, SceneLayer};
 use super::systems::{CameraStart, WorldCamera, scene_camera};
 
 pub const GLOW_LAYER: usize = 6;
@@ -41,17 +40,19 @@ struct GlowTwin {
 #[derive(Component)]
 struct GlowSource(Entity);
 
-#[derive(Component)]
+#[derive(Component, Clone, ExtractComponent)]
 pub struct GlowCamera;
 
 #[derive(Component)]
 pub struct GlowCompositeCamera;
 
+#[derive(Component)]
+struct GlowComposite;
+
 #[derive(Resource, Default)]
 struct GlowState {
     image: Option<Handle<Image>>,
     size: UVec2,
-    composite: Handle<GlowCompositeMaterial>,
     materials: HashMap<(Option<AssetId<Image>>, u32, i32), Handle<EntityMaterial>>,
     stamp: u32,
     stack: Vec<Entity>,
@@ -85,9 +86,7 @@ pub struct OutlinePlugin;
 
 impl Plugin for OutlinePlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "outline_composite.wgsl");
-        app.add_plugins(MaterialPlugin::<GlowCompositeMaterial>::default())
-            .init_resource::<GlowState>()
+        app.init_resource::<GlowState>()
             .add_systems(Startup, setup)
             .add_systems(Update, drive_glow_cameras)
             .add_systems(
@@ -102,12 +101,7 @@ impl Plugin for OutlinePlugin {
     }
 }
 
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut composites: ResMut<Assets<GlowCompositeMaterial>>,
-    mut state: ResMut<GlowState>,
-) {
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -116,12 +110,9 @@ fn setup(
         Mesh::ATTRIBUTE_POSITION,
         vec![[-1.0, -1.0, 0.0], [3.0, -1.0, 0.0], [-1.0, 3.0, 0.0]],
     );
-    state.composite = composites.add(GlowCompositeMaterial {
-        glow: Handle::default(),
-    });
     commands.spawn((
-        Mesh3d(meshes.add(mesh)),
-        MeshMaterial3d(state.composite.clone()),
+        SceneLayer::new(LayerKind::GlowComposite, Some(meshes.add(mesh))),
+        GlowComposite,
         Transform::IDENTITY,
         RenderLayers::layer(GLOW_COMPOSITE_LAYER),
         NoFrustumCulling,
@@ -154,7 +145,7 @@ fn setup(
 fn drive_glow_cameras(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    mut composites: ResMut<Assets<GlowCompositeMaterial>>,
+    mut triangle: Query<&mut SceneLayer, With<GlowComposite>>,
     mut state: ResMut<GlowState>,
     roots: Query<(), With<Glowing>>,
     world: Query<
@@ -203,8 +194,8 @@ fn drive_glow_cameras(
         commands
             .entity(glow_entity)
             .insert(RenderTarget::Image(handle.clone().into()));
-        if let Some(mut material) = composites.get_mut(&state.composite) {
-            material.glow = handle.clone();
+        if let Ok(mut layer) = triangle.single_mut() {
+            layer.textures[0] = Some(handle.clone());
         }
         state.image = Some(handle);
         state.size = size;
@@ -250,20 +241,8 @@ fn sync_glow_twins(
     mut materials: ResMut<Assets<EntityMaterial>>,
     roots: Query<(Entity, &Glowing, Has<OutlineOnly>)>,
     children: Query<&Children>,
-    sources: Query<
-        (
-            &Mesh3d,
-            &MeshMaterial3d<EntityMaterial>,
-            Option<&GlowSource>,
-        ),
-        Without<GlowTwin>,
-    >,
-    mut twins: Query<(
-        Entity,
-        &mut GlowTwin,
-        &mut Mesh3d,
-        &mut MeshMaterial3d<EntityMaterial>,
-    )>,
+    sources: Query<(&EntityMesh, &EntityLook, Option<&GlowSource>), Without<GlowTwin>>,
+    mut twins: Query<(Entity, &mut GlowTwin, &mut EntityMesh, &mut EntityLook)>,
 ) {
     if roots.is_empty() && twins.is_empty() {
         return;
@@ -314,8 +293,8 @@ fn sync_glow_twins(
                     None => {
                         let twin = commands
                             .spawn((
-                                Mesh3d(mesh.0.clone()),
-                                MeshMaterial3d(glow_material),
+                                EntityMesh(mesh.0.clone()),
+                                EntityLook(glow_material),
                                 Transform::IDENTITY,
                                 Visibility::Inherited,
                                 RenderLayers::layer(GLOW_LAYER),
@@ -386,54 +365,4 @@ fn glow_material(
     let handle = materials.add(material);
     state.materials.insert(key, handle.clone());
     handle
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct GlowCompositeMaterial {
-    #[texture(0)]
-    #[sampler(1)]
-    glow: Handle<Image>,
-}
-
-fn shader() -> ShaderRef {
-    super::embedded_shader("renderer/outline_composite.wgsl")
-}
-
-impl Material for GlowCompositeMaterial {
-    crate::renderer::material_shader_fns!();
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
-    }
-
-    crate::renderer::material_no_prepass_no_shadows!();
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout
-            .0
-            .get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?;
-        descriptor.vertex.buffers = vec![vertex_layout];
-        descriptor.primitive.cull_mode = None;
-        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
-            depth_stencil.depth_compare = Some(CompareFunction::Always);
-            depth_stencil.depth_write_enabled = Some(false);
-        }
-        if let Some(fragment) = descriptor.fragment.as_mut()
-            && let Some(Some(target)) = fragment.targets.first_mut()
-        {
-            target.blend = Some(super::blend(
-                F::SrcAlpha,
-                F::OneMinusSrcAlpha,
-                F::Zero,
-                F::One,
-            ));
-            target.write_mask = ColorWrites::COLOR;
-        }
-        Ok(())
-    }
 }

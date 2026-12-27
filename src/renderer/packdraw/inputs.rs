@@ -1,5 +1,4 @@
 use bevy::math::{DVec3, IVec2, Vec3};
-use bevy::pbr::DistanceFog;
 use bevy::prelude::*;
 
 use crate::renderer::RenderOrigin;
@@ -142,22 +141,12 @@ fn held_block_light(item: &str) -> i32 {
     })
 }
 
-struct Player {
-    riding: bool,
-    vehicle_id: i32,
-    vehicle_at: Option<(DVec3, Vec3, f32)>,
-    vitals: Vitals,
-    spectator: bool,
-    elytra_flying: bool,
-    swimming: bool,
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gather_inputs(
     shared: Res<Shared>,
     view: Res<FrameView>,
     environment: Res<Environment>,
-    camera: Query<(&Transform, Option<&DistanceFog>), With<WorldCamera>>,
+    camera: Query<(&Transform, Option<&crate::renderer::fog::WorldFog>), With<WorldCamera>>,
     atlas: Option<Res<BlockAtlasHandle>>,
     images: Res<Assets<Image>>,
     gui: Res<crate::gui::GuiState>,
@@ -216,30 +205,23 @@ pub(crate) fn gather_inputs(
     };
     let vehicle_entity = crate::client::tracking::local_vehicle_id();
     let vehicle = vehicle_entity.and_then(|id| view.entities.iter().find(|e| e.id == id));
-    let player = Player {
-        riding: vehicle_entity.is_some(),
-        vehicle_id: vehicle.zip(entity_ids).map_or(0, |(e, ids)| {
-            let name = e.kind.to_str();
-            let name = name.strip_prefix("minecraft:").unwrap_or(name);
-            if ids.is_empty() {
-                0
-            } else {
-                ids.get(name).copied().unwrap_or(-1)
-            }
-        }),
-        vehicle_at: vehicle.map(|e| {
-            let (y_rot, x_rot) = e.look(1.0);
-            (
-                DVec3::from_array(e.position(partial)),
-                view_vector(x_rot, y_rot),
-                azalea::entity::dimensions::EntityDimensions::from(e.kind).eye_height,
-            )
-        }),
-        vitals,
-        spectator: view.gamemode == crate::session::Gamemode::Spectator,
-        elytra_flying,
-        swimming,
-    };
+    let vehicle_id = vehicle.zip(entity_ids).map_or(0, |(e, ids)| {
+        let name = e.kind.to_str();
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        if ids.is_empty() {
+            0
+        } else {
+            ids.get(name).copied().unwrap_or(-1)
+        }
+    });
+    let vehicle_at = vehicle.map(|e| {
+        let (y_rot, x_rot) = e.look(1.0);
+        (
+            DVec3::from_array(e.position(partial)),
+            view_vector(x_rot, y_rot),
+            azalea::entity::dimensions::EntityDimensions::from(e.kind).eye_height,
+        )
+    });
     let bolt = view
         .entities
         .iter()
@@ -254,10 +236,7 @@ pub(crate) fn gather_inputs(
         let c = f.color.to_srgba();
         Vec3::new(c.red, c.green, c.blue)
     });
-    let fog_range = fog.map_or(bevy::math::Vec2::ZERO, |f| {
-        let c = f.directional_light_color.to_linear();
-        bevy::math::Vec2::new(c.red, c.green)
-    });
+    let fog_range = fog.map_or(bevy::math::Vec2::ZERO, |f| f.environmental.into());
     let [r, g, b, _] = environment.sky.sky_color.to_rgba_f32();
     let (block, sky) = crate::renderer::lightmap::levels_at(eye.to_array());
     let eye_in = match crate::util::block_model::eye_fluid_at(eye.x, eye.y, eye.z) {
@@ -291,14 +270,12 @@ pub(crate) fn gather_inputs(
     });
 
     let (min_y, max_y) = dimension.y_range();
-    let vehicle = player
-        .vehicle_at
-        .map_or_else(Vehicle::default, |(at, look, eye_height)| Vehicle {
-            id: player.vehicle_id,
-            in_water: in_shallow_water(at, eye_height),
-            look,
-            relative: (camera_at - at).as_vec3(),
-        });
+    let vehicle = vehicle_at.map_or_else(Vehicle::default, |(at, look, eye_height)| Vehicle {
+        id: vehicle_id,
+        in_water: in_shallow_water(at, eye_height),
+        look,
+        relative: (camera_at - at).as_vec3(),
+    });
 
     *inputs = Inputs {
         day_ticks,
@@ -337,12 +314,12 @@ pub(crate) fn gather_inputs(
         sea_level,
         has_ceiling: dimension.has_ceiling(),
         has_skylight: dimension.has_skylight(),
-        vitals: player.vitals,
-        spectator: player.spectator,
+        vitals,
+        spectator: view.gamemode == crate::session::Gamemode::Spectator,
         first_person: camera_view.first_person(),
-        riding: player.riding,
-        elytra_flying: player.elytra_flying,
-        swimming: player.swimming,
+        riding: vehicle_entity.is_some(),
+        elytra_flying,
+        swimming,
         feet_in_water: in_shallow_water(pos, view.eye_height),
         eye_position: eye.as_vec3(),
         vehicle,

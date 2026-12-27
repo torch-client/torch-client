@@ -8,7 +8,7 @@ use azalea_protocol::packets::game::{ClientboundGamePacket, ServerboundGamePacke
 use mlua::{Error, Lua, Table};
 
 use super::api::{Class, Ctx};
-use super::game::{game_fn, waypoint_fields};
+use super::game::{game_fn, set_xyz, waypoint_fields};
 use super::perm;
 use crate::session::{WaypointInfo, WaypointKey};
 use crate::util::wire::{Reader, write_varint};
@@ -239,9 +239,7 @@ impl Packet {
             } => {
                 e.raw_set("sound", crate::items::kinetic::event_name(sound))?;
                 e.raw_set("source", *source)?;
-                e.raw_set("x", pos[0])?;
-                e.raw_set("y", pos[1])?;
-                e.raw_set("z", pos[2])?;
+                set_xyz(e, *pos)?;
                 e.raw_set("volume", *volume as f64)?;
                 e.raw_set("pitch", *pitch as f64)
             }
@@ -265,9 +263,7 @@ impl Packet {
                 global,
             } => {
                 e.raw_set("event", *event)?;
-                e.raw_set("x", pos[0])?;
-                e.raw_set("y", pos[1])?;
-                e.raw_set("z", pos[2])?;
+                set_xyz(e, *pos)?;
                 e.raw_set("data", *data)?;
                 e.raw_set("global", *global)
             }
@@ -398,11 +394,7 @@ fn channel(name: &str, what: &str) -> mlua::Result<String> {
 }
 
 fn packets_mod(ctx: &Ctx, what: &str) -> mlua::Result<&'static str> {
-    let (_, mod_id) = ctx.caller(what)?;
-    if !perm::declared(ctx, perm::PACKETS, mod_id) {
-        return Err(perm::undeclared(what, perm::PACKETS));
-    }
-    Ok(mod_id)
+    Ok(perm::caller(ctx, perm::PACKETS, what)?.1)
 }
 
 fn write_payload(
@@ -433,10 +425,7 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
         "send",
         game_fn(lua, ctx, "torch.net.send", |_, ctx, (name, body): (String, mlua::String)| {
             let what = "torch.net.send";
-            let (_, mod_id) = ctx.caller(what)?;
-            if !perm::declared(ctx, perm::PACKETS, mod_id) {
-                return Err(perm::undeclared(what, perm::PACKETS));
-            }
+            let mod_id = packets_mod(ctx, what)?;
             let names = ServerboundGamePacket::NAMES;
             let Some(id) = find(names, &name) else {
                 return Err(Error::runtime(format!(
@@ -503,13 +492,9 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             },
         )?,
     )?;
-    let c = ctx.clone();
     t.raw_set(
         "allowed",
-        lua.create_function(move |_, ()| {
-            let (_, mod_id) = c.caller("torch.net.allowed")?;
-            Ok(perm::declared(&c, perm::PACKETS, mod_id) && perm::granted(perm::PACKETS, mod_id))
-        })?,
+        perm::allowed_fn(lua, ctx, perm::PACKETS, "torch.net.allowed")?,
     )?;
     t.raw_set(
         "names",

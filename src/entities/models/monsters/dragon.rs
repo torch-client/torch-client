@@ -1,4 +1,6 @@
-use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{
+    BakedModel, CubeList, Grow, LayerDef, MeshDef, PartDef, PartPose, PartState,
+};
 use crate::entities::state::{DragonPose, EntityState};
 use crate::util::mth::wrap_degrees;
 
@@ -27,9 +29,10 @@ pub fn layer() -> LayerDef {
             .add_box_at(3.0, -3.0, -22.0, 2.0, 2.0, 4.0, Grow::NONE, 112, 0),
         PartPose::offset(0.0, 20.0, -62.0),
     );
-    head.child(
+    head.part(
         "jaw",
-        CubeList::new().add_box_at(-6.0, 0.0, -16.0, 12.0, 4.0, 16.0, Grow::NONE, 176, 65),
+        (176, 65),
+        [-6.0, 0.0, -16.0, 12.0, 4.0, 16.0],
         PartPose::offset(0.0, 4.0, -8.0),
     );
 
@@ -54,11 +57,11 @@ pub fn layer() -> LayerDef {
     let body = root.child(
         "body",
         CubeList::new()
-            .add_box_at(-12.0, 1.0, -16.0, 24.0, 24.0, 64.0, Grow::NONE, 0, 0)
-            .add_box_at(-1.0, -5.0, -10.0, 2.0, 6.0, 12.0, Grow::NONE, 220, 53)
-            .add_box_at(-1.0, -5.0, 10.0, 2.0, 6.0, 12.0, Grow::NONE, 220, 53)
-            .add_box_at(-1.0, -5.0, 30.0, 2.0, 6.0, 12.0, Grow::NONE, 220, 53),
-        PartPose::offset(0.0, 3.0, 8.0),
+            .add_box_at(-12.0, -16.0, -16.0, 24.0, 24.0, 64.0, Grow::NONE, 0, 0)
+            .add_box_at(-1.0, -22.0, -10.0, 2.0, 6.0, 12.0, Grow::NONE, 220, 53)
+            .add_box_at(-1.0, -22.0, 10.0, 2.0, 6.0, 12.0, Grow::NONE, 220, 53)
+            .add_box_at(-1.0, -22.0, 30.0, 2.0, 6.0, 12.0, Grow::NONE, 220, 53),
+        PartPose::offset(0.0, 20.0, 8.0),
     );
     let left_wing = body.child(
         "left_wing",
@@ -66,7 +69,7 @@ pub fn layer() -> LayerDef {
             .mirror()
             .add_box_at(0.0, -4.0, -4.0, 56.0, 8.0, 8.0, Grow::NONE, 112, 88)
             .add_box_at(0.0, 0.0, 2.0, 56.0, 0.0, 56.0, Grow::NONE, -56, 88),
-        PartPose::offset(12.0, 2.0, -6.0),
+        PartPose::offset(12.0, -15.0, -6.0),
     );
     left_wing.child(
         "left_wing_tip",
@@ -76,42 +79,13 @@ pub fn layer() -> LayerDef {
             .add_box_at(0.0, 0.0, 2.0, 56.0, 0.0, 56.0, Grow::NONE, -56, 144),
         PartPose::offset(56.0, 0.0, 0.0),
     );
-    let left_front_leg = body.child(
-        "left_front_leg",
-        CubeList::new().add_box_at(-4.0, -4.0, -4.0, 8.0, 24.0, 8.0, Grow::NONE, 112, 104),
-        PartPose::offset_rotation(12.0, 17.0, -6.0, 1.3, 0.0, 0.0),
-    );
-    let left_front_leg_tip = left_front_leg.child(
-        "left_front_leg_tip",
-        CubeList::new().add_box_at(-3.0, -1.0, -3.0, 6.0, 24.0, 6.0, Grow::NONE, 226, 138),
-        PartPose::offset_rotation(0.0, 20.0, -1.0, -0.5, 0.0, 0.0),
-    );
-    left_front_leg_tip.child(
-        "left_front_foot",
-        CubeList::new().add_box_at(-4.0, 0.0, -12.0, 8.0, 4.0, 16.0, Grow::NONE, 144, 104),
-        PartPose::offset_rotation(0.0, 23.0, 0.0, 0.75, 0.0, 0.0),
-    );
-    let left_hind_leg = body.child(
-        "left_hind_leg",
-        CubeList::new().add_box_at(-8.0, -4.0, -8.0, 16.0, 32.0, 16.0, Grow::NONE, 0, 0),
-        PartPose::offset_rotation(16.0, 13.0, 34.0, 1.0, 0.0, 0.0),
-    );
-    let left_hind_leg_tip = left_hind_leg.child(
-        "left_hind_leg_tip",
-        CubeList::new().add_box_at(-6.0, -2.0, 0.0, 12.0, 32.0, 12.0, Grow::NONE, 196, 0),
-        PartPose::offset_rotation(0.0, 32.0, -4.0, 0.5, 0.0, 0.0),
-    );
-    left_hind_leg_tip.child(
-        "left_hind_foot",
-        CubeList::new().add_box_at(-9.0, 0.0, -20.0, 18.0, 6.0, 24.0, Grow::NONE, 112, 0),
-        PartPose::offset_rotation(0.0, 31.0, 4.0, 0.75, 0.0, 0.0),
-    );
+    legs(body, "left", 1.0);
     let right_wing = body.child(
         "right_wing",
         CubeList::new()
             .add_box_at(-56.0, -4.0, -4.0, 56.0, 8.0, 8.0, Grow::NONE, 112, 88)
             .add_box_at(-56.0, 0.0, 2.0, 56.0, 0.0, 56.0, Grow::NONE, -56, 88),
-        PartPose::offset(-12.0, 2.0, -6.0),
+        PartPose::offset(-12.0, -15.0, -6.0),
     );
     right_wing.child(
         "right_wing_tip",
@@ -120,37 +94,47 @@ pub fn layer() -> LayerDef {
             .add_box_at(-56.0, 0.0, 2.0, 56.0, 0.0, 56.0, Grow::NONE, -56, 144),
         PartPose::offset(-56.0, 0.0, 0.0),
     );
-    let right_front_leg = body.child(
-        "right_front_leg",
-        CubeList::new().add_box_at(-4.0, -4.0, -4.0, 8.0, 24.0, 8.0, Grow::NONE, 112, 104),
-        PartPose::offset_rotation(-12.0, 17.0, -6.0, 1.3, 0.0, 0.0),
-    );
-    let right_front_leg_tip = right_front_leg.child(
-        "right_front_leg_tip",
-        CubeList::new().add_box_at(-3.0, -1.0, -3.0, 6.0, 24.0, 6.0, Grow::NONE, 226, 138),
+    legs(body, "right", -1.0);
+    LayerDef::create(mesh, 256, 256)
+}
+
+fn legs(body: &mut PartDef, side: &str, sign: f32) {
+    body.part(
+        &format!("{side}_front_leg"),
+        (112, 104),
+        [-4.0, -4.0, -4.0, 8.0, 24.0, 8.0],
+        PartPose::offset_rotation(sign * 12.0, 0.0, -6.0, 1.3, 0.0, 0.0),
+    )
+    .part(
+        &format!("{side}_front_leg_tip"),
+        (226, 138),
+        [-3.0, -1.0, -3.0, 6.0, 24.0, 6.0],
         PartPose::offset_rotation(0.0, 20.0, -1.0, -0.5, 0.0, 0.0),
-    );
-    right_front_leg_tip.child(
-        "right_front_foot",
-        CubeList::new().add_box_at(-4.0, 0.0, -12.0, 8.0, 4.0, 16.0, Grow::NONE, 144, 104),
+    )
+    .part(
+        &format!("{side}_front_foot"),
+        (144, 104),
+        [-4.0, 0.0, -12.0, 8.0, 4.0, 16.0],
         PartPose::offset_rotation(0.0, 23.0, 0.0, 0.75, 0.0, 0.0),
     );
-    let right_hind_leg = body.child(
-        "right_hind_leg",
-        CubeList::new().add_box_at(-8.0, -4.0, -8.0, 16.0, 32.0, 16.0, Grow::NONE, 0, 0),
-        PartPose::offset_rotation(-16.0, 13.0, 34.0, 1.0, 0.0, 0.0),
-    );
-    let right_hind_leg_tip = right_hind_leg.child(
-        "right_hind_leg_tip",
-        CubeList::new().add_box_at(-6.0, -2.0, 0.0, 12.0, 32.0, 12.0, Grow::NONE, 196, 0),
+    body.part(
+        &format!("{side}_hind_leg"),
+        (0, 0),
+        [-8.0, -4.0, -8.0, 16.0, 32.0, 16.0],
+        PartPose::offset_rotation(sign * 16.0, -4.0, 34.0, 1.0, 0.0, 0.0),
+    )
+    .part(
+        &format!("{side}_hind_leg_tip"),
+        (196, 0),
+        [-6.0, -2.0, 0.0, 12.0, 32.0, 12.0],
         PartPose::offset_rotation(0.0, 32.0, -4.0, 0.5, 0.0, 0.0),
-    );
-    right_hind_leg_tip.child(
-        "right_hind_foot",
-        CubeList::new().add_box_at(-9.0, 0.0, -20.0, 18.0, 6.0, 24.0, Grow::NONE, 112, 0),
+    )
+    .part(
+        &format!("{side}_hind_foot"),
+        (112, 0),
+        [-9.0, 0.0, -20.0, 18.0, 6.0, 24.0],
         PartPose::offset_rotation(0.0, 31.0, 4.0, 0.75, 0.0, 0.0),
     );
-    LayerDef::create(mesh, 256, 256)
 }
 
 #[allow(clippy::too_many_arguments)]

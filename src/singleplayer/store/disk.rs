@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+#[cfg(any(test, target_os = "android"))]
+use super::java_trim;
 use super::{
     K_NAME, WORLD_FILE, WorldSettings, WorldSummary, available_or_fallback, check_folder, compare,
-    edited, java_trim, new_summary, parse, write_fields,
+    edited, new_summary, parse, write_fields,
 };
 
 const WORLD_TEMP: &str = "world.json.tmp";
@@ -95,11 +97,7 @@ fn edit_world_json(
 }
 
 fn write_atomic(dir: &Path, text: &str) -> std::io::Result<()> {
-    let temp = dir.join(WORLD_TEMP);
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, dir.join(WORLD_FILE)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temp);
-    })
+    crate::platform::storage::write_through(&dir.join(WORLD_TEMP), &dir.join(WORLD_FILE), text)
 }
 
 pub(crate) fn available_folder(name: &str) -> String {
@@ -133,15 +131,20 @@ fn create_in(root: &Path, settings: &WorldSettings) -> Result<WorldSummary, Stri
     create_named(root, settings, &settings.name)
 }
 
+fn new_world_dir(root: &Path, base: &str) -> Result<(String, PathBuf), String> {
+    std::fs::create_dir_all(root).map_err(|e| format!("Could not create the saves folder: {e}"))?;
+    let folder = available_folder_or_fallback(root, base);
+    let dir = root.join(&folder);
+    std::fs::create_dir(&dir).map_err(|e| format!("Could not create the world folder: {e}"))?;
+    Ok((folder, dir))
+}
+
 fn create_named(
     root: &Path,
     settings: &WorldSettings,
     folder_base: &str,
 ) -> Result<WorldSummary, String> {
-    std::fs::create_dir_all(root).map_err(|e| format!("Could not create the saves folder: {e}"))?;
-    let folder = available_folder_or_fallback(root, folder_base);
-    let dir = root.join(&folder);
-    std::fs::create_dir(&dir).map_err(|e| format!("Could not create the world folder: {e}"))?;
+    let (folder, dir) = new_world_dir(root, folder_base)?;
     let summary = new_summary(folder, settings);
     if let Err(e) = save_in(root, &summary) {
         let _ = std::fs::remove_dir_all(&dir);
@@ -297,6 +300,7 @@ fn create_free(dir: &Path, name: &str, ext: &str) -> Result<(PathBuf, File), Str
     unreachable!("u32 names run out")
 }
 
+#[cfg(target_os = "android")]
 pub(crate) fn export(folder: &str, out: impl Write) -> Result<u64, String> {
     let root = saves_dir();
     let _lock = SessionLock::take_in(&root, folder)?;
@@ -346,10 +350,12 @@ fn write_world(dir: &Path, folder: &str, out: impl Write) -> Result<u64, String>
     zip.finish().map(|(_, len)| len)
 }
 
+#[cfg(target_os = "android")]
 pub(crate) fn import(archive: &Path) -> Result<WorldSummary, String> {
     import_in(&saves_dir(), archive)
 }
 
+#[cfg(any(test, target_os = "android"))]
 fn import_in(root: &Path, archive: &Path) -> Result<WorldSummary, String> {
     use crate::util::zip;
 
@@ -368,14 +374,11 @@ fn import_in(root: &Path, archive: &Path) -> Result<WorldSummary, String> {
         .map_err(|_| format!("{WORLD_FILE} is not UTF-8"))?;
     let settings = parse("", &text)?.settings;
 
-    std::fs::create_dir_all(root).map_err(|e| format!("Could not create the saves folder: {e}"))?;
     let base = match java_trim(&settings.name) {
         "" => prefix.trim_end_matches('/'),
         name => name,
     };
-    let folder = available_folder_or_fallback(root, base);
-    let dir = root.join(&folder);
-    std::fs::create_dir(&dir).map_err(|e| format!("Could not create the world folder: {e}"))?;
+    let (folder, dir) = new_world_dir(root, base)?;
     let unpacked = (|| {
         for entry in &entries {
             let Some(inside) = entry.name.strip_prefix(prefix) else {
@@ -405,6 +408,7 @@ fn import_in(root: &Path, archive: &Path) -> Result<WorldSummary, String> {
     read_in(root, &folder)
 }
 
+#[cfg(any(test, target_os = "android"))]
 fn safe_relative(inside: &str) -> Result<PathBuf, String> {
     let mut out = PathBuf::new();
     for part in inside.split('/') {
@@ -525,7 +529,7 @@ impl Drop for SessionLock {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FALLBACK_FOLDER, MAX_FILE_NAME};
+    use super::super::{FALLBACK_FOLDER, GameMode, MAX_FILE_NAME};
     use super::*;
 
     struct TempRoot(PathBuf);

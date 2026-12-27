@@ -6,6 +6,7 @@ use crate::entities::models::animals::llama;
 use crate::entities::registry::Registry;
 use crate::entities::render::add_adult_and_baby;
 use crate::entities::state::EntityState;
+use crate::items::model::path_or;
 
 const KINDS: [EntityKind; 2] = [EntityKind::Llama, EntityKind::TraderLlama];
 
@@ -25,6 +26,7 @@ pub fn register(registry: &mut Registry) {
             llama::setup_anim,
         )
         .with_visible(|st| !st.extras.is_baby && decor_texture_name(st).is_some())
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add_many(
@@ -36,6 +38,7 @@ pub fn register(registry: &mut Registry) {
             llama::setup_anim,
         )
         .with_visible(|st| st.extras.is_baby && st.kind == EntityKind::TraderLlama)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
 }
@@ -52,11 +55,8 @@ fn texture(st: &EntityState) -> TexturePath {
 }
 
 fn decor_texture_name(st: &EntityState) -> Option<String> {
-    if let Some(item) = &st.extras.body_armor {
-        let id = item.rsplit(':').next().unwrap_or("");
-        if let Some(color) = id.strip_suffix("_carpet") {
-            return Some(color.to_string());
-        }
+    if let Some(color) = path_or(st.extras.body_armor, "").strip_suffix("_carpet") {
+        return Some(color.to_string());
     }
     if st.kind == EntityKind::TraderLlama {
         return Some(

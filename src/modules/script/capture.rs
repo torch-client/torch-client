@@ -49,7 +49,7 @@ fn number(t: &Table, key: &str, what: &str) -> mlua::Result<Option<f64>> {
     }
 }
 
-fn flag(t: &Table, key: &str, default: bool) -> mlua::Result<bool> {
+pub(super) fn flag(t: &Table, key: &str, default: bool) -> mlua::Result<bool> {
     Ok(t.raw_get::<Option<bool>>(key)?.unwrap_or(default))
 }
 

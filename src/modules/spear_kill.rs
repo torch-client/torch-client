@@ -8,15 +8,16 @@ use azalea_registry::builtin::ItemKind;
 
 use super::auto_bow::{Target, inflate, pick};
 use super::feedback::Feedback;
+use super::hands::{self, Owner};
 use super::hotbar::Restore;
 use super::outline::Outline;
-use super::registry::{Id, auto_spear as setting};
+use super::registry::{Id, spear_kill as setting};
 use super::sent::{
     Look, box_distance, centre, cos_toward, eye_next_tick, look_at, ray_hits, sent_view,
     view_vector,
 };
 use super::turn::{self, Shape, SilentTurn};
-use super::{Edge, Phase, Store, roll, store};
+use super::{Edge, Phase, Store, roll_range, store};
 use crate::items::kinetic::{Kinetic, kinetic};
 use crate::lang::{tr, trf};
 use crate::play::interaction::{is_using_item, module_use_item, use_ticks, using_hand};
@@ -40,10 +41,10 @@ const ANSWER: i64 = 10;
 
 const MAX_LIFT: f64 = 2.5;
 
-const OWNER: &str = "auto_spear";
+const OWNER: &str = "spear_kill";
 const BOX_ARGB: u32 = 0x2DFF_5555;
 
-static EDGE: Edge = Edge::new(Id::AutoSpear);
+static EDGE: Edge = Edge::new(Id::SpearKill);
 
 static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
@@ -114,8 +115,7 @@ impl Run {
             self.target = id;
             self.tries = 0;
             self.verdict = None;
-            let (lo, hi) = s.range(setting::TURN);
-            self.rate = roll(lo, hi);
+            self.rate = roll_range(s.range(setting::TURN));
         }
         self.aim = target.map(|t| centre(t.bounds.0, t.bounds.1));
         self.outline.show(
@@ -135,7 +135,7 @@ impl Run {
 }
 
 pub fn enabled() -> bool {
-    store().enabled(Id::AutoSpear)
+    store().enabled(Id::SpearKill)
 }
 
 pub(crate) fn landed() {
@@ -197,9 +197,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
             let mut run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
             RUN_UP.store(false, Relaxed);
             run.outline.reset();
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             return hand;
         }
         Phase::Started => {
@@ -214,7 +212,12 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
     }
     RUN_UP.store(false, Relaxed);
     let now = crate::client::tracking::client_ticks();
-    pass(bot, shared, s, &mut RUN.lock().unwrap(), hand, now)
+    let mut run = RUN.lock().unwrap();
+    let button = pass(bot, shared, s, &mut run, hand, now);
+    if run.charging {
+        hands::commit(Owner::Spear, now);
+    }
+    button
 }
 
 fn pass(
@@ -252,7 +255,7 @@ fn pass(
         && now >= run.retry
         && !is_using_item()
         && !(hand.0 && me.held.is_none())
-        && !super::throws::busy()
+        && !hands::taken(Owner::Spear, now, hands::ANY)
         && !super::eats(bot, shared);
 
     let acts = charge.is_some() || may_start;
@@ -265,9 +268,9 @@ fn pass(
     if s.flag(setting::FEEDBACK) && now >= run.quiet {
         if s.flag(setting::AUTO) && slot.is_none() {
             let line = if me.slot.is_none() {
-                tr!("modmsg.auto_spear.missing")
+                tr!("modmsg.spear_kill.missing")
             } else {
-                tr!("modmsg.auto_spear.hold")
+                tr!("modmsg.spear_kill.hold")
             };
             run.feedback.once(shared, now, line);
         } else if acts || waits {
@@ -275,7 +278,7 @@ fn pass(
                 None => no_target(bot, shared, s, run, &me, range, fov, now),
                 Some(t) if waits => {
                     let away = blocks(away(me.eye, t));
-                    run.status(shared, s, now, trf!("modmsg.auto_spear.ready", away));
+                    run.status(shared, s, now, trf!("modmsg.spear_kill.ready", away));
                 }
                 Some(_) => {}
             }
@@ -296,7 +299,7 @@ fn pass(
         }
         if !module_use_item(bot, shared, InteractionHand::Main) {
             run.retry = now + RETRY;
-            run.status(shared, s, now, tr!("modmsg.auto_spear.refused"));
+            run.status(shared, s, now, tr!("modmsg.spear_kill.refused"));
             return hand;
         }
         run.charging = true;
@@ -318,7 +321,7 @@ fn pass(
         run.tries = 0;
         run.verdict = None;
         let speed = format!("{:.0}", run.room.unwrap_or(0.0) * 20.0);
-        run.result(shared, s, now, trf!("modmsg.auto_spear.hit", speed));
+        run.result(shared, s, now, trf!("modmsg.spear_kill.hit", speed));
     }
     match target {
         Some(target) => {
@@ -328,6 +331,7 @@ fn pass(
             progress(shared, s, run, &me, &target, charged, aimed, now);
             if charged && now >= run.wait && aimed {
                 RUN_UP.store(true, Relaxed);
+                hands::acted(Owner::Spear);
                 run.ran_at = Some(now);
                 run.tries += 1;
                 if run.tries >= TRIES {
@@ -354,12 +358,12 @@ fn results(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i6
             .is_some_and(|at| now - at <= super::auto_web::ping_ticks(bot) + ANSWER)
     {
         run.verdict = None;
-        run.result(shared, s, now, tr!("modmsg.auto_spear.put_back"));
+        run.result(shared, s, now, tr!("modmsg.spear_kill.put_back"));
     }
     if run.verdict.is_some_and(|at| now >= at) && !LANDED.load(Relaxed) {
         run.verdict = None;
         if run.room.is_some_and(|room| room > 0.0) {
-            run.result(shared, s, now, tr!("modmsg.auto_spear.missed"));
+            run.result(shared, s, now, tr!("modmsg.spear_kill.missed"));
         }
     }
 }
@@ -377,7 +381,7 @@ fn no_target(
 ) {
     let Some(t) = pick(bot, me.eye, me.camera, NOTICE, 360.0, true, None) else {
         run.feedback
-            .once(shared, now, tr!("modmsg.auto_spear.nobody"));
+            .once(shared, now, tr!("modmsg.spear_kill.nobody"));
         return;
     };
     let away = away(me.eye, &t);
@@ -391,12 +395,12 @@ fn no_target(
             shared,
             s,
             now,
-            trf!("modmsg.auto_spear.far", blocks(away), blocks(range)),
+            trf!("modmsg.spear_kill.far", blocks(away), blocks(range)),
         );
     } else if cos.is_some_and(|c| c < (fov * 0.5).to_radians().cos()) {
-        run.status(shared, s, now, tr!("modmsg.auto_spear.outside"));
+        run.status(shared, s, now, tr!("modmsg.spear_kill.outside"));
     } else {
-        run.status(shared, s, now, tr!("modmsg.auto_spear.wall"));
+        run.status(shared, s, now, tr!("modmsg.spear_kill.wall"));
     }
 }
 
@@ -413,31 +417,31 @@ fn progress(
 ) {
     let away = away(me.eye, target);
     if too_close(me.eye, target) {
-        run.status(shared, s, now, tr!("modmsg.auto_spear.close"));
+        run.status(shared, s, now, tr!("modmsg.spear_kill.close"));
     } else if !charged {
         run.status(
             shared,
             s,
             now,
-            trf!("modmsg.auto_spear.charging", blocks(away)),
+            trf!("modmsg.spear_kill.charging", blocks(away)),
         );
     } else if run.room == Some(0.0) {
-        run.status(shared, s, now, tr!("modmsg.auto_spear.no_room"));
+        run.status(shared, s, now, tr!("modmsg.spear_kill.no_room"));
     } else if let Some(room) = run.room.filter(|room| MAX_REACH + room < away) {
         run.status(
             shared,
             s,
             now,
-            trf!("modmsg.auto_spear.short", blocks(MAX_REACH + room)),
+            trf!("modmsg.spear_kill.short", blocks(MAX_REACH + room)),
         );
     } else if !aimed {
-        run.status(shared, s, now, tr!("modmsg.auto_spear.turning"));
+        run.status(shared, s, now, tr!("modmsg.spear_kill.turning"));
     } else {
         run.status(
             shared,
             s,
             now,
-            trf!("modmsg.auto_spear.striking", blocks(away)),
+            trf!("modmsg.spear_kill.striking", blocks(away)),
         );
     }
 }

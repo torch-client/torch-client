@@ -144,7 +144,7 @@ pub fn cardinal_shades() -> &'static [f32; 6] {
 }
 
 pub fn light_color(state: &State, block: u8, sky: u8) -> [f32; 3] {
-    texel(state, block as u32, sky as u32).map(to_linear)
+    texel(state, block as u32, sky as u32).map(crate::util::mth::srgb_to_linear)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -241,14 +241,6 @@ pub fn entity_light_in(state: &State, light: &LightMap, eye: [f64; 3], on_fire: 
     cell_light(state, fire_block_light(block, on_fire), sky)
 }
 
-fn to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 pub fn tick_flicker(flicker: f32, noise: [f32; 3]) -> f32 {
     let step = (noise[0] - noise[1]) * noise[1] * noise[2] * 0.1;
     (flicker + step) * 0.9
@@ -315,13 +307,6 @@ pub fn texel(state: &State, block: u32, sky: u32) -> [f32; 3] {
         color[i] = color[i].clamp(0.0, 1.0);
     }
     color
-}
-
-#[allow(dead_code, reason = "the allocating form, used by this module's tests")]
-pub fn image_data(state: &State) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 * 16 * 4);
-    write_image_data(state, &mut out);
-    out
 }
 
 pub fn write_image_data(state: &State, out: &mut Vec<u8>) {
@@ -424,6 +409,8 @@ mod tests {
 
     #[test]
     fn the_image_is_sixteen_by_sixteen_rgba() {
-        assert_eq!(image_data(&noon()).len(), 16 * 16 * 4);
+        let mut out = Vec::new();
+        write_image_data(&noon(), &mut out);
+        assert_eq!(out.len(), 16 * 16 * 4);
     }
 }

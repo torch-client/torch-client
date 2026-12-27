@@ -5,14 +5,14 @@ use azalea_core::objectives::ObjectiveCriteria;
 use azalea_protocol::packets::game::ClientboundGamePacket;
 use azalea_protocol::packets::game::c_set_objective::Method as ObjectiveMethod;
 use azalea_protocol::packets::game::c_set_player_team::{
-    CollisionRule, Method as TeamMethod, NameTagVisibility,
+    CollisionRule, Method as TeamMethod, NameTagVisibility, Parameters as TeamParameters,
 };
 use bevy::platform::collections::HashMap;
 
 use crate::client::chat_text::{to_spans, to_spans_styled};
 use crate::modules::name_protect::{self, Place};
 use crate::session::{Gamemode, SharedMutex};
-use crate::text::{Span, Style};
+use crate::text::{Shadow, Span, Style, font_id};
 use crate::util::global;
 
 #[derive(Default)]
@@ -63,13 +63,11 @@ struct Entry {
     listed: bool,
     list_order: i32,
     show_hat: bool,
-    default_skin: u8,
 }
 
 impl Entry {
-    fn new(uuid: u128, name: String) -> Entry {
+    fn new(name: String) -> Entry {
         Entry {
-            default_skin: default_skin(uuid),
             name,
             display_name: None,
             gamemode: Gamemode::Survival,
@@ -94,10 +92,41 @@ struct Team {
 
 const SEE_FRIENDLY_INVISIBLES: u8 = 2;
 
+impl Team {
+    fn new(params: &TeamParameters, members: Vec<String>) -> Team {
+        let color = team_color(params.color);
+        let root = color.map(Style::colored).unwrap_or_default();
+        Team {
+            color,
+            slot: team_slot(params.color),
+            prefix: to_spans_styled(&params.player_prefix, root),
+            suffix: to_spans_styled(&params.player_suffix, root),
+            members,
+            nametag_visibility: params.nametag_visibility,
+            see_friendly_invisibles: params.options & SEE_FRIENDLY_INVISIBLES != 0,
+            collision_rule: params.collision_rule,
+        }
+    }
+}
+
 struct Objective {
     hearts: bool,
     format: Option<NumberFormat>,
     display_name: Vec<Span>,
+}
+
+impl Objective {
+    #[inline]
+    fn format_score(&self, score: Option<&Score>, default: fn() -> NumberFormat) -> Vec<Span> {
+        let value = score.map_or(0, |s| s.value);
+        match score
+            .and_then(|s| s.format.as_ref())
+            .or(self.format.as_ref())
+        {
+            Some(format) => format.format(value),
+            None => default().format(value),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -233,7 +262,7 @@ pub(crate) fn packet(shared: &SharedMutex, packet: &ClientboundGamePacket) {
                 let e = s
                     .players
                     .entry(uuid)
-                    .or_insert_with(|| Entry::new(uuid, String::new()));
+                    .or_insert_with(|| Entry::new(String::new()));
                 if a.add_player {
                     e.name = entry.profile.name.clone();
                     names_changed = true;
@@ -407,34 +436,16 @@ pub(crate) fn republish(shared: &SharedMutex) {
 fn apply_team(s: &mut State, name: &str, method: &TeamMethod) {
     match method {
         TeamMethod::Add((params, members)) => {
-            let color = team_color(params.color);
-            let root = color.map(Style::colored).unwrap_or_default();
-            let team = Team {
-                color,
-                slot: team_slot(params.color),
-                prefix: to_spans_styled(&params.player_prefix, root),
-                suffix: to_spans_styled(&params.player_suffix, root),
-                members: members.clone(),
-                nametag_visibility: params.nametag_visibility,
-                see_friendly_invisibles: params.options & SEE_FRIENDLY_INVISIBLES != 0,
-                collision_rule: params.collision_rule,
-            };
+            let team = Team::new(params, members.clone());
             for m in &team.members {
                 s.team_of.insert(m.clone(), name.to_string());
             }
             s.teams.insert(name.to_string(), team);
         }
         TeamMethod::Change(params) => {
-            let color = team_color(params.color);
-            let root = color.map(Style::colored).unwrap_or_default();
             if let Some(team) = s.teams.get_mut(name) {
-                team.color = color;
-                team.slot = team_slot(params.color);
-                team.prefix = to_spans_styled(&params.player_prefix, root);
-                team.suffix = to_spans_styled(&params.player_suffix, root);
-                team.nametag_visibility = params.nametag_visibility;
-                team.see_friendly_invisibles = params.options & SEE_FRIENDLY_INVISIBLES != 0;
-                team.collision_rule = params.collision_rule;
+                let members = std::mem::take(&mut team.members);
+                *team = Team::new(params, members);
             }
         }
         TeamMethod::Remove => {
@@ -510,6 +521,22 @@ fn styled_format(style: &simdnbt::owned::Nbt) -> Style {
     out.underline = flag("underlined").unwrap_or(false);
     out.strikethrough = flag("strikethrough").unwrap_or(false);
     out.obfuscated = flag("obfuscated").unwrap_or(false);
+    if let Some(font) = nbt
+        .string("font")
+        .and_then(|id| font_id::intern(&id.to_str()))
+    {
+        out.font = font;
+    }
+    let floats = || {
+        let list = nbt.list("shadow_color")?;
+        let rgba = list
+            .floats()
+            .or_else(|| Some(list.doubles()?.into_iter().map(|v| v as f32).collect()))?;
+        azalea_chat::style::argb_from_rgba(&rgba)
+    };
+    if let Some(argb) = nbt.int("shadow_color").map(|v| v as u32).or_else(floats) {
+        out.shadow = Shadow::argb(argb);
+    }
     out
 }
 
@@ -542,28 +569,21 @@ fn build(s: &State) -> TabList {
         .map(|&(uuid, e)| {
             let spectator = e.gamemode == Gamemode::Spectator;
             let score = scores.and_then(|m| m.get(&e.name));
-            let (value, score_text) = match objective {
+            let score_text = match objective {
                 Some((_, obj)) if !obj.hearts => {
-                    let value = score.map(|s| s.value).unwrap_or(0);
-                    let format = score
-                        .and_then(|s| s.format.as_ref())
-                        .or(obj.format.as_ref())
-                        .cloned()
-                        .unwrap_or_else(NumberFormat::player_list_default);
-                    (value, format.format(value))
+                    obj.format_score(score, NumberFormat::player_list_default)
                 }
-                Some((_, _)) => (score.map(|s| s.value).unwrap_or(0), Vec::new()),
-                None => (0, Vec::new()),
+                _ => Vec::new(),
             };
             TabRow {
                 uuid: *uuid,
                 name: display_name(s, e),
                 spectator,
                 latency: e.latency,
-                skin: e.default_skin,
+                skin: default_skin(*uuid),
                 show_hat: e.show_hat,
                 upside_down: is_upside_down_name(&e.name),
-                score: value,
+                score: score.map_or(0, |s| s.value),
                 score_text,
                 team: s.team_of.get(&e.name).cloned(),
             }
@@ -621,15 +641,9 @@ fn build_sidebar(s: &State) -> Sidebar {
                 Some(display) => display.clone(),
                 None => crate::text::parse_formatted(owner),
             };
-            let format = score
-                .format
-                .as_ref()
-                .or(objective.format.as_ref())
-                .cloned()
-                .unwrap_or_else(NumberFormat::sidebar_default);
             SidebarRow {
                 name: name_protect::protect(Place::Screen, format_for_team(team, name)),
-                score: format.format(score.value),
+                score: objective.format_score(Some(score), NumberFormat::sidebar_default),
             }
         })
         .collect();
@@ -721,11 +735,7 @@ impl Lookup<'_> {
 
     #[cfg(feature = "skins")]
     pub(crate) fn skin(&self, uuid: u128) -> (crate::client::skins::SkinRef, u8) {
-        let default = match self.0.players.get(&uuid) {
-            Some(e) => e.default_skin,
-            None => default_skin(uuid),
-        };
-        (crate::client::skins::of(uuid), default)
+        (crate::client::skins::of(uuid), default_skin(uuid))
     }
 
     pub(crate) fn name_tag(&self, scoreboard_name: &str, viewer: &str) -> NameTagText {
@@ -795,13 +805,7 @@ fn name_tag(s: &State, scoreboard_name: &str, viewer: &str) -> NameTagText {
         (Some(name), false) => match s.objectives.get(name) {
             Some(objective) => {
                 let score = s.scores.get(name).and_then(|m| m.get(scoreboard_name));
-                let value = score.map(|s| s.value).unwrap_or(0);
-                let format = score
-                    .and_then(|s| s.format.as_ref())
-                    .or(objective.format.as_ref())
-                    .cloned()
-                    .unwrap_or_else(NumberFormat::no_style);
-                let mut below = format.format(value);
+                let mut below = objective.format_score(score, NumberFormat::no_style);
                 below.push(Span {
                     text: " ".to_string(),
                     style: Style::default(),
@@ -881,7 +885,7 @@ mod tests {
             },
         );
         s.team_of.insert("Alice".into(), "red".into());
-        let e = Entry::new(1, "Alice".into());
+        let e = Entry::new("Alice".into());
         let spans = display_name(&s, &e);
         assert_eq!(spans.len(), 2);
         assert_eq!(spans[1].text, "Alice");
@@ -909,7 +913,7 @@ mod tests {
     #[test]
     fn spectators_are_italic() {
         let s = State::default();
-        let mut e = Entry::new(1, "Bob".into());
+        let mut e = Entry::new("Bob".into());
         e.gamemode = Gamemode::Spectator;
         assert!(display_name(&s, &e).iter().all(|s| s.style.italic));
     }
@@ -1073,7 +1077,7 @@ mod tests {
         use azalea_protocol::packets::game::c_start_configuration::ClientboundStartConfiguration;
 
         let mut before = State::default();
-        let mut lobby = Entry::new(7, "Lobbygoer".to_string());
+        let mut lobby = Entry::new("Lobbygoer".to_string());
         lobby.listed = true;
         before.players.insert(7, lobby);
         objective(&mut before, "board", None);

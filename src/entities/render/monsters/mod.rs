@@ -1,4 +1,5 @@
 use crate::entities::registry::Registry;
+use crate::entities::state::EntityState;
 
 pub mod blaze;
 pub mod breeze;
@@ -42,6 +43,11 @@ pub fn register(registry: &mut Registry) {
     wither::register(registry);
 }
 
+fn swirl_tint(_st: &EntityState) -> [f32; 4] {
+    const GREY: f32 = 0.215_860_5;
+    [GREY, GREY, GREY, 1.0]
+}
+
 #[cfg(test)]
 mod tests {
     use azalea_registry::builtin::EntityKind;
@@ -70,7 +76,7 @@ mod tests {
         (EntityKind::Blaze, 1),
         (EntityKind::Slime, 2),
         (EntityKind::MagmaCube, 1),
-        (EntityKind::SulfurCube, 5),
+        (EntityKind::SulfurCube, 8),
         (EntityKind::Guardian, 1),
         (EntityKind::ElderGuardian, 1),
         (EntityKind::Shulker, 1),
@@ -80,7 +86,7 @@ mod tests {
         (EntityKind::Breeze, 3),
         (EntityKind::Creaking, 2),
         (EntityKind::Warden, 6),
-        (EntityKind::IronGolem, 2),
+        (EntityKind::IronGolem, 3),
         (EntityKind::SnowGolem, 2),
         (EntityKind::CopperGolem, 6),
         (EntityKind::Phantom, 2),
@@ -194,6 +200,17 @@ mod tests {
             st.extras.shared_mut().weather_state = weathering;
             check(EntityKind::CopperGolem, &st);
         }
+    }
+
+    #[test]
+    fn no_shulker_layer_draws_on_an_invisible_one() {
+        let registry = Registry::build();
+        assert!(
+            registry
+                .specs_for(EntityKind::Shulker)
+                .iter()
+                .all(|&i| registry.specs[i].respects_invisibility)
+        );
     }
 
     #[test]

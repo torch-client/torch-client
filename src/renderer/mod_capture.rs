@@ -432,7 +432,6 @@ const UNIFORM_SIZE: u64 = size_of::<CaptureUniform>() as u64;
 struct Uniforms {
     buffer: Buffer,
     group: BindGroup,
-    empty: BindGroup,
     stride: u64,
 }
 
@@ -467,11 +466,12 @@ impl ModImages {
     }
 }
 
+const TERRAIN_GROUP: usize = 1;
+
 #[derive(Resource)]
 pub struct CapturePipeline {
     shader: Handle<Shader>,
     uniform_layout: BindGroupLayoutDescriptor,
-    empty_layout: BindGroupLayoutDescriptor,
     terrain_layout: BindGroupLayoutDescriptor,
 }
 
@@ -486,7 +486,10 @@ impl SpecializedRenderPipeline for CapturePipeline {
     type Key = CaptureKey;
 
     fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
-        let mut defs: Vec<ShaderDefVal> = Vec::new();
+        let mut defs = vec![ShaderDefVal::UInt(
+            "TERRAIN_GROUP".into(),
+            TERRAIN_GROUP as u32,
+        )];
         if key.depth {
             defs.push("DEPTH_TARGET".into());
         }
@@ -515,11 +518,7 @@ impl SpecializedRenderPipeline for CapturePipeline {
             Some(_) => (
                 "vertex",
                 "fragment",
-                vec![
-                    self.uniform_layout.clone(),
-                    self.empty_layout.clone(),
-                    self.terrain_layout.clone(),
-                ],
+                vec![self.uniform_layout.clone(), self.terrain_layout.clone()],
                 vec![packed_vertex_layout()],
             ),
             None => ("clear_vertex", "clear_fragment", Vec::new(), Vec::new()),
@@ -580,7 +579,6 @@ fn init_capture_pipeline(
     commands.insert_resource(CapturePipeline {
         shader: shader.0.clone(),
         uniform_layout: BindGroupLayoutDescriptor::new("mod_capture", &uniform),
-        empty_layout: BindGroupLayoutDescriptor::new("mod_capture_empty", &[]),
         terrain_layout: terrain.terrain_layout(!tier.indirect),
     });
 }
@@ -682,15 +680,9 @@ fn make_uniforms(
             size: NonZeroU64::new(UNIFORM_SIZE),
         }),
     );
-    let empty = device.create_bind_group(
-        "mod_capture_empty",
-        &cache.get_bind_group_layout(&pipeline.empty_layout),
-        &[],
-    );
     Uniforms {
         buffer,
         group,
-        empty,
         stride,
     }
 }
@@ -1172,9 +1164,7 @@ fn draw_capture<'w>(
             }),
             stencil_ops: None,
         }),
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
+        ..Default::default()
     });
     let [x, y, w, h] = p.rect;
     pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
@@ -1194,8 +1184,7 @@ fn draw_capture<'w>(
         };
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, &u.group, &[offset]);
-        pass.set_bind_group(1, &u.empty, &[]);
-        pass.set_bind_group(super::terrain_pool::draw::TERRAIN_GROUP, terrain, &[]);
+        pass.set_bind_group(TERRAIN_GROUP, terrain, &[]);
         for (pool_index, pool) in (0u32..).zip(&pools.pools) {
             pass.set_vertex_buffer(0, pool.vertices.slice(..));
             pass.set_index_buffer(pool.indices.slice(..), IndexFormat::Uint32);

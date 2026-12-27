@@ -6,21 +6,17 @@ use azalea_registry::builtin::BlockEntityKind;
 use crate::blockentities::models;
 use crate::blockentities::sim::Anim;
 use crate::blockentities::{BeRegistry, BeSpec, BeState, GeomKey};
-use crate::entities::geom::{BakedModel, LayerDef, PartState};
+use crate::entities::geom::{BakedModel, PartState};
 
 pub fn register(registry: &mut BeRegistry) {
     registry.add(
         BlockEntityKind::Bell,
-        BeSpec::model("bell", key, layer, texture, setup),
+        BeSpec::model("bell", key, |_| models::bell(), texture, setup),
     );
 }
 
 fn key(_st: &BeState) -> Option<u64> {
     Some(GeomKey::new().finish())
-}
-
-fn layer(_st: &BeState) -> LayerDef {
-    models::bell()
 }
 
 fn texture(_st: &BeState) -> String {

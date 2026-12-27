@@ -21,6 +21,5 @@
   "auto_mine.hud.air": "AutoMine %s%s / %s air",
   "auto_mine.low_health": "%s: health %s fell below %s",
   "auto_mine.pick.mouse": "AutoMine: left click a block for the first corner, right click a block for the second",
-  "auto_mine.pick.touch": "AutoMine: tap a block for the first corner, then USE on a block for the second",
-  "auto_mine.switched_ore_miner_off": "AutoMine: switched OreMiner off, the two cannot run together"
+  "auto_mine.pick.touch": "AutoMine: tap a block for the first corner, then USE on a block for the second"
 }

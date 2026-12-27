@@ -1,6 +1,7 @@
 use azalea::Client;
 use azalea_core::direction::Direction;
 use azalea_core::position::BlockPos;
+use azalea_inventory::components::AttackRange;
 use azalea_protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction};
 use azalea_registry::builtin::SoundEvent;
 
@@ -11,11 +12,13 @@ use crate::session::SharedMutex;
 pub(crate) struct HeldWeapon {
     pub piercing: Option<Option<SoundEvent>>,
     pub min_charge: f32,
+    pub range: Option<AttackRange>,
+    pub disabled: bool,
 }
 
 impl HeldWeapon {
     pub fn cannot_attack(&self, strength: f32) -> bool {
-        self.min_charge > 0.0 && strength < self.min_charge
+        self.disabled || (self.min_charge > 0.0 && strength < self.min_charge)
     }
 }
 
@@ -30,6 +33,8 @@ pub(crate) fn held_weapon(bot: &Client) -> HeldWeapon {
     HeldWeapon {
         piercing: crate::items::kinetic::piercing(data),
         min_charge: crate::items::kinetic::minimum_attack_charge(data),
+        range: crate::items::component::<AttackRange>(data).map(|r| *r),
+        disabled: !crate::client::tracking::items_enabled(),
     }
 }
 
@@ -66,7 +71,7 @@ pub(crate) fn charge_started(
 
 pub(crate) fn kinetic_hit(entity_id: i32) {
     let id = if entity_id == local_entity_id() {
-        crate::modules::auto_spear::landed();
+        crate::modules::spear_kill::landed();
         LOCAL_ANIM_ID
     } else {
         entity_id

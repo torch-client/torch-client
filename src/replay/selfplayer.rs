@@ -4,7 +4,6 @@ use azalea::Client;
 use azalea_core::entity_id::MinecraftEntityId;
 use azalea_core::position::Vec3;
 use azalea_inventory::ItemStack;
-use azalea_inventory::components::EquipmentSlot;
 use azalea_protocol::packets::game::ClientboundGamePacket;
 use azalea_protocol::packets::game::c_add_entity::ClientboundAddEntity;
 use azalea_protocol::packets::game::c_entity_position_sync::{
@@ -14,15 +13,6 @@ use azalea_protocol::packets::game::c_rotate_head::ClientboundRotateHead;
 use azalea_protocol::packets::game::c_set_entity_data::ClientboundSetEntityData;
 use azalea_protocol::packets::game::c_set_equipment::{ClientboundSetEquipment, EquipmentSlots};
 use azalea_protocol::packets::game::c_swing_animation::ClientboundSwingAnimation;
-
-const SLOTS: [EquipmentSlot; 6] = [
-    EquipmentSlot::Mainhand,
-    EquipmentSlot::Offhand,
-    EquipmentSlot::Feet,
-    EquipmentSlot::Legs,
-    EquipmentSlot::Chest,
-    EquipmentSlot::Head,
-];
 
 struct Written {
     id: i32,
@@ -172,7 +162,7 @@ pub(crate) fn tick(bot: &Client) {
 
     if let Ok(inventory) = bot.component::<azalea::entity::inventory::Inventory>() {
         let mut changed = Vec::new();
-        for (i, slot) in SLOTS.iter().enumerate() {
+        for (i, slot) in crate::play::elytra::SLOTS.iter().enumerate() {
             let now = inventory.get_equipment(*slot).unwrap_or(&ItemStack::Empty);
             if *now != w.equipment[i] {
                 w.equipment[i] = now.clone();

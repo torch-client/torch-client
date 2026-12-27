@@ -23,7 +23,6 @@ pub fn box_mesh(
     size: [f32; 3],
     grow: f32,
     scale: f32,
-    color: Option<[f32; 4]>,
 ) -> Mesh {
     let cube = geom::CubeDef {
         tex,
@@ -38,12 +37,7 @@ pub fn box_mesh(
     };
     let mut out = QuadMesh::new();
     geom::push_cube(&mut out, &cube, sheet, scale);
-    let mut mesh = out.into_mesh(RenderAssetUsages::default(), false);
-    if let Some(color) = color {
-        let n = mesh.count_vertices();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![color; n]);
-    }
-    mesh
+    out.into_mesh(RenderAssetUsages::default(), true)
 }
 
 #[cfg(feature = "skins")]
@@ -129,7 +123,11 @@ impl SkinTextures {
 }
 
 #[cfg(feature = "skins")]
-pub fn upload_skins(mut textures: ResMut<SkinTextures>, mut images: ResMut<Assets<Image>>) {
+pub fn upload_skins(
+    mut textures: ResMut<SkinTextures>,
+    mut entity_images: ResMut<crate::entities::EntityImages>,
+    mut images: ResMut<Assets<Image>>,
+) {
     for (url, _kind, image) in crate::client::skins::take_ready() {
         let (w, h) = image.dimensions();
         let handle = images.add(super::rgba_image(
@@ -138,7 +136,9 @@ pub fn upload_skins(mut textures: ResMut<SkinTextures>, mut images: ResMut<Asset
             image.into_raw(),
             RenderAssetUsages::default(),
         ));
-        textures.downloaded.insert(url, handle);
+        entity_images.provide(crate::client::skins::texture_name(&url), handle.clone());
+        textures.downloaded.insert(url.clone(), handle);
+        crate::client::skins::mark_uploaded(url);
         textures.generation = textures.generation.wrapping_add(1);
     }
 }

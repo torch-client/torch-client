@@ -3,7 +3,6 @@ use crate::entities::keyframe;
 use crate::entities::state::EntityState;
 
 use super::animations::sniffer as anim;
-use crate::util::mth::DEG_TO_RAD;
 
 const WALK_ANIMATION_SPEED_MAX: f32 = 9.0;
 const WALK_ANIMATION_SCALE_FACTOR: f32 = 100.0;
@@ -151,21 +150,15 @@ pub fn baby_layer() -> LayerDef {
     LayerDef::create(mesh, 128, 128)
 }
 
-pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    setup(model, parts, st);
-}
-
 pub fn baby_setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    setup(model, parts, st);
+    setup_anim(model, parts, st);
     keyframe::apply_static(&anim::BABY_TRANSFORM, model, parts);
 }
 
 const STATE_SEARCHING: u8 = 4;
 
-fn setup(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
+    parts[model.id("head")].look(st);
 
     let searching = st.extras.sniffer_state == STATE_SEARCHING;
     let walk = if searching {

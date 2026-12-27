@@ -180,10 +180,7 @@ fn ok(v: impl mlua::IntoLua, lua: &Lua) -> mlua::Result<Out> {
 }
 
 fn gate(ctx: &Ctx, what: &str) -> mlua::Result<Result<&'static str, String>> {
-    let (_, id) = ctx.caller(what)?;
-    if !perm::declared(ctx, perm::FILES, id) {
-        return Err(perm::undeclared(what, perm::FILES));
-    }
+    let (_, id) = perm::caller(ctx, perm::FILES, what)?;
     Ok(if perm::granted(perm::FILES, id) {
         Ok(id)
     } else {
@@ -454,14 +451,9 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
     t.raw_set(
         "read",
         game_fn(lua, ctx, "torch.fs.read", |lua, ctx, path: String| {
-            let (_, root, parts) = tri!(open(ctx, &path, "torch.fs.read")?);
-            let at = join(&root, &parts);
-            match packfs::kind(&at) {
-                Some(Kind::File) if packfs::len(&at).unwrap_or(0) > MAX_READ => {
-                    return fail(format!("`{path}` is over {} MiB", MAX_READ >> 20));
-                }
-                Some(Kind::File) => {}
-                _ => return fail(format!("`{path}` is not a file")),
+            let at = tri!(existing_file(ctx, &path, "torch.fs.read")?);
+            if packfs::len(&at).unwrap_or(0) > MAX_READ {
+                return fail(format!("`{path}` is over {} MiB", MAX_READ >> 20));
             }
             let bytes = tri!(packfs::read(&at).map_err(|e| e.to_string()));
             ok(lua.create_string(&bytes)?, lua)
@@ -635,21 +627,12 @@ const EXT_MAX: usize = 16;
 
 fn request(lua: &Lua, ctx: &Ctx, spec: Option<Table>) -> mlua::Result<Out> {
     let what = "torch.fs.request";
-    const KEYS: [&str; 3] = ["title", "accept", "into"];
     let (k, _) = ctx.caller(what)?;
     let spec = match spec {
         Some(t) => t,
         None => lua.create_table()?,
     };
-    for pair in spec.pairs::<String, Value>() {
-        let (key, _) = pair?;
-        if !KEYS.contains(&key.as_str()) {
-            return Err(Error::runtime(format!(
-                "{what}: takes {{ title = ..., accept = {{ \".ext\", ... }}, into = ... }}; `{key}` is not one of them{}",
-                super::api::suggest(&key, &KEYS)
-            )));
-        }
-    }
+    super::render::known(&spec, &["title", "accept", "into"], what)?;
     let into: String = spec.raw_get::<Option<String>>("into")?.unwrap_or_default();
     if !into.is_empty() {
         let n = parts(&into, what)?.len();

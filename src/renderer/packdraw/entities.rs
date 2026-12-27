@@ -18,6 +18,7 @@ use super::install::Installed;
 use super::plan::EntityPass;
 use super::takeover::EntityPacks;
 use super::targets::extent;
+use crate::renderer::entity_material::DrawOrder;
 
 pub(crate) use extract::{extract_entity_draws, extract_standard_draws};
 
@@ -101,6 +102,7 @@ pub(crate) struct EntityDraw {
     item_id: i32,
     stage: i32,
     order: u8,
+    layer: DrawOrder,
     relative: bool,
     flags: u32,
 }
@@ -140,7 +142,7 @@ pub(super) const ENTITY_INSTANCE_SIZE: u64 = std::mem::size_of::<EntityInstance>
 const _: () = assert!(ENTITY_INSTANCE_SIZE == 96);
 
 pub(super) fn entity_instance_layout() -> bevy::mesh::VertexBufferLayout {
-    use bevy::render::render_resource::{VertexAttribute, VertexFormat, VertexStepMode};
+    use bevy::render::render_resource::{VertexFormat, VertexStepMode};
     let attributes = [
         (VertexFormat::Float32x4, 0),
         (VertexFormat::Float32x4, 16),
@@ -157,16 +159,25 @@ pub(super) fn entity_instance_layout() -> bevy::mesh::VertexBufferLayout {
     bevy::mesh::VertexBufferLayout {
         array_stride: ENTITY_INSTANCE_SIZE,
         step_mode: VertexStepMode::Instance,
-        attributes: attributes
-            .into_iter()
-            .zip(4..)
-            .map(|((format, offset), shader_location)| VertexAttribute {
+        attributes: attributes_from(4, attributes),
+    }
+}
+
+fn attributes_from<const N: usize>(
+    first: u32,
+    attributes: [(bevy::render::render_resource::VertexFormat, u64); N],
+) -> Vec<bevy::render::render_resource::VertexAttribute> {
+    attributes
+        .into_iter()
+        .zip(first..)
+        .map(
+            |((format, offset), shader_location)| bevy::render::render_resource::VertexAttribute {
                 format,
                 offset,
                 shader_location,
-            })
-            .collect(),
-    }
+            },
+        )
+        .collect()
 }
 
 fn blended(mode: AlphaMode) -> bool {
@@ -189,19 +200,10 @@ pub(super) struct EntityBatch {
 const ENTITY_TEXTURE_FRAMES: u32 = 600;
 
 pub(super) fn entity_vertex_layout() -> bevy::mesh::VertexBufferLayout {
-    use bevy::render::render_resource::{VertexAttribute, VertexStepMode};
     bevy::mesh::VertexBufferLayout {
         array_stride: ENTITY_STRIDE,
-        step_mode: VertexStepMode::Vertex,
-        attributes: ENTITY_ATTRIBUTES
-            .into_iter()
-            .enumerate()
-            .map(|(location, (format, offset))| VertexAttribute {
-                format,
-                offset,
-                shader_location: location as u32,
-            })
-            .collect(),
+        step_mode: bevy::render::render_resource::VertexStepMode::Vertex,
+        attributes: attributes_from(0, ENTITY_ATTRIBUTES),
     }
 }
 
@@ -223,10 +225,26 @@ const ENTITY_ATTRIBUTES: [(bevy::render::render_resource::VertexFormat, u64); 4]
     (bevy::render::render_resource::VertexFormat::Float32x4, 32),
 ];
 
+fn forget_texture(
+    texture: &Option<AssetId<Image>>,
+    copies: &mut HashMap<AssetId<Image>, (TextureViewId, TextureView)>,
+    passes: &mut [EntityPasses],
+) {
+    if let Some(id) = texture {
+        copies.remove(id);
+    }
+    for pass in passes.iter_mut().flat_map(|p| p.iter_mut().flatten()) {
+        pass.groups.remove(texture);
+    }
+}
+
 pub(crate) fn prepare_entity_draws(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     images: Res<RenderAssets<GpuImage>>,
+    #[cfg(all(gl_backend, feature = "animated_textures"))] items: Res<
+        crate::renderer::item_anim::ItemAnimator,
+    >,
     mut packs: EntityPacks,
 ) {
     let Some(EntityOwner {
@@ -244,12 +262,7 @@ pub(crate) fn prepare_entity_draws(
     frame.entity_texture_use.retain(|texture, _| {
         let keep = texture.is_none_or(|id| images.get(id).is_some());
         if !keep {
-            if let Some(id) = texture {
-                frame.entity_textures.remove(id);
-            }
-            for pass in passes.iter_mut().flat_map(|p| p.iter_mut().flatten()) {
-                pass.groups.remove(texture);
-            }
+            forget_texture(texture, &mut frame.entity_textures, passes);
         }
         keep
     });
@@ -262,6 +275,7 @@ pub(crate) fn prepare_entity_draws(
             d.order,
             d.pass,
             d.blend,
+            d.layer,
             d.texture,
             d.mesh,
         )
@@ -332,12 +346,7 @@ pub(crate) fn prepare_entity_draws(
         frame.entity_texture_use.retain(|texture, last| {
             let keep = now.wrapping_sub(*last) < ENTITY_TEXTURE_FRAMES;
             if !keep {
-                if let Some(id) = texture {
-                    frame.entity_textures.remove(id);
-                }
-                for pass in passes.iter_mut().flat_map(|p| p.iter_mut().flatten()) {
-                    pass.groups.remove(texture);
-                }
+                forget_texture(texture, &mut frame.entity_textures, passes);
             }
             keep
         });
@@ -345,6 +354,24 @@ pub(crate) fn prepare_entity_draws(
 
     let mut encoder: Option<wgpu::CommandEncoder> = None;
     let mut remade: Vec<AssetId<Image>> = Vec::new();
+    #[cfg(all(gl_backend, feature = "animated_textures"))]
+    for id in &items.written {
+        let (Some((from, copy)), Some(image)) = (frame.entity_textures.get(id), images.get(*id))
+        else {
+            continue;
+        };
+        if *from != image.texture_view.id() {
+            continue;
+        }
+        let encoder = encoder.get_or_insert_with(|| {
+            device
+                .wgpu_device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some(gpu_label!("item frames")),
+                })
+        });
+        super::glcopy::copy_srgb_bytes(&device, encoder, &image.texture_view, copy);
+    }
     for batch in frame
         .entity_batches
         .iter()

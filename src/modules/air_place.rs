@@ -3,7 +3,6 @@ use std::sync::Mutex;
 use azalea::Client;
 use azalea::entity::inventory::Inventory;
 use azalea::entity::{LookDirection, view_vector};
-use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
 use azalea_core::direction::Direction;
 use azalea_core::hit_result::{BlockHitResult, HitResult};
 use azalea_core::position::{BlockPos, Vec3};
@@ -12,6 +11,7 @@ use azalea_registry::builtin::{BlockKind, ItemKind};
 
 use super::outline::{Outline, block_box};
 use super::registry::{Id, air_place as setting};
+use super::sent::outline_trace;
 use super::{Edge, Phase, store};
 use crate::play::interaction::{module_place_in, module_use_on};
 use crate::session::{InteractionHand, SharedMutex};
@@ -62,17 +62,7 @@ fn cell(bot: &Client, item: Placeable) -> Option<BlockPos> {
         let look = view_vector(*bot.component::<LookDirection>().ok()?);
         let end = eye + look * f64::from(s.num(setting::RANGE));
         let world = bot.world().ok()?;
-        let hit = clip(
-            &world.read().chunks,
-            ClipContext {
-                from: eye,
-                to: end,
-                block_shape_type: BlockShapeType::Outline,
-                fluid_pick_type: FluidPickType::None,
-                held_item: ItemKind::Air,
-                entity: None,
-            },
-        );
+        let hit = outline_trace(&world.read(), [eye.x, eye.y, eye.z], [end.x, end.y, end.z]);
         if !hit.miss {
             return None;
         }

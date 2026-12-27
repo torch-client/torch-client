@@ -12,6 +12,7 @@ pub struct SessionState {
     pub player_pos: [f64; 3],
     pub status: Option<std::sync::Arc<str>>,
     pub level_loading: Option<LevelLoading>,
+    pub level_ready: bool,
     pub player_section_ready: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub current_address: Option<String>,
     pub pack_address: Option<String>,
@@ -113,7 +114,7 @@ pub struct SessionState {
     pub test_instance_status: Vec<TestInstanceStatus>,
     pub op_level: u8,
     pub sign_editor_open: Option<SignEditRequest>,
-    pub sign_update: Option<SignUpdateRequest>,
+    pub sign_updates: Vec<SignUpdateRequest>,
     pub sign_edit_open_pos: Option<azalea_core::position::BlockPos>,
     pub book_open: Option<InteractionHand>,
     pub book_edit_open: Option<BookEditRequest>,
@@ -153,6 +154,7 @@ pub struct SessionState {
     pub auto_web: Option<CameraAim>,
     pub auto_wind_charge: Option<CameraAim>,
     pub pearl_catch: Option<CameraAim>,
+    pub auto_potion: Option<CameraAim>,
     pub escape_web: Option<CameraAim>,
     pub route_look: Option<CameraAim>,
     pub ore_miner_look: Option<CameraAim>,
@@ -172,6 +174,14 @@ pub struct SessionState {
     pub use_held: bool,
     pub attack_clicked: bool,
     pub use_clicked: bool,
+    pub use_pressed: bool,
+    pub script_attack: bool,
+    #[cfg(feature = "mobile_ui")]
+    pub tap_held: Option<TapHold>,
+    #[cfg(feature = "mobile_ui")]
+    pub tap_started: Option<TapHold>,
+    #[cfg(feature = "mobile_ui")]
+    pub tap_clicked: Option<TapRay>,
     pub pick_clicked: bool,
     pub pick_include_data: bool,
     pub chat_incoming: Vec<ChatEntry>,
@@ -227,7 +237,11 @@ pub struct SessionState {
 }
 
 impl SessionState {
-    #[cfg(any(feature = "click_gui", seed_lod))]
+    #[cfg(any(
+        feature = "click_gui",
+        seed_lod,
+        all(feature = "render_lod", not(target_arch = "wasm32"))
+    ))]
     pub fn server_key(&self) -> Option<String> {
         self.current_address
             .as_ref()
@@ -242,11 +256,27 @@ impl SessionState {
         )
     }
 
+    pub(crate) fn drop_meshes(&mut self) {
+        self.clear_chunks = true;
+        self.pending_chunks.clear();
+        self.pending_edits.clear();
+        self.meshed_columns.cleared();
+        self.unloaded_chunks.clear();
+    }
+
     pub fn clear_clicks(&mut self) {
         self.attack_held = false;
         self.use_held = false;
         self.attack_clicked = false;
         self.use_clicked = false;
+        self.use_pressed = false;
+        self.script_attack = false;
+        #[cfg(feature = "mobile_ui")]
+        {
+            self.tap_held = None;
+            self.tap_started = None;
+            self.tap_clicked = None;
+        }
     }
 
     pub fn set_action_bar(&mut self, spans: Vec<crate::text::Span>) {
@@ -607,6 +637,7 @@ impl ColumnMarkers {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
     pub fn take_keys(&mut self) -> Vec<(i32, i32)> {
         #[cfg(lua_mods)]
         let keys = {
@@ -630,6 +661,7 @@ impl ColumnMarkers {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
     pub fn retain_chunks(
         &mut self,
         queue: &mut std::collections::VecDeque<PendingSection>,

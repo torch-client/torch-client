@@ -52,14 +52,14 @@ pub(crate) fn paint_button(
     let (fill, ink) = match tone {
         Tone::Primary => (
             if lit { look.accent_hi() } else { look.accent() },
-            theme::TEXT_ON,
+            look.text_on(),
         ),
         Tone::Plain => (
             if lit { look.nest_hi() } else { look.header() },
             look.text(),
         ),
         Tone::Idle => (look.header(), look.text_dim()),
-        Tone::Action if lit => (look.accent(), theme::TEXT_ON),
+        Tone::Action if lit => (look.accent(), look.text_on()),
         Tone::Action => (look.header(), look.text()),
         Tone::ActionIdle => (look.nest_hi(), look.text_dim()),
     };
@@ -104,7 +104,7 @@ pub(crate) fn pill(p: &mut Painter, look: Look, x: f32, y: f32, on: bool) {
     );
     let knob = h - 1.0;
     let kx = if on { x + w - knob - 0.5 } else { x + 0.5 };
-    p.rounded_rect(kx, y + 0.5, knob, knob, knob * 0.5, theme::KNOB);
+    p.rounded_rect(kx, y + 0.5, knob, knob, knob * 0.5, look.knob());
 }
 
 pub(crate) fn pill_mixed(p: &mut Painter, look: Look, x: f32, y: f32) {
@@ -112,10 +112,10 @@ pub(crate) fn pill_mixed(p: &mut Painter, look: Look, x: f32, y: f32) {
     p.rounded_rect(x, y, w, h, h * 0.5, look.accent());
     let knob = h - 1.0;
     let kx = (x + (w - knob) * 0.5).floor();
-    p.rounded_rect(kx, y + 0.5, knob, knob, knob * 0.5, theme::KNOB);
+    p.rounded_rect(kx, y + 0.5, knob, knob, knob * 0.5, look.knob());
 }
 
-pub(crate) fn knob(p: &mut Painter, x: f32, ty: f32) {
+pub(crate) fn knob(p: &mut Painter, look: Look, x: f32, ty: f32) {
     let r = KNOB_D * 0.5;
     p.rounded_rect(
         x - r,
@@ -123,7 +123,7 @@ pub(crate) fn knob(p: &mut Painter, x: f32, ty: f32) {
         KNOB_D,
         KNOB_D,
         r,
-        theme::KNOB,
+        look.knob(),
     );
 }
 
@@ -205,7 +205,7 @@ pub(crate) fn option_row(
         label,
         x + 5.0,
         text_y(y, OPTION_H),
-        if on { theme::TEXT_ON } else { look.text() },
+        if on { look.text_on() } else { look.text() },
         look.shadow,
     );
 }
@@ -220,12 +220,12 @@ pub(crate) fn close_button(p: &mut Painter, look: Look, x: f32, y: f32, s: f32, 
         TAB_RADIUS,
         if lit { look.accent() } else { look.header() },
     );
-    let ink = if lit { theme::TEXT_ON } else { look.text() };
+    let ink = if lit { look.text_on() } else { look.text() };
     theme::cross(
         p,
         x + ((s - 7.0) * 0.5).floor(),
         y + ((s - 6.0) * 0.5).floor(),
-        0xFF00_0000 | ink,
+        ink,
     );
 }
 

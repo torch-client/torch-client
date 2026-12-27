@@ -2,12 +2,11 @@ use azalea_registry::builtin::EntityKind;
 use bevy::math::{Mat4, Vec3};
 
 use crate::entities::TexturePath;
-use crate::entities::geom::{BakedModel, PartState};
 use crate::entities::models::animals::{cow, quadruped};
 use crate::entities::registry::Registry;
-use crate::entities::render::add_adult_and_baby;
+use crate::entities::render::{add_adult_and_baby, head_anchor};
 use crate::entities::state::EntityState;
-use crate::entities::{Anchors, BlockMount, BlockRef, RenderSpec};
+use crate::entities::{BlockMount, BlockRef, RenderSpec};
 use crate::util::mth::DEG_TO_RAD;
 
 pub fn register(registry: &mut Registry) {
@@ -65,13 +64,6 @@ fn adult_texture(st: &EntityState) -> TexturePath {
 
 fn baby_texture(st: &EntityState) -> TexturePath {
     format!("entity/cow/mooshroom_{}_baby", variant(st)).into()
-}
-
-fn head_anchor(model: &BakedModel, s: &[PartState], _st: &EntityState) -> Anchors {
-    Anchors {
-        block: s[model.id("head")].transform().to_matrix(),
-        ..Anchors::default()
-    }
 }
 
 fn mushroom(st: &EntityState) -> Option<BlockRef> {

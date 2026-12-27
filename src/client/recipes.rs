@@ -22,6 +22,7 @@ use azalea_registry::identifier::Identifier;
 use crate::gui::toast::ToastEvent;
 use crate::session::SharedMutex;
 use crate::util::global;
+use crate::util::identifier::item_path;
 use display::Ctx;
 
 const FLAG_NOTIFICATION: u8 = 1;
@@ -128,15 +129,11 @@ pub(crate) fn item_in_tag(tag: &str, kind: ItemKind) -> Option<bool> {
         .map(|items| items.contains(&kind))
 }
 
-fn item_id(kind: ItemKind) -> &'static str {
-    kind.to_str().trim_start_matches("minecraft:")
-}
-
 fn resolve_entry(ctx: &mut Ctx, raw: Arc<RecipeDisplayEntry>) -> RecipeEntry {
     let ingredient = |ctx: &Ctx, i: &WireIngredient| {
         Ingredient::new(match &i.allowed {
-            HolderSet::Direct { contents } => contents.iter().map(|&k| item_id(k)).collect(),
-            HolderSet::Named { key, .. } => ctx.tag(key).iter().map(|&k| item_id(k)).collect(),
+            HolderSet::Direct { contents } => contents.iter().map(|&k| item_path(k)).collect(),
+            HolderSet::Named { key, .. } => ctx.tag(key).iter().map(|&k| item_path(k)).collect(),
         })
     };
     RecipeEntry {
@@ -177,13 +174,13 @@ pub(crate) fn packet(world: &WorldHolder, shared: &SharedMutex, packet: &Clientb
                         .display
                         .station
                         .first()
-                        .map(|s| s.item.to_owned())
+                        .map(|s| s.model_key().into_owned())
                         .unwrap_or_default(),
                     result: e
                         .display
                         .result
                         .first()
-                        .map(|s| s.item.to_owned())
+                        .map(|s| s.model_key().into_owned())
                         .unwrap_or_default(),
                 })
                 .collect();

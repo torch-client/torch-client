@@ -78,7 +78,8 @@ async fn resolve_ip_without_redirects(address: &ServerAddr) -> Result<SocketAddr
 
     let ip = lookup_ip
         .iter()
-        .next()
+        .find(IpAddr::is_ipv4)
+        .or_else(|| lookup_ip.iter().next())
         .ok_or(ResolveError::from("No A/AAAA record found"))?;
 
     Ok(SocketAddr::new(ip, address.port))

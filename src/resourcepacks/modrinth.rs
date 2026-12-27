@@ -5,6 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::Value;
 
 use crate::platform::{http, packfs, storage};
+use crate::util::percent::encode;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const USER_AGENT: &str =
@@ -101,18 +102,6 @@ async fn get_json(url: &str) -> Result<Value, String> {
 
 fn json_param(value: Value) -> String {
     encode(&value.to_string())
-}
-
-fn encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 fn str_of(v: &Value, key: &str) -> String {

@@ -1,3 +1,5 @@
+use crate::util::percent::encode;
+
 #[cfg(not(target_os = "android"))]
 const KEPT: usize = 4000;
 
@@ -83,18 +85,6 @@ fn fit(full: &str, limit: usize, cost: impl Fn(&str) -> usize) -> (String, usize
     (out, kept, lines.len())
 }
 
-fn encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 fn platform() -> &'static str {
     if cfg!(target_os = "android") {
         "Android"
@@ -134,7 +124,7 @@ fn header() -> String {
 
 #[cfg(target_os = "android")]
 fn body() -> String {
-    let dir = crate::platform::storage::dir().join("logs");
+    let dir = crate::platform::storage::logs_dir();
     let mut out = String::new();
     for name in ["latest.1.log", "latest.log"] {
         if let Ok(bytes) = std::fs::read(dir.join(name)) {
@@ -157,7 +147,7 @@ fn body() -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_file(full: &str) -> std::io::Result<std::path::PathBuf> {
-    let dir = crate::platform::storage::dir().join("logs");
+    let dir = crate::platform::storage::logs_dir();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(FILE_NAME);
     std::fs::write(&path, full)?;
@@ -167,12 +157,6 @@ pub(crate) fn write_file(full: &str) -> std::io::Result<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn encode_matches_uri_encode() {
-        assert_eq!(encode("a b/c\n"), "a%20b%2Fc%0A");
-        assert_eq!(encode("é"), "%C3%A9");
-    }
 
     #[test]
     fn fit_keeps_the_header_and_the_newest_lines() {

@@ -74,10 +74,17 @@ window.__ready = (async () => {
   const fill = document.getElementById("fill"), pct = document.getElementById("pct");
   document.getElementById("label").textContent = "unpacking the client...";
   const el = document.getElementById("packed");
-  const text = el.textContent;
+  let text = el.textContent;
   el.remove();
   if (text.indexOf("\ufffd") >= 0) {
-    throw new Error("this page was read as UTF-8; open it from disk or serve it without a charset=utf-8 header");
+    const open = 'id="packed">';
+    const page = await fetch(location.href, { cache: "force-cache" }).then((r) => r.arrayBuffer()).catch(() => null);
+    const all = page === null ? "" : new TextDecoder("windows-1252").decode(page);
+    const at = all.indexOf(open);
+    if (at < 0) {
+      throw new Error("this page was read as UTF-8 and could not be fetched again; download it and open it from disk");
+    }
+    text = all.slice(at + open.length, all.indexOf("<", at + open.length));
   }
   const packed = new Uint8Array(%(size)d);
   const hi = %(high)s, inv = new Uint8Array(0x2123), tab = %(table)s;

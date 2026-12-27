@@ -2,7 +2,7 @@ use std::io;
 
 use azalea_protocol::{
     address::{ResolvableAddr, ServerAddr},
-    connect::{Connection, ConnectionError, Proxy},
+    connect::{Connection, ConnectionError},
     packets::{
         ClientIntention, PROTOCOL_VERSION,
         handshake::{
@@ -45,26 +45,7 @@ pub async fn ping_server(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let address = address.resolve().await?;
-        let conn = Connection::new(&address.socket).await?;
-        ping_server_with_connection(address.server, conn).await
-    }
-}
-
-pub async fn ping_server_with_proxy(
-    address: impl ResolvableAddr,
-    proxy: Proxy,
-) -> Result<ClientboundStatusResponse, PingError> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (address, proxy);
-        return Err(PingError::Connection(ConnectionError::Io(
-            std::io::Error::other("this target has no TCP sockets to ping with"),
-        )));
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let address = address.resolve().await?;
-        let conn = Connection::new_with_proxy(&address.socket, proxy).await?;
+        let conn = Connection::new_unrecorded(&address.socket).await?;
         ping_server_with_connection(address.server, conn).await
     }
 }

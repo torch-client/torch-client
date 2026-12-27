@@ -3,9 +3,7 @@ use azalea::prelude::*;
 use azalea_core::color::ArgbColor;
 use azalea_core::position::Vec3;
 use azalea_world::WorldName;
-use bevy::platform::collections::HashMap;
 
-use crate::client::tracking::EntityAttributes;
 use crate::session::{ParticleEmit, SharedMutex};
 use crate::util::javarandom::JavaRandom;
 
@@ -50,14 +48,6 @@ pub(crate) fn random_point(
     let y = feet[1] + height * rng.next_f64();
     let z = feet[2] + width * ((2.0 * rng.next_f64() - 1.0) * spread);
     [x, y, z]
-}
-
-pub(crate) fn box_scale(
-    _attributes: &HashMap<i32, EntityAttributes>,
-    _id: i32,
-    _local: bool,
-) -> f32 {
-    1.0
 }
 
 pub(crate) fn entity_effect(argb: u32) -> Particle {

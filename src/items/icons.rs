@@ -14,11 +14,11 @@ use crate::blockentities::render::skull;
 use crate::entities::geom;
 use crate::items::potions;
 
-use super::dispatch::ModelTree;
+use super::dispatch::{Definition, Definitions, Leaf, MAX_DEPTH, ModelTree, custom_index};
 use super::json::Json;
 use super::model::{
-    Assets, DIR_SHADE, Resolved, Tex, Transform, corner_uv, default_face_uv, face_positions,
-    strip_namespace,
+    Assets, DIR_SHADE, Resolved, Tex, Transform, asset_id, corner_uv, default_face_uv,
+    face_positions, strip_namespace,
 };
 use super::raster::{self, Quad};
 
@@ -43,7 +43,7 @@ pub fn model_tier(target_px: f32) -> u32 {
 pub struct ItemIcons {
     pub image: RgbaImage,
     pub map: HashMap<String, Vec<(u32, [u32; 4])>>,
-    pub trees: HashMap<String, ModelTree>,
+    pub definitions: Definitions,
     pub pages: RgbaImage,
     pub page_h: u32,
 }
@@ -112,6 +112,19 @@ pub(super) fn parse_transformation(special: &Json) -> Mat4 {
     let Some(t) = special.get("transformation") else {
         return Mat4::IDENTITY;
     };
+    if let Json::Arr(rows) = t {
+        let mut m = [0.0f32; 16];
+        if rows.len() != m.len() {
+            return Mat4::IDENTITY;
+        }
+        for (cell, value) in m.iter_mut().zip(rows) {
+            let Some(value) = value.as_f32() else {
+                return Mat4::IDENTITY;
+            };
+            *cell = value;
+        }
+        return Mat4::from_cols_array(&m).transpose();
+    }
     let vec3 = |key: &str, default: [f32; 3]| {
         Vec3::from(t.get(key).and_then(Json::as_vec3).unwrap_or(default))
     };
@@ -137,25 +150,83 @@ pub(super) fn parts_of(
     use_: &ItemUse,
     world: &ItemWorld,
 ) -> Vec<Part> {
+    let tree = ModelTree::compile(root);
+    let leaf = tree
+        .as_ref()
+        .map(|tree| tree.leaf(tree.eval(ctx, use_, world)));
+    leaf_parts(assets, root, leaf, ctx, use_, world)
+}
+
+pub(super) fn leaf_parts(
+    assets: &Assets,
+    root: &Json,
+    leaf: Option<&Leaf>,
+    ctx: &str,
+    use_: &ItemUse,
+    world: &ItemWorld,
+) -> Vec<Part> {
     let mut parts = Vec::new();
-    match ModelTree::compile(root) {
-        Some(tree) => {
-            let leaf = tree.leaf(tree.eval(ctx, use_, world));
-            collect_parts(assets, &leaf.json, leaf.transform, &mut parts, 0);
-        }
-        None => collect_parts(assets, root, Mat4::IDENTITY, &mut parts, 0),
+    match leaf {
+        Some(leaf) => collect_leaf(assets, leaf, ctx, use_, world, &mut parts),
+        None => collect_parts(assets, root, Mat4::IDENTITY, use_, &mut parts, 0),
     }
     parts
 }
 
-pub(super) fn collect_parts(
+pub(super) fn collect_leaf(
+    assets: &Assets,
+    leaf: &Leaf,
+    ctx: &str,
+    use_: &ItemUse,
+    world: &ItemWorld,
+    out: &mut Vec<Part>,
+) {
+    if leaf.layers.is_empty() {
+        collect_parts(assets, &leaf.json, leaf.transform, use_, out, 0);
+        return;
+    }
+    for layer in leaf.layers.iter() {
+        collect_leaf(
+            assets,
+            layer.leaf(layer.eval(ctx, use_, world)),
+            ctx,
+            use_,
+            world,
+            out,
+        );
+    }
+}
+
+const MISSING_MODEL: &str = "builtin/missing";
+
+pub(super) fn part_quads(assets: &Assets, part: &Part, model: &Resolved, out: &mut Vec<Quad>) {
+    if part.model == MISSING_MODEL {
+        out.extend(missing_quads());
+    } else {
+        model_quads(assets, model, &part.tints, out);
+    }
+}
+
+const MAX_PARTS: usize = 1024;
+
+fn collect_parts(
     assets: &Assets,
     node: &Json,
     parent: Mat4,
+    use_: &ItemUse,
     out: &mut Vec<Part>,
     depth: u32,
 ) {
-    if depth > 8 || out.len() > 8 {
+    if depth > MAX_DEPTH || out.len() >= MAX_PARTS {
+        return;
+    }
+    if matches!(node, Json::Null) {
+        out.push(Part {
+            model: MISSING_MODEL.to_string(),
+            tints: Vec::new(),
+            synthetic: None,
+            transform: parent,
+        });
         return;
     }
     let local = parent * parse_transformation(node);
@@ -165,8 +236,8 @@ pub(super) fn collect_parts(
                 return;
             };
             out.push(Part {
-                model: strip_namespace(model).to_string(),
-                tints: parse_tints(assets, node),
+                model: asset_id(model).to_string(),
+                tints: parse_tints(assets, node, use_),
                 synthetic: None,
                 transform: local,
             });
@@ -260,15 +331,15 @@ pub(super) fn collect_parts(
                 _ => Synthetic::Cube(None),
             };
             out.push(Part {
-                model: strip_namespace(base).to_string(),
-                tints: parse_tints(assets, node),
+                model: asset_id(base).to_string(),
+                tints: parse_tints(assets, node, use_),
                 synthetic: Some(synthetic),
                 transform: Mat4::IDENTITY,
             });
         }
         Dispatch::Composite => {
             for child in node.get("models").map(Json::arr).unwrap_or_default() {
-                collect_parts(assets, child, local, out, depth + 1);
+                collect_parts(assets, child, local, use_, out, depth + 1);
             }
         }
         Dispatch::Select | Dispatch::Condition | Dispatch::RangeDispatch => {
@@ -284,7 +355,7 @@ pub(super) fn collect_parts(
                 .or_else(|| first("entries"))
                 .or_else(|| node.get("on_true"));
             if let Some(branch) = branch {
-                collect_parts(assets, branch, local, out, depth + 1);
+                collect_parts(assets, branch, local, use_, out, depth + 1);
             }
         }
         Dispatch::Bundle | Dispatch::Unknown => {}
@@ -300,7 +371,7 @@ pub(super) fn rgb_of(packed: i32) -> [f32; 3] {
     ]
 }
 
-fn parse_tints(assets: &Assets, node: &Json) -> Vec<[f32; 3]> {
+fn parse_tints(assets: &Assets, node: &Json, use_: &ItemUse) -> Vec<[f32; 3]> {
     let mut out = Vec::new();
     for tint in node.get("tints").map(Json::arr).unwrap_or_default() {
         let kind = tint
@@ -320,7 +391,19 @@ fn parse_tints(assets: &Assets, node: &Json) -> Vec<[f32; 3]> {
                 let y = ((1.0 - downfall * temperature) * 255.0) as u32;
                 assets.colormap(kind, x.min(255), y.min(255))
             }
-            _ => rgb_of(tint.get("default").and_then(Json::as_i32).unwrap_or(-1)),
+            _ => {
+                let own = match kind {
+                    "dye" => use_.dye.map(|rgb| rgb as i32),
+                    "custom_model_data" => use_
+                        .custom
+                        .and_then(|custom| custom.color(custom_index(tint)?)),
+                    _ => None,
+                };
+                rgb_of(
+                    own.or_else(|| tint.get("default").and_then(Json::as_i32))
+                        .unwrap_or(-1),
+                )
+            }
         };
         out.push(color);
     }
@@ -358,22 +441,17 @@ pub(super) fn model_quads(
                 .uv
                 .unwrap_or_else(|| default_face_uv(elem.from, elem.to, face.dir));
             let mut pos = face_positions(from, to, face.dir);
-            if let Some(rot) = elem.rotation {
-                let origin = [
-                    rot.origin[0] / 16.0,
-                    rot.origin[1] / 16.0,
-                    rot.origin[2] / 16.0,
-                ];
-                for p in pos.iter_mut() {
-                    *p = raster::rotate_axis(*p, origin, rot.axis, rot.angle, rot.rescale);
-                }
+            let mut dir = face.dir;
+            if let Some(rot) = &elem.rotation {
+                rot.apply(&mut pos);
+                dir = rot.face_dir(&pos, dir);
             }
             let mut corners = [[0.0f32; 2]; 4];
             for (i, c) in corners.iter_mut().enumerate() {
                 let [u, v] = corner_uv(uv, face.quadrant, i);
                 *c = [u / 16.0, v / 16.0];
             }
-            let shade = DIR_SHADE[elem.shade_override.unwrap_or(face.dir)];
+            let shade = DIR_SHADE[elem.shade_override.unwrap_or(dir)];
             let tint = tint_at(tints, face.tint);
             out.push(Quad {
                 pos,
@@ -406,50 +484,6 @@ pub(super) fn cube_quads(tex: &Arc<Tex>, out: &mut Vec<Quad>) {
         }
         out.push(Quad {
             pos: face_positions([0.0; 3], [1.0; 3], dir),
-            uv: corners,
-            tex: tex.clone(),
-            color: [DIR_SHADE[dir]; 3],
-        });
-    }
-}
-
-fn entity_box(
-    tex: &Arc<Tex>,
-    from: [f32; 3],
-    to: [f32; 3],
-    tex_offs: [f32; 2],
-    tex_size: f32,
-    out: &mut Vec<Quad>,
-) {
-    let (w, h, d) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    let (u, v) = (tex_offs[0], tex_offs[1]);
-    let (u0, u1, u2, u22, u3, u4) = (
-        u,
-        u + d,
-        u + d + w,
-        u + d + w + w,
-        u + d + w + d,
-        u + d + w + d + w,
-    );
-    let (v0, v1, v2) = (v, v + d, v + d + h);
-    let rects: [[f32; 4]; 6] = [
-        [u1, v0, u2, v1],
-        [u2, v1, u22, v0],
-        [u2, v2, u1, v1],
-        [u4, v2, u3, v1],
-        [u1, v2, u0, v1],
-        [u3, v2, u2, v1],
-    ];
-    let scaled_from = [from[0] / 16.0, from[1] / 16.0, from[2] / 16.0];
-    let scaled_to = [to[0] / 16.0, to[1] / 16.0, to[2] / 16.0];
-    for dir in 0..6 {
-        let mut corners = [[0.0f32; 2]; 4];
-        for (i, c) in corners.iter_mut().enumerate() {
-            let [cu, cv] = corner_uv(rects[dir], 0, i);
-            *c = [cu / tex_size, cv / tex_size];
-        }
-        out.push(Quad {
-            pos: face_positions(scaled_from, scaled_to, dir),
             uv: corners,
             tex: tex.clone(),
             color: [DIR_SHADE[dir]; 3],
@@ -542,33 +576,6 @@ fn nearest_direction(n: Vec3) -> usize {
                 .total_cmp(&n.dot(Vec3::from_array(**b)))
         })
         .map_or(1, |(i, _)| i)
-}
-
-pub(super) fn chest_quads(tex: &Arc<Tex>, out: &mut Vec<Quad>) {
-    entity_box(
-        tex,
-        [1.0, 0.0, 1.0],
-        [15.0, 10.0, 15.0],
-        [0.0, 19.0],
-        64.0,
-        out,
-    );
-    entity_box(
-        tex,
-        [1.0, 9.0, 1.0],
-        [15.0, 14.0, 15.0],
-        [0.0, 0.0],
-        64.0,
-        out,
-    );
-    entity_box(
-        tex,
-        [7.0, 7.0, 15.0],
-        [9.0, 11.0, 16.0],
-        [0.0, 0.0],
-        64.0,
-        out,
-    );
 }
 
 pub(super) fn banner_quads(
@@ -703,6 +710,7 @@ fn pattern_tex<'a>(
         w: base.w,
         h: base.h,
         px,
+        layout: None,
     }))
 }
 
@@ -809,26 +817,29 @@ fn bake_leaf_variants(
     ids: &[String],
 ) -> (
     Vec<(String, (Vec<(u32, RgbaImage)>, Dispatch, Source))>,
-    HashMap<String, ModelTree>,
+    Definitions,
 ) {
     let mut out = Vec::new();
-    let mut trees = HashMap::new();
+    let mut definitions = Definitions::new();
     let mut seen = std::collections::HashSet::new();
     for id in ids {
-        let Some(tree) = assets
-            .json(&format!("items/{id}.json"))
-            .and_then(|doc| doc.get("model").and_then(ModelTree::compile))
-        else {
+        let Some(definition) = assets.item(id).and_then(|doc| Definition::compile(&doc)) else {
             continue;
         };
-        for leaf in tree.leaves() {
+        for leaf in definition.tree.leaves().iter().filter(|leaf| !leaf.runtime) {
             let open = leaf
                 .bundle_open
                 .iter()
-                .flat_map(|(back, front)| [back, front]);
-            for path in leaf.icon.iter().chain(open) {
-                let path: &str = path;
-                if !seen.insert(path.to_string()) {
+                .flat_map(|(back, front)| [back, front])
+                .map(|path| (&**path, &**path));
+            for (key, path) in leaf
+                .icon
+                .as_deref()
+                .zip(leaf.model.as_deref())
+                .into_iter()
+                .chain(open)
+            {
+                if !path.contains('/') || !seen.insert(key.to_string()) {
                     continue;
                 }
                 let model = assets.model(path);
@@ -836,102 +847,101 @@ fn bake_leaf_variants(
                     continue;
                 }
                 let mut image = RgbaImage::new(FLAT_ICON, FLAT_ICON);
-                if flat_icon(assets, &model, &parse_tints(assets, &leaf.json), &mut image) {
+                if flat_icon(
+                    assets,
+                    &model,
+                    &parse_tints(assets, &leaf.json, &ItemUse::NONE),
+                    &mut image,
+                ) {
                     let entry = (vec![(FLAT_ICON, image)], Dispatch::Model, Source::Rendered);
-                    out.push((path.to_string(), entry));
+                    out.push((key.to_string(), entry));
                 }
             }
         }
-        trees.insert(id.clone(), tree);
+        definitions.insert(id.clone(), definition);
     }
-    (out, trees)
+    for id in crate::platform::assets::pack_item_ids() {
+        if ids.binary_search(&id).is_err()
+            && let Some(definition) = assets
+                .item_uncached(&id)
+                .and_then(|doc| Definition::compile(&doc))
+        {
+            definitions.insert(id, definition);
+        }
+    }
+    (out, definitions)
 }
 
-fn bake_one(
+pub(super) fn synthetic_quads(
     assets: &Assets,
-    id: &str,
+    synthetic: &Synthetic,
+    model: &Resolved,
+    layers: &[BannerLayer],
+    out: &mut Vec<Quad>,
+) {
+    match synthetic {
+        Synthetic::Chest(texture) => {
+            if let Some(tex) = assets.texture(texture) {
+                baked_quads(
+                    &geom::bake(&models::chest_single()),
+                    Mat4::IDENTITY,
+                    &tex,
+                    out,
+                );
+            }
+        }
+        Synthetic::Skull(kind, animation, local) => {
+            if let Some(tex) = assets.texture(skull::texture_for_type(kind)) {
+                skull_quads(kind, *animation, *local, &tex, out);
+            }
+        }
+        Synthetic::Banner(color, local) => banner_quads(assets, *color, layers, *local, out),
+        Synthetic::Shield(local) => shield_quads(assets, layers, *local, out),
+        Synthetic::Rigid(layer, texture, local) => {
+            rigid_quads(assets, *layer, texture, *local, out)
+        }
+        Synthetic::DecoratedPot(local) => decorated_pot_quads(assets, *local, out),
+        Synthetic::CopperGolemStatue(layer, texture, local) => {
+            copper_golem_statue_quads(assets, *layer, texture, *local, out);
+        }
+        Synthetic::Cube(explicit) => {
+            let path = explicit
+                .clone()
+                .or_else(|| model.texture_path("#particle"))
+                .unwrap_or_default();
+            if let Some(tex) = assets.texture(&path) {
+                cube_quads(&tex, out);
+            }
+        }
+    }
+}
+
+fn draw_parts(
+    assets: &Assets,
+    parts: &[Part],
+    layers: &[BannerLayer],
     block_gui: Transform,
-) -> (Vec<(u32, RgbaImage)>, Dispatch, Source) {
-    let root = assets
-        .json(&format!("items/{}.json", id))
-        .and_then(|doc| doc.get("model").cloned().map(Arc::new));
-    let dispatch = root
-        .as_ref()
-        .map(|n| Dispatch::of(n))
-        .unwrap_or(Dispatch::Unknown);
-
-    let parts = root.as_ref().map_or_else(Vec::new, |node| {
-        parts_of(assets, node, "gui", &ItemUse::NONE, &ItemWorld::default())
-    });
-
+    flat: u32,
+    tiers: &[u32],
+) -> Option<Vec<(u32, RgbaImage)>> {
     let mut quads: Vec<Quad> = Vec::new();
     let mut transform: Option<Transform> = None;
-    let mut flat: Vec<(Arc<Resolved>, Vec<[f32; 3]>)> = Vec::new();
+    let mut sprites: Vec<(Arc<Resolved>, Vec<[f32; 3]>)> = Vec::new();
 
     for part in parts.iter() {
         let model = assets.model(&part.model);
         match &part.synthetic {
-            Some(Synthetic::Chest(texture)) => {
-                if let Some(tex) = assets.texture(texture) {
-                    chest_quads(&tex, &mut quads);
-                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
-                }
-            }
-            Some(Synthetic::Skull(kind, animation, local)) => {
-                if let Some(tex) = assets.texture(skull::texture_for_type(kind)) {
-                    skull_quads(kind, *animation, *local, &tex, &mut quads);
-                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
-                }
-            }
-            Some(Synthetic::Banner(color, local)) => {
+            Some(synthetic) => {
                 let before = quads.len();
-                banner_quads(assets, *color, &[], *local, &mut quads);
+                synthetic_quads(assets, synthetic, &model, layers, &mut quads);
                 if quads.len() > before {
                     transform.get_or_insert(model.gui.unwrap_or(block_gui));
                 }
             }
-            Some(Synthetic::Shield(local)) => {
-                let before = quads.len();
-                shield_quads(assets, &[], *local, &mut quads);
-                if quads.len() > before {
-                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
-                }
-            }
-            Some(Synthetic::Rigid(layer, texture, local)) => {
-                let before = quads.len();
-                rigid_quads(assets, *layer, texture, *local, &mut quads);
-                if quads.len() > before {
-                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
-                }
-            }
-            Some(Synthetic::DecoratedPot(local)) => {
-                let before = quads.len();
-                decorated_pot_quads(assets, *local, &mut quads);
-                if quads.len() > before {
-                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
-                }
-            }
-            Some(Synthetic::CopperGolemStatue(layer, texture, local)) => {
-                let before = quads.len();
-                copper_golem_statue_quads(assets, *layer, texture, *local, &mut quads);
-                if quads.len() > before {
-                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
-                }
-            }
-            Some(Synthetic::Cube(explicit)) => {
-                let path = explicit
-                    .clone()
-                    .or_else(|| model.texture_path("#particle"))
-                    .unwrap_or_default();
-                if let Some(tex) = assets.texture(&path) {
-                    cube_quads(&tex, &mut quads);
-                    transform.get_or_insert(model.gui.unwrap_or(block_gui));
-                }
-            }
-            None if model.generated => flat.push((model, part.tints.clone())),
+            None if model.generated => sprites.push((model, part.tints.clone())),
             None => {
                 let before = quads.len();
-                model_quads(assets, &model, &part.tints, &mut quads);
+                part_quads(assets, part, &model, &mut quads);
                 transform_quads(&mut quads[before..], part.transform);
                 transform.get_or_insert(model.gui.unwrap_or(Transform::NONE));
             }
@@ -939,24 +949,25 @@ fn bake_one(
     }
 
     let size = if quads.is_empty() {
-        FLAT_ICON
+        flat
     } else {
-        MODEL_ICON
+        *tiers.last()?
     };
     let mut image = RgbaImage::new(size, size);
     let mut flat_drew = false;
-    for (model, tints) in &flat {
+    for (model, tints) in &sprites {
         flat_drew |= flat_icon(assets, model, tints, &mut image);
     }
 
     if !quads.is_empty() {
         let t = transform.unwrap_or(Transform::NONE);
         if !flat_drew {
-            let images = MODEL_ICON_TIERS
-                .iter()
-                .map(|&s| (s, raster::render(&quads, &t, s)))
-                .collect();
-            return (images, dispatch, Source::Rendered);
+            return Some(
+                tiers
+                    .iter()
+                    .map(|&s| (s, raster::render(&quads, &t, s)))
+                    .collect(),
+            );
         }
         let rendered = raster::render(&quads, &t, size);
         for y in 0..size {
@@ -967,10 +978,81 @@ fn bake_one(
                 }
             }
         }
-        return (vec![(size, image)], dispatch, Source::Rendered);
+        return Some(vec![(size, image)]);
     }
-    if flat_drew {
-        return (vec![(size, image)], dispatch, Source::Rendered);
+    flat_drew.then(|| vec![(size, image)])
+}
+
+pub(super) fn draw_icon(
+    assets: &Assets,
+    parts: &[Part],
+    layers: &[BannerLayer],
+    edge: u32,
+) -> Option<RgbaImage> {
+    let block_gui = assets.model("block/block").gui.unwrap_or(Transform::NONE);
+    draw_parts(assets, parts, layers, block_gui, edge, &[edge])?
+        .pop()
+        .map(|(_, image)| image)
+}
+
+fn missing_texture() -> Arc<Tex> {
+    let px = (0..256u32)
+        .map(|i| {
+            if (i / 16 < 8) != (i % 16 < 8) {
+                [248, 0, 248, 255]
+            } else {
+                [0, 0, 0, 255]
+            }
+        })
+        .collect();
+    Arc::new(Tex {
+        w: 16,
+        h: 16,
+        px,
+        layout: None,
+    })
+}
+
+pub(super) fn missing_quads() -> Vec<Quad> {
+    let mut quads = Vec::new();
+    cube_quads(&missing_texture(), &mut quads);
+    quads
+}
+
+fn bake_one(
+    assets: &Assets,
+    id: &str,
+    block_gui: Transform,
+) -> (Vec<(u32, RgbaImage)>, Dispatch, Source) {
+    let root = assets
+        .item(id)
+        .and_then(|doc| doc.get("model").cloned().map(Arc::new));
+    let dispatch = root
+        .as_ref()
+        .map(|n| Dispatch::of(n))
+        .unwrap_or(Dispatch::Unknown);
+
+    let parts = root.as_ref().map_or_else(Vec::new, |node| {
+        parts_of(assets, node, "gui", &ItemUse::NONE, &ItemWorld::default())
+    });
+
+    if let Some(images) = draw_parts(assets, &parts, &[], block_gui, FLAT_ICON, &MODEL_ICON_TIERS) {
+        return (images, dispatch, Source::Rendered);
+    }
+
+    let empty = |part: &Part| {
+        let model = assets.model(&part.model);
+        part.synthetic.is_none()
+            && !model.generated
+            && model.elements.is_empty()
+            && !model.textures.is_empty()
+    };
+    if !parts.is_empty() && parts.iter().all(empty) {
+        return (
+            vec![(FLAT_ICON, RgbaImage::new(FLAT_ICON, FLAT_ICON))],
+            dispatch,
+            Source::Rendered,
+        );
     }
 
     for (folder, source) in [
@@ -1055,7 +1137,7 @@ pub fn bake_item_icons(assets: &Path) -> ItemIcons {
         ));
     }
 
-    let (leaves, trees) = bake_leaf_variants(&cache, &ids);
+    let (leaves, definitions) = bake_leaf_variants(&cache, &ids);
     let mut variants = bake_potion_variants(&cache);
     let leaf_count = leaves.len();
     variants.extend(leaves);
@@ -1165,7 +1247,7 @@ pub fn bake_item_icons(assets: &Path) -> ItemIcons {
     ItemIcons {
         image,
         map,
-        trees,
+        definitions,
         pages,
         page_h,
     }
@@ -1218,8 +1300,6 @@ fn page_shape(sizes: &[u32]) -> (u32, u32) {
 mod tests {
     use super::*;
 
-    const ASSETS: &str = "reference/minecraft-26.3/assets/minecraft";
-
     #[test]
     fn parse_transformation_matches_vanillas_compose_order() {
         let node = Json::parse(
@@ -1245,8 +1325,18 @@ mod tests {
     }
 
     #[test]
+    fn a_transformation_reads_a_matrix_row_by_row() {
+        let node =
+            Json::parse(r#"{"transformation":[2,0,0,5, 0,3,0,6, 0,0,4,7, 0,0,0,1]}"#).unwrap();
+        let moved = parse_transformation(&node).transform_point3(Vec3::ONE);
+        assert_eq!(moved, Vec3::new(7.0, 9.0, 11.0));
+        let short = Json::parse(r#"{"transformation":[2,0,0]}"#).unwrap();
+        assert_eq!(parse_transformation(&short), Mat4::IDENTITY);
+    }
+
+    #[test]
     fn a_special_inherits_its_ancestors_transformation() {
-        let assets = Path::new(ASSETS);
+        let assets = crate::assets_root();
         if !assets.exists() {
             eprintln!("assets missing, skipping");
             return;
@@ -1270,7 +1360,7 @@ mod tests {
 
     #[test]
     fn a_banner_item_resolves_to_a_dyed_banner() {
-        let assets = Path::new(ASSETS);
+        let assets = crate::assets_root();
         if !assets.exists() {
             eprintln!("assets missing, skipping");
             return;
@@ -1296,7 +1386,7 @@ mod tests {
 
     #[test]
     fn decorated_pot_and_copper_golem_statue_resolve_to_specials() {
-        let assets = Path::new(ASSETS);
+        let assets = crate::assets_root();
         if !assets.exists() {
             eprintln!("assets missing, skipping");
             return;
@@ -1381,7 +1471,7 @@ mod tests {
 
     #[test]
     fn the_banner_sheet_dyes_only_the_cloth() {
-        let assets = Path::new(ASSETS);
+        let assets = crate::assets_root();
         if !assets.exists() {
             eprintln!("assets missing, skipping");
             return;
@@ -1403,7 +1493,7 @@ mod tests {
 
     #[test]
     fn bake_and_dump() {
-        let assets = Path::new(ASSETS);
+        let assets = crate::assets_root();
         if !assets.exists() {
             eprintln!("assets missing, skipping");
             return;

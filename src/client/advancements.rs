@@ -220,17 +220,26 @@ fn update<'a>(
 }
 
 fn remove(tree: &mut AdvancementTree, ids: &mut HashMap<Identifier, u32>, removed: &[Identifier]) {
+    let mut children = vec![Vec::new(); tree.nodes.len()];
+    for (i, node) in tree.nodes.iter().enumerate() {
+        if let Some(parent) = node.parent {
+            children[parent as usize].push(i);
+        }
+    }
     let mut dead = vec![false; tree.nodes.len()];
+    let mut stack = Vec::new();
     for id in removed {
         if let Some(&i) = ids.get(id) {
             dead[i as usize] = true;
+            stack.push(i as usize);
         }
     }
-    for i in 0..tree.nodes.len() {
-        if let Some(parent) = tree.nodes[i].parent
-            && dead[parent as usize]
-        {
-            dead[i] = true;
+    while let Some(i) = stack.pop() {
+        for &child in &children[i] {
+            if !dead[child] {
+                dead[child] = true;
+                stack.push(child);
+            }
         }
     }
     let mut remap = vec![u32::MAX; tree.nodes.len()];
@@ -402,5 +411,64 @@ mod tests {
         assert_eq!(s.advancement_ids[&Identifier::new("c")], 2);
         assert_eq!(s.advancement_tab, Some(1));
         assert_ne!(s.advancements.generation, generation);
+    }
+
+    #[test]
+    fn remove_follows_a_parent_at_a_higher_index() {
+        let mut s = SessionState::default();
+        let list = vec![
+            added("a", None, &[]),
+            added("b", None, &[]),
+            added("c", Some("b"), &[]),
+        ];
+        update(&mut s, true, &[], list, std::iter::empty());
+        update(
+            &mut s,
+            false,
+            &[],
+            vec![added("a", Some("c"), &[])],
+            std::iter::empty(),
+        );
+        update(
+            &mut s,
+            false,
+            &[Identifier::new("b")],
+            vec![],
+            std::iter::empty(),
+        );
+        assert!(s.advancements.nodes.is_empty());
+        update(
+            &mut s,
+            false,
+            &[Identifier::new("b")],
+            vec![],
+            std::iter::empty(),
+        );
+        assert!(s.advancements.nodes.is_empty());
+
+        let list = vec![
+            added("x", None, &[]),
+            added("a", None, &[]),
+            added("p", None, &[]),
+        ];
+        update(&mut s, true, &[], list, std::iter::empty());
+        update(
+            &mut s,
+            false,
+            &[],
+            vec![added("a", Some("p"), &[])],
+            std::iter::empty(),
+        );
+        update(
+            &mut s,
+            false,
+            &[Identifier::new("x")],
+            vec![],
+            std::iter::empty(),
+        );
+        let n = &s.advancements.nodes;
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0].parent, Some(1));
+        assert_eq!(n[1].id, Identifier::new("p"));
     }
 }

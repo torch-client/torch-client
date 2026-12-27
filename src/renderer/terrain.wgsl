@@ -1,19 +1,19 @@
-#import bevy_pbr::mesh_view_bindings::{view, fog}
-#import bevy_pbr::view_transformations::position_world_to_clip
+#ifdef BUILTIN_SHADERS
+#import bevy_pbr::mesh_view_bindings::view
+#else
+#import client::scene_view::view
+#endif
+
 #import client::terrain_common::{
-    atlas_texture, atlas_sampler, lightmap_texture, lightmap_sampler, params, section_origin, MATERIAL_LEAF,
+    atlas_texture, atlas_sampler, params, section_origin, MATERIAL_LEAF,
     MATERIAL_PLANT, WIND_SPEED, wind_offset, wind_frequency, wind_phase, wind_weight, vanilla_fog,
-    encode_srgb, decode_srgb, sample_lightmap, decode_tint, chunk_visibility, chunk_fade_alpha, chunk_fade
+    sample_lightmap, decode_tint, chunk_visibility, chunk_fade_alpha, chunk_fade
 }
 
 #ifdef FANCY_SHADERS
-#import bevy_pbr::mesh_view_bindings::{lights, globals}
+#import bevy_pbr::mesh_view_bindings::{fog, lights, globals}
 #import bevy_pbr::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT
-#import bevy_pbr::shadows
-#endif
-
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping::tone_mapping
+#import bevy_pbr::shadows::fetch_directional_shadow
 #endif
 
 const MATERIAL_WATER: f32 = 3.0;
@@ -132,7 +132,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_position = world_position;
 #endif
 
-    out.clip_position = position_world_to_clip(world_position.xyz);
+    out.clip_position = view.clip_from_world * vec4(world_position.xyz, 1.0);
     let rel = world_position.xyz - view.world_position;
     let spherical = length(rel);
     out.distance_fade = vec3(
@@ -268,7 +268,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                     view.view_from_world[2].z,
                     view.view_from_world[3].z,
                 ), in.world_position);
-                shadow = shadows::fetch_directional_shadow(
+                shadow = fetch_directional_shadow(
                     0u, in.world_position, geometric, view_z, in.clip_position.xy);
             }
             sun_shadow = shadow;
@@ -321,13 +321,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         color = chunk_fade(color, visibility);
     }
 
-    if fog.mode != 0u {
-        color = vanilla_fog(color, in.distance_fade.xy);
-    }
-#ifdef TONEMAP_IN_SHADER
-#ifndef TONEMAP_METHOD_NONE
-    color = tone_mapping(color, view.color_grading);
-#endif
-#endif
-    return color;
+    return vanilla_fog(color, in.distance_fade.xy);
 }

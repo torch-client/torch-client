@@ -19,7 +19,7 @@ static FILE: std::sync::Mutex<Option<LogFile>> = std::sync::Mutex::new(None);
 const FILE_LIMIT: u64 = 4 << 20;
 
 pub(crate) fn open_file() {
-    let dir = crate::platform::storage::dir().join("logs");
+    let dir = crate::platform::storage::logs_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::remove_file(dir.join("latest.1.log"));
     let created = std::fs::File::create(dir.join("latest.log"));

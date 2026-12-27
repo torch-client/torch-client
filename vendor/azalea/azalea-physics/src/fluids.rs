@@ -28,7 +28,7 @@ pub fn player_eye_height(swimming: bool, crouching: bool) -> f64 {
     }
 }
 
-use crate::collision::legacy_blocks_motion;
+use crate::collision::{entity_collisions::SameVehicle, legacy_blocks_motion};
 
 #[derive(Clone, Component, Copy, Debug, PartialEq)]
 pub enum PassengerFluidBox {
@@ -263,12 +263,12 @@ fn height_for_camera(fluid: &FluidState, pos: BlockPos, world: &World) -> f32 {
 #[allow(clippy::type_complexity)]
 pub fn update_swimming(
     mut query: Query<
-        (&Physics, &Position, &Sprinting, &mut Swimming, &WorldName),
+        (&Physics, &Position, &Sprinting, &mut Swimming, &WorldName, Has<SameVehicle>),
         (With<LocalEntity>, With<HasClientLoaded>),
     >,
     worlds: Res<Worlds>,
 ) {
-    for (physics, position, sprinting, mut swimming, world_name) in &mut query {
+    for (physics, position, sprinting, mut swimming, world_name, is_passenger) in &mut query {
         let Some(world_lock) = worlds.get(world_name) else {
             continue;
         };
@@ -278,7 +278,9 @@ pub fn update_swimming(
         let eye_y = position.y + player_eye_height(**swimming, false);
         let is_under_water = is_in_water && is_eye_in_fluid(FluidKind::Water, eye_y, *position, &world);
 
-        let should_swim = if **swimming {
+        let should_swim = if is_passenger {
+            false
+        } else if **swimming {
             **sprinting && is_in_water
         } else {
             let feet_pos = BlockPos::new(

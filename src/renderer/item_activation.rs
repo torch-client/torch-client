@@ -1,11 +1,9 @@
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
-use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use super::hand::{
-    Chain, HAND_LAYER, HandMaterial, HandRoot, apply_display_transform, cutout_material,
-};
+use super::hand::{Chain, HAND_LAYER, HandPiece, HandRoot, apply_display_transform, hand_piece};
+use super::scene_layer::SceneLayer;
 use crate::items::mesh::Transform as ItemTransform;
 use crate::items::model::DisplayContext;
 use crate::renderer::HeldItem;
@@ -54,11 +52,11 @@ struct Running {
 struct Nodes {
     pose: Entity,
     item: Entity,
-    material: Handle<HandMaterial>,
 }
 
 struct Uploaded {
     item: HeldItem,
+    branch: u64,
     display: Option<ItemTransform>,
 }
 
@@ -113,9 +111,8 @@ fn sync_item_activation(
     mut item_assets: ResMut<ItemAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<HandMaterial>>,
     mut placed: Query<(&mut Transform, &mut Visibility), With<ActivationNode>>,
-    mut item_mesh: Query<&mut Mesh3d, With<ActivationItemNode>>,
+    mut item_piece: Query<&mut SceneLayer, With<ActivationItemNode>>,
 ) {
     let state = &mut *state;
     let now = view.world_time;
@@ -151,7 +148,7 @@ fn sync_item_activation(
         if state.running.is_some()
             && let Ok(root) = root.single()
         {
-            state.nodes = Some(spawn_nodes(&mut commands, root, &mut materials));
+            state.nodes = Some(spawn_nodes(&mut commands, root));
         }
         return;
     };
@@ -164,10 +161,12 @@ fn sync_item_activation(
         return;
     };
 
+    let use_ = ItemUse::of(&running.item, false, 0.0);
+    let branch = item_assets.branch(running.item.model_id(), DisplayContext::Fixed.name(), use_);
     let cached = state
         .uploaded
         .as_ref()
-        .filter(|up| up.item.same_model(&running.item))
+        .filter(|up| up.branch == branch && up.item.same_model(&running.item))
         .map(|up| up.display);
     let display = match cached {
         Some(display) => display,
@@ -175,22 +174,21 @@ fn sync_item_activation(
             let gpu = item_assets.get(
                 &running.item.model_key(),
                 DisplayContext::Fixed.name(),
-                ItemUse::of(&running.item, false, 0.0),
+                use_,
                 &mut meshes,
                 &mut images,
             );
             let display = gpu.map(|gpu| gpu.for_context(DisplayContext::Fixed));
             if let Some(gpu) = gpu {
-                let Ok(mut mesh) = item_mesh.get_mut(nodes.item) else {
+                let Ok(mut piece) = item_piece.get_mut(nodes.item) else {
                     return;
                 };
-                mesh.0 = gpu.mesh.clone();
-                if let Some(mut material) = materials.get_mut(&nodes.material) {
-                    material.base.base_color_texture = Some(gpu.texture.clone());
-                }
+                piece.mesh = Some(gpu.mesh.clone());
+                piece.textures[0] = Some(gpu.texture.clone());
             }
             state.uploaded = Some(Uploaded {
                 item: running.item.clone(),
+                branch,
                 display,
             });
             display
@@ -215,12 +213,7 @@ fn sync_item_activation(
     }
 }
 
-fn spawn_nodes(
-    commands: &mut Commands,
-    root: Entity,
-    materials: &mut Assets<HandMaterial>,
-) -> Nodes {
-    let material = materials.add(cutout_material(None));
+fn spawn_nodes(commands: &mut Commands, root: Entity) -> Nodes {
     let pose = commands
         .spawn((
             Transform::default(),
@@ -231,25 +224,20 @@ fn spawn_nodes(
         .id();
     let item = commands
         .spawn((
-            Mesh3d::default(),
-            MeshMaterial3d(material.clone()),
+            hand_piece(None, None, 0),
             Transform::default(),
             Visibility::Inherited,
             RenderLayers::layer(HAND_LAYER),
             NoFrustumCulling,
-            NotShadowCaster,
             ActivationNode,
             ActivationItemNode,
+            HandPiece,
             Name::new("item_activation_item"),
         ))
         .id();
     commands.entity(pose).add_child(item);
     commands.entity(root).add_child(pose);
-    Nodes {
-        pose,
-        item,
-        material,
-    }
+    Nodes { pose, item }
 }
 
 fn hide(

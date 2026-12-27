@@ -10,6 +10,7 @@ mod mods_explore;
 #[cfg(feature = "module_panel")]
 mod panel;
 mod picker;
+mod profiles;
 pub(crate) mod theme;
 
 use std::borrow::Cow;
@@ -21,11 +22,13 @@ use crate::lang::Key;
 use crate::modules::better_chat;
 use crate::modules::list::BitList;
 use crate::modules::registry::{
-    Category, Kind, Mode, ModuleIx, SettingDef, module, module_count, option_label,
+    Category, Kind, Mode, ModuleDef, ModuleIx, SettingDef, module, module_count, option_label,
+    section,
 };
 use crate::modules::{Value, store};
 use crate::text::contains_ci;
 use picker::{Picker, Row};
+use theme::{Custom, Palette, Slot};
 
 use crate::gui::ScreenCtx;
 #[cfg(not(feature = "module_panel"))]
@@ -57,12 +60,22 @@ const ENUM_H: f32 = if TOUCH { 22.0 } else { 15.0 };
 const CHOICE_H: f32 = ENUM_H - 3.0;
 const SHOW_BIND: bool = !cfg!(target_os = "android");
 const BIND_H: f32 = if TOUCH { 20.0 } else { 12.0 };
+const SECTION_H: f32 = if TOUCH { 20.0 } else { 13.0 };
 const BLOCK_H: f32 = if TOUCH { 20.0 } else { 12.0 };
 const CHIP: f32 = if TOUCH { 14.0 } else { 9.0 };
 const CHANNEL_H: f32 = if TOUCH { 30.0 } else { 22.0 };
+const CHANNELS_H: f32 = 3.0 * CHANNEL_H;
 const LIST_H: f32 = if TOUCH { 22.0 } else { 13.0 };
 const TEXTBOX_ROW_H: f32 = 13.0 + FIELD_H + 3.0;
 const OPTION_H: f32 = if TOUCH { 20.0 } else { 11.0 };
+
+fn section_title(m: &ModuleDef, slot: usize) -> Option<Key> {
+    let title = section(slot)?;
+    (slot..m.slots().end)
+        .take_while(|&s| s == slot || section(s).is_none())
+        .any(|s| store().visible(m, s))
+        .then_some(title)
+}
 
 fn options_h(n: usize) -> f32 {
     2.0 + n as f32 * OPTION_H
@@ -92,6 +105,7 @@ const HINT_H: f32 = 11.0;
 enum Control {
     Setting(u16),
     Channel(u8),
+    Color(Slot, u8),
     Config(Cfg),
     #[cfg(not(feature = "module_panel"))]
     BarProfile,
@@ -133,7 +147,10 @@ enum CfgRow {
         label: Key,
         list: &'static BitList,
     },
+    Advanced,
 }
+
+const ACCENT_STRIP: &str = "Accent strip";
 
 fn cfg_shown(row: CfgRow) -> bool {
     !(TOUCH
@@ -141,6 +158,9 @@ fn cfg_shown(row: CfgRow) -> bool {
             row,
             CfgRow::Slider {
                 ctl: Cfg::RowHeight | Cfg::ColumnWidth,
+                ..
+            } | CfgRow::Toggle {
+                name: ACCENT_STRIP,
                 ..
             }
         ))
@@ -206,6 +226,11 @@ const CFG: &[CfgRow] = &[
         field: |l| &mut l.animate,
     },
     CfgRow::Toggle {
+        name: ACCENT_STRIP,
+        label: Key::of("clickgui.config.accent_strip"),
+        field: |l| &mut l.strip,
+    },
+    CfgRow::Toggle {
         name: "Text shadow",
         label: Key::of("clickgui.config.text_shadow"),
         field: |l| &mut l.shadow,
@@ -235,13 +260,14 @@ const CFG: &[CfgRow] = &[
         label: crate::modules::hidden::TITLE,
         list: &crate::modules::hidden::LIST,
     },
+    CfgRow::Advanced,
 ];
 
 #[cfg(not(feature = "module_panel"))]
 const PROFILE_W: f32 = 92.0;
 
 #[cfg(not(feature = "module_panel"))]
-const PROFILE_TIP: Key = Key::of("clickgui.profile.tip");
+const PROFILE_TIP: Key = Key::of("clickgui.mode.tip");
 
 const SCALE_MIN: f32 = 0.6;
 const SCALE_MAX: f32 = 1.8;
@@ -251,12 +277,15 @@ const AUTO_SCALE_MIN: f32 = 0.6;
 pub(crate) struct Look {
     accent: u8,
     surface: u8,
+    custom: Custom,
+    pal: Palette,
     pub(crate) scale: f32,
     opacity: f32,
     pub(crate) radius: f32,
     pub(crate) row_h: f32,
     panel_w: f32,
     animate: bool,
+    strip: bool,
     pub(crate) shadow: bool,
     scrim: bool,
     attack_friends: bool,
@@ -274,15 +303,20 @@ const OVERLAY_SCRIM: u32 = 0x59_00_00_00;
 
 impl Default for Look {
     fn default() -> Self {
+        let (accent, surface, opacity) = (0, 0, 0.95);
+        let custom = Custom::default();
         Look {
-            accent: 0,
-            surface: 0,
+            accent,
+            surface,
+            custom,
+            pal: Palette::resolve(accent, surface, opacity, &custom),
             scale: 0.86,
-            opacity: 0.95,
+            opacity,
             radius: 4.0,
             row_h: 13.0,
             panel_w: 106.0,
             animate: true,
+            strip: false,
             shadow: false,
             scrim: true,
             attack_friends: false,
@@ -294,6 +328,21 @@ impl Default for Look {
             play_hover: false,
         }
     }
+}
+
+const PENDING: u32 = crate::text::YELLOW;
+const ERROR: u32 = crate::text::RED;
+
+static LOOK_REPLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn look_replaced() {
+    saved_look().0.publish();
+    LOOK_REPLACED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn saved_look() -> (Look, bool) {
+    let saved = crate::platform::storage::CLICKGUI.load();
+    saved.map_or((Look::default(), false), |text| Look::from_json(&text))
 }
 
 static PENDING_LOOK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -309,10 +358,29 @@ pub(crate) fn flush_look() {
 }
 
 impl Look {
+    fn publish(&self) {
+        crate::modules::friends::set_attack(self.attack_friends);
+        crate::renderer::input::set_smooth_rotations(self.smooth_rotations);
+        crate::modules::commands::set_feedback(self.module_feedback);
+    }
+
+    fn resolve(&mut self) {
+        self.pal = Palette::resolve(self.accent, self.surface, self.opacity, &self.custom);
+    }
+
     fn to_json(self, scale_set: bool) -> String {
         let mut map = serde_json::Map::new();
         map.insert("accent".into(), self.accent.into());
         map.insert("surface".into(), self.surface.into());
+        let mut colors = serde_json::Map::new();
+        for d in &theme::SLOTS {
+            if let Some(rgb) = self.custom.get(d.slot) {
+                colors.insert(d.id.into(), format!("#{rgb:06X}").into());
+            }
+        }
+        if !colors.is_empty() {
+            map.insert("colors".into(), colors.into());
+        }
         if scale_set {
             map.insert("scale".into(), self.scale.into());
         }
@@ -329,7 +397,8 @@ impl Look {
                 | CfgRow::Accent
                 | CfgRow::Surface
                 | CfgRow::Scale
-                | CfgRow::List { .. } => {}
+                | CfgRow::List { .. }
+                | CfgRow::Advanced => {}
             }
         }
         serde_json::Value::Object(map).to_string()
@@ -351,6 +420,12 @@ impl Look {
         }
         if let Some(i) = index("surface", theme::SURFACES.len()) {
             look.surface = i;
+        }
+        if let Some(serde_json::Value::Object(colors)) = map.get("colors") {
+            for d in &theme::SLOTS {
+                let rgb = colors.get(d.id).and_then(crate::util::datapack::hex_rgb);
+                look.custom.set(d.slot, rgb);
+            }
         }
         let scale = map
             .get("scale")
@@ -384,112 +459,81 @@ impl Look {
                 | CfgRow::Accent
                 | CfgRow::Surface
                 | CfgRow::Scale
-                | CfgRow::List { .. } => {}
+                | CfgRow::List { .. }
+                | CfgRow::Advanced => {}
             }
         }
+        look.resolve();
         (look, scale.is_some())
     }
 
     pub(crate) fn accent(self) -> u32 {
-        0xFF00_0000 | theme::ACCENTS[self.accent as usize % theme::ACCENTS.len()].base
+        self.pal.accent
     }
 
     pub(crate) fn accent_hi(self) -> u32 {
-        0xFF00_0000 | theme::ACCENTS[self.accent as usize % theme::ACCENTS.len()].hi
+        self.pal.accent_hi
     }
 
-    fn surface_def(self) -> &'static theme::Surface {
-        &theme::SURFACES[self.surface as usize % theme::SURFACES.len()]
-    }
-
-    pub(crate) fn surface(self) -> u32 {
-        self.surface_def().base
-    }
-
-    fn shade(self, amount: u32) -> u32 {
-        let s = self.surface_def();
-        let rgb = if s.light {
-            theme::darken(s.base, amount)
-        } else {
-            theme::lighten(s.base, amount)
-        };
-        0xFF00_0000 | rgb
-    }
-
+    #[allow(dead_code, reason = "the shader designer's canvas is the one caller")]
     pub(crate) fn light(self) -> bool {
-        self.surface_def().light
+        self.pal.light
     }
 
     pub(crate) fn text(self) -> u32 {
-        if self.light() {
-            theme::TEXT_L
-        } else {
-            theme::TEXT
-        }
+        self.pal.text
     }
 
     pub(crate) fn text_title(self) -> u32 {
-        if self.light() {
-            theme::TEXT_TITLE_L
-        } else {
-            theme::TEXT_TITLE
-        }
+        self.pal.text_title
     }
 
     pub(crate) fn text_dim(self) -> u32 {
-        if self.light() {
-            theme::TEXT_DIM_L
-        } else {
-            theme::TEXT_DIM
-        }
+        self.pal.text_dim
     }
 
     fn text_clash(self) -> u32 {
-        if self.light() {
-            theme::TEXT_CLASH_L
-        } else {
-            theme::TEXT_CLASH
-        }
+        self.pal.text_clash
+    }
+
+    pub(crate) fn text_on(self) -> u32 {
+        self.pal.text_on
     }
 
     pub(crate) fn row_hover(self) -> u32 {
-        if self.light() {
-            theme::ROW_HOVER_L
-        } else {
-            theme::ROW_HOVER
-        }
+        self.pal.row_hover
     }
 
     pub(crate) fn track(self) -> u32 {
-        if self.light() {
-            theme::TRACK_L
-        } else {
-            theme::TRACK
-        }
+        self.pal.track
+    }
+
+    pub(crate) fn knob(self) -> u32 {
+        self.pal.knob
     }
 
     pub(crate) fn panel(self) -> u32 {
-        ((self.opacity.clamp(0.0, 1.0) * 255.0) as u32) << 24 | self.surface()
+        self.pal.panel
     }
 
     pub(crate) fn raised(self) -> u32 {
-        self.shade(0x06)
+        self.pal.raised
     }
 
     pub(crate) fn solid(self) -> u32 {
-        0xFF00_0000 | self.surface()
+        self.pal.solid
     }
 
     pub(crate) fn header(self) -> u32 {
-        self.shade(0x0E)
+        self.pal.header
     }
 
     pub(crate) fn nest(self) -> u32 {
-        self.shade(0x07)
+        self.pal.nest
     }
 
     pub(crate) fn nest_hi(self) -> u32 {
-        self.shade(0x18)
+        self.pal.nest_hi
     }
 }
 
@@ -682,6 +726,7 @@ enum Keys {
     Search,
     #[cfg(lua_mods)]
     ModEditor,
+    ProfileName,
     Nothing,
 }
 
@@ -691,17 +736,20 @@ enum Tab {
     Config,
     #[cfg(lua_mods)]
     Mods,
+    Profiles,
 }
 
 const TAB_MODULES: Key = Key::of("clickgui.tab.modules");
 const TAB_CONFIG: Key = Key::of("clickgui.tab.config");
 #[cfg(lua_mods)]
 const TAB_MODS: Key = Key::of("clickgui.tab.mods");
+const TAB_PROFILES: Key = Key::of("clickgui.tab.profiles");
 
 const TAB_COUNT: usize = [
     (),
     (),
     #[cfg(lua_mods)]
+    (),
     (),
 ]
 .len();
@@ -710,6 +758,7 @@ const TABS: [(Tab, Key); TAB_COUNT] = [
     (Tab::Config, TAB_CONFIG),
     #[cfg(lua_mods)]
     (Tab::Mods, TAB_MODS),
+    (Tab::Profiles, TAB_PROFILES),
 ];
 
 const TAB_PAD: f32 = 9.0;
@@ -770,6 +819,9 @@ pub struct ClickGuiState {
     panels: [Panel; COLUMNS],
     order: Vec<u8>,
     expanded: Option<ModuleIx>,
+    folded: Vec<u16>,
+    advanced: bool,
+    color_open: Option<Slot>,
     dropdown: Option<Control>,
     profile_seen: (Mode, u32),
     lang_seen: u32,
@@ -796,6 +848,7 @@ pub struct ClickGuiState {
     mod_uninstall: Option<String>,
     #[cfg(lua_mods)]
     drop_card_h: f32,
+    profiles: profiles::Profiles,
     #[cfg(lua_mods)]
     mod_editor: Option<mod_editor::ModEditor>,
     #[cfg(lua_mods)]
@@ -817,6 +870,8 @@ pub struct ClickGuiState {
     scale_set: bool,
     saved: (Look, bool),
     opened_at: Option<f32>,
+    #[cfg(not(feature = "module_panel"))]
+    strips: columns::Strips,
     #[cfg(feature = "audio")]
     hover_row: Option<ModuleIx>,
     #[cfg(feature = "audio")]
@@ -828,12 +883,8 @@ pub struct ClickGuiState {
 
 impl Default for ClickGuiState {
     fn default() -> Self {
-        let (look, scale_set) = crate::platform::storage::CLICKGUI
-            .load()
-            .map_or((Look::default(), false), |text| Look::from_json(&text));
-        crate::modules::friends::set_attack(look.attack_friends);
-        crate::renderer::input::set_smooth_rotations(look.smooth_rotations);
-        crate::modules::commands::set_feedback(look.module_feedback);
+        let (look, scale_set) = saved_look();
+        look.publish();
         crate::modules::friends::load();
         ClickGuiState {
             look,
@@ -842,6 +893,9 @@ impl Default for ClickGuiState {
             panels: [Panel::at(0.0, 0.0); COLUMNS],
             order: (0..COLUMNS as u8).collect(),
             expanded: None,
+            folded: Vec::new(),
+            advanced: false,
+            color_open: None,
             dropdown: None,
             profile_seen: (store().profile(), crate::modules::hidden::LIST.generation()),
             lang_seen: 0,
@@ -868,6 +922,7 @@ impl Default for ClickGuiState {
             mod_uninstall: None,
             #[cfg(lua_mods)]
             drop_card_h: 0.0,
+            profiles: profiles::Profiles::default(),
             #[cfg(lua_mods)]
             mod_editor: None,
             #[cfg(lua_mods)]
@@ -888,6 +943,8 @@ impl Default for ClickGuiState {
             applied: look.scale,
             scale_set,
             opened_at: None,
+            #[cfg(not(feature = "module_panel"))]
+            strips: columns::Strips::default(),
             #[cfg(feature = "audio")]
             hover_row: None,
             #[cfg(feature = "audio")]
@@ -905,6 +962,9 @@ pub fn draw(
     binds: &crate::gui::keybinds::KeyBinds,
     ctx: &ScreenCtx,
 ) {
+    if LOOK_REPLACED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        st.reload_look();
+    }
     if !st.dragging_scale() {
         st.applied = st.look.scale.clamp(SCALE_MIN, SCALE_MAX);
     }
@@ -984,6 +1044,29 @@ fn changed(slot: usize, kind: Kind) -> bool {
 }
 
 impl ClickGuiState {
+    fn reload_look(&mut self) {
+        let (mut look, scale_set) = saved_look();
+        if !scale_set {
+            look.scale = self.look.scale;
+        }
+        self.look = look;
+        self.scale_set = scale_set;
+        self.saved = (look, scale_set);
+        self.owner = KeyOwner::None;
+        self.overlay = None;
+        self.dropdown = None;
+        self.color_open = None;
+    }
+
+    pub fn typing(&self) -> bool {
+        match self.keys() {
+            Keys::ProfileName => true,
+            #[cfg(lua_mods)]
+            Keys::ModEditor => true,
+            _ => false,
+        }
+    }
+
     fn contents(&mut self, p: &mut Painter, ui: &Ui) {
         self.tip = None;
         self.hits.clear();
@@ -1003,6 +1086,7 @@ impl ClickGuiState {
             }
             #[cfg(lua_mods)]
             self.relabel_mod_editor();
+            self.profiles.refresh();
         }
         self.top_bar(p, ui);
         match self.tab {
@@ -1019,6 +1103,7 @@ impl ClickGuiState {
             }
             #[cfg(lua_mods)]
             Tab::Mods => self.mods_window(p, ui),
+            Tab::Profiles => self.profiles_window(p, ui),
         }
         #[cfg(not(feature = "module_panel"))]
         self.profile_control(p, ui);
@@ -1114,8 +1199,11 @@ impl ClickGuiState {
         #[cfg(lua_mods)]
         self.sync_scripts();
         #[cfg(lua_mods)]
-        if self.typing() {
+        if self.mod_typing() {
             self.cancel_mod_editor();
+            return true;
+        }
+        if self.tab == Tab::Profiles && self.profiles.cancel() {
             return true;
         }
         #[cfg(lua_mods)]
@@ -1144,14 +1232,18 @@ impl ClickGuiState {
             Keys::Search | Keys::Nothing => return false,
             #[cfg(lua_mods)]
             Keys::ModEditor => {}
+            Keys::ProfileName => {}
         }
         true
     }
 
     fn keys(&self) -> Keys {
         #[cfg(lua_mods)]
-        if self.typing() {
+        if self.mod_typing() {
             return Keys::ModEditor;
+        }
+        if self.tab == Tab::Profiles && self.profiles.typing() {
+            return Keys::ProfileName;
         }
         if let Some(target) = self.owner.capture()
             && self.capture_alive(target)
@@ -1195,12 +1287,15 @@ impl ClickGuiState {
         match ctl {
             Control::Setting(slot) => self.field_alive(slot),
             Control::Config(_) => self.tab == Tab::Config,
+            Control::Color(slot, _) => self.tab == Tab::Config && self.color_open == Some(slot),
             _ => false,
         }
     }
 
     pub fn opened(&mut self) {
         self.opened_at = None;
+        #[cfg(not(feature = "module_panel"))]
+        self.strips.forget(0);
         self.close = false;
         self.field.clear();
         self.field.focused = true;
@@ -1210,6 +1305,8 @@ impl ClickGuiState {
         self.match_top = 0;
         #[cfg(feature = "module_panel")]
         self.modules.opened();
+        self.profiles.cancel();
+        self.profiles.refresh();
     }
 
     pub fn take_close(&mut self) -> bool {
@@ -1358,7 +1455,7 @@ impl ClickGuiState {
         if self.tab == Tab::Mods {
             return true;
         }
-        self.tab == Tab::Config
+        matches!(self.tab, Tab::Config | Tab::Profiles)
     }
 
     fn record(&mut self, focus: Focus, x: f32, y: f32, w: f32, h: f32) {
@@ -1389,8 +1486,11 @@ impl ClickGuiState {
         let tapped = crate::platform::keyboard::take_zone_tap();
         self.field.browser_keyboard =
             tapped || (self.field.browser_keyboard && crate::platform::keyboard::has_focus());
-        let owns_keyboard = matches!(self.keys(), Keys::Number | Keys::Overlay)
-            || (self.field.browser_keyboard && matches!(self.keys(), Keys::Search))
+        let owns_keyboard = matches!(
+            self.keys(),
+            Keys::Number | Keys::Overlay | Keys::ProfileName
+        ) || (self.field.browser_keyboard
+            && matches!(self.keys(), Keys::Search))
             || (cfg!(target_os = "android") && matches!(self.keys(), Keys::Search | Keys::Field));
         if !owns_keyboard && crate::platform::keyboard::has_focus() {
             crate::platform::keyboard::hide();
@@ -1416,6 +1516,7 @@ impl ClickGuiState {
             Keys::Overlay | Keys::Nothing => {}
             #[cfg(lua_mods)]
             Keys::ModEditor => {}
+            Keys::ProfileName => self.profiles.keyboard(ui),
             Keys::Field => {
                 let KeyOwner::Field(f) = &mut self.owner else {
                     return;
@@ -1587,12 +1688,18 @@ impl ClickGuiState {
 
     fn settings_height(&self, id: ModuleIx) -> f32 {
         let m = module(id);
-        6.0 + (if SHOW_BIND { BIND_H } else { 0.0 })
-            + m.slots()
-                .zip(m.settings())
-                .filter(|(slot, _)| store().visible(m, *slot))
-                .map(|(slot, d)| self.setting_height(slot, d))
-                .sum::<f32>()
+        let mut h = 6.0 + (if SHOW_BIND { BIND_H } else { 0.0 });
+        let mut folded = false;
+        for (slot, d) in m.slots().zip(m.settings()) {
+            if section_title(m, slot).is_some() {
+                h += SECTION_H;
+                folded = self.folded.contains(&(slot as u16));
+            }
+            if !folded && store().visible(m, slot) {
+                h += self.setting_height(slot, d);
+            }
+        }
+        h
     }
 
     fn release_slots(&mut self, drop: impl Fn(u16) -> bool) {
@@ -1655,26 +1762,17 @@ impl ClickGuiState {
         {
             let look = self.look;
             let hovered = active && ui.hovering(GAP, y, BUTTON_W, BUTTON_H);
-            p.rounded_rect(
+            let label = crate::lang::tr!("clickgui.reset_layout");
+            kit::paint_button(
+                p,
+                look,
                 GAP,
                 y,
                 BUTTON_W,
                 BUTTON_H,
-                TAB_RADIUS,
-                if hovered {
-                    look.accent()
-                } else {
-                    look.header()
-                },
-            );
-            let label = crate::lang::tr!("clickgui.reset_layout");
-            let tw = p.atlas.font.width_str(label);
-            p.text_plain(
                 label,
-                GAP + ((BUTTON_W - tw) * 0.5).floor(),
-                text_y(y, BUTTON_H),
-                if hovered { theme::TEXT_ON } else { look.text() },
-                look.shadow,
+                kit::Tone::Action,
+                hovered,
             );
             if hovered && ui.input.left_click {
                 self.reset_layout();
@@ -1715,7 +1813,7 @@ impl ClickGuiState {
                 name.get(),
                 (tx + TAB_PAD).floor(),
                 text_y(y, BUTTON_H),
-                if on { theme::TEXT_ON } else { look.text() },
+                if on { look.text_on() } else { look.text() },
                 look.shadow,
             );
             if over && ui.input.left_click {
@@ -1741,7 +1839,7 @@ impl ClickGuiState {
             x,
             GAP,
             PROFILE_W,
-            crate::lang::tr!("clickgui.profile"),
+            crate::lang::tr!("clickgui.mode"),
             now as u8,
             &Mode::NAMES,
             &Mode::KEYS,
@@ -1794,6 +1892,10 @@ impl ClickGuiState {
     fn set_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.dropdown = None;
+        self.profiles.cancel();
+        if tab == Tab::Profiles {
+            self.profiles.refresh();
+        }
     }
 
     #[cfg(not(feature = "module_panel"))]
@@ -1812,6 +1914,9 @@ impl ClickGuiState {
             self.overlay = None;
         }
         self.expanded = None;
+        self.folded.clear();
+        self.advanced = false;
+        self.color_open = None;
         self.dropdown = None;
         self.drag = None;
         self.placed = false;
@@ -1847,14 +1952,6 @@ impl ClickGuiState {
             text_y(y, HEADER_H),
             look.text_title(),
             look.shadow,
-        );
-        theme::chevron(
-            p,
-            x + w - 14.0,
-            (y + HEADER_H * 0.5).floor() - 2.0,
-            7.0,
-            !collapsed,
-            look.text_dim(),
         );
         if active && ui.hovering(x, y, w, HEADER_H) {
             if ui.input.right_click {
@@ -1932,8 +2029,22 @@ impl ClickGuiState {
             sy += BIND_H;
         }
         let m = module(id);
+        let mut folded = false;
         for (slot, d) in m.slots().zip(m.settings()) {
-            if !store().visible(m, slot) {
+            if let Some(title) = section_title(m, slot) {
+                folded = self.section_row(
+                    p,
+                    ui,
+                    ix,
+                    sy,
+                    x + w - RESET_EDGE - ix,
+                    slot as u16,
+                    title.get(),
+                    active,
+                );
+                sy += SECTION_H;
+            }
+            if folded || !store().visible(m, slot) {
                 self.hide_row(slot, d);
                 continue;
             }
@@ -2101,6 +2212,105 @@ impl ClickGuiState {
         y + h
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn section_row(
+        &mut self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        w: f32,
+        slot: u16,
+        title: &str,
+        active: bool,
+    ) -> bool {
+        if self.press(ui, x, y, w, SECTION_H, active) {
+            match self.folded.iter().position(|s| *s == slot) {
+                Some(i) => {
+                    self.folded.swap_remove(i);
+                }
+                None => self.folded.push(slot),
+            }
+        }
+        let folded = self.folded.contains(&slot);
+        self.section_line(p, ui, x, y, w, title, folded, active);
+        folded
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn section_line(
+        &self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        w: f32,
+        title: &str,
+        folded: bool,
+        active: bool,
+    ) {
+        const CHEVRON_W: f32 = 6.0;
+        const TEXT_GAP: f32 = 3.0;
+        let look = self.look;
+        let hovered = self.lit(ui, x, y, w, SECTION_H, active);
+
+        let line_w = w - CHEVRON_W - TEXT_GAP;
+        let line_y = (y + SECTION_H * 0.5).floor();
+        let title_w = p.atlas.font.width_str(title);
+        let side = ((line_w - title_w) * 0.5 - TEXT_GAP).floor().max(0.0);
+        let title_x = x + side + TEXT_GAP;
+        let right_x = title_x + title_w + TEXT_GAP;
+        p.fill(x, line_y, side, 1.0, look.track());
+        p.fill(
+            right_x,
+            line_y,
+            (x + line_w - right_x).max(0.0),
+            1.0,
+            look.track(),
+        );
+        self.label(
+            p,
+            title,
+            title_x,
+            text_y(y, SECTION_H),
+            x + line_w - title_x,
+            look.text_title(),
+        );
+        let mark = if hovered {
+            look.text_title()
+        } else {
+            look.text_dim()
+        };
+        theme::chevron(p, x + w - CHEVRON_W, line_y - 1.0, CHEVRON_W, !folded, mark);
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn paragraph(&mut self, p: &mut Painter, x: f32, y: f32, w: f32, text: &str, argb: u32) -> f32 {
+        self.wrap(p, text, w);
+        for (i, &(a, b)) in self.tip_lines.iter().enumerate() {
+            self.label(p, &text[a..b], x, y + i as f32 * TIP_LINE, w, argb);
+        }
+        y + self.tip_lines.len().max(1) as f32 * TIP_LINE
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn button(
+        &mut self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        text: &str,
+        style: kit::Tone,
+        active: bool,
+    ) -> bool {
+        let lit = self.lit(ui, x, y, w, h, active);
+        kit::paint_button(p, self.look, x, y, w, h, text, style, lit);
+        self.press(ui, x, y, w, h, active)
+    }
+
     fn sync_pointer(&mut self, ui: &Ui, active: bool) {
         ui.copy_pointer(&mut self.mouse_input, active);
     }
@@ -2144,8 +2354,7 @@ impl ClickGuiState {
         }
         k.rebuild(dirty);
         let rows = k.rows.len();
-        let content =
-            rows as f32 * BLOCK_H + k.channels.map_or(0.0, |_| 3.0 * CHANNEL_H) + PAD_BOTTOM;
+        let content = rows as f32 * BLOCK_H + k.channels.map_or(0.0, |_| CHANNELS_H) + PAD_BOTTOM;
         #[cfg(not(feature = "module_panel"))]
         let (x, y, pw, view, scroll) = {
             let Panel {
@@ -2210,22 +2419,16 @@ impl ClickGuiState {
                 let bx = (x + 5.0 + i as f32 * step).floor();
                 let bw = step.floor() - 2.0;
                 let over = self.lit(ui, bx, py, bw, PRESET_H - 4.0, active);
-                p.rounded_rect(
+                kit::paint_button(
+                    p,
+                    look,
                     bx,
                     py,
                     bw,
                     PRESET_H - 4.0,
-                    3.0,
-                    if over { look.accent() } else { look.header() },
-                );
-                let label = preset.label();
-                let lw = p.atlas.font.width_str(label);
-                p.text_plain(
-                    label,
-                    (bx + (bw - lw) * 0.5).floor(),
-                    text_y(py, PRESET_H - 4.0),
-                    if over { theme::TEXT_ON } else { look.text() },
-                    look.shadow,
+                    preset.label(),
+                    kit::Tone::Action,
+                    over,
                 );
                 if self.press(ui, bx, py, bw, PRESET_H - 4.0, active) {
                     list.apply_preset(preset);
@@ -2469,42 +2672,21 @@ impl ClickGuiState {
         if list.colored {
             let rgb = list.color(i);
             let open = k.channels == Some(i as u32);
-            let cx = x + pw - chip - 6.0;
-            let cy = y + ((BLOCK_H - (chip - 2.0)) * 0.5).floor();
-            let over = self.lit(ui, cx - 1.0, cy - 1.0, chip + 2.0, chip, active);
-            if open || over {
-                p.rounded_rect(cx - 1.5, cy - 1.5, chip + 3.0, chip + 3.0, 3.0, theme::KNOB);
-            }
-            p.rounded_rect(cx, cy, chip, chip - 2.0, 2.0, 0xFF00_0000 | rgb);
-            if self.press(ui, cx - 1.0, cy - 1.0, chip + 2.0, chip, active) {
+            if self.color_chip(p, ui, x + pw - chip - 6.0, y, rgb, open, active) {
                 k.channels = (!open).then_some(i as u32);
             }
             if open {
-                let mut out = 0u32;
-                for (c, (name, shift)) in [("R", 16), ("G", 8), ("B", 0)].into_iter().enumerate() {
-                    let v = ((rgb >> shift) & 0xFF) as f32;
-                    let v = self
-                        .slider(
-                            p,
-                            ui,
-                            x + inset,
-                            ry + 3.0,
-                            pw - inset - 8.0,
-                            name,
-                            v,
-                            0.0,
-                            255.0,
-                            255.0,
-                            0,
-                            false,
-                            Control::Channel(c as u8),
-                            active,
-                        )
-                        .round()
-                        .clamp(0.0, 255.0) as u32;
-                    out |= v << shift;
-                    ry += CHANNEL_H;
-                }
+                let out = self.channels(
+                    p,
+                    ui,
+                    x + inset,
+                    ry,
+                    pw - inset - 8.0,
+                    rgb,
+                    Control::Channel,
+                    active,
+                );
+                ry += CHANNELS_H;
                 if out != rgb {
                     list.set_color(i, out);
                 }
@@ -2513,16 +2695,94 @@ impl ClickGuiState {
         ry
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn color_chip(
+        &self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        rgb: u32,
+        open: bool,
+        active: bool,
+    ) -> bool {
+        let cy = y + ((BLOCK_H - (CHIP - 2.0)) * 0.5).floor();
+        if open || self.lit(ui, x - 1.0, cy - 1.0, CHIP + 2.0, CHIP, active) {
+            p.rounded_rect(
+                x - 1.5,
+                cy - 1.5,
+                CHIP + 3.0,
+                CHIP + 3.0,
+                3.0,
+                self.look.knob(),
+            );
+        }
+        p.rounded_rect(x, cy, CHIP, CHIP - 2.0, 2.0, 0xFF00_0000 | rgb);
+        self.press(ui, x - 1.0, cy - 1.0, CHIP + 2.0, CHIP, active)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn channels(
+        &mut self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        w: f32,
+        rgb: u32,
+        id: impl Fn(u8) -> Control,
+        active: bool,
+    ) -> u32 {
+        let mut out = 0;
+        for (c, (name, shift)) in [("R", 16), ("G", 8), ("B", 0)].into_iter().enumerate() {
+            let v = self.slider(
+                p,
+                ui,
+                x,
+                y + 3.0 + c as f32 * CHANNEL_H,
+                w,
+                name,
+                ((rgb >> shift) & 0xFF) as f32,
+                0.0,
+                255.0,
+                255.0,
+                0,
+                false,
+                id(c as u8),
+                active,
+            );
+            out |= (v.round().clamp(0.0, 255.0) as u32) << shift;
+        }
+        out
+    }
+
     fn cfg_row_h(&self, row: CfgRow) -> f32 {
         match row {
             CfgRow::Profile if self.dropdown == Some(Control::Config(Cfg::Profile)) => {
                 ENUM_H + options_h(Mode::ALL.len())
             }
             CfgRow::Profile => ENUM_H,
-            CfgRow::Accent | CfgRow::Surface => SWATCH_H,
+            CfgRow::Accent => SWATCH_H + self.open_channels_h(Slot::Accent),
+            CfgRow::Surface => SWATCH_H + self.open_channels_h(Slot::Surface),
             CfgRow::Scale | CfgRow::Slider { .. } => SLIDER_H,
             CfgRow::Toggle { .. } => TOGGLE_H,
             CfgRow::List { .. } => LIST_H,
+            CfgRow::Advanced if self.advanced => {
+                let derived = theme::SLOTS.iter().filter(|d| d.slot.derived());
+                SECTION_H
+                    + derived
+                        .map(|d| BLOCK_H + self.open_channels_h(d.slot))
+                        .sum::<f32>()
+            }
+            CfgRow::Advanced => SECTION_H,
+        }
+    }
+
+    fn open_channels_h(&self, slot: Slot) -> f32 {
+        if self.color_open == Some(slot) {
+            CHANNELS_H
+        } else {
+            0.0
         }
     }
 
@@ -2594,6 +2854,7 @@ impl ClickGuiState {
         let iw = rx - ix - 2.0;
         let mut cy = top + 3.0 - scroll;
         let def = Look::default();
+        let mut open = self.color_open;
 
         for &row in CFG {
             if !cfg_shown(row) {
@@ -2608,7 +2869,7 @@ impl ClickGuiState {
                         ix,
                         cy,
                         iw,
-                        crate::lang::tr!("clickgui.profile"),
+                        crate::lang::tr!("clickgui.mode"),
                         profile as u8,
                         &Mode::NAMES,
                         &Mode::KEYS,
@@ -2620,20 +2881,10 @@ impl ClickGuiState {
                     }
                 }
                 CfgRow::Accent => {
-                    let name = crate::lang::tr!("clickgui.config.accent");
-                    self.look.accent =
-                        self.swatches(p, ui, ix, cy, iw, name, look.accent, true, active);
-                    if self.revert(p, ui, rx, cy + 1.0, look.accent != def.accent, active) {
-                        self.look.accent = def.accent;
-                    }
+                    self.swatches(p, ui, ix, cy, iw, rx, Slot::Accent, &mut open, active)
                 }
                 CfgRow::Surface => {
-                    let name = crate::lang::tr!("clickgui.config.surface");
-                    self.look.surface =
-                        self.swatches(p, ui, ix, cy, iw, name, look.surface, false, active);
-                    if self.revert(p, ui, rx, cy + 1.0, look.surface != def.surface, active) {
-                        self.look.surface = def.surface;
-                    }
+                    self.swatches(p, ui, ix, cy, iw, rx, Slot::Surface, &mut open, active)
                 }
                 CfgRow::Scale => self.scale_row(p, ui, ix, cy, iw, rx, active),
                 CfgRow::Slider {
@@ -2685,18 +2936,18 @@ impl ClickGuiState {
                 CfgRow::List { label, list } => {
                     self.list_button(p, ui, ix, cy, iw, label.get(), list, active);
                 }
+                CfgRow::Advanced => self.advanced_rows(p, ui, ix, cy, iw, rx, &mut open, active),
             }
             cy += self.cfg_row_h(row);
         }
+        self.color_open = open;
 
         p.pop_clip(guard);
 
-        let now = (self.look, self.scale_set);
-        if now != self.saved {
-            self.saved = now;
-            crate::modules::friends::set_attack(self.look.attack_friends);
-            crate::renderer::input::set_smooth_rotations(self.look.smooth_rotations);
-            crate::modules::commands::set_feedback(self.look.module_feedback);
+        if (self.look, self.scale_set) != self.saved {
+            self.look.resolve();
+            self.saved = (self.look, self.scale_set);
+            self.look.publish();
             *PENDING_LOOK.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(self.look.to_json(self.scale_set));
         }
@@ -2747,43 +2998,57 @@ impl ClickGuiState {
         x: f32,
         y: f32,
         w: f32,
-        name: &str,
-        index: u8,
-        accents: bool,
+        rx: f32,
+        slot: Slot,
+        open: &mut Option<Slot>,
         active: bool,
-    ) -> u8 {
-        let shadow = self.look.shadow;
-        let count = if accents {
-            theme::ACCENTS.len()
+    ) {
+        let (look, def) = (self.look, Look::default());
+        let shadow = look.shadow;
+        let accents = slot == Slot::Accent;
+        let (index, shipped, count) = if accents {
+            (look.accent, def.accent, theme::ACCENTS.len())
         } else {
-            theme::SURFACES.len()
+            (look.surface, def.surface, theme::SURFACES.len())
         };
-        let picked_name = if accents {
+        let custom = look.custom.get(slot);
+        let is_open = self.color_open == Some(slot);
+        let picked_name = if custom.is_some() {
+            crate::lang::tr!("clickgui.config.custom")
+        } else if accents {
             theme::ACCENTS[index as usize % count].name.get()
         } else {
             theme::SURFACES[index as usize % count].name.get()
         };
         let nw = p.atlas.font.width_str(picked_name);
-        p.text_plain(
-            picked_name,
-            x + w - nw,
+        p.text_plain(picked_name, x + w - nw, y + 1.0, look.text_dim(), shadow);
+        self.label(
+            p,
+            slot.def().name.get(),
+            x,
             y + 1.0,
-            self.look.text_dim(),
-            shadow,
+            w - nw - 4.0,
+            look.text(),
         );
-        self.label(p, name, x, y + 1.0, w - nw - 4.0, self.look.text());
         let step = SWATCH + 3.0;
         let sy = y + 11.0;
-        let mut picked = index;
-        for i in 0..count {
+        let mut picked = None;
+        for i in 0..=count {
             let sx = x + i as f32 * step;
-            let rgb = if accents {
-                theme::ACCENTS[i].base
+            let own = i == count;
+            let rgb = if own {
+                custom
+            } else if accents {
+                Some(theme::ACCENTS[i].base)
             } else {
-                theme::lighten(theme::SURFACES[i].base, 0x1E)
+                Some(theme::SURFACES[i].base)
             };
-            let over = self.lit(ui, sx, sy, SWATCH, SWATCH, active);
-            let on = i as u8 == index;
+            let over = self.lit(ui, sx, sy, SWATCH, SWATCH, active) || (own && is_open);
+            let on = if own {
+                custom.is_some()
+            } else {
+                custom.is_none() && i as u8 == index
+            };
             if on || over {
                 p.rounded_rect(
                     sx - 1.5,
@@ -2791,19 +3056,119 @@ impl ClickGuiState {
                     SWATCH + 3.0,
                     SWATCH + 3.0,
                     4.0,
-                    if on {
-                        theme::KNOB
-                    } else {
-                        self.look.row_hover()
-                    },
+                    if on { look.knob() } else { look.row_hover() },
                 );
             }
-            p.rounded_rect(sx, sy, SWATCH, SWATCH, 3.0, 0xFF00_0000 | rgb);
+            let fill = match rgb {
+                Some(rgb) if accents => 0xFF00_0000 | rgb,
+                Some(rgb) => 0xFF00_0000 | theme::lighten(rgb, 0x1E),
+                None => look.nest_hi(),
+            };
+            p.rounded_rect(sx, sy, SWATCH, SWATCH, 3.0, fill);
+            if rgb.is_none() {
+                let (inset, thick) = if TOUCH { (5.0, 2.0) } else { (3.0, 1.0) };
+                let (long, mid) = (SWATCH - 2.0 * inset, (SWATCH - thick) * 0.5);
+                let ink = 0xFF00_0000 | look.text();
+                p.fill(sx + inset, sy + mid, long, thick, ink);
+                p.fill(sx + mid, sy + inset, thick, long, ink);
+            }
             if self.press(ui, sx, sy, SWATCH, SWATCH, active) {
-                picked = i as u8;
+                if own {
+                    *open = (!is_open).then_some(slot);
+                } else {
+                    picked = Some(i as u8);
+                }
             }
         }
-        picked
+
+        if self.revert(
+            p,
+            ui,
+            rx,
+            y + 1.0,
+            custom.is_some() || index != shipped,
+            active,
+        ) {
+            picked = Some(shipped);
+        }
+        if is_open {
+            self.color_sliders(p, ui, x, y + SWATCH_H, w, slot, active);
+        }
+        if let Some(i) = picked {
+            self.look.custom.set(slot, None);
+            if accents {
+                self.look.accent = i;
+            } else {
+                self.look.surface = i;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn color_sliders(
+        &mut self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        w: f32,
+        slot: Slot,
+        active: bool,
+    ) {
+        let rgb = self.look.pal.rgb(slot);
+        let out = self.channels(p, ui, x, y, w, rgb, |c| Control::Color(slot, c), active);
+        if out != rgb {
+            self.look.custom.set(slot, Some(out));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+    fn advanced_rows(
+        &mut self,
+        p: &mut Painter,
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        w: f32,
+        rx: f32,
+        open: &mut Option<Slot>,
+        active: bool,
+    ) {
+        let (look, shown) = (self.look, self.advanced);
+        let title = crate::lang::tr!("clickgui.config.advanced");
+        self.section_line(p, ui, x, y, w, title, !shown, active);
+        let mut ry = y + SECTION_H;
+        for d in theme::SLOTS.iter().filter(|d| shown && d.slot.derived()) {
+            let is_open = self.color_open == Some(d.slot);
+            let cx = x + w - CHIP - 4.0;
+            self.label(
+                p,
+                d.name.get(),
+                x,
+                text_y(ry, BLOCK_H),
+                cx - x - 4.0,
+                look.text(),
+            );
+            if self.color_chip(p, ui, cx, ry, look.pal.rgb(d.slot), is_open, active) {
+                *open = (!is_open).then_some(d.slot);
+            }
+            let custom = look.custom.get(d.slot).is_some();
+            let revert = self.revert(p, ui, rx, text_y(ry, BLOCK_H), custom, active);
+            ry += BLOCK_H;
+            if is_open {
+                self.color_sliders(p, ui, x, ry, w, d.slot, active);
+                ry += CHANNELS_H;
+            }
+            if revert {
+                self.look.custom.set(d.slot, None);
+            }
+        }
+        if self.press(ui, x, y, w, SECTION_H, active) {
+            self.advanced = !shown;
+            if shown {
+                *open = open.filter(|slot| !slot.derived());
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
@@ -2858,25 +3223,12 @@ impl ClickGuiState {
         let hovered = self.lit(ui, bx, y, bw, LIST_H - 2.0, active);
 
         self.label(p, name, x, text_y(y, LIST_H), w - bw - 4.0, look.text());
-        p.rounded_rect(
-            bx,
-            y,
-            bw,
-            LIST_H - 2.0,
-            3.0,
-            if open {
-                look.accent()
-            } else if hovered {
-                look.nest_hi()
-            } else {
-                look.header()
-            },
-        );
+        value_box(p, look, bx, y, bw, LIST_H - 2.0, open, hovered);
         p.text_plain(
             &self.scratch,
             bx + 5.0,
             text_y(y, LIST_H - 2.0),
-            if open { theme::TEXT_ON } else { look.text() },
+            if open { look.text_on() } else { look.text() },
             look.shadow,
         );
         theme::chevron(
@@ -2886,7 +3238,7 @@ impl ClickGuiState {
             6.0,
             !open,
             if open {
-                theme::TEXT_ON
+                look.text_on()
             } else {
                 look.text_dim()
             },
@@ -3077,26 +3429,13 @@ impl ClickGuiState {
             BindTarget::Setting(_) => look.text(),
         };
         self.label(p, name, x, text_y(y, BIND_H), w - bw - 4.0, name_argb);
-        p.rounded_rect(
-            bx,
-            y,
-            bw,
-            BIND_H - 1.0,
-            3.0,
-            if capturing {
-                look.accent()
-            } else if hovered {
-                look.nest_hi()
-            } else {
-                look.header()
-            },
-        );
+        value_box(p, look, bx, y, bw, BIND_H - 1.0, capturing, hovered);
         p.text_plain(
             label,
             (bx + (bw - lw) * 0.5).floor(),
             text_y(y, BIND_H - 1.0),
             if capturing {
-                theme::TEXT_ON
+                look.text_on()
             } else if bound == Bound::Unbound {
                 look.text_dim()
             } else if clash.is_some() {
@@ -3186,7 +3525,7 @@ impl ClickGuiState {
         self.label(p, name, x, y + 1.0, w - tw - 4.0, look.text());
 
         kit::track_span(p, look, x, ty, w, 0.0, f);
-        kit::knob(p, x + w * f, ty);
+        kit::knob(p, look, x + w * f, ty);
         v
     }
 
@@ -3252,8 +3591,8 @@ impl ClickGuiState {
         self.label(p, name, x, y + 1.0, w - hw - sep_w - lw - 4.0, look.text());
 
         kit::track_span(p, look, x, ty, w, fl, fh);
-        kit::knob(p, x + w * fl, ty);
-        kit::knob(p, x + w * fh, ty);
+        kit::knob(p, look, x + w * fl, ty);
+        kit::knob(p, look, x + w * fh, ty);
         (lo, hi)
     }
 
@@ -3356,7 +3695,7 @@ impl ClickGuiState {
             if hovered {
                 self.look.accent_hi()
             } else {
-                0xFF00_0000 | self.look.text_dim()
+                self.look.text_dim()
             },
         );
         self.press(ui, hx, hy, hw, hh, active)
@@ -3515,6 +3854,18 @@ pub(crate) fn search_field(
     p.pop_clip(guard);
 }
 
+#[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
+fn value_box(p: &mut Painter, look: Look, x: f32, y: f32, w: f32, h: f32, on: bool, hovered: bool) {
+    let fill = if on {
+        look.accent()
+    } else if hovered {
+        look.nest_hi()
+    } else {
+        look.header()
+    };
+    p.rounded_rect(x, y, w, h, 3.0, fill);
+}
+
 fn field_box(p: &mut Painter, look: Look, x: f32, y: f32, w: f32, h: f32, underline: bool) {
     p.rounded_rect(x, y, w, h, 3.0, look.nest());
     if underline {
@@ -3606,6 +3957,105 @@ mod tests {
             "below a log track's floor"
         );
         assert_eq!(track_t_of(5.0, 5.0, 5.0, true), 0.0, "zero-width log track");
+    }
+
+    #[test]
+    fn slots_are_listed_in_order() {
+        for (i, d) in theme::SLOTS.iter().enumerate() {
+            assert_eq!(d.slot as usize, i, "{}", d.id);
+        }
+    }
+
+    #[test]
+    fn a_preset_look_has_the_shipped_colours() {
+        let ink = Look::default();
+        assert_eq!((ink.accent(), ink.accent_hi()), (0xFF2F_A878, 0xFF38_BE8B));
+        assert_eq!((ink.panel(), ink.solid()), (0xF20E_0E0E, 0xFF0E_0E0E));
+        assert_eq!((ink.header(), ink.nest()), (0xFF1C_1C1C, 0xFF15_1515));
+        assert_eq!((ink.nest_hi(), ink.raised()), (0xFF26_2626, 0xFF14_1414));
+        assert_eq!(
+            (ink.text(), ink.text_on(), ink.knob()),
+            (theme::TEXT, theme::TEXT_ON, theme::KNOB)
+        );
+        assert_eq!(
+            (ink.row_hover(), ink.track()),
+            (theme::ROW_HOVER, theme::TRACK)
+        );
+
+        let (paper, _) = Look::from_json(r#"{"accent": 2, "surface": 6}"#);
+        assert_eq!(
+            (paper.accent(), paper.accent_hi()),
+            (0xFFD9_A238, 0xFFF2_BA52)
+        );
+        assert_eq!((paper.header(), paper.nest()), (0xFFDE_D9D1, 0xFFE5_E0D8));
+        assert_eq!(
+            (paper.nest_hi(), paper.raised()),
+            (0xFFD4_CFC7, 0xFFE6_E1D9)
+        );
+        assert_eq!(
+            (paper.text(), paper.text_on(), paper.knob()),
+            (theme::TEXT_L, theme::TEXT_ON, theme::KNOB)
+        );
+        assert_eq!(
+            (paper.row_hover(), paper.track()),
+            (theme::ROW_HOVER_L, theme::TRACK_L)
+        );
+    }
+
+    #[test]
+    fn custom_colours_derive_like_the_presets() {
+        let mut look = Look::default();
+        for a in theme::ACCENTS {
+            look.custom.set(Slot::Accent, Some(a.base));
+            look.resolve();
+            assert_eq!(
+                (look.accent(), look.text_on()),
+                (0xFF00_0000 | a.base, theme::TEXT_ON)
+            );
+        }
+        for s in theme::SURFACES {
+            look.custom.set(Slot::Surface, Some(s.base));
+            look.resolve();
+            assert_eq!(
+                (look.solid(), look.light()),
+                (0xFF00_0000 | s.base, s.light)
+            );
+        }
+        look.custom.set(Slot::Accent, Some(0xFF_F0_80));
+        look.custom.set(Slot::RowHover, Some(0x12_34_56));
+        look.custom.set(Slot::Header, Some(0x65_43_21));
+        look.resolve();
+        assert_eq!(look.text_on(), theme::TEXT_TITLE_L);
+        assert_eq!(look.row_hover(), 0x1F12_3456);
+        assert_eq!(look.header(), 0xFF65_4321);
+    }
+
+    #[test]
+    fn a_saved_look_keeps_its_custom_colours() {
+        let mut look = Look::default();
+        look.accent = 3;
+        look.custom.set(Slot::Accent, Some(0x01_02_03));
+        look.custom.set(Slot::Surface, Some(0xFF_FF_FF));
+        look.custom.set(Slot::Knob, Some(0x00_00_00));
+        look.resolve();
+        let (back, scale_set) = Look::from_json(&look.to_json(false));
+        assert!(!scale_set);
+        assert_eq!(back.accent, 3);
+        assert!(back.custom == look.custom && back.pal == look.pal);
+        assert!(!Look::default().to_json(false).contains("colors"));
+    }
+
+    #[test]
+    fn a_malformed_saved_colour_is_ignored() {
+        let shipped = Look::default();
+        for colors in [
+            "7",
+            "null",
+            r##"{"accent": 7, "text": "red", "knob": "#12345", "track": "#ééé", "nope": "#123456"}"##,
+        ] {
+            let (look, _) = Look::from_json(&format!(r#"{{"accent": 200, "colors": {colors}}}"#));
+            assert!(look == shipped, "{colors}");
+        }
     }
 
     #[test]

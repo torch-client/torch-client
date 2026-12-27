@@ -16,10 +16,8 @@ use azalea::entity::particle::Particle as P;
 use azalea_core::heightmap_kind::HeightmapKind;
 
 use crate::entities::quads::QUAD_INDICES;
-use crate::renderer::entity_material::{
-    EntityMaterial, EntityParams, LightMode, Lit, light_in_normal,
-};
-use crate::renderer::systems::{ChunkMaterial, Shared};
+use crate::renderer::scene_layer::{LayerKind, SceneLayer};
+use crate::renderer::systems::{BlockAtlasHandle, Shared};
 use crate::renderer::{AppState, RenderOrigin};
 use crate::util::javarandom::JavaRandom;
 use crate::util::particle_assets;
@@ -199,7 +197,6 @@ pub(crate) struct Atlas {
     rows: u32,
     sheets: Vec<Vec<u32>>,
     by_name: HashMap<String, u16>,
-    crit: Option<[f32; 4]>,
     frametimes: Vec<u32>,
     items: Option<std::sync::Arc<crate::gui::atlas::GuiAtlas>>,
 }
@@ -214,15 +211,11 @@ impl Atlas {
             by_name.insert(name, sheets.len() as u16);
             sheets.push(tiles);
         }
-        let crit = by_name
-            .get("crit")
-            .map(|&i| particle_assets::tile_uv(sheets[i as usize][0], built.rows));
         let atlas = Atlas {
             image: Handle::default(),
             rows: built.rows,
             sheets,
             by_name,
-            crit,
             frametimes,
             items: None,
         };
@@ -317,7 +310,6 @@ impl BatchKey {
 struct Batch {
     entity: Entity,
     mesh: Handle<Mesh>,
-    material: Handle<EntityMaterial>,
 }
 
 #[derive(Resource, Default)]
@@ -399,36 +391,6 @@ impl Particle {
             target: recipe.target,
         }
     }
-
-    #[allow(dead_code)]
-    fn to_recipe(&self) -> Recipe {
-        Recipe {
-            velocity: self.velocity,
-            gravity: self.gravity,
-            friction: self.friction,
-            lifetime: self.lifetime,
-            size: self.size,
-            tint: self.tint,
-            grow: self.grow,
-            sprite: self.sprite,
-            flags: self.flags,
-            drip: None,
-            motion: self.motion,
-            light: self.light,
-            nudge: DVec3::ZERO,
-            start_offset: DVec3::ZERO,
-            pre_ticked: false,
-            start_age: 0,
-            delay_ticks: 0,
-            roll: self.roll,
-            roll_speed: self.roll_speed,
-            roll_accel: self.roll_accel,
-            facing: self.facing,
-            behavior: self.behavior,
-            data: self.data,
-            target: self.target,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -460,12 +422,8 @@ enum Facing {
 }
 
 #[derive(Clone, Copy, Default)]
-#[allow(dead_code)]
 struct MoveResult {
     on_ground: bool,
-    x_blocked: bool,
-    y_blocked: bool,
-    z_blocked: bool,
 }
 
 enum Child {
@@ -680,7 +638,6 @@ const TRANSLUCENT: u32 = 1 << 2;
 const FULLBRIGHT: u32 = 1 << 3;
 const CRIT_DECAY: u32 = 1 << 4;
 const FADE_OUT: u32 = 1 << 5;
-const WATER_DROP: u32 = 1 << 6;
 const ITEM: u32 = 1 << 7;
 const SPEED_UP_Y_BLOCKED: u32 = 1 << 8;
 const FIREWORK_SPARK: u32 = 1 << 9;
@@ -2025,6 +1982,47 @@ impl Emitter<'_> {
         let cell = self.cell;
         self.emit(kind, rel(cell, [x, -0.05, z]), Vec3::ZERO, false);
     }
+
+    pub(crate) fn dripstone_drop(&mut self, cell: [i32; 3]) {
+        use azalea::block::fluid_state::{FluidKind, FluidState};
+
+        let mut probe = cell;
+        for _ in 0..11 {
+            probe[1] += 1;
+            let Some(above) = self.block(probe) else {
+                return;
+            };
+            if above
+                .as_block_kind()
+                .to_str()
+                .ends_with("pointed_dripstone")
+            {
+                continue;
+            }
+            let drip = match FluidState::from(above).kind {
+                FluidKind::Water => P::DrippingDripstoneWater,
+                FluidKind::Lava => P::DrippingDripstoneLava,
+                FluidKind::Empty => return,
+            };
+            self.emit(&drip, rel(cell, [0.5, 0.25, 0.5]), Vec3::ZERO, false);
+            return;
+        }
+    }
+
+    pub(crate) fn spawner_burst(&mut self, cell: [i32; 3], flame: &P) {
+        for _ in 0..20 {
+            let at = rel(
+                cell,
+                [
+                    0.5 + (self.f32() - 0.5) * 2.0,
+                    0.5 + (self.f32() - 0.5) * 2.0,
+                    0.5 + (self.f32() - 0.5) * 2.0,
+                ],
+            );
+            self.emit(&P::Smoke, at, Vec3::ZERO, false);
+            self.emit(flame, at, Vec3::ZERO, false);
+        }
+    }
 }
 
 pub(crate) fn rel(cell: [i32; 3], offset: [f32; 3]) -> DVec3 {
@@ -2393,30 +2391,7 @@ fn emit_ambient(
             if ctx.f32() > 0.12 {
                 return;
             }
-            let mut probe = cell;
-            let mut fluid = None;
-            for _ in 0..11 {
-                probe[1] += 1;
-                let Some(above) = ctx.block(probe) else { break };
-                if above
-                    .as_block_kind()
-                    .to_str()
-                    .ends_with("pointed_dripstone")
-                {
-                    continue;
-                }
-                let f = azalea::block::fluid_state::FluidState::from(above);
-                if !f.is_empty() {
-                    fluid = Some(f.kind);
-                }
-                break;
-            }
-            let drip = match fluid {
-                Some(azalea::block::fluid_state::FluidKind::Water) => P::DrippingDripstoneWater,
-                Some(azalea::block::fluid_state::FluidKind::Lava) => P::DrippingDripstoneLava,
-                _ => return,
-            };
-            ctx.emit(&drip, rel(cell, [0.5, 0.25, 0.5]), Vec3::ZERO, false);
+            ctx.dripstone_drop(cell);
         }
         Ambient::SporeBlossom => {
             let x = ctx.f32();
@@ -2668,15 +2643,7 @@ fn emit_ambient(
             ctx.emit(&particle, rel(cell, [x, y, z]), Vec3::ZERO, false);
         }
         Ambient::RedstoneOre => {
-            const FACES: [[f32; 3]; 6] = [
-                [0.0, -1.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [0.0, 0.0, -1.0],
-                [0.0, 0.0, 1.0],
-                [-1.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-            ];
-            for step in FACES {
+            for step in crate::util::level_events::FACES {
                 let neighbour = [
                     cell[0] + step[0] as i32,
                     cell[1] + step[1] as i32,
@@ -3711,21 +3678,6 @@ fn noxious_gas_tick(p: &mut Particle, ctx: &mut TickCtx<'_>) {
     }
 }
 
-fn terrain_recipe(
-    state: azalea::block::BlockState,
-    arg: Vec3,
-    rng: &mut JavaRandom,
-) -> Option<Recipe> {
-    let tile = particle_uv(state)?;
-    let mut r = base_recipe(Sprite::Fixed(random_sub_uv(tile, rng)), rng);
-    r.velocity = arg * 0.1 + base_velocity(Vec3::ZERO, rng);
-    r.gravity = 1.0;
-    r.tint = [0.6, 0.6, 0.6, 1.0];
-    r.size /= 2.0;
-    r.flags = PHYSICS | TERRAIN;
-    Some(r)
-}
-
 fn item_recipe(atlas: &Atlas, id: &str, aux: Option<Vec3>, rng: &mut JavaRandom) -> Option<Recipe> {
     let [u0, v0, u1, v1] = atlas.item_uv(id)?;
     let (w, h) = ((u1 - u0) / 4.0, (v1 - v0) / 4.0);
@@ -3819,33 +3771,6 @@ fn campfire_recipe(
     Some(r)
 }
 
-fn dust_recipe(
-    atlas: &Atlas,
-    name: &str,
-    arg: Vec3,
-    rng: &mut JavaRandom,
-    color: [f32; 3],
-    scale: f32,
-) -> Option<Recipe> {
-    let mut r = base_recipe(Sprite::Animated(atlas.sheet_index(name)?), rng);
-    let scale = scale.clamp(0.01, 4.0);
-    let base = rng.next_f32() * 0.4 + 0.6;
-    r.tint = [
-        (rng.next_f32() * 0.2 + 0.8) * color[0] * base,
-        (rng.next_f32() * 0.2 + 0.8) * color[1] * base,
-        (rng.next_f32() * 0.2 + 0.8) * color[2] * base,
-        1.0,
-    ];
-    r.velocity = arg * 0.1;
-    r.size *= 0.75 * scale;
-    r.gravity = 0.0;
-    r.friction = Vec3::splat(0.96);
-    r.lifetime = ((short_lifetime(rng) as f32 * scale) as u32).max(1);
-    r.grow = Grow::In;
-    r.flags |= SPEED_UP_Y_BLOCKED;
-    Some(r)
-}
-
 fn suspended_recipe(
     atlas: &Atlas,
     name: &str,
@@ -3912,25 +3837,6 @@ fn spell_recipe(
     r.friction = Vec3::splat(0.96);
     r.lifetime = short_lifetime(rng);
     r.flags = TRANSLUCENT | SPEED_UP_Y_BLOCKED;
-    Some(r)
-}
-
-fn animated_recipe(
-    atlas: &Atlas,
-    name: &str,
-    rng: &mut JavaRandom,
-    arg: Vec3,
-    gravity: f32,
-    lifetime: u32,
-    scale: f32,
-) -> Option<Recipe> {
-    let mut r = base_recipe(Sprite::Animated(atlas.sheet_index(name)?), rng);
-    r.velocity = arg;
-    r.gravity = gravity;
-    r.friction = Vec3::splat(0.91);
-    r.size *= scale;
-    r.lifetime = lifetime.max(1);
-    r.flags = TRANSLUCENT | FULLBRIGHT | FADE_OUT;
     Some(r)
 }
 
@@ -4111,7 +4017,6 @@ fn move_particle(p: &mut Particle, world: Option<&azalea_world::World>, delta: V
     if p.stopped {
         return MoveResult {
             on_ground: p.on_ground,
-            ..MoveResult::default()
         };
     }
     let mut next = p.pos + delta.as_dvec3();
@@ -4152,9 +4057,6 @@ fn move_particle(p: &mut Particle, world: Option<&azalea_world::World>, delta: V
     }
     MoveResult {
         on_ground: p.on_ground,
-        x_blocked,
-        y_blocked,
-        z_blocked,
     }
 }
 
@@ -4246,24 +4148,6 @@ fn builtin_tick(p: &mut Particle, ctx: &mut TickCtx) {
         p.drip = None;
         p.remove();
         return;
-    }
-
-    if p.flags & WATER_DROP != 0
-        && let Some(world) = world
-    {
-        let cell = p.pos.floor().as_ivec3();
-        if let Some(state) = block_at(world, cell.to_array()) {
-            let top = crate::renderer::weather::surface_top(
-                world,
-                state,
-                cell,
-                p.pos.x - f64::from(cell.x),
-                p.pos.z - f64::from(cell.z),
-            );
-            if top > 0.0 && p.pos.y < f64::from(cell.y) + top {
-                p.remove();
-            }
-        }
     }
 
     if p.flags & CRIT_DECAY != 0 {
@@ -4500,18 +4384,17 @@ fn tick_particles(
 pub(crate) struct ParticleBatch;
 
 fn draw_particles(
-    chunk_material: Res<ChunkMaterial>,
-    standard: Res<Assets<StandardMaterial>>,
+    block_atlas: Res<BlockAtlasHandle>,
     atlas: Res<ParticleAtlas>,
     gui_assets: Option<Res<crate::gui::render::GuiAssets>>,
     textures: Option<Res<crate::renderer::terrain_pool::TerrainTextures>>,
     live: Res<LiveParticles>,
-    mut ent_materials: ResMut<Assets<EntityMaterial>>,
+    #[cfg(feature = "builtin_shaders")] daylight: Option<Res<crate::renderer::terrain::Daylight>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut batches: ResMut<ParticleBatches>,
     view: Res<crate::renderer::FrameView>,
     render_origin: Res<RenderOrigin>,
-    mut drawn: Query<&mut Visibility, With<ParticleBatch>>,
+    mut drawn: Query<(&mut SceneLayer, &mut Visibility), With<ParticleBatch>>,
     mut commands: Commands,
 ) {
     #[cfg(feature = "budget")]
@@ -4522,15 +4405,18 @@ fn draw_particles(
     }
     if live.0.is_empty() {
         for batch in pool.iter().flatten() {
-            show(batch, false, &mut drawn);
+            hide(batch, &mut drawn);
         }
         return;
     }
 
-    let terrain_atlas = particle_atlas(&chunk_material, &standard);
     let sheet = atlas.0.as_ref();
     let item_image = gui_assets.as_ref().map(|gui| &gui.image);
     let lightmap = textures.as_ref().map(|textures| &textures.lightmap);
+    #[cfg(feature = "builtin_shaders")]
+    let gain = light_gain(daylight.as_deref());
+    #[cfg(not(feature = "builtin_shaders"))]
+    let gain = Vec4::ZERO;
     let origin = render_origin.world();
     let rotation = view.camera_rotation;
     let camera = CameraBasis {
@@ -4550,7 +4436,7 @@ fn draw_particles(
                 continue;
             }
             let (drawn_from, ready) = if particle.flags & TERRAIN != 0 {
-                (Sheet::Terrain, terrain_atlas.is_some())
+                (Sheet::Terrain, true)
             } else if particle.flags & ITEM != 0 {
                 (Sheet::Items, item_image.is_some())
             } else {
@@ -4588,41 +4474,39 @@ fn draw_particles(
     for (slot, key) in BATCH_KEYS.into_iter().enumerate() {
         let group = &groups[slot];
         let image = match key.sheet {
-            Sheet::Terrain => terrain_atlas.as_ref(),
+            Sheet::Terrain => Some(&block_atlas.0),
             Sheet::Items => item_image,
             Sheet::Particles => sheet.map(|sheet| &sheet.image),
         };
         let Some(image) = image.filter(|_| !group.is_empty()) else {
             if let Some(batch) = &pool[slot] {
-                show(batch, false, &mut drawn);
+                hide(batch, &mut drawn);
             }
             continue;
         };
         if pool[slot].is_none() {
             let mesh = meshes.add(empty_particle_mesh());
-            let material = ent_materials.add(batch_material(image, lightmap, key));
             let entity = commands
                 .spawn((
                     ParticleBatch,
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
-                    Transform::IDENTITY,
+                    batch_layer(&mesh, image, lightmap, key, gain),
                     NoFrustumCulling,
                 ))
                 .id();
-            #[cfg(feature = "builtin_shaders")]
-            commands.entity(entity).insert(bevy::light::NotShadowCaster);
-            pool[slot] = Some(Batch {
-                entity,
-                mesh,
-                material,
-            });
+            pool[slot] = Some(Batch { entity, mesh });
         }
         let Some(batch) = &pool[slot] else {
             continue;
         };
-        sync_batch_material(&mut ent_materials, &batch.material, image, lightmap);
-        show(batch, true, &mut drawn);
+        if let Ok((mut layer, mut visibility)) = drawn.get_mut(batch.entity) {
+            if layer.textures[0].as_ref() != Some(image) || layer.textures[1].as_ref() != lightmap {
+                layer.textures = [Some(image.clone()), lightmap.cloned(), None];
+            }
+            if layer.params[0] != gain {
+                layer.params[0] = gain;
+            }
+            visibility.set_if_neq(Visibility::Inherited);
+        }
         let Some(mut mesh) = meshes.get_mut(&batch.mesh) else {
             continue;
         };
@@ -4630,55 +4514,40 @@ fn draw_particles(
     }
 }
 
-fn show(batch: &Batch, visible: bool, drawn: &mut Query<&mut Visibility, With<ParticleBatch>>) {
-    let wanted = if visible {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    if let Ok(mut visibility) = drawn.get_mut(batch.entity)
-        && *visibility != wanted
-    {
-        *visibility = wanted;
+fn hide(batch: &Batch, drawn: &mut Query<(&mut SceneLayer, &mut Visibility), With<ParticleBatch>>) {
+    if let Ok((_, mut visibility)) = drawn.get_mut(batch.entity) {
+        visibility.set_if_neq(Visibility::Hidden);
     }
 }
 
-fn batch_material(
+fn batch_layer(
+    mesh: &Handle<Mesh>,
     image: &Handle<Image>,
     lightmap: Option<&Handle<Image>>,
     key: BatchKey,
-) -> EntityMaterial {
-    let cutoff = if key.translucent { 0.0 } else { 0.1 };
-    EntityMaterial {
-        texture: Some(image.clone()),
-        params: EntityParams::new(LightMode::Text, cutoff, Lit::full_bright()),
-        glint_texture: None,
-        lightmap: lightmap.cloned(),
-        alpha_mode: if key.translucent {
-            AlphaMode::Blend
-        } else {
-            AlphaMode::Mask(0.1)
+    gain: Vec4,
+) -> SceneLayer {
+    let mut layer = SceneLayer::new(
+        LayerKind::Particles {
+            translucent: key.translucent,
         },
-        depth_bias: 0,
-        sort_bias: 0.0,
-        see_through: false,
-        layering: 0,
-    }
+        Some(mesh.clone()),
+    );
+    layer.textures = [Some(image.clone()), lightmap.cloned(), None];
+    layer.params[0] = gain;
+    layer
 }
 
-fn sync_batch_material(
-    materials: &mut Assets<EntityMaterial>,
-    handle: &Handle<EntityMaterial>,
-    image: &Handle<Image>,
-    lightmap: Option<&Handle<Image>>,
-) {
-    let current = materials.get(handle).is_some_and(|material| {
-        material.texture.as_ref() == Some(image) && material.lightmap.as_ref() == lightmap
-    });
-    if !current && let Some(mut material) = materials.get_mut(handle) {
-        material.texture = Some(image.clone());
-        material.lightmap = lightmap.cloned();
+#[cfg(feature = "builtin_shaders")]
+fn light_gain(daylight: Option<&crate::renderer::terrain::Daylight>) -> Vec4 {
+    use crate::renderer::terrain::{BLOCK_GAIN, builtin_shaders_enabled};
+    if !builtin_shaders_enabled() {
+        return Vec4::ZERO;
     }
+    let sky = daylight.map_or(Vec3::ZERO, |day| {
+        day.ambient + day.sun * day.to_light.y.max(0.0)
+    });
+    sky.extend(BLOCK_GAIN)
 }
 
 fn emitted_block_light(particle: &Particle, block: u8) -> u8 {
@@ -4701,6 +4570,11 @@ struct CameraBasis {
 }
 
 const ALPHA_DISCARD: f32 = 0.1;
+
+fn light_in_normal(normal: Vec3, block: u8, sky: u8) -> [f32; 3] {
+    let packed = u32::from(block.min(15)) << 4 | u32::from(sky.min(15));
+    (normal.normalize_or(Vec3::Y) * (packed + 1) as f32).to_array()
+}
 
 fn write_batch_mesh(
     mesh: &mut Mesh,
@@ -4843,15 +4717,6 @@ fn empty_particle_mesh() -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, Vec::<[f32; 4]>::new());
     mesh.insert_indices(Indices::U32(Vec::new()));
     mesh
-}
-
-fn particle_atlas(
-    chunk_material: &ChunkMaterial,
-    standard: &Assets<StandardMaterial>,
-) -> Option<Handle<Image>> {
-    standard
-        .get(&chunk_material.0)
-        .and_then(|m| m.base_color_texture.clone())
 }
 
 fn particle_uv(state: azalea::block::BlockState) -> Option<[f32; 4]> {

@@ -22,6 +22,7 @@ pub fn register(registry: &mut Registry) {
             enderman::setup_anim,
         )
         .with_blend(Blend::Additive)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(

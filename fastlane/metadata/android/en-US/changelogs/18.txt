@@ -1,0 +1,6 @@
+- Replays: record a session and play it back
+- Touch Aim option: tap blocks where your finger is, like Bedrock
+- Settings profiles in the ClickGUI
+- New modules: AutoTool, AutoDodge, AutoShield, AutoPotion, AutoWTap, AutoDtap, AutoSign, AntiAfk, InventoryMove, FastElytra, FlyFollower, Spacing, GodReach
+- AutoSpear is now SpearKill
+- Fixed a crash message after closing the game

@@ -7,6 +7,7 @@ pub struct Config {
     pub lines: bool,
     pub tracers: bool,
     pub friend_color: bool,
+    pub locator: bool,
     pub entities: bool,
 }
 
@@ -21,6 +22,7 @@ pub fn config() -> Option<Config> {
         lines,
         tracers: s.flag(setting::TRACERS),
         friend_color: s.flag(setting::FRIEND_COLOR),
+        locator: s.flag(setting::LOCATOR_BAR),
         entities: s.flag(setting::ENTITIES),
     })
 }

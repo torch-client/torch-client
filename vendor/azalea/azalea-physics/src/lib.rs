@@ -492,7 +492,9 @@ fn jump_from_ground_with(
 
 pub fn update_old_position(mut query: Query<(&mut Physics, &Position)>) {
     for (mut physics, position) in &mut query {
-        physics.set_old_pos(*position);
+        if physics.old_position != **position {
+            physics.set_old_pos(*position);
+        }
     }
 }
 

@@ -87,7 +87,5 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
     parts[tail].set_pos(-2.0, 6.9 + x_rot.cos() * 10.0, -0.5 + x_rot.sin() * 10.0);
     parts[tail].x_rot = (TAIL_X_ROT_OFFSET + 0.1 * anim) * 3.1415927;
 
-    let center = model.id("center_head");
-    parts[center].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[center].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[model.id("center_head")].look(st);
 }

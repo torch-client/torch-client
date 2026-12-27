@@ -1,7 +1,5 @@
 #define_import_path client::glint
 
-#import bevy_pbr::mesh_view_bindings::globals
-
 const GLINT_GAMMA: f32 = 2.2;
 
 fn add_glint(
@@ -9,13 +7,14 @@ fn add_glint(
     uv: vec2<f32>,
     scale: vec2<f32>,
     strength: f32,
+    time: f32,
     glint_texture: texture_2d<f32>,
     glint_sampler: sampler,
 ) -> vec3<f32> {
     let rot = bitcast<f32>(#{GLINT_ROTATION_BITS}u);
     let period_u = bitcast<f32>(#{GLINT_PERIOD_U_BITS}u);
     let period_v = bitcast<f32>(#{GLINT_PERIOD_V_BITS}u);
-    let offset = vec2(-fract(globals.time / period_u), fract(globals.time / period_v));
+    let offset = vec2(-fract(time / period_u), fract(time / period_v));
     let c = cos(rot);
     let s = sin(rot);
     let p = uv * scale;

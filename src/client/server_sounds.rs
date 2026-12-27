@@ -6,7 +6,6 @@ use azalea::entity::inventory::Inventory;
 use azalea::entity::metadata::Silent;
 use azalea::entity::{EntityKindComponent, Position};
 use azalea::packet::game::ReceiveGamePacketEvent;
-use azalea_core::entity_id::MinecraftEntityId;
 use azalea_core::tick::TickRateManager;
 use azalea_inventory::components::{BreakSound, EquipmentSlot};
 use azalea_protocol::packets::game::ClientboundGamePacket;
@@ -19,6 +18,7 @@ use crate::audio::{self, SoundCategory};
 use crate::items::kinetic::{event_name, identifier_name};
 use crate::play::entity_feed::entity_event::{ARMORSTAND_WOBBLE, START_ATTACKING};
 use crate::play::entity_sounds::{self, Sound};
+use crate::play::event_particles::{break_slot, find_entity};
 
 const ZOMBIE_CONVERTING: u8 = 16;
 const FIREWORKS_EXPLODE: u8 = 17;
@@ -153,20 +153,6 @@ pub(crate) fn play_server_sounds(
     }
 }
 
-fn find_entity(
-    event: &ReceiveGamePacketEvent,
-    id: MinecraftEntityId,
-    indexes: &Query<&EntityIdIndex>,
-) -> Option<Entity> {
-    if id.0 == crate::client::tracking::local_entity_id() {
-        return Some(event.entity);
-    }
-    indexes
-        .get(event.entity)
-        .ok()
-        .and_then(|i| i.get_by_minecraft_entity(id))
-}
-
 fn eye_height(dims: Option<&EntityDimensions>) -> f64 {
     dims.map_or(0.0, |d| f64::from(d.eye_height))
 }
@@ -234,16 +220,9 @@ fn entity_event(
             };
             entity_sounds::follow(entity, at, sound, true);
         }
-        (47..=52 | 65 | 68, kind) if !silent => {
-            let slot = match event {
-                47 => EquipmentSlot::Mainhand,
-                48 => EquipmentSlot::Offhand,
-                49 => EquipmentSlot::Head,
-                50 => EquipmentSlot::Chest,
-                51 => EquipmentSlot::Legs,
-                52 => EquipmentSlot::Feet,
-                65 => EquipmentSlot::Body,
-                _ => EquipmentSlot::Saddle,
+        (event, kind) if !silent => {
+            let Some(slot) = break_slot(event) else {
+                return;
             };
             let stack = local.and_then(|inventory| inventory.get_equipment(slot));
             let sound = stack.and_then(|stack| stack.get_component::<BreakSound>());

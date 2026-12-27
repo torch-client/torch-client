@@ -86,9 +86,7 @@ fn take_lost() -> Vec<(i32, i32)> {
 }
 
 fn post(bytes: Vec<u8>) {
-    let array = js_sys::Uint8Array::new_with_length(bytes.len() as u32);
-    array.copy_from(&bytes);
-    let buffer = array.buffer();
+    let buffer = super::host::to_buffer(&bytes);
     let _ = scope().post_message_with_transfer(&buffer, &js_sys::Array::of1(&buffer));
 }
 
@@ -203,14 +201,17 @@ impl Mirror {
                 lighting,
                 smooth,
                 cutout_leaves,
+                biome_blend,
                 fake_air,
             } => {
                 crate::renderer::set_lighting_enabled(lighting);
                 let moved = crate::renderer::smooth_lighting_enabled() != smooth
                     || crate::renderer::cutout_leaves_enabled() != cutout_leaves
+                    || crate::renderer::biome_blend_enabled() != biome_blend
                     || crate::renderer::fake_air_pocket() != fake_air;
                 crate::renderer::set_smooth_lighting(smooth);
                 crate::renderer::set_cutout_leaves(cutout_leaves);
+                crate::renderer::set_biome_blend(biome_blend);
                 crate::renderer::set_fake_air_pocket(fake_air);
                 if moved {
                     self.remesh_meshed();

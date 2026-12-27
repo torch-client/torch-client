@@ -1,7 +1,7 @@
 use bevy::math::Vec2;
 
 use super::bedrock::{self, Key};
-use crate::gui::hud_layout::{Area, ElementId, Transforms};
+use crate::gui::hud_layout::{Area, ElementId, Rect, Transforms};
 use crate::gui::screens::HotbarGeom;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,24 +68,6 @@ pub enum Control {
     Zoom,
     Look,
     LookOnly,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl Rect {
-    pub fn contains(&self, p: Vec2) -> bool {
-        p.x >= self.x && p.x < self.x + self.w && p.y >= self.y && p.y < self.y + self.h
-    }
-
-    pub fn center(&self) -> Vec2 {
-        Vec2::new(self.x + self.w / 2.0, self.y + self.h / 2.0)
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -569,11 +551,7 @@ mod tests {
         let centre = Vec2::new(VW / 2.0, VH / 2.0);
         let mut areas = crate::gui::hud_layout::default_areas();
         assert_eq!(l.hit_in(centre, &xf, &areas), Control::Zoom);
-        areas.push(Area::at(
-            crate::gui::hud_layout::Rect::new(0.0, 0.0, VW, VH),
-            VW,
-            VH,
-        ));
+        areas.push(Area::at(Rect::new(0.0, 0.0, VW, VH), VW, VH));
         assert_eq!(l.hit_in(centre, &xf, &areas), Control::Zoom);
         assert_eq!(
             l.hit_in(Vec2::new(VW / 2.0, 10.0), &xf, &areas),

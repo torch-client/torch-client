@@ -1,28 +1,29 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use azalea_core::registry_holder::RegistryHolder;
 use azalea_inventory::components::Trim;
+use parking_lot::Mutex;
 use serde_json::Value;
 
 pub(crate) const TRIM_PREFIX: &str = "armor_trim/";
 
-const DECAL: char = '+';
+const FIELD: char = ';';
 
-const PALETTE: char = '@';
+const DECAL: &str = "decal";
 
 pub(crate) fn resolve(
     stack: &azalea_inventory::ItemStack,
-    item: &str,
+    asset: &str,
     registries: Option<&RegistryHolder>,
 ) -> Option<&'static str> {
     use azalea_registry::{DataRegistry, Holder};
 
     let trim = stack.get_component::<Trim>()?;
-    let asset = super::armor::equipment_asset(Some(item));
     let (material_key, palette) = match &trim.material {
         Holder::Direct(material) => (None, material.palette_id.clone()),
         Holder::Reference(material) => {
-            let (name, entry) = entry(registries?, "trim_material", material.protocol_id())?;
+            let (name, entry) =
+                registry_entry(registries?, "trim_material", material.protocol_id())?;
             let palette = match entry {
                 Some(entry) => entry.string("palette_id")?.to_str().into_owned(),
                 None => {
@@ -37,7 +38,7 @@ pub(crate) fn resolve(
     let (pattern_key, texture, decal) = match &trim.pattern {
         Holder::Direct(pattern) => (None, pattern.asset_id.clone(), pattern.decal),
         Holder::Reference(pattern) => {
-            let (name, entry) = entry(registries?, "trim_pattern", pattern.protocol_id())?;
+            let (name, entry) = registry_entry(registries?, "trim_pattern", pattern.protocol_id())?;
             let (asset_id, decal) = entry
                 .and_then(|entry| {
                     let asset_id = entry.string("asset_id")?.to_str().into_owned();
@@ -56,23 +57,28 @@ pub(crate) fn resolve(
             (Some(name), azalea::Identifier::new(asset_id), decal)
         }
     };
-    let (texture, palette) = match super::armor::trim_override(asset, material_key, pattern_key) {
-        Some((over_texture, over_palette)) => (over_texture.unwrap_or(texture), over_palette),
-        None => (texture, Some(palette)),
-    };
-    let mut key = format!("{}:{}", texture.namespace(), texture.path());
-    if let Some(palette) = palette {
-        key.push(PALETTE);
-        key.push_str(&format!("{}:{}", palette.namespace(), palette.path()));
+    if !names_file(&texture) || !names_file(&palette) {
+        return None;
     }
-    if decal {
-        key.push(DECAL);
-        key.push_str(asset);
-    }
-    Some(crate::util::intern(key))
+    let holder =
+        |key: Option<&azalea::Identifier>| key.map(ToString::to_string).unwrap_or_default();
+    let (material, pattern) = (holder(material_key), holder(pattern_key));
+    let decal = if decal { DECAL } else { "" };
+    static SEEN: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let key = format!(
+        "{texture}{FIELD}{palette}{FIELD}{asset}{FIELD}{material}{FIELD}{pattern}{FIELD}{decal}"
+    );
+    crate::entities::keep_name(&mut SEEN.lock(), key, MAX_TRIMS)
 }
 
-fn entry<'a>(
+const MAX_TRIMS: usize = 4096;
+
+fn names_file(id: &azalea::Identifier) -> bool {
+    use crate::util::identifier::{plain_parts, valid_namespace, valid_path};
+    valid_namespace(id.namespace()) && valid_path(id.path()) && plain_parts(id.path())
+}
+
+pub(crate) fn registry_entry<'a>(
     registries: &'a RegistryHolder,
     registry: &str,
     protocol_id: u32,
@@ -92,19 +98,40 @@ pub(crate) fn texture_name(trim: &str, layer_type: &str) -> String {
     format!("{TRIM_PREFIX}{layer_type}/{trim}")
 }
 
-fn open(id: &str) -> Option<image::RgbaImage> {
-    let file = crate::assets_root().join(format!("textures/{id}.png"));
-    crate::platform::assets::open_image(&file)
-        .ok()
-        .map(|img| img.to_rgba8())
+fn under(folder: &str, id: &azalea::Identifier) -> String {
+    match id.namespace() {
+        "minecraft" => format!("{folder}/{}", id.path()),
+        namespace => format!("{namespace}:{folder}/{}", id.path()),
+    }
+}
+
+fn metadata(texture: &str) -> Option<Value> {
+    use crate::platform::assets;
+    let bytes: std::borrow::Cow<'static, [u8]> = match texture.split_once(':') {
+        Some((namespace, path)) => {
+            assets::read_namespaced_metadata(namespace, &format!("textures/{path}.png"))?.into()
+        }
+        None => {
+            assets::read_metadata(crate::assets_root().join(format!("textures/{texture}.png")))?
+        }
+    };
+    serde_json::from_slice(assets::skip_bom(&bytes)).ok()
 }
 
 pub(crate) fn permuted(rest: &str) -> Option<image::RgbaImage> {
-    let (layer_type, trim) = rest.split_once('/')?;
-    let Some((trim, asset)) = trim.rsplit_once(DECAL) else {
-        return sprite(layer_type, trim);
-    };
-    let image = sprite(layer_type, trim)?;
+    let (layer_type, key) = rest.split_once('/')?;
+    let fields: [&str; 6] = key.split(FIELD).collect::<Vec<_>>().try_into().ok()?;
+    let [texture, palette, asset, material, pattern, decal] = fields;
+    let holder = |key: &str| (!key.is_empty()).then(|| azalea::Identifier::new(key));
+    let over =
+        super::armor::trim_override(asset, holder(material).as_ref(), holder(pattern).as_ref());
+    let (over_texture, palette) =
+        over.unwrap_or_else(|| (None, Some(azalea::Identifier::new(palette))));
+    let texture = over_texture.unwrap_or_else(|| azalea::Identifier::new(texture));
+    let image = sprite(layer_type, &texture, palette.as_ref())?;
+    if decal != DECAL {
+        return Some(image);
+    }
     match super::armor::stack(&format!("{layer_type}/{asset}")) {
         Some(base) => Some(mask_decal(image, &base)),
         None => Some(image),
@@ -135,17 +162,13 @@ fn mask_decal(sprite: image::RgbaImage, base: &image::RgbaImage) -> image::RgbaI
     sprite
 }
 
-fn sprite(layer_type: &str, trim: &str) -> Option<image::RgbaImage> {
-    let (texture, palette) = match trim.split_once(PALETTE) {
-        Some((texture, palette)) => (texture, Some(palette)),
-        None => (trim, None),
-    };
-    let (namespace, name) = texture.split_once(':')?;
-    if namespace != "minecraft" {
-        return None;
-    }
-    let base = format!("trims/entity/{layer_type}/{name}");
-    let mut image = open(&base)?;
+fn sprite(
+    layer_type: &str,
+    texture: &azalea::Identifier,
+    palette: Option<&azalea::Identifier>,
+) -> Option<image::RgbaImage> {
+    let base = under(&format!("trims/entity/{layer_type}"), texture);
+    let mut image = crate::entities::open_sheet(&base)?;
     let Some(palette) = palette else {
         return Some(image);
     };
@@ -168,18 +191,11 @@ fn sprite(layer_type: &str, trim: &str) -> Option<image::RgbaImage> {
     Some(image)
 }
 
-fn palette_mapping(base: &str, palette: &str) -> Option<HashMap<[u8; 3], [u8; 4]>> {
-    let meta = crate::platform::assets::read_to_string(
-        crate::assets_root().join(format!("textures/{base}.png.mcmeta")),
-    )?;
-    let meta = serde_json::from_str::<Value>(&meta).ok()?;
+fn palette_mapping(base: &str, target: &azalea::Identifier) -> Option<HashMap<[u8; 3], [u8; 4]>> {
+    let meta = metadata(base)?;
     let base_palette = azalea::Identifier::new(meta.get("palette")?.get("base_palette")?.as_str()?);
-    let target = azalea::Identifier::new(palette);
-    if base_palette.namespace() != "minecraft" || target.namespace() != "minecraft" {
-        return None;
-    }
-    let keys = open(&format!("palettes/{}", base_palette.path()))?;
-    let values = open(&format!("palettes/{}", target.path()))?;
+    let keys = crate::entities::open_sheet(&under("palettes", &base_palette))?;
+    let values = crate::entities::open_sheet(&under("palettes", target))?;
     if keys.len() != values.len() {
         crate::log_warn!(
             "equipment",
@@ -210,20 +226,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_texture_id_keeps_its_namespace() {
+        let id = azalea::Identifier::new;
+        assert_eq!(
+            under("palettes", &id("minecraft:trim/iron")),
+            "palettes/trim/iron"
+        );
+        assert_eq!(under("palettes", &id("trim/iron")), "palettes/trim/iron");
+        assert_eq!(
+            under("palettes", &id("carsim:trim/rust")),
+            "carsim:palettes/trim/rust"
+        );
+    }
+
+    #[test]
+    fn an_id_that_leaves_its_folder_names_no_file() {
+        let id = azalea::Identifier::new;
+        assert!(names_file(&id("minecraft:trim/iron")));
+        assert!(names_file(&id("carsim:rust")));
+        for bad in [
+            "minecraft:../../secret",
+            "carsim:a/../b",
+            "carsim:/etc",
+            "carsim:a;b",
+            "..:a",
+        ] {
+            assert!(!names_file(&id(bad)), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_vanilla_trim_sprite_recolours() {
-        if open("palettes/trim_base").is_none() {
+        if crate::entities::open_sheet("palettes/trim_base").is_none() {
             return;
         }
-        let image =
-            permuted("humanoid_leggings/minecraft:sentry@minecraft:trim/iron").expect("recolours");
-        let base = open("trims/entity/humanoid_leggings/sentry").expect("base sheet");
+        let trim = |asset: &str, palette: &str| {
+            permuted(&format!(
+                "humanoid_leggings/minecraft:sentry;{palette};{asset};minecraft:iron;minecraft:sentry;"
+            ))
+        };
+        let image = trim("diamond", "minecraft:trim/iron").expect("recolours");
+        let base = crate::entities::open_sheet("trims/entity/humanoid_leggings/sentry")
+            .expect("base sheet");
         assert_eq!(image.dimensions(), base.dimensions());
         assert_ne!(image, base);
-        assert!(permuted("humanoid/minecraft:sentry@minecraft:trim/iron_darker").is_some());
-        let none = permuted("humanoid_leggings/minecraft:sentry@minecraft:trim/no_such_material")
-            .expect("sheet");
+        assert_eq!(
+            trim("iron", "minecraft:trim/iron"),
+            trim("diamond", "minecraft:trim/iron_darker")
+        );
+        assert_ne!(trim("iron", "minecraft:trim/iron"), Some(image));
+        let none = trim("diamond", "minecraft:trim/no_such_material").expect("sheet");
         assert_eq!(none, base);
-        assert!(permuted("humanoid/minecraft:no_such_pattern@minecraft:trim/iron").is_none());
+        assert!(
+            permuted("humanoid/minecraft:no_such_pattern;minecraft:trim/iron;diamond;;;").is_none()
+        );
     }
 
     #[test]

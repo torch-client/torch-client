@@ -394,16 +394,18 @@ pub(crate) const FRAGMENT_INFO: StructDef = StructDef {
     ],
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Input {
-    Sky,
-    Terrain,
-    Entity,
-    Cloud,
-    Weather,
-    Vertex,
-    Screen,
-    Compute,
+crate::util::indexed_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum Input {
+        Sky,
+        Terrain,
+        Entity,
+        Cloud,
+        Weather,
+        Vertex,
+        Screen,
+        Compute,
+    }
 }
 
 static INPUTS: [StructDef; 8] = [
@@ -617,17 +619,6 @@ static INPUTS: [StructDef; 8] = [
 ];
 
 impl Input {
-    pub(crate) const ALL: [Input; 8] = [
-        Input::Sky,
-        Input::Terrain,
-        Input::Entity,
-        Input::Cloud,
-        Input::Weather,
-        Input::Vertex,
-        Input::Screen,
-        Input::Compute,
-    ];
-
     pub(crate) fn def(self) -> &'static StructDef {
         &INPUTS[self as usize]
     }
@@ -695,30 +686,21 @@ impl Input {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum SkyPart {
-    Disc,
-    DarkDisc,
-    Sunrise,
-    Sun,
-    Moon,
-    Stars,
-    End,
-    EndFlash,
+crate::util::indexed_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum SkyPart {
+        Disc,
+        DarkDisc,
+        Sunrise,
+        Sun,
+        Moon,
+        Stars,
+        End,
+        EndFlash,
+    }
 }
 
 impl SkyPart {
-    pub(crate) const ALL: [SkyPart; 8] = [
-        SkyPart::Disc,
-        SkyPart::DarkDisc,
-        SkyPart::Sunrise,
-        SkyPart::Sun,
-        SkyPart::Moon,
-        SkyPart::Stars,
-        SkyPart::End,
-        SkyPart::EndFlash,
-    ];
-
     pub(crate) const fn id(self) -> u32 {
         self as u32 + 1
     }
@@ -779,17 +761,19 @@ impl Group {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Stage {
-    Sky,
-    Terrain,
-    Entity,
-    BlockEntity,
-    Hand,
-    Water,
-    Particle,
-    Clouds,
-    Weather,
+crate::util::indexed_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum Stage {
+        Sky,
+        Terrain,
+        Entity,
+        BlockEntity,
+        Hand,
+        Water,
+        Particle,
+        Clouds,
+        Weather,
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -848,18 +832,6 @@ static STAGES: [StageInfo; 9] = [
 ];
 
 impl Stage {
-    pub(crate) const ALL: [Stage; 9] = [
-        Stage::Sky,
-        Stage::Terrain,
-        Stage::Entity,
-        Stage::BlockEntity,
-        Stage::Hand,
-        Stage::Water,
-        Stage::Particle,
-        Stage::Clouds,
-        Stage::Weather,
-    ];
-
     pub(crate) fn info(self) -> &'static StageInfo {
         &STAGES[self as usize]
     }
@@ -993,6 +965,15 @@ pub(crate) const SHADOW_COLOR_FORMAT: Format = Format::Rgba8Unorm;
     reason = "the renderer's shadow pass asserts its own constant against it"
 )]
 pub(crate) const SHADOW_DRAW_GROUP: u32 = 3;
+
+#[cfg(feature = "render_lod")]
+pub(crate) const DISTANT_VERTEX: &str = "torch_distant_vertex";
+#[cfg(feature = "render_lod")]
+pub(crate) const DISTANT_FRAGMENT: &str = "torch_distant_fragment";
+
+#[cfg(feature = "render_lod")]
+#[allow(dead_code, reason = "the renderer's geometry draw reads it")]
+pub(crate) const DISTANT_GROUP: u32 = 3;
 
 pub(crate) const SHADOW_ENTITY_DRAWS: Draws = Draws::Entities(&["ShadowCaster"]);
 
@@ -1596,7 +1577,7 @@ fn declarations(pack: &PackInterface, bindings: &[Binding]) -> Vec<Decl> {
     });
     for part in SkyPart::ALL {
         let name = part.constant();
-        let text = format!("const {name}: u32 = {}u;\n", part.id());
+        let text = u32_constant(&name, part.id());
         decls.push(Decl {
             name,
             since: 0,
@@ -1616,7 +1597,7 @@ fn declarations(pack: &PackInterface, bindings: &[Binding]) -> Vec<Decl> {
         let Some(name) = target.format_constant() else {
             continue;
         };
-        let text = format!("const {name}: u32 = {}u;\n", target.chosen);
+        let text = u32_constant(&name, target.chosen);
         decls.push(Decl {
             name,
             since: 0,
@@ -1625,8 +1606,8 @@ fn declarations(pack: &PackInterface, bindings: &[Binding]) -> Vec<Decl> {
         });
     }
     for (index, id) in pack.materials.iter().enumerate() {
-        let name = format!("MATERIAL_{}", id.to_ascii_uppercase());
-        let text = format!("const {name}: u32 = {}u;\n", index + 1);
+        let name = material_constant(id);
+        let text = u32_constant(&name, index + 1);
         decls.push(Decl {
             name,
             since: 0,
@@ -1640,7 +1621,7 @@ fn declarations(pack: &PackInterface, bindings: &[Binding]) -> Vec<Decl> {
         };
         for (index, value) in values.iter().enumerate() {
             let name = options::constant_name(&decl.id, value);
-            let text = format!("const {name}: u32 = {index}u;\n");
+            let text = u32_constant(&name, index);
             decls.push(Decl {
                 name,
                 since: 0,
@@ -1650,6 +1631,14 @@ fn declarations(pack: &PackInterface, bindings: &[Binding]) -> Vec<Decl> {
         }
     }
     decls
+}
+
+fn u32_constant(name: &str, value: impl std::fmt::Display) -> String {
+    format!("const {name}: u32 = {value}u;\n")
+}
+
+pub(crate) fn material_constant(id: &str) -> String {
+    format!("MATERIAL_{}", id.to_ascii_uppercase())
 }
 
 fn global_declaration(b: &Binding) -> String {
@@ -1806,12 +1795,16 @@ const ENTITY_WGSL: &str = include_str!("wgsl/entity.wgsl");
 const HAND_WGSL: &str = include_str!("wgsl/hand.wgsl");
 const CLOUD_WGSL: &str = include_str!("wgsl/cloud.wgsl");
 const WEATHER_WGSL: &str = include_str!("wgsl/weather.wgsl");
+#[cfg(feature = "render_lod")]
+const DISTANT_WGSL: &str = include_str!("wgsl/distant.wgsl");
 
 #[derive(Clone, Debug)]
 struct SeamPart {
     shared: Option<&'static str>,
     text: String,
     stages: &'static [(Stage, &'static str)],
+    #[cfg(feature = "render_lod")]
+    distant: Option<&'static str>,
 }
 
 type Seam = fn(Input, TerrainTier) -> Option<SeamPart>;
@@ -1822,6 +1815,8 @@ fn geometry_seam(input: Input, terrain: TerrainTier) -> Option<SeamPart> {
             shared: Some(MESH_WGSL),
             text: text.to_owned(),
             stages,
+            #[cfg(feature = "render_lod")]
+            distant: None,
         })
     };
     match input {
@@ -1831,6 +1826,8 @@ fn geometry_seam(input: Input, terrain: TerrainTier) -> Option<SeamPart> {
                 shared: None,
                 text,
                 stages: &[],
+                #[cfg(feature = "render_lod")]
+                distant: Some(DISTANT_WGSL),
             })
         }
         Input::Sky => mesh(SKY_WGSL, &[]),
@@ -2005,14 +2002,21 @@ fn varyings_struct(input: Input) -> String {
 }
 
 fn input_value(input: Input) -> String {
-    let stem = input.stem();
+    input_value_with(input, &base_function(input))
+}
+
+fn base_function(input: Input) -> String {
+    format!("{ENGINE_PREFIX}{}_base", input.stem())
+}
+
+fn input_value_with(input: Input, base: &str) -> String {
     let members: Vec<String> = input
         .def()
         .members
         .iter()
         .map(|member| {
             if member.ty == Ty::Surface {
-                format!("{ENGINE_PREFIX}{stem}_base(torch_v)")
+                format!("{base}(torch_v)")
             } else {
                 format!("torch_v.{}", member.name)
             }
@@ -2077,12 +2081,15 @@ fn geometry_entries(
     }
     for stage in stages {
         let info = stage.info();
-        let surface = if defined.contains(&stage) {
-            format!("{}({})", info.function, input_value(info.input))
-        } else {
-            format!("{ENGINE_PREFIX}{}_base(torch_v)", info.input.stem())
+        let surface = |base: &str| {
+            if defined.contains(&stage) {
+                format!("{}({})", info.function, input_value_with(info.input, base))
+            } else {
+                format!("{base}(torch_v)")
+            }
         };
-        let fragment = |name: &str, test: &str| {
+        let own = surface(&base_function(info.input));
+        let fragment = |name: &str, surface: &str, test: &str| {
             format!(
                 "@fragment\nfn {name}(torch_v: {varyings}, @builtin(front_facing) torch_facing: bool) -> {out} {{\n    \
                  let torch_s = {surface};\n\
@@ -2094,15 +2101,28 @@ fn geometry_entries(
             )
         };
         let name = fragment_entry(stage);
-        text.push_str(&fragment(&name, ""));
+        text.push_str(&fragment(&name, &own, ""));
         names.push(name);
         if stage.draw().cutout {
             let name = cutout_entry(stage);
-            text.push_str(&fragment(
-                &name,
-                &format!("    if torch_s.color.a < {CUTOFF:?} {{\n        discard;\n    }}\n"),
-            ));
+            let test =
+                format!("    if torch_s.color.a < {CUTOFF:?} {{\n        discard;\n    }}\n");
+            text.push_str(&fragment(&name, &own, &test));
             names.push(name);
+        }
+        #[cfg(feature = "render_lod")]
+        if stage == Stage::Terrain
+            && let Some(distant) = parts.iter().find_map(|part| part.distant)
+        {
+            let test = "    if torch_distant_hidden(torch_v) {\n        discard;\n    }\n";
+            text.push_str(distant);
+            text.push('\n');
+            text.push_str(&fragment(
+                DISTANT_FRAGMENT,
+                &surface("torch_distant_base"),
+                test,
+            ));
+            names.extend([DISTANT_VERTEX, DISTANT_FRAGMENT].map(str::to_owned));
         }
     }
     Entries { text, names }
@@ -2379,6 +2399,15 @@ struct Expected<'p> {
     returns: Returns<'p>,
 }
 
+fn displace_of(group: Group) -> Expected<'static> {
+    Expected {
+        function: DISPLACE,
+        why: format!("the {} group sets `vertex = true`", group.name()),
+        args: vec![Input::Vertex.name()],
+        returns: Returns::Vec3F,
+    }
+}
+
 pub(crate) fn check_signatures(
     module: &naga::Module,
     composed: &Composed,
@@ -2410,12 +2439,7 @@ pub(crate) fn check_signatures(
                 returns: Returns::Outputs(outputs(pack, writes)),
             });
             if *vertex {
-                expected.push(Expected {
-                    function: DISPLACE,
-                    why: format!("the {} group sets `vertex = true`", group.name()),
-                    args: vec![Input::Vertex.name()],
-                    returns: Returns::Vec3F,
-                });
+                expected.push(displace_of(*group));
             }
         }
         ModuleKind::Shadow {
@@ -2430,12 +2454,7 @@ pub(crate) fn check_signatures(
                 });
             }
             if *displace {
-                expected.push(Expected {
-                    function: DISPLACE,
-                    why: format!("the {} group sets `vertex = true`", Group::Opaque.name()),
-                    args: vec![Input::Vertex.name()],
-                    returns: Returns::Vec3F,
-                });
+                expected.push(displace_of(Group::Opaque));
             }
         }
         ModuleKind::Screen {
@@ -3075,6 +3094,8 @@ mod tests {
             shared: None,
             text: text.to_owned(),
             stages: &[],
+            #[cfg(feature = "render_lod")]
+            distant: None,
         })
     }
 
@@ -3142,6 +3163,10 @@ mod tests {
                 "torch_sky_fragment",
                 "torch_terrain_fragment",
                 "torch_terrain_cutout_fragment",
+                #[cfg(feature = "render_lod")]
+                "torch_distant_vertex",
+                #[cfg(feature = "render_lod")]
+                "torch_distant_fragment",
                 "torch_entity_fragment",
                 "torch_entity_cutout_fragment",
                 "torch_block_entity_fragment",
@@ -3154,6 +3179,43 @@ mod tests {
             let vertex = stage_vertex_entry(stage);
             assert_eq!(vertex == HAND_VERTEX, stage == Stage::Hand, "{vertex}");
         }
+    }
+
+    #[cfg(feature = "render_lod")]
+    #[test]
+    fn the_distant_terrain_is_the_terrain_stages() {
+        let composed = build(OPAQUE, &opaque_kind(TerrainTier::Direct));
+        let (module, _) = validate(composed.text());
+        assert!(
+            composed
+                .text()
+                .contains("let torch_s = terrain(TerrainInput(torch_distant_base(torch_v), ")
+        );
+        for (_, global) in module.global_variables.iter() {
+            let of_ours = global
+                .name
+                .as_deref()
+                .is_some_and(|name| name.starts_with("torch_distant"));
+            assert_eq!(
+                of_ours,
+                global
+                    .binding
+                    .as_ref()
+                    .is_some_and(|at| at.group == DISTANT_GROUP),
+                "{:?}",
+                global.name
+            );
+        }
+        let encode =
+            "fn encode(s: Surface, at: FragmentInfo) -> vec4<f32> {\n    return s.color;\n}\n";
+        let water = ModuleKind::Geometry {
+            group: Group::Translucent,
+            writes: vec![1],
+            stages: Vec::new(),
+            vertex: false,
+            terrain: TerrainTier::Direct,
+        };
+        assert!(!build(encode, &water).text().contains("torch_distant"));
     }
 
     #[test]

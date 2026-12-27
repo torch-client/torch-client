@@ -3,7 +3,7 @@ use super::api::{
     TerrainTier,
 };
 use super::graph;
-use super::manifest::{self, Anchor, BlockEntry, Layout, Manifest, Named, Pass, PassKind, Size};
+use super::manifest::{self, BlockEntry, Layout, Manifest, Named, Pass, PassKind, Size};
 use super::problem::Problem;
 use crate::shaderpack::blockids;
 
@@ -131,10 +131,7 @@ pub(crate) fn modules(
             role: "[shadow]".to_owned(),
         });
     }
-    let screen_writer = layout
-        .passes
-        .iter()
-        .rposition(|pass| pass.anchor == Anchor::Final);
+    let screen_writer = manifest::screen_writer(layout.passes);
     for (index, pass) in layout.passes.iter().enumerate() {
         let function = pass.id.clone();
         let kind = match &pass.kind {

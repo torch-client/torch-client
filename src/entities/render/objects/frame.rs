@@ -79,7 +79,6 @@ fn facing(dir: Direction) -> (Vec3, f32, f32) {
 
 pub fn frame_root(st: &EntityState) -> RootPose {
     RootPose {
-        scale: 1.0,
         hook: wall_hook(st.extras.hanging_direction),
         ..RootPose::default()
     }
@@ -165,7 +164,6 @@ fn markers_texture(st: &EntityState) -> Option<TexturePath> {
 
 fn frame_map_root(st: &EntityState) -> RootPose {
     RootPose {
-        scale: 1.0,
         hook: map_pixel_pose(
             st.extras.hanging_direction,
             st.extras.item_rotation,

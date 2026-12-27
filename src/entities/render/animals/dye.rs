@@ -2,16 +2,11 @@ use crate::entities::state::EntityState;
 use crate::util::dye::{self, DYES};
 
 pub fn tint(rgb: u32) -> [f32; 4] {
-    [
-        ((rgb >> 16) & 0xFF) as f32 / 255.0,
-        ((rgb >> 8) & 0xFF) as f32 / 255.0,
-        (rgb & 0xFF) as f32 / 255.0,
-        1.0,
-    ]
+    crate::util::mth::rgb_to_linear(rgb)
 }
 
 pub fn dye_tint(ordinal: u8) -> [f32; 4] {
-    tint(dye::by_id(ordinal.into()).texture_diffuse)
+    dye::linear_diffuse(ordinal.into())
 }
 
 fn sheep_color(ordinal: usize) -> u32 {

@@ -2,14 +2,13 @@ use std::sync::{Mutex, PoisonError};
 
 use azalea::Client;
 use azalea::block::BlockState;
-use azalea::mining::MineBlockPos;
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::BlockPos;
 
-use super::shared::{REACH, aim_at, eye_d2, sees, state_at};
+use super::shared::{REACH, aim_at, eye_d2, progressing, sees, state_at, world_name};
 use super::{Cell, area, cell, draw};
 use crate::modules::registry::auto_mine as setting;
-use crate::modules::{Store, delay_ticks, roll};
+use crate::modules::{Store, delay_ticks, roll_range};
 use crate::session::{MineIntent, SharedMutex};
 
 static LOCK: Mutex<Option<Lock>> = Mutex::new(None);
@@ -30,11 +29,7 @@ pub fn release() {
 
 pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>, s: &Store) -> bool {
     let open = super::gate(shared, s).is_some();
-    let Some(world) = bot
-        .component::<azalea_world::WorldName>()
-        .ok()
-        .map(|n| n.clone())
-    else {
+    let Some(world) = world_name(bot) else {
         super::clear(shared);
         return false;
     };
@@ -70,10 +65,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>, s:
         lock.seen = state;
         lock.diggable = matches!(cell(bot, lock.pos), Cell::Diggable);
         lock.aim = None;
-        let progressing = bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(lock.pos);
-        if lock.diggable && !(progressing && lock.turn > 0.0) {
-            let (lo, hi) = s.range(setting::TURN);
-            lock.turn = roll(lo, hi);
+        if lock.diggable && !(progressing(bot, lock.pos) && lock.turn > 0.0) {
+            lock.turn = roll_range(s.range(setting::TURN));
             lock.arm_at = now + delay_ticks(s.range(setting::DELAY));
         }
     }

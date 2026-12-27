@@ -204,3 +204,20 @@ pub fn get_in_compound<T: FromNbtTag>(
     let value = compound.get(key).ok_or(DeserializeError::MissingField)?;
     T::from_nbt_tag(value).ok_or(DeserializeError::MissingField)
 }
+
+pub fn codec_f32(tag: &borrow::NbtTag) -> Option<f32> {
+    tag.float()
+        .or_else(|| tag.double().map(|v| v as f32))
+        .or_else(|| tag.int().map(|v| v as f32))
+        .or_else(|| tag.byte().map(f32::from))
+        .or_else(|| tag.short().map(f32::from))
+        .or_else(|| tag.long().map(|v| v as f32))
+}
+
+pub fn get_f32_in_compound(
+    compound: &borrow::NbtCompound,
+    key: &str,
+) -> Result<f32, DeserializeError> {
+    let value = compound.get(key).ok_or(DeserializeError::MissingField)?;
+    codec_f32(&value).ok_or_else(|| DeserializeError::MismatchedFieldType(key.to_owned()))
+}

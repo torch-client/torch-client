@@ -52,6 +52,19 @@ pub fn runtime() -> Runtime {
     let allocated = super::alloc::total_allocated();
     let churn = super::alloc::churn_by_site();
 
+    let totals = || Runtime {
+        rss_bytes: rss_bytes(),
+        rss_anon_bytes: rss_anon_bytes(),
+        heap_live_bytes,
+        heap_live_allocs,
+        cores: core_count(),
+        rx_total: rx,
+        tx_total: tx,
+        read_lag_ms: azalea_protocol::traffic::read_lag().as_millis() as u64,
+        rx_queued: azalea_protocol::traffic::rx_queued(),
+        ..Runtime::default()
+    };
+
     let Some(prev) = guard.as_mut() else {
         let sample = RuntimeSampler {
             at: now,
@@ -60,18 +73,7 @@ pub fn runtime() -> Runtime {
             tx,
             allocated,
             churn,
-            last: Runtime {
-                rss_bytes: rss_bytes(),
-                rss_anon_bytes: rss_anon_bytes(),
-                heap_live_bytes,
-                heap_live_allocs,
-                cores: core_count(),
-                rx_total: rx,
-                tx_total: tx,
-                read_lag_ms: azalea_protocol::traffic::read_lag().as_millis() as u64,
-                rx_queued: azalea_protocol::traffic::rx_queued(),
-                ..Runtime::default()
-            },
+            last: totals(),
         };
         let out = sample.last;
         *guard = Some(sample);
@@ -92,22 +94,14 @@ pub fn runtime() -> Runtime {
     let cpu_secs = ticks.saturating_sub(prev.cpu_ticks) as f64 / 100.0;
 
     prev.last = Runtime {
-        rss_bytes: rss_bytes(),
-        rss_anon_bytes: rss_anon_bytes(),
-        heap_live_bytes,
-        heap_live_allocs,
         heap_alloc_per_sec: allocated.saturating_sub(prev.allocated) as f64 / secs,
         heap_churn_by_site: std::array::from_fn(|i| {
             churn[i].saturating_sub(prev.churn[i]) as f64 / secs
         }),
         cpu_percent: (cpu_secs / secs * 100.0) as f32,
-        cores: core_count(),
         rx_per_sec: rx.saturating_sub(prev.rx) as f64 / secs,
         tx_per_sec: tx.saturating_sub(prev.tx) as f64 / secs,
-        rx_total: rx,
-        tx_total: tx,
-        read_lag_ms: azalea_protocol::traffic::read_lag().as_millis() as u64,
-        rx_queued: azalea_protocol::traffic::rx_queued(),
+        ..totals()
     };
     prev.at = now;
     prev.cpu_ticks = ticks;
@@ -181,11 +175,16 @@ fn cpu_ticks() -> u64 {
         let Some(after) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
             return 0;
         };
-        let mut fields = after.split_whitespace().skip(11);
-        let utime: u64 = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let stime: u64 = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        utime + stime
+        user_and_system_ticks(after)
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn user_and_system_ticks(after_comm: &str) -> u64 {
+    let mut fields = after_comm.split_whitespace().skip(11);
+    let utime: u64 = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let stime: u64 = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    utime + stime
 }
 
 #[cfg_attr(not(any(feature = "profiling", feature = "budget")), allow(dead_code))]
@@ -227,10 +226,7 @@ fn proc_thread_cpu() -> Vec<ThreadCpu> {
             (Some(a), Some(b)) if b > a => (&stat[a + 1..b], &stat[b + 1..]),
             _ => continue,
         };
-        let mut fields = after.split_whitespace().skip(11);
-        let utime: u64 = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let stime: u64 = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        sample.insert(tid, (before.to_owned(), utime + stime));
+        sample.insert(tid, (before.to_owned(), user_and_system_ticks(after)));
     }
 
     let mut guard = PREV.lock().unwrap();

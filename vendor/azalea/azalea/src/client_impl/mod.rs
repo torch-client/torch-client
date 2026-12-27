@@ -90,7 +90,6 @@ impl StartClientOpts {
                 account,
                 connect_opts: ConnectOpts {
                     address,
-                    server_proxy: None,
                     sessionserver_proxy: None,
                 },
                 event_sender,
@@ -99,13 +98,6 @@ impl StartClientOpts {
         )
     }
 
-    pub fn proxy(self, proxy: Proxy) -> Self {
-        self.server_proxy(proxy.clone()).sessionserver_proxy(proxy)
-    }
-    pub fn server_proxy(mut self, proxy: Proxy) -> Self {
-        self.connect_opts.server_proxy = Some(proxy);
-        self
-    }
     pub fn sessionserver_proxy(mut self, proxy: Proxy) -> Self {
         self.connect_opts.sessionserver_proxy = Some(proxy);
         self
@@ -129,19 +121,6 @@ impl Client {
         let (tx, rx) = mpsc::unbounded_channel();
 
         let client = Self::start_client(StartClientOpts::new(account, address, Some(tx))).await;
-        Ok((client, rx))
-    }
-
-    pub async fn join_with_proxy(
-        account: Account,
-        address: impl ResolvableAddr,
-        proxy: Proxy,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<Event>), ResolveError> {
-        let address = address.resolve().await?;
-        let (tx, rx) = mpsc::unbounded_channel();
-
-        let client =
-            Self::start_client(StartClientOpts::new(account, address, Some(tx)).proxy(proxy)).await;
         Ok((client, rx))
     }
 

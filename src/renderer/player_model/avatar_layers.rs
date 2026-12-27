@@ -7,7 +7,7 @@ use crate::entities::geom::{
     self, BakedModel, Grow, LayerDef, MeshDef, PartPose, PartState, PosedPart,
 };
 use crate::renderer::anim::AnimSample;
-use crate::renderer::entity_material::{EntityMaterial, LightMode, Lit};
+use crate::renderer::entity_material::{EntityLook, EntityMaterial, EntityMesh, LightMode, Lit};
 use crate::util::mth::{DEG_TO_RAD, wrap_degrees};
 
 const SPIN_TEXTURE: &str = "entity/trident/trident_riptide";
@@ -118,7 +118,7 @@ pub(super) fn bake_into(
         );
         crate::entities::bake::layer(&mut fresh, model, posed, states);
         let handle = meshes.add(fresh);
-        commands.entity(node).insert(Mesh3d(handle.clone()));
+        commands.entity(node).insert(EntityMesh(handle.clone()));
         *mesh = Some(handle);
     }
 }
@@ -148,11 +148,7 @@ impl BakedNode {
                 material.texture = image;
             }
             if let Ok((mut vis, _)) = layers.get_mut(self.node) {
-                *vis = if self.loaded {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
+                *vis = crate::entities::shown(self.loaded);
             }
         }
         self.loaded
@@ -218,7 +214,7 @@ pub(super) fn spawn(
         ));
         let node = commands
             .spawn((
-                MeshMaterial3d(material.clone()),
+                EntityLook(material.clone()),
                 Transform::default(),
                 Visibility::Hidden,
                 bevy::camera::primitives::Aabb::from_min_max(Vec3::splat(-64.0), Vec3::splat(64.0)),
@@ -245,8 +241,8 @@ pub(super) fn spawn(
 
     let ears = commands
         .spawn((
-            Mesh3d(assets.ears.clone()),
-            MeshMaterial3d(skin.clone()),
+            EntityMesh(assets.ears.clone()),
+            EntityLook(skin.clone()),
             Transform::from_scale(Vec3::splat(MODEL_UNITS_PER_BLOCK)),
             Visibility::Hidden,
             RigPart,
@@ -285,6 +281,7 @@ pub(super) fn update(
     sample: &AnimSample,
     slim: bool,
     invisible: bool,
+    spectator: bool,
     lit: Lit,
     items: &mut ItemCtx,
     layers: &mut LayerQuery<'_, '_>,
@@ -292,10 +289,11 @@ pub(super) fn update(
 ) {
     let assets = items.layers;
 
-    if rig
-        .spin
-        .show(sample.spin_attack.then_some(SPIN_TEXTURE), items, layers)
-    {
+    if rig.spin.show(
+        (sample.spin_attack && !spectator).then_some(SPIN_TEXTURE),
+        items,
+        layers,
+    ) {
         let model = &assets.spin;
         rig.spin.reset(model);
         for (i, name) in SPIN_BOXES.iter().enumerate() {
@@ -312,7 +310,7 @@ pub(super) fn update(
 
     for (index, node) in rig.parrots.iter_mut().enumerate() {
         let left = index == 0;
-        let variant = sample.layers.parrots[index];
+        let variant = sample.layers.parrots[index].filter(|_| !spectator);
         let texture = variant
             .map(|id| crate::entities::render::aquatic::parrot::variant_texture(i64::from(id)));
         if !node.show(texture, items, layers) {
@@ -340,19 +338,23 @@ pub(super) fn update(
         node.bake(model, base, items, commands);
     }
 
-    let ears = sample.layers.extra_ears && !invisible;
+    let ears = sample.layers.extra_ears && !invisible && !spectator;
     if rig.ears_shown != ears
         && let Ok((mut vis, _)) = layers.get_mut(rig.ears)
     {
         rig.ears_shown = ears;
-        *vis = if rig.ears_shown {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        *vis = crate::entities::shown(ears);
     }
 
-    update_stuck(&mut rig.stuck, parts, sample, slim, items, commands);
+    update_stuck(
+        &mut rig.stuck,
+        parts,
+        sample,
+        slim,
+        spectator,
+        items,
+        commands,
+    );
 
     let lighting = crate::renderer::lighting_enabled();
     if lit != rig.lit || lighting != rig.lighting {
@@ -377,10 +379,14 @@ fn update_stuck(
     parts: &[Entity; 6],
     sample: &AnimSample,
     slim: bool,
+    spectator: bool,
     items: &mut ItemCtx,
     commands: &mut Commands,
 ) {
-    let layers = sample.layers;
+    let mut layers = sample.layers;
+    if spectator {
+        (layers.arrows, layers.stingers) = (0, 0);
+    }
     let key = (layers.id, layers.arrows, layers.stingers, slim);
     if stuck.placed == Some(key) {
         return;
@@ -417,8 +423,8 @@ fn update_stuck(
         for (part, local) in placements(layers.id, count, slim, on_surface) {
             let node = commands
                 .spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
+                    EntityMesh(mesh.clone()),
+                    EntityLook(material.clone()),
                     local,
                     Visibility::Inherited,
                     RigPart,
@@ -431,38 +437,41 @@ fn update_stuck(
     }
 }
 
-fn placements(id: i32, count: u32, slim: bool, on_surface: bool) -> Vec<(usize, Transform)> {
+pub(crate) fn placements(
+    id: i32,
+    count: u32,
+    slim: bool,
+    on_surface: bool,
+) -> impl Iterator<Item = (usize, Transform)> {
     let cubes = player_parts(slim);
     let mut random = crate::util::javarandom::JavaRandom::new(i64::from(id));
-    (0..count)
-        .map(|_| {
-            let part = BODY_PARTS[random.next_int(BODY_PARTS.len() as u32) as usize];
-            let _ = random.next_int(1);
-            let cube = &cubes[part];
-            let mut mid = [random.next_f32(), random.next_f32(), random.next_f32()];
-            if on_surface {
-                let plane = random.next_int(3) as usize;
-                mid[plane] = snap_to_face(mid[plane]);
-            }
-            let at = Vec3::from_array(std::array::from_fn(|i| {
-                cube.origin[i] + mid[i] * cube.size[i]
-            }));
-            let [dx, dy, dz] = mid.map(|m| -(m * 2.0 - 1.0));
-            let dxz = (dx * dx + dz * dz).sqrt();
-            let y_rot = (f64::from(dx).atan2(f64::from(dz)) * 57.295_776_367_187_5) as f32;
-            let x_rot = (f64::from(dy).atan2(f64::from(dxz)) * 57.295_776_367_187_5) as f32;
-            let rotation = Quat::from_rotation_y((y_rot - 90.0) * DEG_TO_RAD)
-                * Quat::from_rotation_z(x_rot * DEG_TO_RAD);
-            (
-                part,
-                Transform {
-                    translation: at,
-                    rotation,
-                    scale: Vec3::splat(MODEL_UNITS_PER_BLOCK),
-                },
-            )
-        })
-        .collect()
+    (0..count).map(move |_| {
+        let part = BODY_PARTS[random.next_int(BODY_PARTS.len() as u32) as usize];
+        let _ = random.next_int(1);
+        let cube = &cubes[part];
+        let mut mid = [random.next_f32(), random.next_f32(), random.next_f32()];
+        if on_surface {
+            let plane = random.next_int(3) as usize;
+            mid[plane] = snap_to_face(mid[plane]);
+        }
+        let at = Vec3::from_array(std::array::from_fn(|i| {
+            cube.origin[i] + mid[i] * cube.size[i]
+        }));
+        let [dx, dy, dz] = mid.map(|m| -(m * 2.0 - 1.0));
+        let dxz = (dx * dx + dz * dz).sqrt();
+        let y_rot = (f64::from(dx).atan2(f64::from(dz)) * 57.295_776_367_187_5) as f32;
+        let x_rot = (f64::from(dy).atan2(f64::from(dxz)) * 57.295_776_367_187_5) as f32;
+        let rotation = Quat::from_rotation_y((y_rot - 90.0) * DEG_TO_RAD)
+            * Quat::from_rotation_z(x_rot * DEG_TO_RAD);
+        (
+            part,
+            Transform {
+                translation: at,
+                rotation,
+                scale: Vec3::splat(MODEL_UNITS_PER_BLOCK),
+            },
+        )
+    })
 }
 
 fn snap_to_face(value: f32) -> f32 {
@@ -475,8 +484,8 @@ mod tests {
 
     #[test]
     fn placements_are_seeded_by_id() {
-        let a = placements(42, 5, false, false);
-        let b = placements(42, 5, false, false);
+        let a: Vec<_> = placements(42, 5, false, false).collect();
+        let b: Vec<_> = placements(42, 5, false, false).collect();
         assert_eq!(a.len(), 5);
         for ((pa, ta), (pb, tb)) in a.iter().zip(&b) {
             assert_eq!(pa, pb);

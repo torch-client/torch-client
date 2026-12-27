@@ -224,7 +224,7 @@ fn health_argb(health: Option<f32>, max: f32) -> u32 {
     }
 }
 
-fn ago(at: Instant) -> String {
+pub(super) fn ago(at: Instant) -> String {
     let secs = at.elapsed().as_secs();
     if secs < 60 {
         trf!("modmsg.logout_spots.ago_seconds", secs)
@@ -280,6 +280,7 @@ fn draw() {
                 argb: health_argb(seen.health, seen.max_health),
                 scale,
                 range: 0.0,
+                lift: 0.0,
             });
         }
         (nodes, labels)

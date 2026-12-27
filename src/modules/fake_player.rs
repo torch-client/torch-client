@@ -211,7 +211,7 @@ impl Meter {
             ServerboundGamePacket::ClientTickEnd(_) => {
                 self.positions = 0;
                 if EXTRA_ENDS
-                    .fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+                    .try_update(Relaxed, Relaxed, |n| n.checked_sub(1))
                     .is_ok()
                 {
                     return true;

@@ -350,6 +350,14 @@ pub(super) struct GridSearch {
     taken: usize,
 }
 
+#[inline]
+pub(super) fn crowded(p: BlockPos, passable: &impl Fn(BlockPos) -> bool) -> bool {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
+        !passable(BlockPos::new(p.x + dx, p.y, p.z + dz))
+            || !passable(BlockPos::new(p.x + dx, p.y + 1, p.z + dz))
+    })
+}
+
 fn manhattan(a: BlockPos, b: BlockPos) -> i32 {
     (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs()
 }
@@ -881,12 +889,7 @@ mod tests {
         let wall = |p: BlockPos| p.z == 1 && (0..=6).contains(&p.x) && (64..=70).contains(&p.y);
         let passable = |p: BlockPos| !wall(p) && p.y >= 60;
         let room = |p: BlockPos| passable(p) && passable(BlockPos::new(p.x, p.y + 1, p.z));
-        let crowded = |p: BlockPos| {
-            [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
-                !passable(BlockPos::new(p.x + dx, p.y, p.z + dz))
-                    || !passable(BlockPos::new(p.x + dx, p.y + 1, p.z + dz))
-            })
-        };
+        let crowded = |p: BlockPos| crowded(p, &passable);
         let mut search = GridSearch::new(BlockPos::new(0, 65, 0), BlockPos::new(6, 65, 0));
         let path = loop {
             match search.step(64, &room, &crowded) {

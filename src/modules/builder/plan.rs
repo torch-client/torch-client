@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -10,6 +10,7 @@ use azalea_registry::builtin::{BlockKind, ItemKind};
 use super::BreakMode;
 use crate::blocks::state_is_air;
 pub(super) use crate::modules::auto_mine::shared::dist2;
+use crate::modules::sign_writer::Lines;
 
 pub trait Cells: Send + Sync {
     fn get(&self, index: usize) -> u32;
@@ -21,6 +22,12 @@ pub struct Region {
     pub size: [i32; 3],
     pub palette: Vec<u16>,
     pub cells: Arc<dyn Cells>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SignText {
+    pub front: Option<Lines>,
+    pub back: Option<Lines>,
 }
 
 pub(super) const MAX_CELLS: u64 = 1 << 27;
@@ -52,6 +59,7 @@ pub(super) struct Plan {
     lo: [i32; 3],
     hi: [i32; 3],
     fluids: AtomicBool,
+    signs: HashMap<BlockPos, Arc<SignText>>,
 }
 
 impl std::fmt::Debug for Plan {
@@ -100,7 +108,20 @@ impl Plan {
             lo,
             hi,
             fluids: AtomicBool::new(true),
+            signs: HashMap::new(),
         })
+    }
+
+    pub(super) fn with_signs(mut self, signs: HashMap<BlockPos, SignText>) -> Plan {
+        self.signs = signs
+            .into_iter()
+            .map(|(pos, text)| (pos, Arc::new(text)))
+            .collect();
+        self
+    }
+
+    pub(super) fn sign_text(&self, pos: BlockPos) -> Option<Arc<SignText>> {
+        self.signs.get(&pos).cloned()
     }
 
     pub(super) fn fluids(&self) -> bool {

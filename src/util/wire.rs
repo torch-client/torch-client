@@ -85,6 +85,19 @@ impl<'a> Reader<'a> {
     }
 }
 
+#[cfg(feature = "replay")]
+#[inline]
+pub(crate) fn read_varint(bytes: &[u8]) -> Option<(u32, usize)> {
+    let mut value = 0u32;
+    for (i, &b) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
+        value |= u32::from(b & 0x7F) << (7 * i);
+        if b & 0x80 == 0 {
+            return Some((value, i + 1));
+        }
+    }
+    None
+}
+
 pub(crate) fn write_varint(out: &mut Vec<u8>, value: i32) {
     write_var(out, value as u32 as u64);
 }

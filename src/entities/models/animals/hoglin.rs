@@ -99,13 +99,11 @@ pub fn baby_layer() -> LayerDef {
         [-5.1, -0.5, -2.0, 6.0, 1.0, 4.0],
         PartPose::offset_rotation(-5.0, -1.0, -1.5, 0.0, 0.0, -0.8727),
     );
-    head.child(
+    head.part_mirror(
         "left_ear",
-        CubeList::new()
-            .tex_offs(32, 0)
-            .mirror()
-            .add_box(-0.9, -0.5, -2.0, 6.0, 1.0, 4.0)
-            .mirror_if(false),
+        (32, 0),
+        [-0.9, -0.5, -2.0, 6.0, 1.0, 4.0],
+        Grow::NONE,
         PartPose::offset_rotation(5.0, -1.0, -1.5, 0.0, 0.0, 0.8727),
     );
     root.child(

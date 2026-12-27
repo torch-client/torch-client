@@ -7,7 +7,6 @@ use bevy::asset::embedded_asset;
 use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::ecs::query::Has;
 use bevy::math::primitives::ViewFrustum;
-use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_resource::binding_types::{
@@ -23,6 +22,7 @@ use bevy::render::view::ExtractedView;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 
+use super::super::fog::WorldFog;
 use super::pools::{SlotTable, TerrainPools};
 use super::{FACE_RUNS, MAX_VIEWS, SLOTS_INITIAL, STREAMS, SlotMeta, TerrainTier, TerrainView};
 
@@ -166,13 +166,13 @@ impl CullShape {
     }
 }
 
-fn fog_cull(fog: Option<&DistanceFog>, eye: Vec3) -> Option<[f32; 4]> {
+fn fog_cull(fog: Option<&WorldFog>, eye: Vec3) -> Option<[f32; 4]> {
     let fog = fog?;
-    let FogFalloff::Linear { end, .. } = fog.falloff else {
-        return None;
+    let end = if fog.edge > 0.0 {
+        fog.edge.min(fog.render.1)
+    } else {
+        fog.render.1
     };
-    let edge = fog.directional_light_color.to_linear().blue;
-    let end = if edge > 0.0 { edge.min(end) } else { end };
     (fog.color.alpha() >= 1.0 && end > 0.0).then_some([eye.x, eye.y, eye.z, end + FOG_CULL_MARGIN])
 }
 
@@ -673,12 +673,7 @@ pub fn prepare_cull(
     mut cull: ResMut<CullBuffers>,
     mut views: ResMut<TerrainViews>,
     mut lists: ResMut<DirectLists>,
-    cameras: Query<(
-        Entity,
-        &ExtractedView,
-        Has<TerrainView>,
-        Option<&DistanceFog>,
-    )>,
+    cameras: Query<(Entity, &ExtractedView, Has<TerrainView>, Option<&WorldFog>)>,
     #[cfg(feature = "builtin_shaders")] view_lights: Query<&ViewLightEntities>,
     #[cfg(feature = "builtin_shaders")] lights: Query<(&ExtractedView, &LightEntity)>,
     #[cfg(feature = "shader_support")] pack_view: Option<Res<PackCullView>>,

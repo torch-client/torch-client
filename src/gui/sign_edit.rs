@@ -79,6 +79,7 @@ pub struct SignEditState {
     face: SignFace,
     opening: [String; 4],
     lines: [String; 4],
+    blank: bool,
     line: usize,
     field: TextBox,
     opened_at: Instant,
@@ -98,6 +99,7 @@ impl Default for SignEditState {
             face: SignFace::default(),
             opening: Default::default(),
             lines: Default::default(),
+            blank: false,
             line: 0,
             field: TextBox::new(MAX_CHARS, ""),
             opened_at: Instant::now(),
@@ -129,6 +131,7 @@ impl SignEditState {
         self.opening = req.face.replies.clone();
         self.lines = self.opening.clone();
         self.face = req.face;
+        self.blank = req.blank;
         self.line = 0;
         self.field = TextBox::new(MAX_CHARS, "");
         self.field.max_width = Some(self.metrics.max_width);
@@ -152,6 +155,7 @@ impl SignEditState {
             pos: self.pos,
             front: self.front,
             lines: self.lines.clone(),
+            was_blank: self.blank,
         }
     }
 

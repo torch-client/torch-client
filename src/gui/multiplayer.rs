@@ -12,15 +12,7 @@ use crate::platform::address;
 use crate::text::{Span, Style};
 
 mod tr {
-    use crate::gui::tooltip::label;
-
-    macro_rules! keys {
-        ($($name:ident = $key:literal),* $(,)?) => {
-            $(pub fn $name() -> &'static str { label!($key) })*
-        };
-    }
-
-    keys! {
+    crate::gui::tooltip::keys! {
         title = "multiplayer.title",
         join = "selectServer.select",
         direct = "selectServer.direct",
@@ -330,21 +322,6 @@ fn scrollbar_x(vw: f32) -> f32 {
     row_left(vw) + ROW_W + SCROLLBAR_GAP
 }
 
-pub(in crate::gui) fn draw_selection_outline(
-    p: &mut Painter,
-    rx: f32,
-    ry: f32,
-    list_focused: bool,
-) {
-    let border = if list_focused {
-        0xFFFF_FFFF
-    } else {
-        0xFF80_8080
-    };
-    p.fill(rx, ry, ROW_W, ROW_H, border);
-    p.fill(rx + 1.0, ry + 1.0, ROW_W - 2.0, ROW_H - 2.0, 0xFF00_0000);
-}
-
 pub(in crate::gui) fn arrow_select(
     selected: &mut Option<usize>,
     count: usize,
@@ -646,7 +623,7 @@ fn draw_rows(
         let selected = st.selected == Some(i);
 
         if selected {
-            draw_selection_outline(p, rx, ry, list_focused);
+            menu::selection(p, rx, ry, ROW_W, ROW_H, list_focused);
         }
 
         let (cx, cy) = (rx + CONTENT_PAD, ry + CONTENT_PAD);
@@ -735,11 +712,7 @@ fn draw_row_content(
     ping::request(&entry.address);
     let state = ping::get(&entry.address);
 
-    let icon = ping::icon_slot(&entry.address).and_then(|slot| p.atlas.server_icon(slot));
-    match icon {
-        Some(region) => p.region(region, cx, cy, ICON_SIZE, ICON_SIZE),
-        None => p.sprite("unknown_server", cx, cy, ICON_SIZE, ICON_SIZE),
-    }
+    ping::draw_icon(p, ping::icon_slot(&entry.address), "unknown_server", cx, cy);
 
     let text_x = cx + TEXT_INSET;
     p.text_plain(
@@ -920,7 +893,7 @@ pub(in crate::gui) fn list_scrollbar(
     options::draw_scrollbar(p, *scroll, left, 0.0, ly, list_h, content_h);
 }
 
-fn footer_row<const N: usize>(
+pub(in crate::gui) fn footer_row<const N: usize>(
     p: &mut Painter,
     ctx: &ScreenCtx,
     locked: bool,

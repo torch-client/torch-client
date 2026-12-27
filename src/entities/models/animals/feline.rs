@@ -1,8 +1,6 @@
 use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 
-use super::scaling;
-use crate::util::mth::DEG_TO_RAD;
 use crate::util::mth::rot_lerp;
 
 const CAT_SCALE: f32 = 0.8;
@@ -79,11 +77,11 @@ pub fn ocelot_layer() -> LayerDef {
 }
 
 pub fn cat_layer() -> LayerDef {
-    LayerDef::create(scaling(adult_mesh(Grow::NONE), CAT_SCALE), 64, 32)
+    LayerDef::create(adult_mesh(Grow::NONE).scaling(CAT_SCALE), 64, 32)
 }
 
 pub fn cat_collar_layer() -> LayerDef {
-    LayerDef::create(scaling(adult_mesh(COLLAR_GROW), CAT_SCALE), 64, 32)
+    LayerDef::create(adult_mesh(COLLAR_GROW).scaling(CAT_SCALE), 64, 32)
 }
 
 pub fn baby_mesh() -> MeshDef {
@@ -147,7 +145,7 @@ pub fn baby_layer() -> LayerDef {
 }
 
 pub fn baby_collar_layer() -> LayerDef {
-    LayerDef::create(scaling(baby_mesh(), BABY_COLLAR_SCALE), 32, 32)
+    LayerDef::create(baby_mesh().scaling(BABY_COLLAR_SCALE), 32, 32)
 }
 
 struct Ids {
@@ -192,8 +190,7 @@ fn prelude(parts: &mut [PartState], id: &Ids, st: &EntityState) {
         parts[id.tail1].x_rot = std::f32::consts::FRAC_PI_2;
         parts[id.tail2].x_rot = std::f32::consts::FRAC_PI_2;
     }
-    parts[id.head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[id.head].y_rot = st.y_rot * DEG_TO_RAD;
+    parts[id.head].look(st);
 }
 
 fn walk(parts: &mut [PartState], id: &Ids, st: &EntityState) {

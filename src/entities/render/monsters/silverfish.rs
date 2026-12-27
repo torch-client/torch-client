@@ -1,6 +1,5 @@
 use azalea_registry::builtin::EntityKind;
 
-use crate::entities::TexturePath;
 use crate::entities::models::monsters::silverfish;
 use crate::entities::registry::Registry;
 use crate::entities::state::EntityState;
@@ -12,7 +11,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "silverfish",
             silverfish::silverfish_layer,
-            silverfish_texture,
+            |_| "entity/silverfish/silverfish".into(),
             silverfish::silverfish_setup_anim,
         )
         .with_root(root),
@@ -22,19 +21,11 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "endermite",
             silverfish::endermite_layer,
-            endermite_texture,
+            |_| "entity/endermite/endermite".into(),
             silverfish::endermite_setup_anim,
         )
         .with_root(root),
     );
-}
-
-fn silverfish_texture(_st: &EntityState) -> TexturePath {
-    "entity/silverfish/silverfish".into()
-}
-
-fn endermite_texture(_st: &EntityState) -> TexturePath {
-    "entity/endermite/endermite".into()
 }
 
 fn root(st: &EntityState) -> RootPose {

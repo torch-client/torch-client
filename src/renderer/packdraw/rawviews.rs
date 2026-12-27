@@ -182,9 +182,7 @@ pub(super) fn copy_depth(
             }),
             stencil_ops: None,
         }),
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
+        ..Default::default()
     });
     pass.set_pipeline(&copy.pipeline);
     pass.set_bind_group(0, &group, &[]);

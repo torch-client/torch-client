@@ -1,8 +1,7 @@
 use std::borrow::Cow;
 
-use super::{draw_labels, error_icon, window_origin};
+use super::{draw_labels, error_icon, open_window};
 use crate::gui::painter::Painter;
-use crate::gui::screens::dim_background;
 use crate::gui::slots::{self, INV_H, INV_W, Layout};
 use crate::gui::tooltip::{self, label};
 use crate::gui::widgets::{TextBox, allowed_char};
@@ -51,9 +50,7 @@ pub fn draw(
     snap: &Snapshot,
     out: &mut Vec<InvAction>,
 ) -> Option<SlotStack> {
-    let (left, top) = window_origin(Layout::Anvil, ctx);
-    dim_background(p, ctx.vw, ctx.vh);
-    p.blit_sheet("container/anvil", 0.0, 0.0, INV_W, INV_H, left, top);
+    let (left, top) = open_window(p, ctx, Layout::Anvil, "container/anvil");
     let input = snap.slot(0);
     if (!input.is_empty() || !snap.slot(1).is_empty()) && snap.slot(RESULT).is_empty() {
         error_icon(p, "container/anvil/error", left + 99.0, top + 45.0);

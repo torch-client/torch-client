@@ -1,6 +1,5 @@
 use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
 
 fn base_mesh() -> MeshDef {
     let mut mesh = MeshDef::new();
@@ -135,7 +134,6 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
     parts[left_wing].z_rot = -flap_angle;
 
     if let Some(head) = model.find("head") {
-        parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-        parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+        parts[head].look(st);
     }
 }

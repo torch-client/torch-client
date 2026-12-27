@@ -26,6 +26,10 @@ soft = "Soft"
 name = "Bloom"
 help = "Glow around torches, lava and the sun, at a quarter of the screen's size."
 
+[option.antialiasing]
+name = "Antialiasing"
+help = "Smooths jagged edges on blocks and entities. Textures stay sharp."
+
 [option.specular]
 name = "Sun Reflections"
 help = "The sun's glint on blocks and water."

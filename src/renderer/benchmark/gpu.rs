@@ -1,16 +1,13 @@
-use bevy::asset::{Asset, RenderAssetUsages, embedded_asset};
+use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera::{ClearColorConfig, RenderTarget};
-use bevy::mesh::{Indices, Mesh, MeshVertexBufferLayoutRef, PrimitiveTopology};
-use bevy::pbr::{Material, MaterialPipeline, MaterialPlugin};
+use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
-use bevy::render::render_resource::{
-    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureFormat,
-};
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::TextureFormat;
 
 use crate::gui::benchmark::{BUDGET_MS, GpuResult};
+use crate::renderer::scene_layer::{LayerKind, SceneLayer};
 use crate::renderer::systems::{CameraStart, scene_camera};
 
 const TILE: i32 = 256;
@@ -39,46 +36,9 @@ pub(crate) struct BenchImage(pub Option<Handle<Image>>);
 const TURN_RATE: f32 = 0.1;
 const PITCH: f32 = -0.5;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
-pub(super) struct BenchParams {
-    sky: Vec4,
-    fog: Vec4,
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub(super) struct BenchMaterial {
-    #[uniform(0)]
-    params: BenchParams,
-}
-
-impl Material for BenchMaterial {
-    crate::renderer::material_shader_fns!();
-    crate::renderer::material_no_prepass_no_shadows!();
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
-            Mesh::ATTRIBUTE_COLOR.at_shader_location(2),
-        ])?;
-        descriptor.vertex.buffers = vec![vertex_layout];
-        Ok(())
-    }
-}
-
-fn shader() -> ShaderRef {
-    crate::renderer::embedded_shader("renderer/benchmark/benchmark.wgsl")
-}
-
 pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "benchmark.wgsl");
-    app.add_plugins(MaterialPlugin::<BenchMaterial>::default())
-        .init_resource::<BenchImage>()
+    app.init_resource::<BenchImage>()
         .add_plugins(ExtractResourcePlugin::<BenchImage>::default())
         .add_systems(Update, turn_camera);
 }
@@ -96,11 +56,7 @@ fn turn_camera(
 
 pub(super) struct GpuRun {
     camera: Entity,
-    tiles: Vec<Entity>,
-    spiral: Vec<IVec2>,
-    mesh: Handle<Mesh>,
-    material: Handle<BenchMaterial>,
-    image: Handle<Image>,
+    tiles: Entity,
     tile_triangles: u64,
     ramp: Ramp,
 }
@@ -109,17 +65,15 @@ impl GpuRun {
     pub fn start(
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
-        materials: &mut Assets<BenchMaterial>,
         images: &mut Assets<Image>,
     ) -> Self {
         let (tile, tile_triangles) = tile_mesh();
-        let mesh = meshes.add(tile);
-        let material = materials.add(BenchMaterial {
-            params: BenchParams {
-                sky: Vec4::new(SKY.red, SKY.green, SKY.blue, 1.0),
-                fog: Vec4::new(FOG_START, FOG_END, 0.0, 0.0),
-            },
-        });
+        let mut layer = SceneLayer::new(LayerKind::Benchmark, Some(meshes.add(tile)));
+        layer.params[0] = SKY.to_vec4();
+        layer.params[1] = Vec4::new(FOG_START, FOG_END, 0.0, 0.0);
+        let tiles = commands
+            .spawn((layer, NoFrustumCulling, RenderLayers::layer(BENCH_LAYER)))
+            .id();
         let image = images.add(Image::new_target_texture(
             TARGET.x,
             TARGET.y,
@@ -147,26 +101,24 @@ impl GpuRun {
                     .with_rotation(Quat::from_rotation_x(PITCH)),
             ))
             .id();
-        commands.insert_resource(BenchImage(Some(image.clone())));
-        let mut run = Self {
+        commands.insert_resource(BenchImage(Some(image)));
+        Self {
             camera,
-            tiles: Vec::with_capacity(MAX_COPIES as usize),
-            spiral: spiral(MAX_COPIES as usize),
-            mesh,
-            material,
-            image,
+            tiles,
             tile_triangles,
             ramp: Ramp::new(),
-        };
-        run.set_count(commands, 1);
-        run
+        }
     }
 
     pub fn frame(&mut self, commands: &mut Commands, frame_ms: f32) -> Option<GpuResult> {
         let median = self.ramp.step.feed(frame_ms)?;
         match self.ramp.finish_step(median) {
             Next::Count(count) => {
-                self.set_count(commands, count);
+                let count = count.min(MAX_COPIES);
+                commands
+                    .entity(self.tiles)
+                    .entry::<SceneLayer>()
+                    .and_modify(move |mut layer| layer.instances = count);
                 None
             }
             Next::Unmeasurable(baseline_ms) => Some(GpuResult::Unmeasurable { baseline_ms }),
@@ -187,56 +139,8 @@ impl GpuRun {
     pub fn teardown(self, commands: &mut Commands) {
         commands.insert_resource(BenchImage(None));
         commands.entity(self.camera).try_despawn();
-        for tile in self.tiles {
-            commands.entity(tile).try_despawn();
-        }
-        drop((self.mesh, self.material, self.image));
+        commands.entity(self.tiles).try_despawn();
     }
-
-    fn set_count(&mut self, commands: &mut Commands, count: u32) {
-        let count = (count as usize).min(self.spiral.len());
-        while self.tiles.len() < count {
-            let at = self.spiral[self.tiles.len()] * TILE;
-            let tile = commands
-                .spawn((
-                    Mesh3d(self.mesh.clone()),
-                    MeshMaterial3d(self.material.clone()),
-                    Transform::from_xyz(at.x as f32, 0.0, at.y as f32),
-                    NoFrustumCulling,
-                    RenderLayers::layer(BENCH_LAYER),
-                ))
-                .id();
-            self.tiles.push(tile);
-        }
-        while self.tiles.len() > count {
-            if let Some(tile) = self.tiles.pop() {
-                commands.entity(tile).try_despawn();
-            }
-        }
-    }
-}
-
-fn spiral(n: usize) -> Vec<IVec2> {
-    let mut out = Vec::with_capacity(n);
-    let mut at = IVec2::ZERO;
-    let mut dir = IVec2::X;
-    let mut leg = 1;
-    let mut walked = 0;
-    let mut turns = 0;
-    while out.len() < n {
-        out.push(at);
-        at += dir;
-        walked += 1;
-        if walked == leg {
-            walked = 0;
-            dir = IVec2::new(-dir.y, dir.x);
-            turns += 1;
-            if turns % 2 == 0 {
-                leg += 1;
-            }
-        }
-    }
-    out
 }
 
 fn column(x: i32, z: i32) -> i32 {
@@ -506,23 +410,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_spiral_starts_at_the_origin_and_never_repeats() {
-        let s = spiral(MAX_COPIES as usize);
-        assert_eq!(
-            &s[..5],
-            &[
-                IVec2::ZERO,
-                IVec2::X,
-                IVec2::ONE,
-                IVec2::Y,
-                IVec2::new(-1, 1)
-            ]
-        );
-        let unique: std::collections::HashSet<_> = s.iter().copied().collect();
-        assert_eq!(unique.len(), s.len());
     }
 
     #[test]

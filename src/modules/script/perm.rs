@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use mlua::Error;
+use mlua::{Error, Function, Lua};
 
 use super::api::Ctx;
 use crate::platform::storage::{
@@ -156,7 +156,28 @@ pub(super) fn declared(ctx: &Ctx, perm: usize, id: &str) -> bool {
         .contains(&(id, perm))
 }
 
-pub(super) fn undeclared(what: &str, perm: usize) -> Error {
+pub(super) fn caller(ctx: &Ctx, perm: usize, what: &str) -> mlua::Result<(usize, &'static str)> {
+    let (k, id) = ctx.caller(what)?;
+    if !declared(ctx, perm, id) {
+        return Err(undeclared(what, perm));
+    }
+    Ok((k, id))
+}
+
+pub(super) fn allowed_fn(
+    lua: &Lua,
+    ctx: &Arc<Ctx>,
+    perm: usize,
+    what: &'static str,
+) -> mlua::Result<Function> {
+    let ctx = ctx.clone();
+    lua.create_function(move |_, ()| {
+        let (_, id) = ctx.caller(what)?;
+        Ok(declared(&ctx, perm, id) && granted(perm, id))
+    })
+}
+
+fn undeclared(what: &str, perm: usize) -> Error {
     Error::runtime(format!(
         "{what}: add \"permissions\": [\"{}\"] to mod.json first (a single-file mod cannot)",
         PERMS[perm].name

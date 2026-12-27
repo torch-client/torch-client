@@ -167,18 +167,12 @@ impl CustomTextures {
 }
 
 fn pack_path(value: &str) -> Result<String, &'static str> {
-    if value.split_whitespace().nth(1).is_some() {
-        return Err("a raw texture is `path TYPE FORMAT SIZE.. PIXEL_FORMAT PIXEL_TYPE`");
-    }
     if value.contains(':') {
         return Err("resource-location textures are not supported yet");
     }
     let path = value.trim_start_matches('/');
     if path.split(['/', '\\']).any(|part| part == "..") {
         return Err("the path leaves the pack");
-    }
-    if !path.to_ascii_lowercase().ends_with(".png") {
-        return Err("only PNG textures are read");
     }
     Ok(format!("/{path}"))
 }
@@ -200,22 +194,13 @@ const MAX_SIDE_3D: u32 = 2048;
 fn texture_spec(value: &str) -> Result<Spec, &'static str> {
     let words: Vec<&str> = value.split_whitespace().collect();
     if words.len() < 2 {
-        return Ok(Spec {
-            path: pack_path(value)?,
-            raw: None,
-        });
+        let path = pack_path(value)?;
+        if !path.to_ascii_lowercase().ends_with(".png") {
+            return Err("only PNG textures are read");
+        }
+        return Ok(Spec { path, raw: None });
     }
-    let path = {
-        let path = words[0];
-        if path.contains(':') {
-            return Err("resource-location textures are not supported yet");
-        }
-        let path = path.trim_start_matches('/');
-        if path.split(['/', '\\']).any(|part| part == "..") {
-            return Err("the path leaves the pack");
-        }
-        format!("/{path}")
-    };
+    let path = pack_path(words[0])?;
     let (three_d, dimensions) = match words[1] {
         "TEXTURE_2D" => (false, 2),
         "TEXTURE_3D" => (true, 3),
@@ -350,7 +335,7 @@ mod tests {
         assert_eq!(pack_path("/tex/noise.png"), Ok("/tex/noise.png".into()));
         assert!(pack_path("../x.png").is_err());
         assert!(pack_path("minecraft:textures/x.png").is_err());
-        assert!(pack_path("tex/x.jpg").is_err());
+        assert!(texture_spec("tex/x.jpg").is_err());
     }
 
     #[test]

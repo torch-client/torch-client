@@ -72,18 +72,22 @@ pub(crate) struct Opened {
 }
 
 pub(crate) fn open(path: &Path) -> Opened {
+    match super::builtin::source(path).map_or_else(|| Source::open(path, ""), Ok) {
+        Ok(source) => open_source(&source),
+        Err(e) => unopened(Problem::package(format!("the pack cannot be opened: {e}"))),
+    }
+}
+
+fn unopened(problem: Problem) -> Opened {
+    Opened {
+        package: None,
+        problems: vec![problem],
+    }
+}
+
+pub(crate) fn open_source(source: &Source) -> Opened {
     let mut problems = Vec::new();
-    let source = match super::builtin::source(path).map_or_else(|| Source::open(path, ""), Ok) {
-        Ok(source) => source,
-        Err(e) => {
-            problems.push(Problem::package(format!("the pack cannot be opened: {e}")));
-            return Opened {
-                package: None,
-                problems,
-            };
-        }
-    };
-    let package = read(&source, &mut problems);
+    let package = read(source, &mut problems);
     Opened { package, problems }
 }
 

@@ -33,10 +33,7 @@ pub fn layer() -> LayerDef {
 }
 
 pub fn elder_layer() -> LayerDef {
-    const FACTOR: f32 = 2.35;
-    const Y_OFFSET: f32 = 24.016 * (1.0 - FACTOR);
-    let mesh = body_mesh().transformed(|pose| pose.scaled(FACTOR).translated(0.0, Y_OFFSET, 0.0));
-    LayerDef::create(mesh, 64, 64)
+    LayerDef::create(body_mesh().scaling(2.35), 64, 64)
 }
 
 fn body_mesh() -> MeshDef {
@@ -150,9 +147,7 @@ fn eye_offset(st: &EntityState) -> Option<[f32; 2]> {
 }
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[model.id("head")].look(st);
 
     let withdrawal = (1.0 - st.extras.spikes_animation) * 0.55;
     for i in 0..12 {

@@ -4,7 +4,7 @@
 @group(0) @binding(1) var<uniform> globals: Globals;
 
 #import client::terrain_common::{
-    atlas_texture, atlas_sampler, lightmap_texture, lightmap_sampler, params, section_origin, MATERIAL_LEAF,
+    atlas_texture, atlas_sampler, params, section_origin, MATERIAL_LEAF,
     MATERIAL_PLANT, WIND_SPEED, wind_offset, wind_frequency, wind_phase, wind_weight
 }
 

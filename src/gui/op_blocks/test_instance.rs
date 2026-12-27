@@ -43,6 +43,7 @@ pub struct State {
     include_entities: bool,
     info: Vec<Span>,
     lines: Option<Vec<Vec<Span>>>,
+    fonts: u32,
     scroll: f32,
     scroll_drag: Option<f32>,
     seen_id: String,
@@ -59,6 +60,7 @@ impl Default for State {
             include_entities: true,
             info: Vec::new(),
             lines: None,
+            fonts: 0,
             scroll: 0.0,
             scroll_drag: None,
             seen_id: String::new(),
@@ -185,6 +187,11 @@ pub fn draw(
         state.update_test_info(Action::Query, shared);
     }
 
+    let fonts = crate::renderer::reload::generation();
+    if state.fonts != fonts {
+        state.fonts = fonts;
+        state.lines = None;
+    }
     let info = &state.info;
     let lines = state
         .lines

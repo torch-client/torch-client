@@ -16,7 +16,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "elder_guardian",
             guardian::elder_layer,
-            elder_texture,
+            |_| "entity/guardian/guardian_elder".into(),
             guardian::setup_anim,
         ),
     );
@@ -24,8 +24,4 @@ pub fn register(registry: &mut Registry) {
 
 fn texture(_st: &EntityState) -> TexturePath {
     "entity/guardian/guardian".into()
-}
-
-fn elder_texture(_st: &EntityState) -> TexturePath {
-    "entity/guardian/guardian_elder".into()
 }

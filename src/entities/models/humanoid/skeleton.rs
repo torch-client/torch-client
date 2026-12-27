@@ -15,12 +15,11 @@ fn default_skeleton_mesh(root: &mut PartDef) {
         [-1.0, -2.0, -1.0, 2.0, 12.0, 2.0],
         PartPose::offset(-5.0, 2.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_arm",
-        CubeList::new()
-            .tex_offs(40, 16)
-            .mirror()
-            .add_box(-1.0, -2.0, -1.0, 2.0, 12.0, 2.0),
+        (40, 16),
+        [-1.0, -2.0, -1.0, 2.0, 12.0, 2.0],
+        Grow::NONE,
         PartPose::offset(5.0, 2.0, 0.0),
     );
     root.part(
@@ -29,20 +28,27 @@ fn default_skeleton_mesh(root: &mut PartDef) {
         [-1.0, 0.0, -1.0, 2.0, 12.0, 2.0],
         PartPose::offset(-2.0, 12.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(0, 16)
-            .mirror()
-            .add_box(-1.0, 0.0, -1.0, 2.0, 12.0, 2.0),
+        (0, 16),
+        [-1.0, 0.0, -1.0, 2.0, 12.0, 2.0],
+        Grow::NONE,
         PartPose::offset(2.0, 12.0, 0.0),
     );
 }
 
-pub fn skeleton_layer() -> LayerDef {
+fn skeleton_mesh() -> MeshDef {
     let mut mesh = humanoid::create_mesh(Grow::NONE, 0.0);
     default_skeleton_mesh(mesh.root());
-    LayerDef::create(mesh, 64, 32)
+    mesh
+}
+
+pub fn skeleton_layer() -> LayerDef {
+    LayerDef::create(skeleton_mesh(), 64, 32)
+}
+
+pub fn wither_skeleton_layer() -> LayerDef {
+    LayerDef::create(skeleton_mesh().scaling(1.2), 64, 32)
 }
 
 pub fn parched_layer() -> LayerDef {

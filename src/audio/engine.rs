@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::SoundCategory;
 use super::store::Pack;
-use super::voice::{EAR_OFFSET, MAX_VOICES};
+use super::voice::{EAR_OFFSET, MAX_VOICES, Tag, held_gain, rate, stops};
 pub(super) use super::voice::{Place, Play, StartLoop};
 
 const QUEUE: usize = 64;
@@ -83,11 +83,7 @@ fn send(command: Command) {
     let Some(sender) = SENDER.get() else {
         return;
     };
-    match sender.try_send(command) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => {}
-        Err(TrySendError::Disconnected(_)) => {}
-    }
+    let _ = sender.try_send(command);
 }
 
 static RELOAD: AtomicBool = AtomicBool::new(false);
@@ -147,8 +143,7 @@ fn run(index_id: &str) {
     );
     super::install_defs(defs);
 
-    let mut plain: Vec<(rodio::Sink, Tag)> = Vec::new();
-    let mut spatial: Vec<(rodio::SpatialSink, Tag)> = Vec::new();
+    let mut shots: Vec<(VoiceSink, Tag)> = Vec::new();
 
     let mut loops: HashMap<u64, LoopVoice> = HashMap::new();
     let mut early_ends: Vec<u64> = Vec::new();
@@ -167,17 +162,10 @@ fn run(index_id: &str) {
                 }
             }
             pack.clear_cache();
-            match build_defs(index_id, &pack) {
-                Ok(defs) => {
-                    crate::log_info!("audio", "sounds reloaded: {} events", defs.len());
-                    super::install_defs(defs);
-                }
-                Err(e) => crate::log_warn!("audio", "{e}"),
-            }
+            super::voice::reloaded(build_defs(index_id, &pack));
         }
         if super::devices::changed() {
-            plain.clear();
-            spatial.clear();
+            shots.clear();
             drop(stream.take());
             if let Some((opened, opened_handle)) = super::devices::open() {
                 stream = Some(opened);
@@ -230,21 +218,15 @@ fn run(index_id: &str) {
                 continue;
             }
             Command::Stop(category, event) => {
-                let hit = |tag: &Tag| {
-                    category.is_none_or(|c| c == tag.1) && event.is_none_or(|e| e == tag.0)
-                };
-                plain.retain(|(_, tag)| !hit(tag));
-                spatial.retain(|(_, tag)| !hit(tag));
-                loops.retain(|_, voice| !hit(&voice.tag));
+                shots.retain(|(_, tag)| !stops(tag, category, event));
+                loops.retain(|_, voice| !stops(&voice.tag, category, event));
                 continue;
             }
         };
-        plain.retain(|(sink, _)| !sink.empty());
-        spatial.retain(|(sink, _)| !sink.empty());
-        if plain.len() + spatial.len() >= MAX_VOICES {
+        shots.retain(|(sink, _)| !sink.empty());
+        if shots.len() >= MAX_VOICES {
             continue;
         }
-        let tag = (sound.event, sound.category);
 
         let Some(cursor) = load(&mut pack, &sound.key, sound.stream) else {
             continue;
@@ -258,33 +240,14 @@ fn run(index_id: &str) {
         };
         let source = rodio::Source::speed(decoder, sound.pitch.max(0.01));
 
-        match sound.relative {
-            None => {
-                let Ok(sink) = rodio::Sink::try_new(&handle) else {
-                    continue;
-                };
-                sink.set_volume(sound.volume);
-                sink.append(source);
-                plain.push((sink, tag));
-            }
-            Some([x, y, z]) => {
-                let Ok(sink) = rodio::SpatialSink::try_new(
-                    &handle,
-                    [x, y, z],
-                    [-EAR_OFFSET, 0.0, 0.0],
-                    [EAR_OFFSET, 0.0, 0.0],
-                ) else {
-                    continue;
-                };
-                sink.set_volume(sound.volume);
-                sink.append(source);
-                spatial.push((sink, tag));
-            }
-        }
+        let Some(sink) = voice_sink(&handle, sound.relative) else {
+            continue;
+        };
+        sink.set_volume(sound.volume);
+        sink.append(source);
+        shots.push((sink, (sound.event, sound.category)));
     }
 }
-
-type Tag = (&'static str, SoundCategory);
 
 enum VoiceSink {
     Plain(rodio::Sink),
@@ -294,10 +257,17 @@ enum VoiceSink {
 type Boxed = Box<dyn rodio::Source<Item = i16> + Send>;
 
 impl VoiceSink {
-    fn append(&self, source: Boxed) {
+    fn append(&self, source: impl rodio::Source<Item = i16> + Send + 'static) {
         match self {
             VoiceSink::Plain(sink) => sink.append(source),
             VoiceSink::Placed(sink) => sink.append(source),
+        }
+    }
+
+    fn empty(&self) -> bool {
+        match self {
+            VoiceSink::Plain(sink) => sink.empty(),
+            VoiceSink::Placed(sink) => sink.empty(),
         }
     }
 
@@ -339,9 +309,12 @@ struct LoopVoice {
 
 impl LoopVoice {
     fn fold(&self) {
-        let volume = (self.volume * self.entry_volume).clamp(0.0, 1.0);
-        self.sink
-            .set_volume(volume * super::bus_gain(self.tag.1) * self.attenuation);
+        self.sink.set_volume(held_gain(
+            self.volume,
+            self.entry_volume,
+            self.tag.1,
+            self.attenuation,
+        ));
     }
 
     fn apply(&mut self, volume: f32, pitch: f32, place: Option<Place>) {
@@ -354,7 +327,7 @@ impl LoopVoice {
             }
         }
         self.fold();
-        self.speed = (pitch * self.entry_pitch).clamp(0.5, 2.0);
+        self.speed = rate(pitch, self.entry_pitch);
         self.sink.set_speed(self.speed);
     }
 
@@ -410,10 +383,7 @@ fn open_loop(
         start.live.as_ref(),
         Duration::ZERO,
     )?;
-    let (pan, attenuation) = match start.place {
-        None => (None, 1.0),
-        Some(place) => (Some(place.pan), place.attenuation),
-    };
+    let (pan, attenuation) = Place::split(start.place);
     let sink = voice_sink(handle, pan)?;
     let mut voice = LoopVoice {
         sink,

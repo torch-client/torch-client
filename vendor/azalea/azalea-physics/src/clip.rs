@@ -261,7 +261,8 @@ pub fn traverse_blocks<C, T>(
     get_hit_result: impl Fn(&C, BlockPos) -> Option<T>,
     get_miss_result: impl Fn(&C) -> T,
 ) -> T {
-    if from == to {
+    let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    if from == to || !finite(from) || !finite(to) {
         return get_miss_result(&context);
     }
 
@@ -319,7 +320,10 @@ pub fn traverse_blocks<C, T>(
     };
 
     loop {
-        if percentage.x > 1. && percentage.y > 1. && percentage.z > 1. {
+        #[allow(clippy::neg_cmp_op_on_partial_ord, reason = "NaN must exit")]
+        let past_end =
+            !(percentage.x <= 1.) && !(percentage.y <= 1.) && !(percentage.z <= 1.);
+        if past_end {
             return get_miss_result(&context);
         }
 

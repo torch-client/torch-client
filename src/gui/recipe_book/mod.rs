@@ -714,7 +714,6 @@ pub fn key_pressed(
 #[allow(clippy::too_many_arguments)]
 pub fn blocks_container_click(
     ui: &RecipeBookUi,
-    book: &BookCtx,
     x: f32,
     y: f32,
     left: f32,
@@ -722,7 +721,6 @@ pub fn blocks_container_click(
     w: f32,
     h: f32,
 ) -> bool {
-    let _ = book;
     if !ui.visible {
         return false;
     }
@@ -778,23 +776,14 @@ mod tests {
 
     #[test]
     fn clicks_beside_the_container_stay_with_the_book() {
-        let book = Arc::new(RecipeBook::default());
-        let ctx = BookCtx {
-            book: &book,
-            menu: BookMenu::INVENTORY,
-            slots: &[],
-            container_id: 0,
-            spectator: false,
-            ctrl_down: false,
-        };
         let mut ui = RecipeBookUi::default();
         let (l, t, w, h) = (202.0, 37.0, 176.0, 166.0);
-        assert!(!blocks_container_click(&ui, &ctx, 100.0, 100.0, l, t, w, h));
+        assert!(!blocks_container_click(&ui, 100.0, 100.0, l, t, w, h));
         ui.visible = true;
-        assert!(blocks_container_click(&ui, &ctx, 100.0, 100.0, l, t, w, h));
-        assert!(!blocks_container_click(&ui, &ctx, 20.0, 100.0, l, t, w, h));
-        assert!(!blocks_container_click(&ui, &ctx, 250.0, 100.0, l, t, w, h));
+        assert!(blocks_container_click(&ui, 100.0, 100.0, l, t, w, h));
+        assert!(!blocks_container_click(&ui, 20.0, 100.0, l, t, w, h));
+        assert!(!blocks_container_click(&ui, 250.0, 100.0, l, t, w, h));
         ui.narrow = true;
-        assert!(blocks_container_click(&ui, &ctx, 250.0, 100.0, l, t, w, h));
+        assert!(blocks_container_click(&ui, 250.0, 100.0, l, t, w, h));
     }
 }

@@ -156,13 +156,7 @@ pub(crate) struct Sampler {
 }
 
 pub(super) fn sampler_names(tokens: &[Token]) -> Vec<String> {
-    let mut names = Vec::new();
-    for (_, ty, name) in lexer::uniform_declarations(tokens) {
-        if combined(&tokens[ty].text).is_some() && !names.contains(&tokens[name].text) {
-            names.push(tokens[name].text.clone());
-        }
-    }
-    names
+    lexer::uniform_names(tokens, |ty| combined(ty).is_some())
 }
 
 pub(super) fn split_samplers(

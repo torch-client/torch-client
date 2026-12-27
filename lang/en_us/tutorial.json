@@ -13,6 +13,7 @@
   "tutorial.look_area": "Look area: only turns the camera.",
   "tutorial.zoom_area": "Zoom: double tap and hold. Triple tap locks it.",
   "tutorial.elsewhere": "Elsewhere: tap attacks, hold mines, double tap places.",
+  "tutorial.elsewhere_tap": "Elsewhere: tap uses a block or hits a mob. Hold mines, eats, or interacts with a mob.",
   "tutorial.new_area": "Adds an area. Drag to move, drag an edge to resize.",
   "tutorial.editor_controls": "Touch buttons. Drag to move, pinch to resize.",
   "tutorial.chat_button": "Chat. Its SWAP button turns chat portrait.",

@@ -165,6 +165,13 @@ macro_rules! label {
 }
 pub(crate) use label;
 
+macro_rules! keys {
+    ($($(#[$meta:meta])* $name:ident = $key:literal),* $(,)?) => {
+        $($(#[$meta])* pub fn $name() -> &'static str { $crate::gui::tooltip::label!($key) })*
+    };
+}
+pub(crate) use keys;
+
 pub(crate) fn translate(key: &str, args: &[String]) -> String {
     let lang = LANG.get();
     let template: &str = lang.get(key).map_or(key, String::as_str);
@@ -939,6 +946,20 @@ pub fn draw(
     advanced: bool,
     creative: bool,
 ) {
+    draw_placed(p, stack, vw, vh, advanced, creative, |w, h| {
+        position(mx, my, vw, vh, w, h)
+    });
+}
+
+fn draw_placed(
+    p: &mut Painter,
+    stack: &SlotStack,
+    vw: f32,
+    vh: f32,
+    advanced: bool,
+    creative: bool,
+    place: impl FnOnce(f32, f32) -> (f32, f32),
+) {
     let atlas = p.atlas;
     with_lines(
         stack,
@@ -948,7 +969,7 @@ pub fn draw(
         &atlas.font,
         |lines, bundle, food, preview| {
             let image = Image::of(stack, bundle, preview, vw, vh);
-            place_lines(p, lines, image, food, |w, h| position(mx, my, vw, vh, w, h));
+            place_lines(p, lines, image, food, place);
         },
     );
 }
@@ -988,20 +1009,9 @@ pub fn draw_over_slot(
     advanced: bool,
     creative: bool,
 ) {
-    let atlas = p.atlas;
-    with_lines(
-        stack,
-        advanced,
-        creative,
-        true,
-        &atlas.font,
-        |lines, bundle, food, preview| {
-            let image = Image::of(stack, bundle, preview, vw, vh);
-            place_lines(p, lines, image, food, |w, h| {
-                position_over_slot(slot.0, slot.1, vw, vh, w, h)
-            })
-        },
-    );
+    draw_placed(p, stack, vw, vh, advanced, creative, |w, h| {
+        position_over_slot(slot.0, slot.1, vw, vh, w, h)
+    });
 }
 
 fn with_lines(

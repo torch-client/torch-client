@@ -4,6 +4,7 @@ use bevy::math::{Mat4, Quat, Vec3};
 use crate::entities::TexturePath;
 use crate::entities::models::objects::projectile;
 use crate::entities::registry::Registry;
+use crate::entities::render::no_anim;
 use crate::entities::render::objects::{hook_for, mirror};
 use crate::entities::state::EntityState;
 use crate::entities::{Blend, LightMode, RenderSpec, RootPose};
@@ -35,7 +36,7 @@ pub fn register(registry: &mut Registry) {
             "trident",
             projectile::trident_layer,
             trident_texture,
-            projectile::no_anim,
+            no_anim,
         )
         .with_root(trident_root)
         .with_entity_glint(trident_foil),
@@ -46,7 +47,7 @@ pub fn register(registry: &mut Registry) {
             "llama_spit",
             projectile::llama_spit_layer,
             llama_spit_texture,
-            projectile::no_anim,
+            no_anim,
         )
         .with_root(llama_spit_root),
     );
@@ -139,23 +140,19 @@ fn wither_skull_texture(st: &EntityState) -> TexturePath {
 
 fn arrow_root(st: &EntityState) -> RootPose {
     RootPose {
-        world_offset: Vec3::ZERO,
         rotation: Quat::from_rotation_y((st.body_rot - 90.0).to_radians()),
-        scale: 1.0,
         extra_rotation: Quat::from_rotation_z(st.x_rot.to_radians()),
-        extra_offset: Vec3::ZERO,
         hook: hook_for(Mat4::IDENTITY),
+        ..RootPose::default()
     }
 }
 
 fn trident_root(st: &EntityState) -> RootPose {
     RootPose {
-        world_offset: Vec3::ZERO,
         rotation: Quat::from_rotation_y((st.body_rot - 90.0).to_radians()),
-        scale: 1.0,
         extra_rotation: Quat::from_rotation_z((st.x_rot + 90.0).to_radians()),
-        extra_offset: Vec3::ZERO,
         hook: hook_for(Mat4::IDENTITY),
+        ..RootPose::default()
     }
 }
 
@@ -179,11 +176,10 @@ fn shulker_bullet_pose(st: &EntityState, scale: f32) -> RootPose {
     RootPose {
         world_offset: Vec3::new(0.0, 0.15, 0.0),
         rotation: Quat::from_rotation_y(((tc * 0.1).sin() * 180.0).to_radians()),
-        scale: 1.0,
         extra_rotation: Quat::from_rotation_x(((tc * 0.1).cos() * 180.0).to_radians())
             * Quat::from_rotation_z(((tc * 0.15).sin() * 360.0).to_radians()),
-        extra_offset: Vec3::ZERO,
         hook: hook_for(mirror() * Mat4::from_scale(Vec3::splat(scale))),
+        ..RootPose::default()
     }
 }
 
@@ -193,7 +189,6 @@ fn shulker_bullet_glow_tint(_st: &EntityState) -> [f32; 4] {
 
 fn wind_charge_root(_st: &EntityState) -> RootPose {
     RootPose {
-        scale: 1.0,
         hook: hook_for(Mat4::IDENTITY),
         ..RootPose::default()
     }
@@ -201,7 +196,6 @@ fn wind_charge_root(_st: &EntityState) -> RootPose {
 
 fn wither_skull_root(_st: &EntityState) -> RootPose {
     RootPose {
-        scale: 1.0,
         hook: hook_for(mirror()),
         ..RootPose::default()
     }

@@ -249,7 +249,7 @@ impl ClickGuiState {
                 name,
                 (tx + (tw - lw) * 0.5).floor(),
                 text_y(ty, th),
-                if on { theme::TEXT_ON } else { look.text() },
+                if on { look.text_on() } else { look.text() },
                 look.shadow,
             );
             if self.press(ui, tx, ty, tw, th, active) {
@@ -326,7 +326,7 @@ impl ClickGuiState {
             done,
             bx + TAB_PAD,
             text_y(by, BUTTON_H),
-            theme::TEXT_ON,
+            look.text_on(),
             look.shadow,
         );
         let nx = bx + bw + 6.0;
@@ -496,10 +496,10 @@ impl ClickGuiState {
             if armed > 0 {
                 self.number(armed as f32, 0);
                 nw = p.atlas.font.width_str(&self.scratch);
-                let dim = if on { theme::TEXT_ON } else { look.text_dim() };
+                let dim = if on { look.text_on() } else { look.text_dim() };
                 p.text_plain(&self.scratch, bx + bw - 5.0 - nw, ty, dim, look.shadow);
             }
-            let text = if on { theme::TEXT_ON } else { look.text() };
+            let text = if on { look.text_on() } else { look.text() };
             self.label(p, name, bx + 5.0, ty, bw - 14.0 - nw, text);
             if self.press(ui, bx, by, bw, bh, active) {
                 self.pick_category(sel);
@@ -693,7 +693,7 @@ impl ClickGuiState {
         let ink = if starred {
             look.accent()
         } else {
-            0xFF00_0000 | look.text_dim()
+            look.text_dim()
         };
         theme::star(
             p,

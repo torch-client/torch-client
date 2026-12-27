@@ -8,15 +8,19 @@ where
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("net")
-            .on_thread_start(|| crate::diag::alloc::label_thread(crate::diag::alloc::Site::Net))
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        runtime.block_on(future);
+        runtime("net").block_on(future);
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn runtime(name: &str) -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name(name)
+        .on_thread_start(|| crate::diag::alloc::label_thread(crate::diag::alloc::Site::Net))
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
 }
 
 #[cfg(all(
@@ -75,13 +79,5 @@ where
 #[cfg(not(target_arch = "wasm32"))]
 fn native_pool() -> &'static tokio::runtime::Runtime {
     static POOL: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .thread_name("mc-async")
-            .on_thread_start(|| crate::diag::alloc::label_thread(crate::diag::alloc::Site::Net))
-            .build()
-            .expect("async runtime")
-    })
+    POOL.get_or_init(|| runtime("mc-async"))
 }

@@ -11,6 +11,7 @@ use azalea_registry::builtin::{BlockKind, EntityKind};
 use azalea_world::World;
 
 use super::feedback::Feedback;
+use super::hands::{self, Hold, Owner};
 use super::hotbar::{Restore, held_or_first};
 use super::kill_aura::Priority;
 use super::lead::{Path, forecast, in_web, track};
@@ -23,7 +24,7 @@ use super::sent::{
 };
 use super::throws::ThrowRotate;
 use super::turn::SilentTurn;
-use super::{Edge, Phase, Store, delay_ticks, roll, store};
+use super::{Edge, Phase, Store, delay_ticks, roll_range, store};
 use crate::play::interaction::is_using_item;
 use crate::play::placement::replaceable;
 use crate::session::{CameraAim, InteractionHand, SharedMutex};
@@ -176,9 +177,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let mut run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             run.outline.reset();
             WORKING.store(false, Relaxed);
             shared.lock().unwrap().session.auto_web = None;
@@ -197,15 +196,12 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let working = act(bot, shared, s, run, now);
     WORKING.store(working, Relaxed);
     if working {
+        hands::claim(Owner::Web, now, Hold::Working, 0.0);
         run.worked = now;
     } else {
         run.aim = None;
         run.cell = None;
-        let keep = now - run.worked < SLOT_HOLD
-            && !super::throws::busy()
-            && !super::crystal_aura::busy()
-            && !super::auto_anchor::working()
-            && !super::auto_cart::committed();
+        let keep = now - run.worked < SLOT_HOLD && !hands::taken(Owner::Web, now, 0.0);
         if !keep && !is_using_item() {
             Restore::release(&mut run.restore, bot, now, s.flag(setting::SWAP_BACK));
         }
@@ -235,10 +231,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         || is_using_item()
         || crate::play::riding::hands_busy()
         || bot.is_mining()
-        || super::crystal_aura::busy()
-        || super::auto_anchor::working()
-        || super::throws::busy()
-        || super::auto_cart::committed()
+        || hands::taken(Owner::Web, now, 0.0)
         || super::eats(bot, shared)
     {
         return false;
@@ -344,8 +337,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         return true;
     }
     if run.cell != Some(plan.cell) {
-        let (lo, hi) = s.range(setting::TURN);
-        run.turn = roll(lo, hi);
+        run.turn = roll_range(s.range(setting::TURN));
         run.cell = Some(plan.cell);
     }
     run.aim = (!snap).then(|| point(&plan.click));
@@ -367,6 +359,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             })
     };
     if placed {
+        hands::acted(Owner::Web);
         run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
     }
     true

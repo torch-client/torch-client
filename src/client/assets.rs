@@ -1,7 +1,11 @@
 use std::path::PathBuf;
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+use std::sync::atomic::AtomicU32;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(feature = "audio")]
+use crate::audio::subset::Set;
 use crate::lang::Key;
 use crate::util::hash::sha1_hex;
 use crate::util::zip;
@@ -62,7 +66,7 @@ struct Collected {
     singleplayer: Vec<(String, Vec<u8>)>,
 }
 
-fn fold(entries: &mut Vec<(String, Vec<u8>)>, add: Vec<(String, Vec<u8>)>) {
+fn fold(entries: &mut Vec<(String, Vec<u8>)>, add: impl IntoIterator<Item = (String, Vec<u8>)>) {
     for (key, bytes) in add {
         match entries.iter().position(|(k, _)| *k == key) {
             Some(at) => entries[at].1 = bytes,
@@ -72,8 +76,6 @@ fn fold(entries: &mut Vec<(String, Vec<u8>)>, add: Vec<(String, Vec<u8>)>) {
 }
 
 const KEEP_LIST: &str = include_str!("../../tools/asset_keep_list.txt");
-
-pub(crate) const CAN_FETCH_OBJECTS: bool = true;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn root() -> PathBuf {
@@ -369,9 +371,6 @@ mod piece {
 }
 
 fn wanted_objects<'a>(get: impl Fn(&str) -> Option<&'a [u8]>) -> u8 {
-    if !CAN_FETCH_OBJECTS {
-        return 0;
-    }
     let mut wanted = 0;
     if panorama_is_stubbed(&get) {
         wanted |= piece::PANORAMA;
@@ -688,8 +687,10 @@ pub(crate) struct Download {
     sound_total: AtomicU64,
     sound_active: AtomicBool,
     sound_skip: AtomicBool,
-    #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+    #[cfg(feature = "audio")]
     sound_small: AtomicBool,
+    #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+    sound_run: AtomicU32,
     singleplayer: AtomicBool,
 }
 
@@ -705,8 +706,10 @@ pub(crate) fn download() -> &'static Download {
         sound_total: AtomicU64::new(0),
         sound_active: AtomicBool::new(false),
         sound_skip: AtomicBool::new(false),
-        #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+        #[cfg(feature = "audio")]
         sound_small: AtomicBool::new(false),
+        #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+        sound_run: AtomicU32::new(0),
         singleplayer: AtomicBool::new(false),
     })
 }
@@ -728,10 +731,10 @@ static RESTART_PENDING: AtomicBool = AtomicBool::new(false);
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 static SOUNDS_FETCHED: AtomicBool = AtomicBool::new(false);
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 static SOUNDS_UPGRADE: AtomicBool = AtomicBool::new(false);
 
-#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg(feature = "audio")]
 pub(crate) fn sounds_upgrade() -> bool {
     SOUNDS_UPGRADE.load(Ordering::Relaxed)
 }
@@ -755,9 +758,9 @@ pub(crate) fn check_missing() -> bool {
         (WANTED.load(Ordering::Relaxed) | wanted_sounds()) & !present(index.as_deref());
     #[cfg(feature = "audio")]
     {
-        let upgrade = index.as_deref().is_some_and(|id| {
-            crate::audio::store::installed_set(id) == Some(crate::audio::store::Set::Small)
-        });
+        let upgrade = index
+            .as_deref()
+            .is_some_and(|id| crate::audio::store::installed_set(id) == Some(Set::Small));
         SOUNDS_UPGRADE.store(upgrade, Ordering::Relaxed);
         if upgrade {
             missing |= piece::SOUNDS;
@@ -781,7 +784,7 @@ pub(crate) fn check_missing() -> bool {
 #[cfg(singleplayer)]
 pub(crate) fn offer_singleplayer() {
     MISSING.store(piece::SINGLEPLAYER, Ordering::Relaxed);
-    #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+    #[cfg(feature = "audio")]
     SOUNDS_UPGRADE.store(false, Ordering::Relaxed);
     download().rewind();
 }
@@ -796,8 +799,12 @@ pub(crate) fn check_missing() -> bool {
     #[cfg_attr(not(feature = "audio"), allow(unused_mut))]
     let mut missing = wanted_objects(archive::get);
     #[cfg(feature = "audio")]
-    if !crate::audio::installed() {
-        missing |= piece::SOUNDS;
+    {
+        let set = crate::audio::running_set();
+        SOUNDS_UPGRADE.store(set == Some(Set::Small), Ordering::Relaxed);
+        if set != Some(Set::Full) {
+            missing |= piece::SOUNDS;
+        }
     }
     if missing == 0 {
         return false;
@@ -822,7 +829,7 @@ fn uncaptioned() -> Option<String> {
 
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 fn uncaptioned() -> Option<String> {
-    if RESTART_PENDING.load(Ordering::Relaxed) {
+    if RESTART_PENDING.load(Ordering::Relaxed) || crate::audio::running_set() != Some(Set::Small) {
         return None;
     }
     crate::audio::installed_defs().filter(|text| crate::audio::subset::uncaptioned(text))
@@ -878,11 +885,7 @@ async fn fetch_captions() -> Result<(), Failure> {
             crate::audio::store::DEFS_KEY.to_owned(),
             text.clone().into_bytes(),
         ));
-        store::save_version(crate::ASSET_VERSION, &pack(entries))
-            .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
-        if let Err(e) = call_page("keepStoredAssets") {
-            log_warn!("assets", "{e}; the subtitles last until the tab closes");
-        }
+        store_and_keep(crate::ASSET_VERSION, entries, "subtitles")?;
         crate::audio::replace_defs(text);
     }
     Ok(())
@@ -990,10 +993,12 @@ impl Download {
         self.sound_done.store(0, Ordering::Relaxed);
         self.sound_total.store(0, Ordering::Relaxed);
         self.sound_skip.store(!sounds, Ordering::Relaxed);
-        #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+        #[cfg(feature = "audio")]
         self.sound_small.store(small_sounds, Ordering::Relaxed);
-        #[cfg(not(all(feature = "audio", not(target_arch = "wasm32"))))]
+        #[cfg(not(feature = "audio"))]
         let _ = small_sounds;
+        #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+        self.sound_run.fetch_add(1, Ordering::Relaxed);
         self.singleplayer
             .store(FETCHES_SINGLEPLAYER && singleplayer, Ordering::Relaxed);
         *self.error.lock().unwrap() = (Key::NONE, "");
@@ -1039,6 +1044,11 @@ impl Download {
             let result = self
                 .repair_web_objects(version, missing() & piece::OBJECTS)
                 .await;
+            #[cfg(feature = "audio")]
+            let result = match result {
+                Ok(true) if missing() & piece::SOUNDS != 0 => self.repair_web_sounds(version).await,
+                other => other,
+            };
             self.settle(result, "the missing objects");
             return;
         }
@@ -1074,9 +1084,7 @@ impl Download {
             return Ok(true);
         }
         let mounted = MOUNTED_INDEX.lock().unwrap().clone();
-        self.set(Stage::Asking);
-        let manifest = get_json(VERSION_MANIFEST).await?;
-        let meta = get_json(&pick_version(&manifest, version)?).await?;
+        let meta = version_meta(version).await?;
 
         #[cfg(singleplayer)]
         if missing & piece::SINGLEPLAYER != 0
@@ -1089,9 +1097,7 @@ impl Download {
             return Ok(true);
         }
 
-        let index_url = meta["assetIndex"]["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_INDEX))?;
+        let index_url = index_url(&meta)?;
         let index_id = meta["assetIndex"]["id"]
             .as_str()
             .ok_or_else(|| Failure::plain(NO_INDEX))?;
@@ -1136,23 +1142,27 @@ impl Download {
 
     #[cfg(all(singleplayer, not(target_arch = "wasm32")))]
     async fn repair_singleplayer(&self, meta: &serde_json::Value) -> Result<bool, Failure> {
-        let client = &meta["downloads"]["client"];
-        let url = client["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_LINK))?;
-        let sha1 = client["sha1"].as_str().unwrap_or("");
-        let size = client["size"].as_u64().unwrap_or(0);
-        self.total.store(size, Ordering::Relaxed);
-        let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
+        let Some(part) = self.jar_singleplayer(meta).await? else {
             return Ok(false);
         };
-        let Some(collected) = self.collect(&jar, false, true)? else {
-            return Ok(false);
-        };
-        drop(jar);
-        crate::singleplayer::worldgen_data::install(&collected.singleplayer)
+        crate::singleplayer::worldgen_data::install(&part)
             .map_err(|e| Failure::new(CANNOT_WRITE, e))?;
         Ok(true)
+    }
+
+    #[cfg(singleplayer)]
+    async fn jar_singleplayer(
+        &self,
+        meta: &serde_json::Value,
+    ) -> Result<Option<Vec<(String, Vec<u8>)>>, Failure> {
+        let (url, sha1, size) = client_jar(meta)?;
+        self.total.store(size, Ordering::Relaxed);
+        let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .collect(&jar, false, true)?
+            .map(|collected| collected.singleplayer))
     }
 
     fn settle(&self, result: Result<bool, Failure>, what: &str) {
@@ -1174,26 +1184,17 @@ impl Download {
     async fn install(&'static self, version: &str) -> Result<bool, Failure> {
         log_info!("assets", "asking Mojang about {version}");
         self.set(Stage::Asking);
-        let manifest = get_json(VERSION_MANIFEST).await?;
-        let meta = get_json(&pick_version(&manifest, version)?).await?;
+        let meta = version_meta(version).await?;
 
         #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
         let sounds = SoundTask::spawn(self, &meta)?;
 
-        let client = &meta["downloads"]["client"];
-        let url = client["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_LINK))?;
-        let sha1 = client["sha1"].as_str().unwrap_or("");
-        let size = client["size"].as_u64().unwrap_or(0);
+        let (url, sha1, size) = client_jar(&meta)?;
 
         let id = meta["assetIndex"]["id"]
             .as_str()
             .ok_or_else(|| Failure::plain(NO_INDEX))?;
-        let index_url = meta["assetIndex"]["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_INDEX))?;
-        let index = get_json(index_url).await?;
+        let index = get_json(index_url(&meta)?).await?;
         let kept = Kept::current();
         #[cfg(all(feature = "audio", target_arch = "wasm32"))]
         let web_sounds = WebSounds::spawn(self, index.clone());
@@ -1229,7 +1230,7 @@ impl Download {
         let wants_sounds = cfg!(feature = "audio");
         let wants_languages = cfg!(feature = "asset_download");
         let mut index_id = None;
-        if CAN_FETCH_OBJECTS && (wants_objects != 0 || wants_sounds || wants_languages) {
+        if wants_objects != 0 || wants_sounds || wants_languages {
             #[cfg(feature = "asset_download")]
             if !kept.languages {
                 match super::language::table_from_index(&index, &|| self.cancelled()).await {
@@ -1266,12 +1267,7 @@ impl Download {
                     #[cfg(target_arch = "wasm32")]
                     {
                         let count = objects.len();
-                        for (key, bytes) in objects {
-                            match entries.iter().position(|(k, _)| *k == key) {
-                                Some(at) => entries[at].1 = bytes,
-                                None => entries.push((key, bytes)),
-                            }
-                        }
+                        fold(&mut entries, objects);
                         log_info!("assets", "folded {count} objects into the archive");
                     }
                 }
@@ -1280,7 +1276,9 @@ impl Download {
             match web_sounds.finish().await {
                 Ok(Some(sounds)) => {
                     crate::platform::storage::SOUNDS_FAILED.store("");
-                    entries.extend(sounds);
+                    if let WebSoundSet::Small(sounds) = sounds {
+                        entries.extend(sounds);
+                    }
                 }
                 Ok(None) if self.cancelled() => return Ok(false),
                 Ok(None) => {
@@ -1483,7 +1481,6 @@ impl Download {
 
     #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
     async fn install_sounds(&self, index_url: &str, index_id: &str) -> Result<bool, Failure> {
-        use crate::audio::store::Set;
         if let Some(installed) = crate::audio::store::installed_set(index_id)
             && (installed == Set::Full || self.sound_set() == Set::Small)
         {
@@ -1502,12 +1499,12 @@ impl Download {
         result
     }
 
-    #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
-    fn sound_set(&self) -> crate::audio::store::Set {
+    #[cfg(feature = "audio")]
+    fn sound_set(&self) -> Set {
         if self.sound_small.load(Ordering::Relaxed) {
-            crate::audio::store::Set::Small
+            Set::Small
         } else {
-            crate::audio::store::Set::Full
+            Set::Full
         }
     }
 
@@ -1515,15 +1512,13 @@ impl Download {
     async fn fetch_sounds(&self, index_url: &str, index_id: &str) -> Result<bool, Failure> {
         use std::sync::atomic::AtomicUsize;
 
-        self.sound_done.store(0, Ordering::Relaxed);
-        self.sound_total.store(0, Ordering::Relaxed);
         let index = get_json(index_url).await?;
 
         let Some(defs_text) = fetch_sound_defs(&index, &|| self.cancelled()).await? else {
             return Ok(false);
         };
         let set = self.sound_set();
-        let defs_text = if set == crate::audio::store::Set::Small {
+        let defs_text = if set == Set::Small {
             crate::audio::subset::trim(&defs_text).map_err(|e| Failure::new(SOUNDS_PARSE, e))?
         } else {
             defs_text
@@ -1603,29 +1598,54 @@ impl Download {
     }
 
     #[cfg(all(feature = "audio", target_arch = "wasm32"))]
-    async fn web_sound_run(
-        &self,
-        index: &serde_json::Value,
-    ) -> Result<Option<Vec<(String, Vec<u8>)>>, Failure> {
-        if self.sound_skip.load(Ordering::Relaxed) {
+    async fn web_sound_run(&self, index: &serde_json::Value, run: u32) -> WebSoundResult {
+        let skipped = self.sound_skip.load(Ordering::Relaxed);
+        if (skipped || self.sound_set() == Set::Small)
+            && self.sound_run.load(Ordering::Relaxed) == run
+            && crate::audio::running_set() != Some(Set::Full)
+        {
+            crate::audio::full::discard().await;
+        }
+        if skipped {
             return Ok(None);
         }
         self.sound_active.store(true, Ordering::Relaxed);
-        let result = self.fetch_web_sounds(index).await;
-        self.sound_active.store(false, Ordering::Relaxed);
+        let result = match self.sound_set() {
+            Set::Small => self
+                .fetch_web_sounds(index, run)
+                .await
+                .map(|entries| entries.map(WebSoundSet::Small)),
+            Set::Full => self
+                .fetch_full_web_sounds(index, run)
+                .await
+                .map(|set| set.map(WebSoundSet::Full)),
+        };
+        if self.sound_run.load(Ordering::Relaxed) == run {
+            self.sound_active.store(false, Ordering::Relaxed);
+            if matches!(result, Ok(None)) && self.sound_set() == Set::Full {
+                crate::audio::full::discard().await;
+            }
+        }
         result
+    }
+
+    #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+    fn sounds_stopped(&self, run: u32) -> bool {
+        self.cancelled()
+            || self.sound_skip.load(Ordering::Relaxed)
+            || self.sound_run.load(Ordering::Relaxed) != run
     }
 
     #[cfg(all(feature = "audio", target_arch = "wasm32"))]
     async fn fetch_web_sounds(
         &self,
         index: &serde_json::Value,
+        run: u32,
     ) -> Result<Option<Vec<(String, Vec<u8>)>>, Failure> {
         use crate::audio::{compact, store, subset};
 
-        self.sound_done.store(0, Ordering::Relaxed);
-        self.sound_total.store(0, Ordering::Relaxed);
-        let Some(full) = fetch_sound_defs(index, &|| self.cancelled()).await? else {
+        let stopped = || self.sounds_stopped(run);
+        let Some(full) = fetch_sound_defs(index, &stopped).await? else {
             return Ok(None);
         };
         let trimmed = subset::trim(&full).map_err(|e| Failure::new(SOUNDS_PARSE, e))?;
@@ -1641,7 +1661,6 @@ impl Download {
             wanted.len()
         );
 
-        let stopped = || self.cancelled() || self.sound_skip.load(Ordering::Relaxed);
         let mut out = Vec::with_capacity(wanted.len() + 1);
         let (mut done, mut stored) = (0u64, 0u64);
         for batch in wanted.chunks(SOUND_BATCH) {
@@ -1672,21 +1691,150 @@ impl Download {
         Ok(Some(out))
     }
 
+    #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+    async fn fetch_full_web_sounds(
+        &self,
+        index: &serde_json::Value,
+        run: u32,
+    ) -> Result<Option<crate::audio::store::Sounds>, Failure> {
+        use crate::audio::full;
+
+        let Some(defs_text) = fetch_sound_defs(index, &|| self.sounds_stopped(run)).await? else {
+            return Ok(None);
+        };
+        let defs = crate::audio::defs::Defs::parse(&defs_text)
+            .map_err(|e| Failure::new(SOUNDS_PARSE, e))?;
+        let wanted = sound_files(index, &defs);
+        let total = listed_size(&wanted);
+        let files = wanted
+            .iter()
+            .map(|(key, hash, _)| (key.clone(), hash.clone()))
+            .collect();
+
+        let held = full::begin()
+            .await
+            .map_err(|e| Failure::new(SOUNDS_NOT_KEPT, e))?;
+        if self.sounds_stopped(run) {
+            return Ok(None);
+        }
+        let (here, rest): (Vec<Listed>, Vec<Listed>) = wanted
+            .into_iter()
+            .partition(|(_, hash, _)| held.contains(hash));
+        self.sound_done.store(listed_size(&here), Ordering::Relaxed);
+        self.sound_total.store(total, Ordering::Relaxed);
+        log_info!(
+            "assets",
+            "full sound set: {} events, {} files, {total} bytes, {} files already stored",
+            defs.len(),
+            here.len() + rest.len(),
+            here.len()
+        );
+
+        let (large, small): (Vec<Listed>, Vec<Listed>) = rest
+            .into_iter()
+            .partition(|(_, _, size)| *size > SOUND_ALONE);
+        let stored = std::cell::Cell::new(0u64);
+        let large: Vec<&[Listed]> = large.chunks(1).collect();
+        if !self
+            .store_sounds(&sound_batches(&small), SMALL_LANES, run, &stored)
+            .await?
+            || !self.store_sounds(&large, LARGE_LANES, run, &stored).await?
+        {
+            return Ok(None);
+        }
+        log_info!(
+            "assets",
+            "full sound set: {} bytes stored this run",
+            stored.get()
+        );
+        full::finish(defs_text, files)
+            .await
+            .map(Some)
+            .map_err(|e| Failure::new(SOUNDS_NOT_KEPT, e))
+    }
+
+    #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+    async fn store_sounds(
+        &self,
+        batches: &[&[Listed]],
+        lanes: usize,
+        run: u32,
+        stored: &std::cell::Cell<u64>,
+    ) -> Result<bool, Failure> {
+        use std::task::Poll;
+
+        let next = std::cell::Cell::new(0);
+        let mut lanes: Vec<_> = (0..lanes)
+            .map(|_| Box::pin(self.sound_lane(batches, &next, run, stored)))
+            .collect();
+        let mut whole = true;
+        std::future::poll_fn(|cx| {
+            let mut at = 0;
+            while at < lanes.len() {
+                match lanes[at].as_mut().poll(cx) {
+                    Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                    Poll::Ready(Ok(done)) => {
+                        whole &= done;
+                        drop(lanes.swap_remove(at));
+                    }
+                    Poll::Pending => at += 1,
+                }
+            }
+            if lanes.is_empty() {
+                Poll::Ready(Ok(whole))
+            } else {
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    #[cfg(all(feature = "audio", target_arch = "wasm32"))]
+    async fn sound_lane(
+        &self,
+        batches: &[&[Listed]],
+        next: &std::cell::Cell<usize>,
+        run: u32,
+        stored: &std::cell::Cell<u64>,
+    ) -> Result<bool, Failure> {
+        let stopped = || self.sounds_stopped(run);
+        while let Some(batch) = batches.get(next.replace(next.get() + 1)) {
+            let mut arrived = std::collections::HashMap::new();
+            if batch.len() > 1 {
+                match fetch_zip(batch, &stopped).await? {
+                    Some(files) => arrived = files,
+                    None => return Ok(false),
+                }
+            }
+            for (_, hash, _) in *batch {
+                let bytes = match arrived.remove(hash) {
+                    Some(bytes) => bytes,
+                    None => match get_object(hash, &stopped).await? {
+                        Some(bytes) => bytes,
+                        None => return Ok(false),
+                    },
+                };
+                let size = crate::audio::full::put(hash, &bytes)
+                    .await
+                    .map_err(|e| Failure::new(SOUNDS_NOT_KEPT, e))?;
+                if stopped() {
+                    return Ok(false);
+                }
+                stored.set(stored.get() + size);
+                self.sound_done
+                    .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+            }
+        }
+        Ok(true)
+    }
+
     #[cfg(target_arch = "wasm32")]
     async fn repair_web_objects(
         &'static self,
         version: &str,
         missing: u8,
     ) -> Result<bool, Failure> {
-        self.done.store(0, Ordering::Relaxed);
-        self.total.store(0, Ordering::Relaxed);
-        self.set(Stage::Asking);
-        let manifest = get_json(VERSION_MANIFEST).await?;
-        let meta = get_json(&pick_version(&manifest, version)?).await?;
-        let index_url = meta["assetIndex"]["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_INDEX))?;
-        let index = get_json(index_url).await?;
+        let index = asset_index(version).await?;
         let Some(objects) = self
             .fetch_objects(&index, |key| object_wanted(missing, key))
             .await?
@@ -1698,44 +1846,21 @@ impl Download {
         }
 
         let mut entries = transfer::current_entries();
-        for (key, bytes) in objects {
-            match entries.iter().position(|(k, _)| *k == key) {
-                Some(at) => entries[at].1 = bytes,
-                None => entries.push((key, bytes)),
-            }
-        }
-        store::save_version(version, &pack(entries)).map_err(|e| Failure::new(CANNOT_WRITE, e))?;
-        if let Err(e) = call_page("keepStoredAssets") {
-            log_warn!("assets", "{e}; the assets last until the tab closes");
-        }
-        MISSING.store(0, Ordering::Relaxed);
+        fold(&mut entries, objects);
+        store_and_keep(version, entries, "assets")?;
+        MISSING.fetch_and(!piece::OBJECTS, Ordering::Relaxed);
         RESTART_PENDING.store(true, Ordering::Relaxed);
         Ok(true)
     }
 
     #[cfg(all(singleplayer, target_arch = "wasm32"))]
     async fn repair_web_singleplayer(&'static self, version: &str) -> Result<bool, Failure> {
-        self.done.store(0, Ordering::Relaxed);
-        self.total.store(0, Ordering::Relaxed);
-        self.set(Stage::Asking);
-        let manifest = get_json(VERSION_MANIFEST).await?;
-        let meta = get_json(&pick_version(&manifest, version)?).await?;
-        let client = &meta["downloads"]["client"];
-        let url = client["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_LINK))?;
-        let sha1 = client["sha1"].as_str().unwrap_or("");
-        let size = client["size"].as_u64().unwrap_or(0);
-        self.total.store(size, Ordering::Relaxed);
-        let Some(jar) = self.fetch_jar(url, sha1, size).await? else {
+        let meta = version_meta(version).await?;
+        let Some(part) = self.jar_singleplayer(&meta).await? else {
             return Ok(false);
         };
-        let Some(collected) = self.collect(&jar, false, true)? else {
-            return Ok(false);
-        };
-        drop(jar);
         let mut entries = transfer::current_entries();
-        fold(&mut entries, collected.singleplayer);
+        fold(&mut entries, part);
         store::save_version(version, &pack(entries)).map_err(|e| Failure::new(CANNOT_WRITE, e))?;
         if call_page("keepStoredAssetsAndReload").is_err() {
             if let Err(e) = call_page("keepStoredAssets") {
@@ -1751,16 +1876,17 @@ impl Download {
     async fn repair_web_sounds(&'static self, version: &str) -> Result<bool, Failure> {
         use crate::audio::store as sounds_store;
 
-        self.set(Stage::Asking);
-        let manifest = get_json(VERSION_MANIFEST).await?;
-        let meta = get_json(&pick_version(&manifest, version)?).await?;
-        let index_url = meta["assetIndex"]["url"]
-            .as_str()
-            .ok_or_else(|| Failure::plain(NO_INDEX))?;
-        let index = get_json(index_url).await?;
+        let index = asset_index(version).await?;
         self.set(Stage::Sounds);
-        let Some(sounds) = self.web_sound_run(&index).await? else {
-            return Ok(!self.cancelled());
+        let run = self.sound_run.load(Ordering::Relaxed);
+        let sounds = match self.web_sound_run(&index, run).await? {
+            Some(WebSoundSet::Small(sounds)) => sounds,
+            Some(WebSoundSet::Full(set)) => {
+                MISSING.store(0, Ordering::Relaxed);
+                crate::audio::adopt(set);
+                return Ok(true);
+            }
+            None => return Ok(!self.cancelled()),
         };
 
         let mut entries = transfer::current_entries();
@@ -1768,10 +1894,7 @@ impl Download {
             key.as_str() != sounds_store::DEFS_KEY && !key.starts_with(sounds_store::PREFIX)
         });
         entries.extend(sounds.iter().cloned());
-        store::save_version(version, &pack(entries)).map_err(|e| Failure::new(CANNOT_WRITE, e))?;
-        if let Err(e) = call_page("keepStoredAssets") {
-            log_warn!("assets", "{e}; the sounds last until the tab closes");
-        }
+        store_and_keep(version, entries, "sounds")?;
         MISSING.store(0, Ordering::Relaxed);
         if let Some(sounds) = sounds_store::Sounds::from_entries(sounds) {
             crate::audio::adopt(sounds);
@@ -1782,6 +1905,35 @@ impl Download {
 
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 const SOUND_BATCH: usize = 50;
+
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+const ZIP_BYTES: u64 = 1024 * 1024;
+
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+const SOUND_ALONE: u64 = 512 * 1024;
+
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+const SMALL_LANES: usize = 4;
+
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+const LARGE_LANES: usize = if cfg!(feature = "mobile_ui") { 1 } else { 2 };
+
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+fn sound_batches(list: &[Listed]) -> Vec<&[Listed]> {
+    let mut out = Vec::new();
+    let (mut start, mut bytes) = (0usize, 0u64);
+    for (at, (_, _, size)) in list.iter().enumerate() {
+        if at > start && (at - start == SOUND_BATCH || bytes + size > ZIP_BYTES) {
+            out.push(&list[start..at]);
+            (start, bytes) = (at, 0);
+        }
+        bytes += size;
+    }
+    if start < list.len() {
+        out.push(&list[start..]);
+    }
+    out
+}
 
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 async fn fetch_zip(
@@ -1823,8 +1975,8 @@ async fn fetch_zip(
     Ok(Some(out))
 }
 
-#[cfg(feature = "audio")]
-fn index_object(index: &serde_json::Value, name: &str) -> Option<(String, u64)> {
+#[cfg(feature = "asset_download")]
+pub(super) fn index_object(index: &serde_json::Value, name: &str) -> Option<(String, u64)> {
     let info = &index["objects"][name];
     let hash = info["hash"].as_str().filter(|h| h.len() >= 2)?.to_owned();
     Some((hash, info["size"].as_u64().unwrap_or(0)))
@@ -1884,12 +2036,9 @@ fn listed_objects(
 }
 
 fn expected_objects(id: &str) -> u8 {
-    let mut wanted = 0;
-    if CAN_FETCH_OBJECTS {
-        wanted |= piece::PANORAMA;
-        if cfg!(feature = "full_font") {
-            wanted |= piece::UNIFONT;
-        }
+    let mut wanted = piece::PANORAMA;
+    if cfg!(feature = "full_font") {
+        wanted |= piece::UNIFONT;
     }
     let held = store::index_keys(id).map_or(0, |keys| objects_hold(|key| keys.contains(key)));
     if wanted & !held == 0 { 0 } else { wanted }
@@ -1917,8 +2066,34 @@ pub(super) async fn get_object(
     Ok(Some(bytes))
 }
 
+#[cfg(feature = "asset_download")]
+pub(super) async fn get_whole_object(hash: &str) -> Result<Vec<u8>, Failure> {
+    get_object(hash, &|| false)
+        .await?
+        .ok_or_else(|| Failure::plain("The download was interrupted"))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn store_and_keep(
+    version: &str,
+    entries: Vec<(String, Vec<u8>)>,
+    what: &str,
+) -> Result<(), Failure> {
+    store::save_version(version, &pack(entries)).map_err(|e| Failure::new(CANNOT_WRITE, e))?;
+    if let Err(e) = call_page("keepStoredAssets") {
+        log_warn!("assets", "{e}; the {what} last until the tab closes");
+    }
+    Ok(())
+}
+
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
-type WebSoundResult = Result<Option<Vec<(String, Vec<u8>)>>, Failure>;
+type WebSoundResult = Result<Option<WebSoundSet>, Failure>;
+
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+enum WebSoundSet {
+    Small(Vec<(String, Vec<u8>)>),
+    Full(crate::audio::store::Sounds),
+}
 
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 struct WebSounds {
@@ -1942,8 +2117,9 @@ impl WebSounds {
         }
         let slot = std::rc::Rc::new(std::cell::RefCell::new(WebSlot::default()));
         let shared = slot.clone();
+        let run = dl.sound_run.load(Ordering::Relaxed);
         crate::platform::executor::spawn(async move {
-            let result = dl.web_sound_run(&index).await;
+            let result = dl.web_sound_run(&index, run).await;
             let waker = {
                 let mut slot = shared.borrow_mut();
                 slot.result = Some(result);
@@ -1985,6 +2161,8 @@ impl Drop for WebSounds {
     fn drop(&mut self) {
         if !self.finished && self.slot.borrow().result.is_none() {
             self.dl.skip_sounds();
+            self.dl.sound_run.fetch_add(1, Ordering::Relaxed);
+            self.dl.sound_active.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -2113,6 +2291,8 @@ const NO_SOUNDS_JSON: Key = Key::of("install.fail.no_sounds_json");
 const SOUNDS_NOT_TEXT: Key = Key::of("install.fail.sounds_not_text");
 #[cfg(feature = "audio")]
 const SOUNDS_PARSE: Key = Key::of("install.fail.sounds_parse");
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+const SOUNDS_NOT_KEPT: Key = Key::of("install.fail.sounds_not_kept");
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 const SOUND_FETCH: Key = Key::of("install.fail.sound_fetch");
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
@@ -2203,7 +2383,37 @@ fn fallback_url(_: &str) -> Option<String> {
     None
 }
 
-pub(super) fn pick_version(manifest: &serde_json::Value, version: &str) -> Result<String, Failure> {
+async fn version_meta(version: &str) -> Result<serde_json::Value, Failure> {
+    let manifest = get_json(VERSION_MANIFEST).await?;
+    let url = pick_version(&manifest, version)?;
+    get_json(&url).await
+}
+
+fn index_url(meta: &serde_json::Value) -> Result<&str, Failure> {
+    meta["assetIndex"]["url"]
+        .as_str()
+        .ok_or_else(|| Failure::plain(NO_INDEX))
+}
+
+#[cfg(any(feature = "asset_download", target_arch = "wasm32"))]
+pub(super) async fn asset_index(version: &str) -> Result<serde_json::Value, Failure> {
+    let meta = version_meta(version).await?;
+    get_json(index_url(&meta)?).await
+}
+
+fn client_jar(meta: &serde_json::Value) -> Result<(&str, &str, u64), Failure> {
+    let client = &meta["downloads"]["client"];
+    let url = client["url"]
+        .as_str()
+        .ok_or_else(|| Failure::plain(NO_LINK))?;
+    Ok((
+        url,
+        client["sha1"].as_str().unwrap_or(""),
+        client["size"].as_u64().unwrap_or(0),
+    ))
+}
+
+fn pick_version(manifest: &serde_json::Value, version: &str) -> Result<String, Failure> {
     manifest["versions"]
         .as_array()
         .ok_or_else(|| Failure::plain(UNREADABLE))?
@@ -2291,7 +2501,7 @@ mod tests {
         assert!(kept("assets/minecraft/textures/block/stone.png"));
         assert!(!kept("assets/minecraft/textures_extra/block/stone.png"));
         assert!(!kept("data/minecraft/timeline_extra/day.json"));
-        assert!(!kept("assets/minecraft/post_effect/blur.json"));
+        assert!(!kept("assets/minecraft/shaders/core/gui.fsh"));
     }
 
     #[test]

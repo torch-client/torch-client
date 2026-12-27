@@ -1,7 +1,6 @@
 #![allow(clippy::approx_constant)]
 
 use crate::entities::geom::{BakedModel, Grow, LayerDef, MeshDef, PartPose, PartState};
-use crate::entities::models::aquatic::scaling;
 use crate::entities::state::EntityState;
 
 pub fn cod_layer() -> LayerDef {
@@ -116,11 +115,11 @@ pub fn salmon_layer() -> LayerDef {
 }
 
 pub fn salmon_small_layer() -> LayerDef {
-    LayerDef::create(scaling(salmon_mesh(), 0.5), 32, 32)
+    LayerDef::create(salmon_mesh().scaling(0.5), 32, 32)
 }
 
 pub fn salmon_large_layer() -> LayerDef {
-    LayerDef::create(scaling(salmon_mesh(), 1.5), 32, 32)
+    LayerDef::create(salmon_mesh().scaling(1.5), 32, 32)
 }
 
 pub fn salmon_setup(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {

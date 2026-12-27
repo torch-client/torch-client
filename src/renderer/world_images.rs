@@ -8,7 +8,8 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use super::entity_material::{
-    ALPHA_CUTOUT, EntityMaterial, LightMode, Lit, NoPackShadow, diffuse_lights,
+    ALPHA_CUTOUT, EntityLook, EntityMaterial, EntityMesh, LightMode, Lit, NoPackShadow,
+    diffuse_lights,
 };
 use super::lightmap::{self, CellLight};
 use super::origin::RenderOrigin;
@@ -259,8 +260,8 @@ pub(super) fn update_world_images(
             };
             #[allow(unused_mut, reason = "the shadow opt-out is builtin_shaders only")]
             let mut e = commands.spawn((
-                Mesh3d(mesh),
-                MeshMaterial3d(material.clone()),
+                EntityMesh(mesh),
+                EntityLook(material.clone()),
                 at,
                 Visibility::Visible,
                 NoPackShadow,

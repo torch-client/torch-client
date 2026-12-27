@@ -18,16 +18,26 @@ pub(crate) fn extract_entity_draws(
     meshes: Extract<
         Query<(
             Entity,
-            &Mesh3d,
-            &MeshMaterial3d<crate::renderer::entity_material::EntityMaterial>,
+            &crate::renderer::entity_material::EntityMesh,
+            &crate::renderer::entity_material::EntityLook,
+            &DrawOrder,
             &GlobalTransform,
             &ViewVisibility,
             &InheritedVisibility,
             Option<&bevy::camera::visibility::RenderLayers>,
             Has<crate::blockentities::BeRigNode>,
-            Has<crate::util::particles::ParticleBatch>,
             Has<crate::renderer::entity_material::NoPackShadow>,
         )>,
+    >,
+    particles: Extract<
+        Query<
+            (
+                &crate::renderer::scene_layer::SceneLayer,
+                &GlobalTransform,
+                &ViewVisibility,
+            ),
+            With<crate::util::particles::ParticleBatch>,
+        >,
     >,
     materials: Extract<Res<Assets<crate::renderer::entity_material::EntityMaterial>>>,
     rigs: Extract<Option<Res<crate::entities::EntityRigs>>>,
@@ -100,33 +110,22 @@ pub(crate) fn extract_entity_draws(
             .unwrap_or(-1)
     };
     let world = bevy::camera::visibility::RenderLayers::default();
-    for (
-        entity,
-        mesh,
-        material,
-        transform,
-        visible,
-        inherited,
-        layers,
-        block,
-        particle,
-        no_shadow,
-    ) in &meshes
+    for (entity, mesh, material, &layer, transform, visible, inherited, layers, block, no_shadow) in
+        &meshes
     {
         if layers.is_some_and(|l| !l.intersects(&world)) {
             continue;
         }
-        let kind = match (block, particle) {
-            (true, _) => EntityKind::Block,
-            (_, true) => EntityKind::Particle,
-            _ => EntityKind::Entity,
+        let kind = if block {
+            EntityKind::Block
+        } else {
+            EntityKind::Entity
         };
         let local = local_root.filter(|root| kind == EntityKind::Entity && under(entity, *root));
         let casts = caster_pass.is_some()
             && !no_shadow
             && match kind {
                 EntityKind::Block => casters.block_entities,
-                EntityKind::Particle => false,
                 _ => casters.entities || local.is_some(),
             }
             && match local {
@@ -179,15 +178,12 @@ pub(crate) fn extract_entity_draws(
             item_id: 0,
             stage: drawn_as.render_stage(),
             order: 0,
+            layer,
             relative: false,
             flags: if [LightMode::Flat as u32, LightMode::Emissive as u32]
                 .contains(&material.params.mode)
             {
                 ENTITY_SHADE_IN_ALPHA
-            } else {
-                0
-            } | if material.lightmap.is_some() {
-                ENTITY_LIGHT_IN_NORMAL
             } else {
                 0
             },
@@ -203,6 +199,39 @@ pub(crate) fn extract_entity_draws(
             frame.entity_draws.push(EntityDraw { pass, ..draw });
         }
     }
+
+    for (layer, transform, visible) in &particles {
+        let (Some(mesh), true) = (&layer.mesh, visible.get()) else {
+            continue;
+        };
+        let blend =
+            layer.kind == crate::renderer::scene_layer::LayerKind::Particles { translucent: true };
+        let drawn_as = if blend {
+            EntityKind::Particle.translucent()
+        } else {
+            EntityKind::Particle
+        };
+        let Some(pass) = pass_of(drawn_as) else {
+            continue;
+        };
+        frame.entity_draws.push(EntityDraw {
+            mesh: mesh.id(),
+            texture: layer.textures[0].as_ref().map(Handle::id),
+            model: transform.to_matrix(),
+            tint: Vec4::ONE,
+            light: Vec2::splat(240.0),
+            blend,
+            pass,
+            overlay: Vec4::ZERO,
+            entity_id: -1,
+            item_id: 0,
+            stage: drawn_as.render_stage(),
+            order: 0,
+            layer: DrawOrder::default(),
+            relative: false,
+            flags: ENTITY_LIGHT_IN_NORMAL,
+        });
+    }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -210,8 +239,7 @@ pub(crate) fn extract_standard_draws(
     sky: Extract<
         Query<(
             &crate::renderer::sky::SkyPart,
-            &Mesh3d,
-            &MeshMaterial3d<crate::renderer::sky::BackdropMaterial>,
+            &crate::renderer::scene_layer::SceneLayer,
             &GlobalTransform,
             &ViewVisibility,
         )>,
@@ -220,8 +248,7 @@ pub(crate) fn extract_standard_draws(
     clouds: Extract<
         Query<
             (
-                &Mesh3d,
-                &MeshMaterial3d<StandardMaterial>,
+                &crate::renderer::scene_layer::SceneLayer,
                 &GlobalTransform,
                 &ViewVisibility,
             ),
@@ -229,18 +256,19 @@ pub(crate) fn extract_standard_draws(
         >,
     >,
     hand: Extract<
-        Query<(
-            &Mesh3d,
-            &MeshMaterial3d<crate::renderer::hand::HandMaterial>,
-            &GlobalTransform,
-            &ViewVisibility,
-        )>,
+        Query<
+            (
+                &crate::renderer::scene_layer::SceneLayer,
+                &GlobalTransform,
+                &ViewVisibility,
+            ),
+            With<crate::renderer::hand::HandPiece>,
+        >,
     >,
     overlays: Extract<
         Query<
             (
-                &Mesh3d,
-                &MeshMaterial3d<StandardMaterial>,
+                &crate::renderer::scene_layer::SceneLayer,
                 &GlobalTransform,
                 &ViewVisibility,
                 Has<crate::renderer::overlays::BreakOverlayMarker>,
@@ -251,11 +279,9 @@ pub(crate) fn extract_standard_draws(
             )>,
         >,
     >,
-    materials: Extract<Res<Assets<StandardMaterial>>>,
-    sky_materials: Extract<Res<Assets<crate::renderer::sky::BackdropMaterial>>>,
-    hand_materials: Extract<Res<Assets<crate::renderer::hand::HandMaterial>>>,
     mut packs: EntityPacks,
 ) {
+    use crate::renderer::scene_layer::{LayerKind, SceneLayer};
     use crate::renderer::sky::SkyPart;
     use crate::shaderpack::features::render_stage;
     let Some(EntityOwner {
@@ -268,9 +294,10 @@ pub(crate) fn extract_standard_draws(
         return;
     };
     let has = |kind: EntityKind| programs.has(kind);
+    let layer_tint = |layer: &SceneLayer| Color::LinearRgba(LinearRgba::from_vec4(layer.params[0]));
     let mut push = |kind: EntityKind,
-                    mesh: &Mesh3d,
-                    material: &StandardMaterial,
+                    mesh: AssetId<Mesh>,
+                    (texture, color): (Option<AssetId<Image>>, Color),
                     model: Mat4,
                     relative: bool,
                     stage: i32,
@@ -283,13 +310,13 @@ pub(crate) fn extract_standard_draws(
             (Vec2::splat(240.0), 0)
         };
         frame.entity_draws.push(EntityDraw {
-            mesh: mesh.0.id(),
-            texture: material.base_color_texture.as_ref().map(|t| t.id()),
+            mesh,
+            texture,
             model,
             tint: if kind.is_hand() || kind == EntityKind::DamagedBlock {
                 Vec4::ONE
             } else {
-                Vec4::from_array(material.base_color.to_srgba().to_f32_array())
+                Vec4::from_array(color.to_srgba().to_f32_array())
             },
             light,
             blend: second,
@@ -299,6 +326,7 @@ pub(crate) fn extract_standard_draws(
             item_id,
             stage,
             order,
+            layer: DrawOrder::default(),
             relative,
             flags,
         });
@@ -310,7 +338,7 @@ pub(crate) fn extract_standard_draws(
         let (scale, _, translation) = root.to_scale_rotation_translation();
         let local = Mat4::from_scale(scale.recip()) * Mat4::from_translation(-translation);
         let parts = programs.sky_parts;
-        for (part, mesh, material, transform, visible) in &sky {
+        for (part, layer, transform, visible) in &sky {
             let (kind, stage, order, wanted) = match part {
                 SkyPart::SkyDisc => (EntityKind::SkyBasic, "SKY", 0, parts.sky),
                 SkyPart::SunriseFan => (EntityKind::SkyBasic, "SUNSET", 1, parts.sunrise),
@@ -324,15 +352,17 @@ pub(crate) fn extract_standard_draws(
             if !visible.get() || !wanted || !has(kind) {
                 continue;
             }
-            let Some(material) = sky_materials.get(&material.0).map(|m| &m.base) else {
-                continue;
-            };
-            let second = material.alpha_mode == AlphaMode::Add;
+            let Some(mesh) = &layer.mesh else { continue };
+            let look = (
+                layer.textures[0].as_ref().map(Handle::id),
+                layer_tint(layer),
+            );
+            let second = matches!(layer.kind, LayerKind::Sky { additive: true, .. });
             let flags = sky_part_id(*part) << SKY_PART_SHIFT;
             push(
                 kind,
-                mesh,
-                material,
+                mesh.id(),
+                look,
                 local * transform.to_matrix(),
                 true,
                 render_stage(stage),
@@ -344,18 +374,15 @@ pub(crate) fn extract_standard_draws(
     }
 
     if has(EntityKind::Clouds) {
-        for (mesh, material, transform, visible) in &clouds {
-            if !visible.get() {
-                continue;
-            }
-            let Some(material) = materials.get(&material.0) else {
+        for (layer, transform, visible) in &clouds {
+            let Some(mesh) = layer.mesh.as_ref().filter(|_| visible.get()) else {
                 continue;
             };
-            let fast = material.cull_mode.is_none();
+            let fast = layer.kind == LayerKind::Clouds { culled: false };
             push(
                 EntityKind::Clouds,
-                mesh,
-                material,
+                mesh.id(),
+                (None, layer_tint(layer)),
                 transform.to_matrix(),
                 false,
                 EntityKind::Clouds.render_stage(),
@@ -366,7 +393,7 @@ pub(crate) fn extract_standard_draws(
         }
     }
 
-    for (mesh, material, transform, visible, cracks) in &overlays {
+    for (layer, transform, visible, cracks) in &overlays {
         let kind = if cracks {
             EntityKind::DamagedBlock
         } else {
@@ -375,13 +402,15 @@ pub(crate) fn extract_standard_draws(
         if !visible.get() || !has(kind) {
             continue;
         }
-        let Some(material) = materials.get(&material.0) else {
-            continue;
-        };
+        let Some(mesh) = &layer.mesh else { continue };
+        let look = (
+            layer.textures[0].as_ref().map(Handle::id),
+            layer_tint(layer),
+        );
         push(
             kind,
-            mesh,
-            material,
+            mesh.id(),
+            look,
             transform.to_matrix(),
             false,
             kind.render_stage(),
@@ -391,16 +420,14 @@ pub(crate) fn extract_standard_draws(
         );
     }
 
-    if EntityKind::ALL.iter().any(|k| k.is_hand() && has(*k)) {
-        for (mesh, material, transform, visible) in &hand {
-            if !visible.get() {
-                continue;
-            }
-            let Some(material) = hand_materials.get(&material.0).map(|m| &m.base) else {
+    if programs.draws_hand() {
+        for (layer, transform, visible) in &hand {
+            let (Some(mesh), true, LayerKind::Hand { step, blended, .. }) =
+                (&layer.mesh, visible.get(), layer.kind)
+            else {
                 continue;
             };
-            let translucent = blended(material.alpha_mode);
-            let kind = if translucent && has(EntityKind::HandWater) {
+            let kind = if blended && has(EntityKind::HandWater) {
                 EntityKind::HandWater
             } else {
                 EntityKind::Hand
@@ -408,15 +435,16 @@ pub(crate) fn extract_standard_draws(
             if !has(kind) {
                 continue;
             }
+            let look = (layer.textures[0].as_ref().map(Handle::id), Color::WHITE);
             push(
                 kind,
-                mesh,
-                material,
+                mesh.id(),
+                look,
                 transform.to_matrix(),
                 true,
                 kind.render_stage(),
-                0,
-                translucent,
+                step,
+                blended,
                 0,
             );
         }

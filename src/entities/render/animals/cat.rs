@@ -7,6 +7,7 @@ use crate::entities::registry::Registry;
 use crate::entities::render::{add_adult_and_baby, aged_texture};
 use crate::entities::state::EntityState;
 use crate::entities::{RenderSpec, RootPose, default_root};
+use crate::items::model::path_or;
 use crate::util::mth;
 
 use super::dye;
@@ -66,10 +67,7 @@ fn root(st: &EntityState) -> RootPose {
 }
 
 fn texture(st: &EntityState) -> TexturePath {
-    let variant = match &st.extras.variant {
-        Some(id) => id.rsplit(':').next().unwrap_or("tabby"),
-        None => "tabby",
-    };
+    let variant = path_or(st.extras.variant.as_deref(), "tabby");
     if let Some(entry) = crate::util::variants::cat(variant) {
         return entry.texture(st.extras.is_baby).into();
     }

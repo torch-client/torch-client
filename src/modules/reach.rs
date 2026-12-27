@@ -16,10 +16,10 @@ fn reroll() {
     let chance = s.num(setting::CHANCE);
     let hit = chance >= 100.0 || super::roll(0.0, 100.0) < chance;
     let (entity, block) = if hit {
-        let (lo, hi) = s.range(setting::ENTITY);
-        let entity = super::roll(lo, hi);
-        let (lo, hi) = s.range(setting::BLOCK);
-        (entity, super::roll(lo, hi))
+        (
+            super::roll_range(s.range(setting::ENTITY)),
+            super::roll_range(s.range(setting::BLOCK)),
+        )
     } else {
         (0.0, 0.0)
     };

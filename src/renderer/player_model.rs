@@ -7,20 +7,20 @@ use bevy::prelude::*;
 
 use super::anim::{AnimSample, ArmPose, Armor, HeldItem};
 use super::entity_material::{
-    ALPHA_CUTOUT, EntityMaterial, HIDDEN_CUTOFF, LightMode, Lit, diffuse_lights,
+    ALPHA_CUTOUT, EntityLook, EntityMaterial, EntityMesh, HIDDEN_CUTOFF, LightMode, Lit,
+    diffuse_lights,
 };
 use super::item_assets::{ItemAssets, ItemUse, Owner};
 use crate::entities::geom::{self, PartState};
-use crate::entities::models::humanoid::armor as armor_mesh;
 use crate::entities::models::humanoid::humanoid;
 use crate::entities::render::held;
-use crate::entities::render::humanoid::armor as armor_tex;
+use crate::entities::render::humanoid::armor::{self as armor_tex, Look};
 use crate::items::mesh::Transform as ItemTransform;
 use crate::items::model::DisplayContext;
 
 use crate::util::mth::{DEG_TO_RAD, lerp};
 
-mod avatar_layers;
+pub(crate) mod avatar_layers;
 
 const FLIP_DEGREES: f32 = 90.0;
 
@@ -149,8 +149,7 @@ fn wing_parts(s: &AnimSample) -> [PartState; 2] {
     [part(5.0, left), part(-5.0, right)]
 }
 
-#[cfg(feature = "skins")]
-fn cape_rotation(cape: [f32; 3]) -> Quat {
+pub(crate) fn cape_rotation(cape: [f32; 3]) -> Quat {
     let [flap, lean, lean2] = cape;
     Quat::from_rotation_y(PI)
         * Quat::from_rotation_y(-PI)
@@ -165,7 +164,13 @@ pub struct AvatarRoot {
     pub world_offset: Vec3,
 }
 
+const CROUCH_RENDER_OFFSET_Y: f32 = -2.0 / 16.0;
+
 pub fn root_pose(s: &AnimSample, scale: f32) -> AvatarRoot {
+    root_pose_in(s, scale, true)
+}
+
+fn root_pose_in(s: &AnimSample, scale: f32, in_water: bool) -> AvatarRoot {
     let (pitch, _) = s.render_rot();
     let living = crate::entities::living_rotations(
         &crate::entities::RotationState {
@@ -197,17 +202,23 @@ pub fn root_pose(s: &AnimSample, scale: f32) -> AvatarRoot {
             after_body *= Quat::from_rotation_y(y_rot);
         }
     } else if s.swim_amount > 0.0 {
-        after_body *= Quat::from_rotation_x(lerp(s.swim_amount, 0.0, -90.0 - pitch).to_radians());
+        let flat = if in_water { -90.0 - pitch } else { -90.0 };
+        after_body *= Quat::from_rotation_x(lerp(s.swim_amount, 0.0, flat).to_radians());
         if s.visually_swimming {
             offset = Vec3::new(0.0, -1.0, 0.3);
         }
     }
     offset += after_body.inverse() * living.extra_offset;
 
+    let mut world_offset = living.world_offset;
+    if s.crouching {
+        world_offset.y += scale * CROUCH_RENDER_OFFSET_Y;
+    }
+
     AvatarRoot {
         rotation: living.rotation * after_body,
         model_offset: offset,
-        world_offset: living.world_offset,
+        world_offset,
     }
 }
 
@@ -352,9 +363,14 @@ pub(crate) fn spear_item_pose(s: &SpearState, right: bool) -> Mat4 {
     m
 }
 
+fn eye_item_pose(head_x_rot: f32) -> Mat4 {
+    Mat4::from_rotation_x(head_x_rot.clamp(-PI / 6.0, FRAC_PI_2) - head_x_rot)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum ItemSlot {
     Hand { left: bool },
+    Eye { left: bool },
     Head,
 }
 
@@ -362,13 +378,26 @@ impl ItemSlot {
     fn context(self) -> DisplayContext {
         match self {
             ItemSlot::Hand { left } => held_context(left),
-            ItemSlot::Head => DisplayContext::Head,
+            ItemSlot::Eye { .. } | ItemSlot::Head => DisplayContext::Head,
         }
     }
 
     fn transform(self, display: &ItemTransform, pose: Mat4, skull: bool) -> Transform {
         match self {
             ItemSlot::Hand { left } => held_item_transform(display, left, pose),
+            ItemSlot::Eye { left } => {
+                let side = if left { -2.5 } else { 2.5 };
+                Transform::from_matrix(
+                    Mat4::from_scale(Vec3::splat(MODEL_UNITS_PER_BLOCK))
+                        * pose
+                        * crate::entities::head_item_pose(
+                            crate::entities::HeadTransforms::DEFAULT,
+                            false,
+                        )
+                        * Mat4::from_translation(Vec3::new(side / 16.0, -0.0625, 0.0))
+                        * crate::entities::item_display_transform(display).to_matrix(),
+                )
+            }
             ItemSlot::Head => {
                 let local = if skull {
                     crate::entities::SKULL_ITEM_UNDO
@@ -397,7 +426,10 @@ fn held_context(left_hand: bool) -> DisplayContext {
 }
 
 #[cfg(feature = "skins")]
-fn head_skin(item: &HeldItem, items: &mut ItemCtx) -> Option<Handle<Image>> {
+fn head_skin(item: &HeldItem, worn: bool, items: &mut ItemCtx) -> Option<Handle<Image>> {
+    if !worn && item.model.is_some() {
+        return None;
+    }
     let skin = item.profile_skin.as_ref()?;
     items
         .skins
@@ -406,7 +438,7 @@ fn head_skin(item: &HeldItem, items: &mut ItemCtx) -> Option<Handle<Image>> {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct PartDef {
-    name: &'static str,
+    pub(crate) name: &'static str,
     pub(crate) tex: [f32; 2],
     pub(crate) origin: [f32; 3],
     pub(crate) size: [f32; 3],
@@ -475,15 +507,7 @@ fn box_mesh(def: &PartDef) -> Mesh {
 }
 
 fn box_mesh_on(sheet: [f32; 2], def: &PartDef) -> Mesh {
-    super::skin::box_mesh(
-        sheet,
-        def.tex,
-        def.origin,
-        def.size,
-        def.grow,
-        1.0,
-        Some([1.0; 4]),
-    )
+    super::skin::box_mesh(sheet, def.tex, def.origin, def.size, def.grow, 1.0)
 }
 
 #[cfg(feature = "skins")]
@@ -501,12 +525,7 @@ fn slim_meshes(wide: &[Handle<Mesh>], meshes: &mut Assets<Mesh>) -> Vec<Handle<M
     slim
 }
 
-pub(crate) const ARMOR_LAYERS: [fn() -> geom::LayerDef; 4] = [
-    armor_mesh::humanoid_helmet,
-    armor_mesh::humanoid_chestplate,
-    armor_mesh::humanoid_leggings,
-    armor_mesh::humanoid_boots,
-];
+pub(crate) use crate::entities::render::humanoid::armor::HUMANOID as ARMOR_LAYERS;
 
 pub(crate) const ARMOR_PARTS: [(&str, usize); 7] = [
     ("head", 0),
@@ -554,8 +573,6 @@ fn part_in_model_units(baked: &geom::BakedModel, name: &str) -> Option<Mesh> {
     Some(mesh)
 }
 
-const LEGGINGS_SLOT: usize = 2;
-
 const CHEST_SLOT: usize = 1;
 
 const ARMOR_SLOT_NAMES: [&str; 4] = ["helmet", "chestplate", "leggings", "boots"];
@@ -580,14 +597,9 @@ fn bake_armor(layer: geom::LayerDef, meshes: &mut Assets<Mesh>) -> Vec<ArmorMesh
     out
 }
 
-pub(crate) fn armor_texture(slot: usize, item: &str) -> Option<String> {
-    if slot == LEGGINGS_SLOT {
-        armor_tex::has_layer(Some(item), armor_tex::LAYER_HUMANOID_LEGGINGS)
-            .then(|| armor_tex::leggings_layer_texture(Some(item)))
-    } else {
-        armor_tex::has_layer(Some(item), armor_tex::LAYER_HUMANOID)
-            .then(|| armor_tex::humanoid_texture(Some(item)))
-    }
+pub(crate) fn armor_texture(slot: usize, look: Look) -> Option<String> {
+    armor_tex::has_piece(slot, look)
+        .then(|| armor_tex::slot_texture(look, armor_tex::slot_layer_type(slot)))
 }
 
 #[derive(Resource)]
@@ -625,7 +637,7 @@ struct HeldItemNode {
     shown: HeldItem,
     #[cfg(feature = "skins")]
     skin_generation: u32,
-    branch: u32,
+    branch: u64,
     display: Option<ItemTransform>,
     pose: Mat4,
 }
@@ -645,11 +657,12 @@ struct ArmorSlotRig {
     material: Handle<EntityMaterial>,
     trim_boxes: Vec<Entity>,
     trim_material: Handle<EntityMaterial>,
-    worn: (Option<&'static str>, bool, Option<&'static str>),
+    worn: (Look, bool, Option<&'static str>, u32),
 }
 
 struct HeldRig {
     node: Entity,
+    slot: ItemSlot,
     material: Handle<EntityMaterial>,
 }
 
@@ -673,7 +686,7 @@ struct CapeRig {
 struct WingsRig {
     nodes: [Entity; 2],
     material: Handle<EntityMaterial>,
-    worn: Option<(Option<&'static str>, bool, u32)>,
+    worn: Option<(Look, bool, u32, u32)>,
 }
 
 struct Rig {
@@ -693,6 +706,8 @@ struct Rig {
     lighting: bool,
     body_draw: BodyDraw,
     glow: u32,
+    spectator: bool,
+    swam_in_water: bool,
     #[cfg(feature = "skins")]
     cape: CapeRig,
     wings: WingsRig,
@@ -807,12 +822,7 @@ fn setup_player_model(
         layers: avatar_layers::LayerAssets::new(&mut meshes),
     };
 
-    rigs.local = Some(spawn_rig(
-        &mut commands,
-        &assets,
-        &mut materials,
-        &mut meshes,
-    ));
+    rigs.local = Some(spawn_rig(&mut commands, &assets, &mut materials));
     commands.insert_resource(assets);
 }
 
@@ -820,7 +830,6 @@ fn spawn_rig(
     commands: &mut Commands,
     assets: &PlayerModelAssets,
     materials: &mut Assets<EntityMaterial>,
-    _meshes: &mut Assets<Mesh>,
 ) -> Rig {
     let lit = Lit::full_bright();
     let skin_material = |materials: &mut Assets<EntityMaterial>| {
@@ -864,8 +873,8 @@ fn spawn_rig(
     for (i, def) in parts.iter().enumerate() {
         let entity = commands
             .spawn((
-                Mesh3d(assets.meshes[i].clone()),
-                MeshMaterial3d(if def.parent.is_some() {
+                EntityMesh(assets.meshes[i].clone()),
+                EntityLook(if def.parent.is_some() {
                     overlay.clone()
                 } else {
                     base.clone()
@@ -888,8 +897,8 @@ fn spawn_rig(
         |part: usize, slot: ItemSlot, name: &'static str, material: &Handle<EntityMaterial>| {
             let entity = commands
                 .spawn((
-                    Mesh3d(assets.no_item.clone()),
-                    MeshMaterial3d(material.clone()),
+                    EntityMesh(assets.no_item.clone()),
+                    EntityLook(material.clone()),
                     Transform::default(),
                     Visibility::Hidden,
                     HeldItemNode {
@@ -907,6 +916,7 @@ fn spawn_rig(
             commands.entity(entities[part]).add_child(entity);
             HeldRig {
                 node: entity,
+                slot,
                 material: material.clone(),
             }
         };
@@ -934,7 +944,7 @@ fn spawn_rig(
     ));
     let skull_node = commands
         .spawn((
-            MeshMaterial3d(skull_material.clone()),
+            EntityLook(skull_material.clone()),
             Transform::default(),
             Visibility::Hidden,
             bevy::camera::primitives::Aabb::from_min_max(Vec3::splat(-32.0), Vec3::splat(32.0)),
@@ -962,8 +972,8 @@ fn spawn_rig(
     let cape = {
         let entity = commands
             .spawn((
-                Mesh3d(assets.cape.clone()),
-                MeshMaterial3d(cape_material.clone()),
+                EntityMesh(assets.cape.clone()),
+                EntityLook(cape_material.clone()),
                 Transform::from_translation(Vec3::from(CAPE.pivot)),
                 Visibility::Hidden,
                 RigPart,
@@ -987,8 +997,8 @@ fn spawn_rig(
     let wings = [0usize, 1].map(|i| {
         let entity = commands
             .spawn((
-                Mesh3d(assets.wings[i].clone()),
-                MeshMaterial3d(wings_material.clone()),
+                EntityMesh(assets.wings[i].clone()),
+                EntityLook(wings_material.clone()),
                 Transform::default(),
                 Visibility::Hidden,
                 RigPart,
@@ -1022,8 +1032,8 @@ fn spawn_rig(
             .map(|piece| {
                 let entity = commands
                     .spawn((
-                        Mesh3d(piece.mesh.clone()),
-                        MeshMaterial3d(material.clone()),
+                        EntityMesh(piece.mesh.clone()),
+                        EntityLook(material.clone()),
                         Transform::default(),
                         Visibility::Hidden,
                         RigArmor,
@@ -1040,7 +1050,7 @@ fn spawn_rig(
         material: armor_materials[slot].clone(),
         trim_boxes: spawn_boxes(slot, &trim_materials[slot]),
         trim_material: trim_materials[slot].clone(),
-        worn: (None, false, None),
+        worn: (Look::default(), false, None, 0),
     });
 
     let posed_parts: [Entity; 6] = std::array::from_fn(|i| entities[i]);
@@ -1085,6 +1095,8 @@ fn spawn_rig(
         lighting: super::lighting_enabled(),
         body_draw: BodyDraw::Shown,
         glow: 0,
+        spectator: false,
+        swam_in_water: true,
         #[cfg(feature = "skins")]
         cape,
         wings: WingsRig {
@@ -1132,7 +1144,7 @@ type HeldQuery<'w, 's> = Query<
     (
         &'static mut Transform,
         &'static mut Visibility,
-        &'static mut Mesh3d,
+        &'static mut EntityMesh,
         &'static mut HeldItemNode,
     ),
     (Without<RigRoot>, Without<RigFlip>, Without<RigPart>),
@@ -1157,7 +1169,7 @@ type RigQueries<'w, 's> = (
 type LayerQuery<'w, 's> = Query<
     'w,
     's,
-    (&'static mut Visibility, Option<&'static mut Mesh3d>),
+    (&'static mut Visibility, Option<&'static mut EntityMesh>),
     (
         With<RigPart>,
         Without<RigArmor>,
@@ -1303,12 +1315,8 @@ fn sync_player_models(
         let slot = match free.pop() {
             Some(i) => i,
             None => {
-                rigs.entries.push(spawn_rig(
-                    &mut commands,
-                    &assets,
-                    items.entity_materials,
-                    items.meshes,
-                ));
+                rigs.entries
+                    .push(spawn_rig(&mut commands, &assets, items.entity_materials));
                 taken.push(false);
                 rigs.entries.len() - 1
             }
@@ -1429,6 +1437,7 @@ fn sync_player_models(
 
 fn update_held_item(
     entity: Entity,
+    slot: ItemSlot,
     item: &HeldItem,
     use_: ItemUse,
     pose: Mat4,
@@ -1438,7 +1447,7 @@ fn update_held_item(
         (
             &mut Transform,
             &mut Visibility,
-            &mut Mesh3d,
+            &mut EntityMesh,
             &mut HeldItemNode,
         ),
         (Without<RigRoot>, Without<RigFlip>, Without<RigPart>),
@@ -1447,10 +1456,15 @@ fn update_held_item(
     let Ok((mut transform, mut vis, mut mesh, mut node)) = query.get_mut(entity) else {
         return;
     };
+    if node.slot != slot {
+        node.slot = slot;
+        node.branch = u64::MAX;
+    }
     let skull = node.slot == ItemSlot::Head && crate::entities::is_skull(item.id);
     let context = node.slot.context();
     let slot = context.name();
-    let branch = items.assets.branch(item.id, slot, use_);
+    let model = if skull { item.id } else { item.model_id() };
+    let branch = items.assets.branch(model, slot, use_);
     if node.branch == branch
         && node.shown.same_model(item)
         && node.shown.profile_skin == item.profile_skin
@@ -1467,7 +1481,7 @@ fn update_held_item(
             && node.skin_generation != items.skins.generation()
         {
             node.skin_generation = items.skins.generation();
-            if let Some(skin) = head_skin(&node.shown, items)
+            if let Some(skin) = head_skin(&node.shown, skull, items)
                 && let Some(mut material) = items.entity_materials.get_mut(material)
                 && material.texture.as_ref() != Some(&skin)
             {
@@ -1479,7 +1493,11 @@ fn update_held_item(
     node.shown = item.clone();
     node.branch = branch;
     node.pose = pose;
-    let key = item.model_key();
+    let key = if skull {
+        std::borrow::Cow::Borrowed(item.id)
+    } else {
+        item.model_key()
+    };
     let gpu = items
         .assets
         .get(&key, slot, use_, items.meshes, items.images)
@@ -1493,7 +1511,7 @@ fn update_held_item(
             #[cfg(feature = "skins")]
             let texture = {
                 node.skin_generation = items.skins.generation();
-                head_skin(item, items).unwrap_or(gpu.texture)
+                head_skin(item, skull, items).unwrap_or(gpu.texture)
             };
             #[cfg(not(feature = "skins"))]
             let texture = gpu.texture;
@@ -1516,24 +1534,22 @@ fn update_wings(
     items: &mut ItemCtx,
     layers: &mut LayerQuery<'_, '_>,
 ) {
-    let chest = armor.items[CHEST_SLOT];
+    let chest = armor.looks[CHEST_SLOT];
     let glint = armor.foil[CHEST_SLOT] && items.armor_glint.is_some();
     #[cfg(feature = "skins")]
     let generation = items.skins.generation();
     #[cfg(not(feature = "skins"))]
     let generation = 0;
-    if rig.wings.worn == Some((chest, glint, generation)) {
+    let seen = Some((chest, glint, generation, super::reload::generation()));
+    if rig.wings.worn == seen {
         return;
     }
-    rig.wings.worn = Some((chest, glint, generation));
+    rig.wings.worn = seen;
 
-    let worn = crate::entities::render::humanoid::armor::has_layer(
-        chest,
-        crate::entities::render::humanoid::armor::LAYER_WINGS,
-    );
+    let worn = armor_tex::has_layer(chest, armor_tex::LAYER_WINGS);
     let texture = worn.then(|| {
         #[cfg(feature = "skins")]
-        {
+        if armor_tex::takes_player_texture(chest) {
             let own = rig
                 .worn
                 .refs
@@ -1549,10 +1565,7 @@ fn update_wings(
                 return own;
             }
         }
-        let path = crate::entities::render::humanoid::armor::slot_texture(
-            chest,
-            crate::entities::render::humanoid::armor::LAYER_WINGS,
-        );
+        let path = armor_tex::slot_texture(chest, armor_tex::LAYER_WINGS);
         items.entity_images.get(&path, items.images)
     });
     let texture = texture.flatten();
@@ -1561,11 +1574,7 @@ fn update_wings(
         material.texture = texture.clone();
         material.set_glint(super::glint::armor_scale(glint), items.armor_glint.clone());
     }
-    let shown = if texture.is_some() {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
+    let shown = crate::entities::shown(texture.is_some());
     for entity in rig.wings.nodes {
         if let Ok((mut vis, _)) = layers.get_mut(entity) {
             *vis = shown;
@@ -1574,20 +1583,14 @@ fn update_wings(
 
     #[cfg(feature = "skins")]
     {
-        use crate::entities::render::humanoid::armor;
-
-        let over_chestplate = armor::has_layer(chest, armor::LAYER_HUMANOID);
+        let over_chestplate = armor_tex::has_layer(chest, armor_tex::LAYER_HUMANOID);
         rig.cape.offset = if over_chestplate {
             Vec3::new(0.0, -0.053_125 * 16.0, 0.068_75 * 16.0)
         } else {
             Vec3::ZERO
         };
         if let Ok((mut vis, _)) = layers.get_mut(rig.cape.node) {
-            *vis = if rig.cape.ready && !worn {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
+            *vis = crate::entities::shown(rig.cape.ready && !worn);
         }
     }
 }
@@ -1644,11 +1647,7 @@ fn update_skin(
 
     for (entity, bit) in rig.overlays.iter().zip(OVERLAY_BITS) {
         if let Ok((mut vis, _)) = layers.get_mut(*entity) {
-            *vis = if skin.parts & (1 << bit) != 0 {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
+            *vis = crate::entities::shown(skin.parts & (1 << bit) != 0);
         }
     }
 
@@ -1734,21 +1733,18 @@ pub(crate) struct Body {
     pub(crate) draw: BodyDraw,
     scale: f32,
     outline: u32,
+    spectator: bool,
+    in_water: bool,
 }
 
 impl Body {
     pub(crate) fn of(body: &crate::session::PlayerBody, viewer: crate::session::Gamemode) -> Body {
-        let draw = if !body.invisible {
-            BodyDraw::Shown
-        } else if body.hidden_to(viewer) {
-            BodyDraw::Hidden
-        } else {
-            BodyDraw::Ghost
-        };
         Body {
-            draw,
+            draw: BodyDraw::of(body.invisible, body.hidden_to(viewer)),
             scale: body.scale,
             outline: body.outline,
+            spectator: body.spectator,
+            in_water: body.in_water,
         }
     }
 }
@@ -1758,6 +1754,16 @@ pub(crate) enum BodyDraw {
     Shown,
     Ghost,
     Hidden,
+}
+
+impl BodyDraw {
+    pub(crate) fn of(invisible: bool, hidden: bool) -> BodyDraw {
+        match (invisible, hidden) {
+            (false, _) => BodyDraw::Shown,
+            (true, true) => BodyDraw::Hidden,
+            (true, false) => BodyDraw::Ghost,
+        }
+    }
 }
 
 pub(crate) const GHOST_ALPHA: f32 = 38.0 / 255.0;
@@ -1808,7 +1814,10 @@ fn apply_rig(
     items: &mut ItemCtx,
     commands: &mut Commands,
 ) {
-    let root = root_pose(sample, body.scale);
+    if sample.visually_swimming {
+        rig.swam_in_water = body.in_water;
+    }
+    let root = root_pose_in(sample, body.scale, rig.swam_in_water);
     let Ok((mut transform, mut vis)) = queries.0.get_mut(rig.root) else {
         return;
     };
@@ -1841,6 +1850,15 @@ fn apply_rig(
         }
     }
 
+    if rig.spectator != body.spectator {
+        rig.spectator = body.spectator;
+        for entity in &rig.parts[PART_HEAD + 1..] {
+            if let Ok((mut vis, _)) = queries.5.get_mut(*entity) {
+                *vis = crate::entities::shown(!body.spectator);
+            }
+        }
+    }
+
     for (entity, part) in rig.wings.nodes.iter().zip(pose.wings.iter()) {
         if let Ok(mut transform) = queries.2.get_mut(*entity) {
             *transform = model_transform(part);
@@ -1869,8 +1887,9 @@ fn apply_rig(
             .assets
             .fishing_cast(entity_id, sample.main_hand.id, left == sample.main_arm_left)
     });
-    let use_of = |item: &HeldItem, left: bool| ItemUse {
+    let use_of = |item, left: bool| ItemUse {
         owner: Some(owner),
+        selected: owner.local && left == sample.main_arm_left,
         fishing_cast: fishing_cast[usize::from(left)],
         ..ItemUse::of(
             item,
@@ -1878,34 +1897,74 @@ fn apply_rig(
             sample.ticks_using_item,
         )
     };
+    let raised = sample.attack_time < 1.0e-5 && !body.spectator;
+    let slot_of = |left: bool, arm_pose: ArmPose| {
+        if raised && arm_pose == ArmPose::Spyglass {
+            ItemSlot::Eye { left }
+        } else {
+            ItemSlot::Hand { left }
+        }
+    };
+    let slots = [
+        slot_of(false, sample.right_arm_pose),
+        slot_of(true, sample.left_arm_pose),
+    ];
+    for ((held, slot), arm) in rig
+        .held
+        .iter_mut()
+        .zip(slots)
+        .zip([PART_RIGHT_ARM, PART_LEFT_ARM])
+    {
+        if held.slot != slot {
+            held.slot = slot;
+            let part = if matches!(slot, ItemSlot::Eye { .. }) {
+                PART_HEAD
+            } else {
+                arm
+            };
+            commands.entity(rig.parts[part]).add_child(held.node);
+        }
+    }
+    let item_pose = |slot: ItemSlot, right: bool| match slot {
+        ItemSlot::Eye { .. } => eye_item_pose(pose.head.x_rot),
+        _ => spear_item_pose(&SpearState::of(sample), right),
+    };
     let [right_held, left_held] = &rig.held;
     update_held_item(
         right_held.node,
+        right_held.slot,
         right_item,
         use_of(right_item, false),
-        spear_item_pose(&SpearState::of(sample), true),
+        item_pose(right_held.slot, true),
         &right_held.material,
         items,
         &mut queries.3,
     );
     update_held_item(
         left_held.node,
+        left_held.slot,
         left_item,
         use_of(left_item, true),
-        spear_item_pose(&SpearState::of(sample), false),
+        item_pose(left_held.slot, false),
         &left_held.material,
         items,
         &mut queries.3,
     );
 
     let empty = HeldItem::default();
-    let head = if held::head_item_drawn(sample.head.id) {
-        &sample.head
+    let (head_stack, armor) = if body.spectator {
+        (&empty, Armor::default())
+    } else {
+        (&sample.head, sample.armor)
+    };
+    let head = if held::head_item_drawn(head_stack.id, armor.looks[0]) {
+        head_stack
     } else {
         &empty
     };
     update_held_item(
         rig.head_item.node,
+        rig.head_item.slot,
         head,
         ItemUse {
             owner: Some(owner),
@@ -1918,28 +1977,33 @@ fn apply_rig(
     );
     update_worn_skull(
         &mut rig.skull,
-        sample.head.id,
+        head_stack.id,
         sample.walk_pos,
         items,
         &mut queries.5,
         commands,
     );
 
-    update_armor(rig, &sample.armor, items, &mut queries.4);
-    update_wings(rig, &sample.armor, items, &mut queries.5);
+    update_armor(rig, &armor, items, &mut queries.4);
+    update_wings(rig, &armor, items, &mut queries.5);
 
     #[cfg(feature = "skins")]
     let slim = rig.worn.slim();
     #[cfg(not(feature = "skins"))]
     let slim = false;
     let invisible = body.draw != BodyDraw::Shown;
+    let worn_lit = Lit {
+        overlay_alpha: 1.0,
+        ..lit
+    };
     avatar_layers::update(
         &mut rig.layers,
         &rig.parts,
         sample,
         slim,
         invisible,
-        lit,
+        body.spectator,
+        worn_lit,
         items,
         &mut queries.5,
         commands,
@@ -1952,7 +2016,8 @@ fn apply_rig(
         let cape = Some(&rig.cape.material);
         #[cfg(not(feature = "skins"))]
         let cape = None;
-        let cardinal = [&rig.base, &rig.overlay, &rig.wings.material]
+        let skin = [&rig.base, &rig.overlay].map(|handle| (handle, lit, LightMode::Cardinal));
+        let cardinal = [&rig.wings.material]
             .into_iter()
             .chain(cape)
             .chain([&rig.skull.material])
@@ -1961,14 +2026,14 @@ fn apply_rig(
                     .iter()
                     .flat_map(|slot| [&slot.material, &slot.trim_material]),
             )
-            .map(|handle| (handle, LightMode::Cardinal));
+            .map(|handle| (handle, worn_lit, LightMode::Cardinal));
         let flat = rig
             .held
             .iter()
             .map(|held| &held.material)
             .chain([&rig.head_item.material])
-            .map(|handle| (handle, LightMode::Flat));
-        for (handle, mode) in cardinal.chain(flat) {
+            .map(|handle| (handle, worn_lit, LightMode::Flat));
+        for (handle, lit, mode) in skin.into_iter().chain(cardinal).chain(flat) {
             crate::entities::relight_unlit(items.entity_materials, handle, lit, mode);
         }
         rig.lit = lit;
@@ -1986,16 +2051,18 @@ fn update_armor(
         (With<RigArmor>, Without<RigRoot>, Without<HeldItemNode>),
     >,
 ) {
+    let generation = super::reload::generation();
     for (index, slot) in rig.armor.iter_mut().enumerate() {
-        let item = armor.items[index];
+        let look = armor.looks[index];
         let glint = armor.foil[index] && items.armor_glint.is_some();
         let trim = armor.trim[index];
-        if slot.worn == (item, glint, trim) {
+        let worn = (look, glint, trim, generation);
+        if slot.worn == worn {
             continue;
         }
-        slot.worn = (item, glint, trim);
+        slot.worn = worn;
 
-        let texture = match item.and_then(|item| armor_texture(index, item)) {
+        let texture = match armor_texture(index, look) {
             Some(path) => items.entity_images.get(&path, items.images),
             None => None,
         };
@@ -2015,17 +2082,14 @@ fn update_armor(
         };
         if let Some(mut material) = items.entity_materials.get_mut(&slot.trim_material) {
             material.texture = trim_texture.clone();
+            material.set_glint(super::glint::armor_scale(glint), items.armor_glint.clone());
         }
-        let shown_if = |texture: &Option<Handle<Image>>| {
-            if texture.is_some() {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            }
-        };
         let sets = [
-            (&slot.boxes, shown_if(&texture)),
-            (&slot.trim_boxes, shown_if(&trim_texture)),
+            (&slot.boxes, crate::entities::shown(texture.is_some())),
+            (
+                &slot.trim_boxes,
+                crate::entities::shown(trim_texture.is_some()),
+            ),
         ];
         for (boxes, shown) in sets {
             for entity in boxes {
@@ -2433,5 +2497,44 @@ mod tests {
             root_pose(&unknown_orientation, 1.0).world_offset,
             Vec3::ZERO
         );
+    }
+
+    #[test]
+    fn crouching_lowers_the_model_by_two_units() {
+        let crouched = AnimSample {
+            crouching: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            root_pose(&crouched, 1.0).world_offset,
+            Vec3::new(0.0, -0.125, 0.0)
+        );
+        assert_eq!(
+            root_pose(&crouched, 2.0).world_offset,
+            Vec3::new(0.0, -0.25, 0.0)
+        );
+    }
+
+    #[test]
+    fn only_a_swimmer_follows_its_pitch() {
+        let level = AnimSample {
+            swim_amount: 1.0,
+            visually_swimming: true,
+            ..Default::default()
+        };
+        let pitched = AnimSample {
+            pitch: 40.0,
+            ..level.clone()
+        };
+        let turn = |s: &AnimSample, in_water: bool| root_pose_in(s, 1.0, in_water).rotation;
+        assert_eq!(turn(&pitched, false), turn(&level, false));
+        assert!(!turn(&pitched, true).abs_diff_eq(turn(&level, true), 1e-2));
+    }
+
+    #[test]
+    fn a_raised_spyglass_stops_at_thirty_degrees_up() {
+        assert_eq!(eye_item_pose(0.5), Mat4::IDENTITY);
+        let up = eye_item_pose(-FRAC_PI_2);
+        assert!(up.abs_diff_eq(Mat4::from_rotation_x(FRAC_PI_2 - PI / 6.0), 1e-6));
     }
 }

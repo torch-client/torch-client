@@ -1,4 +1,4 @@
-use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 
 use super::humanoid::{self, BabyTransform, DEG_TO_RAD};
@@ -37,12 +37,11 @@ pub fn armor_stand_mesh() -> MeshDef {
         [-2.0, -2.0, -1.0, 2.0, 12.0, 2.0],
         PartPose::offset(-5.0, 2.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_arm",
-        CubeList::new()
-            .tex_offs(32, 16)
-            .mirror()
-            .add_box(0.0, -2.0, -1.0, 2.0, 12.0, 2.0),
+        (32, 16),
+        [0.0, -2.0, -1.0, 2.0, 12.0, 2.0],
+        Grow::NONE,
         PartPose::offset(5.0, 2.0, 0.0),
     );
     root.part(
@@ -51,12 +50,11 @@ pub fn armor_stand_mesh() -> MeshDef {
         [-1.0, 0.0, -1.0, 2.0, 11.0, 2.0],
         PartPose::offset(-1.9, 12.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(40, 16)
-            .mirror()
-            .add_box(-1.0, 0.0, -1.0, 2.0, 11.0, 2.0),
+        (40, 16),
+        [-1.0, 0.0, -1.0, 2.0, 11.0, 2.0],
+        Grow::NONE,
         PartPose::offset(1.9, 12.0, 0.0),
     );
     root.part(
@@ -117,11 +115,7 @@ pub fn armor_setup_anim(model: &BakedModel, parts: &mut [PartState], st: &Entity
         ("right_leg", pose[5]),
     ] {
         let id = model.id(name);
-        parts[id].set_rotation(
-            DEG_TO_RAD * angles[0],
-            DEG_TO_RAD * angles[1],
-            DEG_TO_RAD * angles[2],
-        );
+        parts[id].set_rotation(angles[0], angles[1], angles[2]);
     }
 }
 
@@ -143,10 +137,6 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
     let body = st.extras.stand_pose[1];
     for name in ["right_body_stick", "left_body_stick", "shoulder_stick"] {
         let id = model.id(name);
-        parts[id].set_rotation(
-            DEG_TO_RAD * body[0],
-            DEG_TO_RAD * body[1],
-            DEG_TO_RAD * body[2],
-        );
+        parts[id].set_rotation(body[0], body[1], body[2]);
     }
 }

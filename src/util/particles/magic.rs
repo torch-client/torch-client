@@ -1,6 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
 
+use crate::util::mth::lerp_int;
 use azalea_inventory::components::{FireworkExplosion, FireworkExplosionShape as Shape};
 
 pub(super) fn recipe(
@@ -98,10 +99,6 @@ fn ominous_spawning(atlas: &Atlas, arg: Vec3, rng: &mut JavaRandom) -> Option<Re
     r.light = Light::Block;
     r.behavior = Some(&FLY_STRAIGHT);
     Some(r)
-}
-
-fn lerp_int(alpha: f32, p0: i32, p1: i32) -> i32 {
-    p0 + (alpha * (p1 - p0) as f32).floor() as i32
 }
 
 fn fly_straight_tick(p: &mut Particle, _ctx: &mut TickCtx<'_>) {

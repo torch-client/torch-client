@@ -62,7 +62,7 @@ pub mod coords {
     }
 }
 
-const OFFSETS: [(i32, i32, i32); 6] = [
+pub(super) const OFFSETS: [(i32, i32, i32); 6] = [
     (0, -1, 0),
     (0, 1, 0),
     (0, 0, -1),
@@ -71,12 +71,12 @@ const OFFSETS: [(i32, i32, i32); 6] = [
     (1, 0, 0),
 ];
 
-const DOWN: usize = Direction::Down.index();
-const UP: usize = Direction::Up.index();
-const NORTH: usize = Direction::North.index();
-const SOUTH: usize = Direction::South.index();
-const WEST: usize = Direction::West.index();
-const EAST: usize = Direction::East.index();
+pub(super) const DOWN: usize = Direction::Down.index();
+pub(super) const UP: usize = Direction::Up.index();
+pub(super) const NORTH: usize = Direction::North.index();
+pub(super) const SOUTH: usize = Direction::South.index();
+pub(super) const WEST: usize = Direction::West.index();
+pub(super) const EAST: usize = Direction::East.index();
 
 const S_DOWN: usize = 0;
 const S_UP: usize = 1;
@@ -400,11 +400,19 @@ impl QuadLight {
 
 #[inline]
 pub fn light_coords(occ: &Occupancy, x: i32, y: i32, z: i32) -> u32 {
-    if occ.is_emissive(x, y, z) {
+    flat_light_coords(occ, (x, y, z), (x, y, z))
+}
+
+#[inline]
+pub fn flat_light_coords(occ: &Occupancy, state: (i32, i32, i32), pos: (i32, i32, i32)) -> u32 {
+    if occ.is_emissive(state.0, state.1, state.2) {
         return coords::FULL_BRIGHT;
     }
-    let packed = coords::pack(occ.block_light(x, y, z), occ.sky_light(x, y, z));
-    let emission = occ.emission(x, y, z);
+    let packed = coords::pack(
+        occ.block_light(pos.0, pos.1, pos.2),
+        occ.sky_light(pos.0, pos.1, pos.2),
+    );
+    let emission = occ.emission(state.0, state.1, state.2);
     if coords::block(packed) < emission as u32 {
         coords::with_block(packed, emission)
     } else {

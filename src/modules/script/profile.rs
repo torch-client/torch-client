@@ -1,5 +1,4 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Condvar, OnceLock};
@@ -8,10 +7,8 @@ use std::time::Duration;
 use mlua::{Lua, Table};
 
 use super::api::Ctx;
-use super::game::{self, parse_uuid};
-use super::perm;
-
-const SPACING: Duration = Duration::from_millis(500);
+use super::game::{self, game_fn, parse_uuid};
+use super::{nbt, perm};
 
 const BACKOFF: Duration = Duration::from_secs(30);
 
@@ -48,13 +45,10 @@ static QUEUE: Mutex<VecDeque<Request>> = Mutex::new(VecDeque::new());
 #[cfg(not(target_arch = "wasm32"))]
 static WAKE: Condvar = Condvar::new();
 
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-
 static CACHE: Mutex<Option<HashMap<u128, Answer>>> = Mutex::new(None);
 
 pub(super) fn forget_requests() {
     QUEUE.lock().unwrap_or_else(PoisonError::into_inner).clear();
-    GENERATION.fetch_add(1, Relaxed);
 }
 
 fn cached(uuid: u128) -> Option<Answer> {
@@ -79,7 +73,7 @@ fn ask(uuid: u128, owner: usize) -> bool {
     q.push_back(Request {
         uuid,
         owner,
-        generation: GENERATION.load(Relaxed),
+        generation: nbt::generation(),
     });
     drop(q);
     start();
@@ -102,7 +96,8 @@ fn start() {
 
 #[cfg(target_arch = "wasm32")]
 fn start() {
-    static DRAINING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static DRAINING: AtomicBool = AtomicBool::new(false);
     if DRAINING.swap(true, Relaxed) {
         return;
     }
@@ -119,10 +114,13 @@ fn start() {
             let answer = match cached(req.uuid) {
                 Some(a) => a,
                 None => {
-                    let (answer, wait) =
+                    crate::util::mojang::wait_turn().await;
+                    let (answer, limited) =
                         answer_of(crate::platform::http::get_status(&url(req.uuid)).await);
                     remember(req.uuid, &answer);
-                    crate::platform::time::sleep(wait).await;
+                    if limited {
+                        crate::platform::time::sleep(BACKOFF).await;
+                    }
                     answer
                 }
             };
@@ -146,10 +144,13 @@ fn worker() {
         let answer = match cached(req.uuid) {
             Some(a) => a,
             None => {
-                let (answer, wait) =
+                crate::util::mojang::wait_turn();
+                let (answer, limited) =
                     answer_of(crate::platform::http::get_status_blocking(&url(req.uuid)));
                 remember(req.uuid, &answer);
-                std::thread::sleep(wait);
+                if limited {
+                    std::thread::sleep(BACKOFF);
+                }
                 answer
             }
         };
@@ -168,7 +169,7 @@ fn remember(uuid: u128, answer: &Answer) {
 }
 
 fn deliver(req: Request, answer: Answer) {
-    if req.generation == GENERATION.load(Relaxed) {
+    if req.generation == nbt::generation() {
         game::push(game::Pending::Profile {
             owner: req.owner,
             uuid: req.uuid,
@@ -184,45 +185,33 @@ fn url(uuid: u128) -> String {
     )
 }
 
-fn answer_of(response: Result<(u16, Vec<u8>), String>) -> (Answer, Duration) {
-    match response {
+fn answer_of(response: Result<(u16, Vec<u8>), String>) -> (Answer, bool) {
+    let limited = matches!(response, Ok((429, _)));
+    let answer = match response {
         Ok((200, body)) => {
             let name = serde_json::from_slice::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string));
             match name {
-                Some(name) => (Answer::Found(name), SPACING),
-                None => (
-                    Answer::Failed("Mojang's answer had no name".into()),
-                    SPACING,
-                ),
+                Some(name) => Answer::Found(name),
+                None => Answer::Failed("Mojang's answer had no name".into()),
             }
         }
-        Ok((204 | 404, _)) => (Answer::Missing, SPACING),
-        Ok((429, _)) => (
-            Answer::Failed("rate limited by Mojang; try again later".into()),
-            BACKOFF,
-        ),
-        Ok((status, _)) => (
-            Answer::Failed(format!("Mojang answered HTTP {status}")),
-            SPACING,
-        ),
-        Err(e) => (Answer::Failed(e), SPACING),
-    }
+        Ok((204 | 404, _)) => Answer::Missing,
+        Ok((429, _)) => Answer::Failed("rate limited by Mojang; try again later".into()),
+        Ok((status, _)) => Answer::Failed(format!("Mojang answered HTTP {status}")),
+        Err(e) => Answer::Failed(e),
+    };
+    (answer, limited)
 }
 
 pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
-    let c = ctx.clone();
     t.raw_set(
         "lookup",
-        lua.create_function(move |_, id: String| {
+        game_fn(lua, ctx, "torch.profile.lookup", |_, ctx, id: String| {
             let what = "torch.profile.lookup";
-            c.at_load(what)?;
-            let (k, mod_id) = c.caller(what)?;
-            if !perm::declared(&c, perm::LOOKUP, mod_id) {
-                return Err(perm::undeclared(what, perm::LOOKUP));
-            }
+            let (k, mod_id) = perm::caller(ctx, perm::LOOKUP, what)?;
             let uuid = parse_uuid(&id, what)?;
             Ok(perm::granted(perm::LOOKUP, mod_id) && ask(uuid, k))
         })?,
@@ -238,13 +227,9 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             })
         })?,
     )?;
-    let c = ctx.clone();
     t.raw_set(
         "allowed",
-        lua.create_function(move |_, ()| {
-            let (_, mod_id) = c.caller("torch.profile.allowed")?;
-            Ok(perm::declared(&c, perm::LOOKUP, mod_id) && perm::granted(perm::LOOKUP, mod_id))
-        })?,
+        perm::allowed_fn(lua, ctx, perm::LOOKUP, "torch.profile.allowed")?,
     )?;
     t.set_readonly(true);
     Ok(t)

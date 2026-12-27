@@ -4,6 +4,8 @@ use azalea_protocol::packets::config::ClientboundConfigPacket;
 use azalea_protocol::packets::game::ClientboundGamePacket;
 use azalea_protocol::packets::login::ClientboundLoginPacket;
 
+use crate::util::wire::read_varint;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Phase {
     Login,
@@ -27,6 +29,8 @@ pub(crate) enum Class {
     Pass,
     Drop,
     Transient,
+    Chat,
+    Title,
     LoginFinished,
     FinishConfig,
     StartConfig,
@@ -193,9 +197,10 @@ fn game(name: &str) -> Class {
         | "debug_sample"
         | "game_test_highlight_pos"
         | "test_instance_block_status" => Class::Drop,
+        "system_chat" | "player_chat" | "disguised_chat" => Class::Chat,
+        "set_title_text" | "set_subtitle_text" | "set_action_bar_text" => Class::Title,
         "sound"
         | "sound_entity"
-        | "stop_sound"
         | "level_particles"
         | "level_event"
         | "animate"
@@ -207,30 +212,6 @@ fn game(name: &str) -> Class {
         | "take_item_entity"
         | "add_transient_block" => Class::Transient,
         _ => Class::Pass,
-    }
-}
-
-#[inline]
-pub(crate) fn read_varint(bytes: &[u8]) -> Option<(u32, usize)> {
-    let mut value = 0u32;
-    for (i, &b) in bytes.iter().take(5).enumerate() {
-        value |= u32::from(b & 0x7f) << (7 * i);
-        if b & 0x80 == 0 {
-            return Some((value, i + 1));
-        }
-    }
-    None
-}
-
-#[inline]
-pub(crate) fn write_varint(out: &mut Vec<u8>, mut value: u32) {
-    loop {
-        if value < 0x80 {
-            out.push(value as u8);
-            return;
-        }
-        out.push((value as u8 & 0x7f) | 0x80);
-        value >>= 7;
     }
 }
 

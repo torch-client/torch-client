@@ -117,13 +117,11 @@ pub fn baby_layer() -> LayerDef {
         [-1.0, -2.0, -4.0, 2.0, 2.0, 4.0],
         PartPose::offset_rotation(0.0, 0.0, 0.0, 0.7417649, 0.0, 0.0),
     );
-    head_group.child(
+    head_group.part_mirror(
         "right_ear",
-        CubeList::new()
-            .tex_offs(28, 8)
-            .mirror()
-            .add_box(-1.8, -2.0, 0.0, 2.0, 3.0, 0.0)
-            .mirror_if(false),
+        (28, 8),
+        [-1.8, -2.0, 0.0, 2.0, 3.0, 0.0],
+        Grow::NONE,
         PartPose::offset_rotation(-1.0, -2.0, -0.3, -0.4363, -0.1134, 0.0524),
     );
     head_group.part(
@@ -133,13 +131,11 @@ pub fn baby_layer() -> LayerDef {
         PartPose::offset_rotation(1.0, -2.0, -0.3, -0.4363, 0.1134, -0.0524),
     );
     let root = mesh.root();
-    root.child(
+    root.part_mirror(
         "right_hind_leg",
-        CubeList::new()
-            .tex_offs(20, 27)
-            .mirror()
-            .add_box(-1.0, 0.0, -1.0, 2.0, 2.0, 2.0)
-            .mirror_if(false),
+        (20, 27),
+        [-1.0, 0.0, -1.0, 2.0, 2.0, 2.0],
+        Grow::NONE,
         PartPose::offset(-1.5, 22.0, 2.5),
     );
     root.part(
@@ -154,13 +150,11 @@ pub fn baby_layer() -> LayerDef {
         [-1.0, 0.0, -1.0, 2.0, 2.0, 2.0],
         PartPose::offset(1.5, 22.0, -1.5),
     );
-    root.child(
+    root.part_mirror(
         "left_front_leg",
-        CubeList::new()
-            .tex_offs(24, 0)
-            .mirror()
-            .add_box(-1.0, 0.0, -1.0, 2.0, 2.0, 2.0)
-            .mirror_if(false),
+        (24, 0),
+        [-1.0, 0.0, -1.0, 2.0, 2.0, 2.0],
+        Grow::NONE,
         PartPose::offset(-1.5, 22.0, -1.5),
     );
     root.part_grow(

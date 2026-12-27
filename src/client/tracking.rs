@@ -1,3 +1,4 @@
+use crate::entities::render::humanoid::armor::Look;
 use crate::session::SideMutex;
 use crate::util::global;
 use std::sync::{Arc, atomic::AtomicU64};
@@ -46,7 +47,19 @@ global! {
 pub(crate) fn anim_states() -> SideMutex<HashMap<i32, HumanoidAnim>>
 }
 
+global! {
+pub(crate) fn local_swing() -> SideMutex<[crate::entities::living::SwingAnimation; 2]>
+}
+
 pub(crate) const LOCAL_ANIM_ID: i32 = -1;
+
+pub(crate) fn player_anim_key(id: i32) -> i32 {
+    if id == local_entity_id() {
+        LOCAL_ANIM_ID
+    } else {
+        id
+    }
+}
 
 global! {
 pub(crate) fn entity_anims() -> SideMutex<HashMap<i32, entities::feed::EntityAnim>>
@@ -57,12 +70,7 @@ pub(crate) fn on_living_anim(
     on_player: impl FnOnce(&mut HumanoidAnim),
     on_entity: impl FnOnce(&mut entities::feed::EntityAnim),
 ) {
-    let player = if id == local_entity_id() {
-        LOCAL_ANIM_ID
-    } else {
-        id
-    };
-    if let Some(anim) = anim_states().lock().unwrap().get_mut(&player) {
+    if let Some(anim) = anim_states().lock().unwrap().get_mut(&player_anim_key(id)) {
         on_player(anim);
     }
     if let Some(anim) = entity_anims().lock().unwrap().get_mut(&id) {
@@ -80,23 +88,19 @@ pub struct Equipment {
     pub chestplate: Option<&'static str>,
     pub leggings: Option<&'static str>,
     pub boots: Option<&'static str>,
+    pub armor_look: [Look; 4],
     pub armor_foil: [bool; 4],
     pub armor_trim: [Option<&'static str>; 4],
     pub worn: [crate::util::combat::Worn; 4],
     pub armor: Arc<[crate::session::SlotStack; 4]>,
     pub hands: Arc<[crate::session::SlotStack; 2]>,
     pub body_armor: Option<&'static str>,
+    pub body_look: Look,
     pub body_block: Option<u32>,
     pub saddle: Option<&'static str>,
     pub saddle_block: Option<u32>,
     #[cfg(feature = "world_download")]
     pub stacks: [azalea_inventory::ItemStack; 8],
-}
-
-impl Equipment {
-    pub fn helmet(&self) -> Option<&'static str> {
-        (!self.head.is_empty()).then_some(self.head.id)
-    }
 }
 
 global! {
@@ -221,10 +225,17 @@ pub(crate) fn attributes() -> SideMutex<HashMap<i32, EntityAttributes>>
 pub(crate) fn update_attributes(
     packet: &azalea_protocol::packets::game::c_update_attributes::ClientboundUpdateAttributes,
 ) {
-    let mut map = attributes().lock().unwrap();
-    let entry = map.entry(packet.entity_id.0).or_default();
-    for snapshot in &packet.values {
-        entry.replace(snapshot);
+    let mut max_health = false;
+    {
+        let mut map = attributes().lock().unwrap();
+        let entry = map.entry(packet.entity_id.0).or_default();
+        for snapshot in &packet.values {
+            max_health |= snapshot.attribute == Attr::MaxHealth;
+            entry.replace(snapshot);
+        }
+    }
+    if max_health {
+        mark_meta_dirty(packet.entity_id.0);
     }
 }
 
@@ -260,16 +271,28 @@ pub(crate) fn minecart_improvements() -> bool {
     MINECART_IMPROVEMENTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+pub(crate) static VANILLA_FEATURES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+pub(crate) fn items_enabled() -> bool {
+    VANILLA_FEATURES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static POST_EFFECTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+static POST_EFFECTS_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub(crate) fn set_post_effects(ids: Vec<String>) {
     *POST_EFFECTS.lock().unwrap() = ids;
+    POST_EFFECTS_VERSION.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
-#[allow(
-    dead_code,
-    reason = "read once server post effects are drawn; see docs/TODO.md"
-)]
+#[cfg(feature = "post_effects")]
+pub(crate) fn post_effects_version() -> u32 {
+    POST_EFFECTS_VERSION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[cfg(feature = "post_effects")]
 pub(crate) fn post_effects() -> Vec<String> {
     POST_EFFECTS.lock().unwrap().clone()
 }
@@ -422,6 +445,11 @@ pub(crate) fn reset_maps() {
 
 global! {
 pub(crate) fn on_grounds() -> SideMutex<HashMap<i32, bool>>
+}
+
+#[inline]
+pub(crate) fn set_on_ground(id: i32, on_ground: bool) {
+    on_grounds().lock().unwrap().insert(id, on_ground);
 }
 
 global! {
@@ -577,15 +605,99 @@ pub(crate) fn movers() -> SideMutex<HashMap<i32, Mover>>
 
 pub(crate) static MOVER_SWEEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-pub(crate) fn entity_added(id: i32, pos: azalea_core::position::Vec3) {
+pub(crate) fn entity_added(
+    id: i32,
+    kind: azalea_registry::builtin::EntityKind,
+    pos: azalea_core::position::Vec3,
+    y_rot: f32,
+    x_rot: f32,
+) {
+    let display = entities::feed::is_display(kind);
     movers().lock().unwrap().insert(
         id,
         Mover {
             codec: azalea::entity::vec_delta_codec::VecDeltaCodec::new(pos),
-            walk: None,
+            walk: display.then(|| {
+                crate::play::pick_box::Walk::new(
+                    crate::util::interp::Interpolation::linear(0),
+                    [pos.x, pos.y, pos.z],
+                    y_rot,
+                    x_rot,
+                )
+            }),
             seen: MOVER_SWEEP.load(std::sync::atomic::Ordering::Relaxed),
         },
     );
+    let mut displays = displays().lock().unwrap();
+    if display {
+        displays.insert(id, entities::display::Tracked::new(display_clock()));
+        drop(displays);
+        entity_anims().lock().unwrap().remove(&id);
+    } else {
+        displays.remove(&id);
+    }
+}
+
+global! {
+pub(crate) fn displays() -> SideMutex<HashMap<i32, entities::display::Tracked>>
+}
+
+static DISPLAY_CLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn display_clock() -> u32 {
+    DISPLAY_CLOCK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn tick_display_clock() {
+    DISPLAY_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn display_data(id: i32, items: &[azalea::entity::EntityDataItem]) -> bool {
+    let only_moves;
+    let length = {
+        let mut displays = displays().lock().unwrap();
+        let Some(display) = displays.get_mut(&id) else {
+            return false;
+        };
+        let length = display.data(items, display_clock());
+        only_moves =
+            display.anim().render_state(0.0).is_some() && entities::display::only_moves(items);
+        length
+    };
+    let Some(length) = length else {
+        return only_moves;
+    };
+    if let Some(walk) = movers()
+        .lock()
+        .unwrap()
+        .get_mut(&id)
+        .and_then(|mover| mover.walk.as_mut())
+    {
+        walk.pose().interp.set_interpolation_length(length);
+    }
+    if let Some(pose) = entity_anims()
+        .lock()
+        .unwrap()
+        .get_mut(&id)
+        .and_then(|anim| anim.pose())
+    {
+        pose.interp.set_interpolation_length(length);
+    }
+    only_moves
+}
+
+pub(crate) fn handler_for(
+    id: i32,
+    kind: azalea_registry::builtin::EntityKind,
+    is_living: bool,
+) -> Option<crate::util::interp::Interpolation> {
+    let mut handler = entities::feed::interpolation_for(kind, is_living)?;
+    if entities::feed::is_display(kind)
+        && let Some(display) = displays().lock().unwrap().get(&id)
+    {
+        handler.set_interpolation_length(display.pos_rot_duration());
+    }
+    Some(handler)
 }
 
 pub(crate) struct Pose<'a> {
@@ -593,7 +705,7 @@ pub(crate) struct Pose<'a> {
     pub pos: &'a mut [f64; 3],
     pub y_rot: &'a mut f32,
     pub x_rot: &'a mut f32,
-    pub old: Option<(&'a mut [f64; 3], &'a mut f32, &'a mut f32)>,
+    pub old: (&'a mut [f64; 3], &'a mut f32, &'a mut f32),
 }
 
 impl<'a> Pose<'a> {
@@ -616,8 +728,29 @@ impl<'a> Pose<'a> {
             pos,
             y_rot,
             x_rot,
-            old: Some((pos_old, y_rot_old, x_rot_old)),
+            old: (pos_old, y_rot_old, x_rot_old),
         })
+    }
+
+    fn interpolate_to(self, path: Option<&PositionPath>, rotation: Option<(f32, f32)>) {
+        let Pose {
+            interp,
+            pos,
+            y_rot,
+            x_rot,
+            old,
+        } = self;
+        let entity = crate::util::interp::Target {
+            pos: &mut *pos,
+            y_rot: &mut *y_rot,
+            x_rot: &mut *x_rot,
+        };
+        if interp.interpolate_to(entity, path, rotation) {
+            let (pos_old, y_old, x_old) = old;
+            *pos_old = *pos;
+            *y_old = *y_rot;
+            *x_old = *x_rot;
+        }
     }
 }
 
@@ -658,7 +791,7 @@ fn calculate_absolute(
 
 impl EntityMove<'_> {
     fn apply(&self, pose: Pose<'_>) {
-        use crate::util::interp::{Target, set_x_rot, set_y_rot};
+        use crate::util::interp::{set_x_rot, set_y_rot};
         let Pose {
             interp,
             pos,
@@ -667,9 +800,14 @@ impl EntityMove<'_> {
             old,
         } = pose;
         match *self {
-            EntityMove::Move { path, rotation } => {
-                interp.interpolate_to(Target { pos, y_rot, x_rot }, path, rotation)
+            EntityMove::Move { path, rotation } => Pose {
+                interp,
+                pos,
+                y_rot,
+                x_rot,
+                old,
             }
+            .interpolate_to(path, rotation),
             EntityMove::Sync {
                 path,
                 y_rot: new_y,
@@ -681,17 +819,19 @@ impl EntityMove<'_> {
                     *pos = end;
                     set_y_rot(y_rot, new_y);
                     set_x_rot(x_rot, new_x);
-                    if let Some((pos_old, y_old, x_old)) = old {
-                        *pos_old = end;
-                        *y_old = *y_rot;
-                        *x_old = *x_rot;
-                    }
+                    let (pos_old, y_old, x_old) = old;
+                    *pos_old = end;
+                    *y_old = *y_rot;
+                    *x_old = *x_rot;
                 } else {
-                    interp.interpolate_to(
-                        Target { pos, y_rot, x_rot },
-                        Some(path),
-                        Some((new_y, new_x)),
-                    );
+                    Pose {
+                        interp,
+                        pos,
+                        y_rot,
+                        x_rot,
+                        old,
+                    }
+                    .interpolate_to(Some(path), Some((new_y, new_x)));
                 }
             }
             EntityMove::Teleport { change, relative } => {
@@ -701,22 +841,24 @@ impl EntityMove<'_> {
                     *pos = new_pos;
                     set_y_rot(y_rot, new_y);
                     set_x_rot(x_rot, new_x);
-                    if let Some((pos_old, y_old, x_old)) = old {
-                        let (p, y, x) =
-                            calculate_absolute((*pos_old, *y_old, *x_old), change, relative);
-                        *pos_old = p;
-                        *y_old = y;
-                        *x_old = x;
-                    }
+                    let (pos_old, y_old, x_old) = old;
+                    let (p, y, x) =
+                        calculate_absolute((*pos_old, *y_old, *x_old), change, relative);
+                    *pos_old = p;
+                    *y_old = y;
+                    *x_old = x;
                 } else {
                     let path = PositionPath::Linear(azalea_core::position::Vec3::new(
                         new_pos[0], new_pos[1], new_pos[2],
                     ));
-                    interp.interpolate_to(
-                        Target { pos, y_rot, x_rot },
-                        Some(&path),
-                        Some((new_y, new_x)),
-                    );
+                    Pose {
+                        interp,
+                        pos,
+                        y_rot,
+                        x_rot,
+                        old,
+                    }
+                    .interpolate_to(Some(&path), Some((new_y, new_x)));
                 }
             }
         }

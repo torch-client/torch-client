@@ -1,10 +1,11 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use super::lighter::{self, QuadLight};
-use super::{AtlasGrid, BlockGeom, MeshTiles, Occupancy, RenderedBlock, SpriteTile};
+use super::{AtlasGrid, BiomeBlend, BlockGeom, MeshTiles, Occupancy, RenderedBlock, SpriteTile};
 use crate::blocks::rand::position_seed;
+use crate::util::biome_color::TintMap;
 use crate::util::javarandom::JavaRandom;
-use crate::util::mth::lerp;
+use crate::util::mth::{SRGB_BYTES, lerp};
 
 static SMOOTH_LIGHTING: AtomicBool = AtomicBool::new(true);
 
@@ -36,6 +37,51 @@ pub fn set_cutout_leaves(enabled: bool) {
     CUTOUT_LEAVES.store(enabled, Ordering::Relaxed);
 }
 
+static BIOME_BLEND: AtomicBool = AtomicBool::new(false);
+
+pub fn biome_blend_enabled() -> bool {
+    BIOME_BLEND.load(Ordering::Relaxed)
+}
+
+pub fn set_biome_blend(enabled: bool) {
+    BIOME_BLEND.store(enabled, Ordering::Relaxed);
+}
+
+#[inline]
+fn biome_ratio(
+    blend: &mut Option<&mut BiomeBlend>,
+    map: TintMap,
+    occ: &Occupancy,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> [f32; 3] {
+    if let Some(blend) = blend
+        && let Some(ratio) = blend.ratio(map, x, y, z)
+    {
+        return ratio;
+    }
+    map.ratio(occ.biome(x, y, z))
+}
+
+#[cfg(feature = "shader_support")]
+#[inline]
+fn biome_pack_colour(
+    blend: &mut Option<&mut BiomeBlend>,
+    map: TintMap,
+    occ: &Occupancy,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> [f32; 3] {
+    if let Some(blend) = blend
+        && let Some(colour) = blend.pack(map, x, y, z)
+    {
+        return colour;
+    }
+    map.pack(occ.biome(x, y, z))
+}
+
 static FAKE_AIR_POCKET: AtomicU8 = AtomicU8::new(0);
 
 pub fn fake_air_pocket() -> u8 {
@@ -53,24 +99,6 @@ fn uv_horizontal(x0: f32, z0: f32, x1: f32, z1: f32, uv: [f32; 4]) -> [[f32; 2];
     let v0 = lerp(z0, av0, av1);
     let v1 = lerp(z1, av0, av1);
     [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
-}
-
-fn uv_ns(x0: f32, x1: f32, y0: f32, y1: f32, uv: [f32; 4]) -> [[f32; 2]; 4] {
-    let [au0, av0, au1, av1] = uv;
-    let u0 = lerp(x0, au0, au1);
-    let u1 = lerp(x1, au0, au1);
-    let fv_top = lerp(1.0 - y1, av0, av1);
-    let fv_bot = lerp(1.0 - y0, av0, av1);
-    [[u0, fv_bot], [u1, fv_bot], [u1, fv_top], [u0, fv_top]]
-}
-
-fn uv_ew(z0: f32, z1: f32, y0: f32, y1: f32, uv: [f32; 4]) -> [[f32; 2]; 4] {
-    let [au0, av0, au1, av1] = uv;
-    let u0 = lerp(z0, au0, au1);
-    let u1 = lerp(z1, au0, au1);
-    let fv_top = lerp(1.0 - y1, av0, av1);
-    let fv_bot = lerp(1.0 - y0, av0, av1);
-    [[u0, fv_bot], [u1, fv_bot], [u1, fv_top], [u0, fv_top]]
 }
 
 #[repr(C)]
@@ -177,12 +205,7 @@ fn place_quads(keys: &[u8], group: bool) -> (Vec<u32>, [u32; 2], [[u16; FACE_GRO
 
 #[cfg(feature = "shader_support")]
 fn fluid_face(corners: &[[f32; 3]; 4]) -> usize {
-    const DOWN: usize = 0;
-    const UP: usize = 1;
-    const NORTH: usize = 2;
-    const SOUTH: usize = 3;
-    const WEST: usize = 4;
-    const EAST: usize = 5;
+    use super::lighter::{DOWN, EAST, NORTH, SOUTH, UP, WEST};
     let e1 = [0, 1, 2].map(|a| corners[1][a] - corners[0][a]);
     let e3 = [0, 1, 2].map(|a| corners[3][a] - corners[0][a]);
     let n = [
@@ -242,25 +265,9 @@ fn pack_tint(c: [f32; 4]) -> [u8; 4] {
     [ch(c[0]), ch(c[1]), ch(c[2]), alpha]
 }
 
-fn shade_to_linear(shade: f32) -> f32 {
-    if shade <= 0.04045 {
-        shade / 12.92
-    } else {
-        ((shade + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-static SRGB_TO_LINEAR: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {
-    let mut t = [0.0f32; 256];
-    for (i, v) in t.iter_mut().enumerate() {
-        *v = shade_to_linear(i as f32 / 255.0);
-    }
-    t
-});
-
 #[inline]
 fn shade_to_linear_q(shade: f32) -> f32 {
-    SRGB_TO_LINEAR[(shade.clamp(0.0, 1.0) * 255.0).round() as usize]
+    SRGB_BYTES[(shade.clamp(0.0, 1.0) * 255.0).round() as usize]
 }
 
 impl MeshBuf {
@@ -444,87 +451,6 @@ impl MeshBuf {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn face_geom(
-    x0: f32,
-    y0: f32,
-    z0: f32,
-    x1: f32,
-    y1: f32,
-    z1: f32,
-    face: usize,
-    uv: [f32; 4],
-) -> ([[f32; 3]; 4], [f32; 3], [[f32; 2]; 4]) {
-    match face {
-        0 => (
-            [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
-            [0., 1., 0.],
-            uv_horizontal(x0, z0, x1, z1, uv),
-        ),
-        1 => (
-            [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
-            [0., -1., 0.],
-            uv_horizontal(x0, z0, x1, z1, uv),
-        ),
-        2 => (
-            [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]],
-            [1., 0., 0.],
-            uv_ew(z0, z1, y0, y1, uv),
-        ),
-        3 => (
-            [[x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1]],
-            [-1., 0., 0.],
-            uv_ew(z0, z1, y0, y1, uv),
-        ),
-        4 => (
-            [[x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1]],
-            [0., 0., 1.],
-            uv_ns(x0, x1, y0, y1, uv),
-        ),
-        _ => (
-            [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
-            [0., 0., -1.],
-            uv_ns(x0, x1, y0, y1, uv),
-        ),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_face(
-    wx: f32,
-    wy: f32,
-    wz: f32,
-    x0: f32,
-    y0: f32,
-    z0: f32,
-    x1: f32,
-    y1: f32,
-    z1: f32,
-    face: usize,
-    uv: [f32; 4],
-    light: [f32; 2],
-    tint: [f32; 3],
-    material: u8,
-    buf: &mut MeshBuf,
-) {
-    let (mut corners, _normal, face_uvs) = face_geom(x0, y0, z0, x1, y1, z1, face, uv);
-    for c in &mut corners {
-        c[0] += wx;
-        c[1] += wy;
-        c[2] += wz;
-    }
-    buf.push_quad(&corners, &face_uvs, light, tint, material);
-}
-
-const CULL_NBR: [(i32, i32, i32); 6] = [
-    (0, -1, 0),
-    (0, 1, 0),
-    (0, 0, -1),
-    (0, 0, 1),
-    (-1, 0, 0),
-    (1, 0, 0),
-];
-
 pub fn build_section_mesh<'a>(
     blocks: impl IntoIterator<Item = (i32, i32, i32, &'a RenderedBlock)>,
     x_base: i32,
@@ -532,6 +458,7 @@ pub fn build_section_mesh<'a>(
     z_base: i32,
     tiles: MeshTiles,
     occ: &Occupancy,
+    mut blend: Option<&mut BiomeBlend>,
 ) -> (MeshBuf, MeshBuf) {
     let mut buf = MeshBuf::new();
     let mut water = MeshBuf::new();
@@ -582,7 +509,7 @@ pub fn build_section_mesh<'a>(
             BlockGeom::Model(baked) => {
                 let target = if rb.translucent { &mut water } else { &mut buf };
                 emit_baked(
-                    wx, wy, wz, rb, baked, occ, bx, by, bz, cardinal, unlit, target,
+                    wx, wy, wz, rb, baked, occ, &mut blend, bx, by, bz, cardinal, unlit, target,
                 );
             }
             BlockGeom::Fluid {
@@ -593,7 +520,7 @@ pub fn build_section_mesh<'a>(
             } => {
                 let is_water = !*lava;
                 let tint = if is_water {
-                    crate::util::biome_color::water_ratio(occ.biome(bx, by, bz))
+                    biome_ratio(&mut blend, TintMap::Water, occ, bx, by, bz)
                 } else {
                     crate::util::biome_color::NEUTRAL
                 };
@@ -601,7 +528,7 @@ pub fn build_section_mesh<'a>(
                 #[cfg(feature = "shader_support")]
                 if let Some(block) = dest.pack_block.as_mut() {
                     block.tint = if is_water {
-                        crate::util::biome_color::pack_water(occ.biome(bx, by, bz))
+                        biome_pack_colour(&mut blend, TintMap::Water, occ, bx, by, bz)
                     } else {
                         [1.0; 3]
                     };
@@ -624,9 +551,9 @@ pub fn build_section_mesh<'a>(
             if let (Some(block), Some(id)) = (water.pack_block.as_mut(), water_pack_id) {
                 block.id = id;
                 block.emission = 0;
-                block.tint = crate::util::biome_color::pack_water(occ.biome(bx, by, bz));
+                block.tint = biome_pack_colour(&mut blend, TintMap::Water, occ, bx, by, bz);
             }
-            let tint = crate::util::biome_color::water_ratio(occ.biome(bx, by, bz));
+            let tint = biome_ratio(&mut blend, TintMap::Water, occ, bx, by, bz);
             emit_fluid(
                 wx,
                 wy,
@@ -659,6 +586,7 @@ fn emit_baked(
     rb: &RenderedBlock,
     baked: &crate::blocks::BakedBlock,
     occ: &Occupancy,
+    blend: &mut Option<&mut BiomeBlend>,
     bx: i32,
     by: i32,
     bz: i32,
@@ -678,26 +606,26 @@ fn emit_baked(
 
     let tint = match rb.tint_kind {
         super::TintKind::None => crate::util::biome_color::NEUTRAL,
-        super::TintKind::Grass => crate::util::biome_color::grass_ratio(occ.biome(bx, by, bz)),
-        super::TintKind::Foliage => crate::util::biome_color::foliage_ratio(occ.biome(bx, by, bz)),
-        super::TintKind::DryFoliage => {
-            crate::util::biome_color::dry_foliage_ratio(occ.biome(bx, by, bz))
-        }
+        super::TintKind::Grass => biome_ratio(blend, TintMap::Grass, occ, bx, by, bz),
+        super::TintKind::Foliage => biome_ratio(blend, TintMap::Foliage, occ, bx, by, bz),
+        super::TintKind::DryFoliage => biome_ratio(blend, TintMap::DryFoliage, occ, bx, by, bz),
         super::TintKind::Redstone(power) => crate::util::biome_color::redstone_ratio(power),
         super::TintKind::Stem(age) => crate::util::biome_color::stem_ratio(age),
-        super::TintKind::Water => crate::util::biome_color::water_ratio(occ.biome(bx, by, bz)),
+        super::TintKind::Water => biome_ratio(blend, TintMap::Water, occ, bx, by, bz),
     };
     #[cfg(feature = "shader_support")]
     if let Some(block) = buf.pack_block.as_mut() {
         use crate::util::biome_color as bc;
         block.tint = match rb.tint_kind {
             super::TintKind::None => [1.0; 3],
-            super::TintKind::Grass => bc::pack_grass(occ.biome(bx, by, bz)),
-            super::TintKind::Foliage => bc::pack_foliage(occ.biome(bx, by, bz)),
-            super::TintKind::DryFoliage => bc::pack_dry_foliage(occ.biome(bx, by, bz)),
+            super::TintKind::Grass => biome_pack_colour(blend, TintMap::Grass, occ, bx, by, bz),
+            super::TintKind::Foliage => biome_pack_colour(blend, TintMap::Foliage, occ, bx, by, bz),
+            super::TintKind::DryFoliage => {
+                biome_pack_colour(blend, TintMap::DryFoliage, occ, bx, by, bz)
+            }
             super::TintKind::Redstone(power) => bc::redstone_ratio(power),
             super::TintKind::Stem(age) => bc::stem_ratio(age),
-            super::TintKind::Water => bc::pack_water(occ.biome(bx, by, bz)),
+            super::TintKind::Water => biome_pack_colour(blend, TintMap::Water, occ, bx, by, bz),
         };
     }
 
@@ -726,7 +654,7 @@ fn emit_baked(
         };
         for quad in &model.quads {
             if let Some(cull) = quad.cull {
-                let (dx, dy, dz) = CULL_NBR[cull as usize];
+                let (dx, dy, dz) = lighter::OFFSETS[cull as usize];
                 let (nx, ny, nz) = (bx + dx, by + dy, bz + dz);
                 if occ.is_solid(nx, ny, nz) {
                     continue;
@@ -758,7 +686,10 @@ fn emit_baked(
                 } else {
                     (bx, by, bz)
                 };
-                QuadLight::flat(face_shade, flat_light_coords(occ, (bx, by, bz), light_at))
+                QuadLight::flat(
+                    face_shade,
+                    lighter::flat_light_coords(occ, (bx, by, bz), light_at),
+                )
             };
             if quad.light_emission > 0 {
                 let floor = f32::from(quad.light_emission);
@@ -775,22 +706,6 @@ fn emit_baked(
             };
             buf.push_baked(quad, wx, wy, wz, &lit, quad_tint, material, force_opaque);
         }
-    }
-}
-
-fn flat_light_coords(occ: &Occupancy, state: (i32, i32, i32), pos: (i32, i32, i32)) -> u32 {
-    if occ.is_emissive(state.0, state.1, state.2) {
-        return lighter::coords::FULL_BRIGHT;
-    }
-    let packed = lighter::coords::pack(
-        occ.block_light(pos.0, pos.1, pos.2),
-        occ.sky_light(pos.0, pos.1, pos.2),
-    );
-    let emission = occ.emission(state.0, state.1, state.2);
-    if lighter::coords::block(packed) < emission as u32 {
-        lighter::coords::with_block(packed, emission)
-    } else {
-        packed
     }
 }
 
@@ -1007,7 +922,7 @@ fn emit_fluid(
     let (still, flow) = (still.uv_rect(grid), flow.uv_rect(grid));
     let tiles = [still, still, flow, flow, flow, flow];
     let light = {
-        let packed = flat_light_coords(occ, (bx, by, bz), (bx, by, bz));
+        let packed = lighter::light_coords(occ, bx, by, bz);
         [
             (lighter::coords::block(packed) * 16) as f32,
             (lighter::coords::sky(packed) * 16) as f32,
@@ -1054,23 +969,15 @@ fn emit_fluid(
                 if !render_down {
                     continue;
                 }
-                emit_face(
-                    wx,
-                    wy,
-                    wz,
-                    0.,
-                    FLUID_INSET,
-                    0.,
-                    1.,
-                    1.,
-                    1.,
-                    1,
-                    tiles[1],
-                    light,
-                    tint,
-                    material,
-                    buf,
-                );
+                let corners = [
+                    [0., FLUID_INSET, 1.],
+                    [1., FLUID_INSET, 1.],
+                    [1., FLUID_INSET, 0.],
+                    [0., FLUID_INSET, 0.],
+                ];
+                let corners = corners.map(|[x, y, z]| [x + wx, y + wy, z + wz]);
+                let face_uvs = uv_horizontal(0., 0., 1., 1., tiles[1]);
+                buf.push_quad(&corners, &face_uvs, light, tint, material);
             }
             _ => {
                 if occ.same_fluid(nx, ny, nz, lava) || occ.is_solid(nx, ny, nz) {
@@ -1147,16 +1054,9 @@ mod tests {
     };
 
     #[test]
-    fn the_shade_table_matches_the_transfer_function() {
-        assert_eq!(SRGB_TO_LINEAR[0], 0.0);
-        assert_eq!(SRGB_TO_LINEAR[255], 1.0);
-        for (i, got) in SRGB_TO_LINEAR.iter().enumerate() {
-            let want = shade_to_linear(i as f32 / 255.0);
-            assert!(
-                (got - want).abs() <= 1.0 / 255.0,
-                "entry {i}: {got} vs {want}"
-            );
-        }
+    fn the_shade_decode_is_exact_at_both_ends() {
+        assert_eq!(shade_to_linear_q(0.0), 0.0);
+        assert_eq!(shade_to_linear_q(1.0), 1.0);
     }
 
     #[test]
@@ -1173,7 +1073,7 @@ mod tests {
         let rb = crate::util::block_model::block_visual(BlockState::from(BlockKind::Stone));
         occ.set_solid(0, 0, 0);
         occ.set_full_cube(0, 0, 0);
-        let (buf, _) = build_section_mesh([(0, 0, 0, &rb)], 0, 0, 0, ONE_ROW, &occ);
+        let (buf, _) = build_section_mesh([(0, 0, 0, &rb)], 0, 0, 0, ONE_ROW, &occ, None);
         assert!(!buf.verts.is_empty(), "the block emitted no faces at all");
         for v in &buf.verts {
             assert_eq!(
@@ -1195,7 +1095,7 @@ mod tests {
         occ.set_cull_group(1, 0, 0, ice.cull_group);
         assert!(occ.takes_fluid_overlay(1, 0, 0));
         assert!(!occ.takes_fluid_overlay(-1, 0, 0));
-        let (_, buf) = build_section_mesh([(0, 0, 0, &water)], 0, 0, 0, ONE_ROW, &occ);
+        let (_, buf) = build_section_mesh([(0, 0, 0, &water)], 0, 0, 0, ONE_ROW, &occ, None);
         assert_eq!(buf.verts.len() % 4, 0);
         let on_plane = |x: i16| {
             buf.verts
@@ -1242,7 +1142,7 @@ mod tests {
         let rb = crate::util::block_model::block_visual(BlockState::from(BlockKind::Stone));
         occ.set_solid(0, 0, 0);
         occ.set_full_cube(0, 0, 0);
-        let (buf, _) = build_section_mesh([(0, 0, 0, &rb)], 0, 0, 0, ONE_ROW, &occ);
+        let (buf, _) = build_section_mesh([(0, 0, 0, &rb)], 0, 0, 0, ONE_ROW, &occ, None);
         assert_eq!(buf.faces[0], [1, 1, 1, 1, 1, 1, 0]);
         assert_eq!(buf.faces[1], [0; FACE_GROUPS]);
         for (group, quad) in quads_by_group(0, buf.solid_quads, &buf.faces[0]) {
@@ -1259,7 +1159,7 @@ mod tests {
         crate::blocks::tests::atlas_once();
         let occ = Occupancy::new(0, 0, -2, 20);
         let rb = crate::util::block_model::block_visual(BlockState::from(BlockKind::Poppy));
-        let (buf, _) = build_section_mesh([(0, 0, 0, &rb)], 0, 0, 0, ONE_ROW, &occ);
+        let (buf, _) = build_section_mesh([(0, 0, 0, &rb)], 0, 0, 0, ONE_ROW, &occ, None);
         let quads = buf.solid_quads + buf.cutout_quads;
         assert_eq!(quads as usize * 4, buf.verts.len());
         assert!(quads > 0, "the plant emitted no quads");

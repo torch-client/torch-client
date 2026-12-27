@@ -12,7 +12,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "evoker",
             illager::illager_layer,
-            evoker_texture,
+            |_| "entity/illager/evoker".into(),
             illager::evoker_setup_anim,
         ),
     );
@@ -21,7 +21,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "illusioner",
             illager::illager_layer,
-            illusioner_texture,
+            |_| "entity/illager/illusioner".into(),
             illager::illusioner_setup_anim,
         ),
     );
@@ -30,7 +30,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "pillager",
             illager::illager_layer,
-            pillager_texture,
+            |_| "entity/illager/pillager".into(),
             illager::pillager_setup_anim,
         ),
     );
@@ -39,7 +39,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "vindicator",
             illager::illager_layer,
-            vindicator_texture,
+            |_| "entity/illager/vindicator".into(),
             illager::vindicator_setup_anim,
         ),
     );
@@ -48,22 +48,6 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new("vex", vex::vex_layer, vex_texture, vex::setup_anim)
             .with_blend(Blend::Translucent),
     );
-}
-
-fn evoker_texture(_st: &EntityState) -> TexturePath {
-    "entity/illager/evoker".into()
-}
-
-fn illusioner_texture(_st: &EntityState) -> TexturePath {
-    "entity/illager/illusioner".into()
-}
-
-fn pillager_texture(_st: &EntityState) -> TexturePath {
-    "entity/illager/pillager".into()
-}
-
-fn vindicator_texture(_st: &EntityState) -> TexturePath {
-    "entity/illager/vindicator".into()
 }
 
 fn vex_texture(st: &EntityState) -> TexturePath {

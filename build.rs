@@ -76,10 +76,4 @@ fn main() {
             .compile()
             .expect("embedding windows/icon.ico");
     }
-
-    println!("cargo::rustc-check-cfg=cfg(fight_log)");
-    if std::env::var_os("CARGO_FEATURE_CLICK_GUI").is_some() && arch != "wasm32" && os != "android"
-    {
-        println!("cargo::rustc-cfg=fight_log");
-    }
 }

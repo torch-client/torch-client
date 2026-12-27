@@ -1,4 +1,5 @@
 use super::*;
+use azalea::movement::LookTurn;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleLook {
@@ -9,9 +10,27 @@ pub struct VehicleLook {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PendingLook {
-    pub yaw: f32,
-    pub pitch: f32,
+    pub yaw: LookTurn,
+    pub pitch: LookTurn,
     pub glide: bool,
+}
+
+impl PendingLook {
+    pub fn module(yaw: f32, pitch: f32) -> PendingLook {
+        PendingLook {
+            yaw: LookTurn::To(yaw),
+            pitch: LookTurn::To(pitch),
+            glide: true,
+        }
+    }
+
+    pub fn then(self, next: PendingLook) -> PendingLook {
+        PendingLook {
+            yaw: self.yaw.then(next.yaw),
+            pitch: self.pitch.then(next.pitch),
+            glide: next.glide,
+        }
+    }
 }
 
 pub static SESSION_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -133,7 +152,7 @@ impl ChunkProfiling {
     }
 }
 
-pub struct SharedMutex(parking_lot::Mutex<SharedState>);
+pub type SharedMutex = SideMutex<SharedState>;
 
 const TOAST_QUEUE_MAX: usize = 32;
 
@@ -175,34 +194,11 @@ impl<T> SideMutex<T> {
     pub fn try_lock(&self) -> Result<parking_lot::MutexGuard<'_, T>, WouldBlock> {
         self.0.try_lock().ok_or(WouldBlock)
     }
-}
-
-impl<T: Default> Default for SideMutex<T> {
-    fn default() -> Self {
-        SideMutex::new(T::default())
-    }
-}
-
-impl SharedMutex {
-    pub const fn new(state: SharedState) -> Self {
-        SharedMutex(parking_lot::Mutex::new(state))
-    }
-
-    #[allow(clippy::result_unit_err, reason = "mirrors `std::sync::Mutex::lock`")]
-    pub fn lock(
-        &self,
-    ) -> Result<parking_lot::MutexGuard<'_, SharedState>, std::convert::Infallible> {
-        Ok(self.0.lock())
-    }
-
-    pub fn try_lock(&self) -> Result<parking_lot::MutexGuard<'_, SharedState>, WouldBlock> {
-        self.0.try_lock().ok_or(WouldBlock)
-    }
 
     pub fn try_lock_for(
         &self,
         timeout: std::time::Duration,
-    ) -> Result<parking_lot::MutexGuard<'_, SharedState>, WouldBlock> {
+    ) -> Result<parking_lot::MutexGuard<'_, T>, WouldBlock> {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = timeout;
@@ -215,8 +211,31 @@ impl SharedMutex {
     }
 }
 
-impl Default for SharedMutex {
+impl<T: Default> Default for SideMutex<T> {
     fn default() -> Self {
-        SharedMutex::new(SharedState::default())
+        SideMutex::new(T::default())
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_look_keeps_the_mouse() {
+        let kick = PendingLook {
+            yaw: LookTurn::By(1.0),
+            pitch: LookTurn::By(2.0),
+            glide: false,
+        };
+        let both = kick.then(kick);
+        assert_eq!((both.yaw.apply(30.0), both.pitch.apply(-5.0)), (32.0, -1.0));
+        let to = PendingLook {
+            yaw: LookTurn::To(90.0),
+            pitch: LookTurn::By(0.0),
+            glide: false,
+        };
+        let then = kick.then(to).then(kick);
+        assert_eq!((then.yaw.apply(30.0), then.pitch.apply(0.0)), (91.0, 4.0));
     }
 }

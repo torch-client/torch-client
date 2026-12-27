@@ -6,6 +6,8 @@ use crate::entities::models::animals::wolf;
 use crate::entities::registry::Registry;
 use crate::entities::render::{add_adult_and_baby, aged_texture};
 use crate::entities::state::EntityState;
+use crate::items::model::path_or;
+use crate::util::mth::srgb_to_linear;
 
 use super::dye;
 
@@ -31,13 +33,15 @@ pub fn register(registry: &mut Registry) {
             wolf::setup_anim,
         )
         .with_visible(|st| !st.extras.is_baby && st.extras.body_armor.is_some())
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
         EntityKind::Wolf,
         RenderSpec::new("wolf_collar", wolf::layer, collar_texture, wolf::setup_anim)
             .with_visible(|st| st.extras.tame && !st.extras.is_baby)
-            .with_tint(|st| dye::dye_tint(st.extras.collar_color)),
+            .with_tint(|st| dye::dye_tint(st.extras.collar_color))
+            .without_hurt_overlay(),
     );
     registry.add(
         EntityKind::Wolf,
@@ -48,20 +52,23 @@ pub fn register(registry: &mut Registry) {
             wolf::baby_setup_anim,
         )
         .with_visible(|st| st.extras.tame && st.extras.is_baby)
-        .with_tint(|st| dye::dye_tint(st.extras.collar_color)),
+        .with_tint(|st| dye::dye_tint(st.extras.collar_color))
+        .without_hurt_overlay(),
     );
 }
 
 fn wet_shade(st: &EntityState) -> [f32; 4] {
     let shade = st.extras.wet_shade;
+    let shade = if shade < 1.0 {
+        srgb_to_linear(shade)
+    } else {
+        1.0
+    };
     [shade, shade, shade, 1.0]
 }
 
 fn texture(st: &EntityState) -> TexturePath {
-    let variant = match &st.extras.variant {
-        Some(id) => id.rsplit(':').next().unwrap_or("pale"),
-        None => "pale",
-    };
+    let variant = path_or(st.extras.variant.as_deref(), "pale");
     let angry = st.extras.anger_ticks > 0;
     if let Some(entry) = crate::util::variants::wolf(variant) {
         return entry

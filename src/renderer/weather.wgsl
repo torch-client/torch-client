@@ -1,29 +1,15 @@
-#import bevy_pbr::mesh_functions
-#import bevy_pbr::mesh_view_bindings::{view, globals}
-#import bevy_pbr::view_transformations::position_world_to_clip
-#ifdef DISTANCE_FOG
-#import bevy_pbr::mesh_view_bindings::fog
-#import client::vanilla_fog::vanilla_fog
-#endif
+#import client::scene_view::{view, globals}
+#import client::scene_layer::{layer, layer_position, layer_clip}
+#import client::vanilla_fog::vanilla_fog_of
 
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping::tone_mapping
-#endif
-
-struct WeatherParams {
-    fade: vec4<f32>,
-};
-
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var rain_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var rain_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var snow_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(3) var snow_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4) var lightmap_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(5) var lightmap_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(6) var<uniform> params: WeatherParams;
+@group(1) @binding(1) var rain_texture: texture_2d<f32>;
+@group(1) @binding(2) var rain_sampler: sampler;
+@group(1) @binding(3) var snow_texture: texture_2d<f32>;
+@group(1) @binding(4) var snow_sampler: sampler;
+@group(1) @binding(5) var lightmap_texture: texture_2d<f32>;
+@group(1) @binding(6) var lightmap_sampler: sampler;
 
 struct Vertex {
-    @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) column: vec4<f32>,
@@ -46,18 +32,15 @@ fn sample_lightmap(block: u32, sky: u32) -> vec4<f32> {
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
-    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    let world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(vertex.position, 1.0));
-    let centre = mesh_functions::mesh_position_local_to_world(
-        world_from_local,
-        vec4(vertex.column.x, 0.0, vertex.column.y, 1.0),
-    );
-    out.clip_position = position_world_to_clip(world.xyz);
-    out.world_position = world.xyz;
+    let fade = layer.params[0];
+    let world = layer_position(vertex.position);
+    let centre = layer_position(vec3(vertex.column.x, 0.0, vertex.column.y));
+    out.clip_position = layer_clip(world);
+    out.world_position = world;
 
     let snow = (vertex.packed >> 8u) & 1u;
     out.snow = snow;
-    let ticks = globals.time * 20.0 * params.fade.w + params.fade.z;
+    let ticks = globals.time * 20.0 * fade.w + fade.z;
     var uv = vertex.uv;
     if snow == 0u {
         let offset = -(ticks + vertex.column.z) / 32.0 * vertex.column.w;
@@ -70,7 +53,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
     let rel = centre.xz - view.world_position.xz;
     let max_alpha = select(1.0, 0.8, snow == 1u);
-    let alpha = mix(max_alpha, 0.5, min(dot(rel, rel) / params.fade.y, 1.0)) * params.fade.x;
+    let alpha = mix(max_alpha, 0.5, min(dot(rel, rel) / fade.y, 1.0)) * fade.x;
     let light = sample_lightmap(vertex.packed & 15u, (vertex.packed >> 4u) & 15u);
     out.color = vec4(light.rgb, alpha);
     return out;
@@ -88,15 +71,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if color.a < 0.1 {
         discard;
     }
-#ifdef DISTANCE_FOG
-    if fog.mode != 0u {
-        color = vanilla_fog(color, in.world_position - view.world_position);
+    let haze = layer.params[1];
+    if haze.a > 0.0 {
+        let ramps = layer.params[2];
+        color = vanilla_fog_of(color, in.world_position - view.world_position, haze, ramps.xy, ramps.zw);
     }
-#endif
-#ifdef TONEMAP_IN_SHADER
-#ifndef TONEMAP_METHOD_NONE
-    color = tone_mapping(color, view.color_grading);
-#endif
-#endif
     return color;
 }

@@ -2,25 +2,26 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bevy::asset::{AssetId, UntypedAssetId};
+use bevy::asset::AssetId;
 use bevy::camera::visibility::RenderLayers;
-use bevy::material::key::{ErasedMaterialPipelineKey, ErasedMeshPipelineKey};
-use bevy::pbr::{
-    Material, MeshMaterial3d, MeshPipelineKey, PreparedMaterial, ViewKeyCache,
-    alpha_mode_pipeline_key,
-};
+#[cfg(feature = "builtin_shaders")]
+use bevy::pbr::ViewKeyCache;
 use bevy::prelude::*;
-use bevy::render::erased_render_asset::ErasedRenderAssets;
-use bevy::render::mesh::RenderMesh;
-use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
     CachedRenderPipelineId, PipelineCache, SpecializedRenderPipelines,
 };
-use bevy::render::view::{ExtractedView, ExtractedWindows, Msaa};
+use bevy::render::sync_world::MainEntity;
+#[cfg(not(feature = "builtin_shaders"))]
+use bevy::render::view::Msaa;
+use bevy::render::view::{ExtractedView, ExtractedWindows};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
+use crate::entities::Blend;
 use crate::gui::draw::{GuiPipeline, GuiPipelineKey, GuiPipelineKind};
 use crate::platform::time::Instant;
+use crate::renderer::entity_draw::{self, Style};
+use crate::renderer::entity_material::{EntityLook, EntityMaterial, EntityMesh, LightMode, Lit};
+use crate::renderer::scene_layer::{self, ExtractedLayers, LayerKind, ViewKey};
 use crate::renderer::terrain_pool::draw::{KeyInputs, TerrainPipeline};
 use crate::renderer::terrain_pool::{
     STREAM_CUTOUT, STREAM_SOLID, STREAM_WATER, TerrainTier, TerrainView,
@@ -97,44 +98,25 @@ impl Plugin for WarmupPlugin {
         };
         render_app
             .init_resource::<WarmupState>()
-            .add_systems(
-                ExtractSchedule,
-                (
-                    collect::<crate::renderer::entity_material::EntityMaterial>,
-                    collect::<StandardMaterial>,
-                    collect::<crate::renderer::sky::BackdropMaterial>,
-                    collect::<crate::renderer::hand::HandMaterial>,
-                    collect::<crate::renderer::weather::WeatherMaterial>,
-                    collect::<crate::renderer::world_border::WorldBorderMaterial>,
-                    collect::<crate::renderer::esp_material::EspMaterial>,
-                    collect::<crate::blockentities::render::end_portal::EndPortalMaterial>,
-                ),
-            )
+            .add_systems(ExtractSchedule, collect_entities)
             .add_systems(
                 Render,
                 (
-                    read_view_key.in_set(RenderSystems::Specialize),
+                    (read_view_key, collect_layers)
+                        .chain()
+                        .in_set(RenderSystems::Specialize),
                     warm.in_set(RenderSystems::Queue),
                     measure.in_set(RenderSystems::Cleanup),
                 ),
             );
-        #[cfg(feature = "builtin_shaders")]
-        render_app.add_systems(
-            ExtractSchedule,
-            collect::<crate::renderer::sky::SkyMaterial>,
-        );
-        #[cfg(all(not(feature = "webgpu"), not(feature = "shader_support")))]
-        render_app.add_systems(
-            ExtractSchedule,
-            collect::<crate::renderer::clouds::CloudMaterial>,
-        );
     }
 }
 
 enum Item {
     Terrain(u32),
     Hud(GuiPipelineKind),
-    Material(AssetId<Mesh>, UntypedAssetId),
+    Layer(MainEntity),
+    Entity(AssetId<Mesh>, Style),
 }
 
 struct Entry {
@@ -152,8 +134,10 @@ struct Round {
 
 #[derive(Resource)]
 struct WarmupState {
-    view_key: Option<MeshPipelineKey>,
-    seen: HashSet<(AssetId<Mesh>, UntypedAssetId)>,
+    view_key: Option<ViewKey>,
+    seen_layers: HashSet<(MainEntity, LayerKind)>,
+    seen_entities: HashSet<(AssetId<Mesh>, Style)>,
+    listed_blocks: bool,
     entries: VecDeque<Entry>,
     round: Round,
 }
@@ -162,7 +146,9 @@ impl Default for WarmupState {
     fn default() -> Self {
         let mut state = WarmupState {
             view_key: None,
-            seen: HashSet::new(),
+            seen_layers: HashSet::new(),
+            seen_entities: HashSet::new(),
+            listed_blocks: false,
             entries: VecDeque::new(),
             round: Round::default(),
         };
@@ -186,46 +172,92 @@ impl WarmupState {
     }
 }
 
-fn collect<M: Material>(
-    query: Extract<Query<(&Mesh3d, &MeshMaterial3d<M>, Option<&RenderLayers>)>>,
+fn block_style(blend: Blend) -> Style {
+    let (mode, cutoff) = blend.alpha();
+    let material = EntityMaterial::new(None, LightMode::Flat, mode, cutoff, Lit::full_bright(), 0);
+    Style::of(&EntityMaterial {
+        cull: true,
+        ..material
+    })
+}
+
+fn collect_entities(
+    query: Extract<Query<(&EntityMesh, &EntityLook, Option<&RenderLayers>)>>,
+    rigs: Extract<Res<crate::entities::EntityRigs>>,
+    materials: Extract<Res<Assets<EntityMaterial>>>,
     mut state: ResMut<WarmupState>,
 ) {
     if !ACTIVE.load(Ordering::Relaxed) {
         return;
     }
     let world_layers = RenderLayers::from_layers(&WORLD_LAYERS);
-    for (mesh, material, layers) in query.iter() {
-        if layers.is_some_and(|layers| !layers.intersects(&world_layers)) {
-            continue;
+    let rigged = query
+        .iter()
+        .filter(|(_, _, layers)| layers.is_none_or(|layers| layers.intersects(&world_layers)))
+        .filter_map(|(mesh, look, _)| Some((mesh.0.id(), Style::of(materials.get(&look.0)?))));
+    let blocks = rigs
+        .displays
+        .meshes()
+        .map(|(mesh, blend)| (mesh, block_style(blend)));
+    for pair in rigged.chain(blocks) {
+        if !state.listed_blocks {
+            state.listed_blocks = true;
+            for blend in [Blend::Cutout, Blend::Translucent] {
+                state.entries.push_back(Entry {
+                    item: Item::Entity(pair.0, block_style(blend)),
+                    waited: 0,
+                });
+            }
         }
-        let pair = (mesh.0.id(), material.0.id().untyped());
-        if state.seen.contains(&pair) {
-            continue;
+        if state.seen_entities.insert(pair) {
+            state.entries.push_back(Entry {
+                item: Item::Entity(pair.0, pair.1),
+                waited: 0,
+            });
         }
-        state.seen.insert(pair);
-        state.entries.push_back(Entry {
-            item: Item::Material(pair.0, pair.1),
-            waited: 0,
-        });
+    }
+}
+
+fn collect_layers(layers: Res<ExtractedLayers>, mut state: ResMut<WarmupState>) {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    for (entity, kind) in layers.listed(RenderLayers::from_layers(&WORLD_LAYERS)) {
+        if state.seen_layers.insert((entity, kind)) {
+            state.entries.push_back(Entry {
+                item: Item::Layer(entity),
+                waited: 0,
+            });
+        }
     }
 }
 
 fn read_view_key(
-    views: Query<&ExtractedView, With<TerrainView>>,
-    keys: Res<ViewKeyCache>,
+    #[cfg(not(feature = "builtin_shaders"))] views: Query<
+        (&ExtractedView, &Msaa),
+        With<TerrainView>,
+    >,
+    #[cfg(feature = "builtin_shaders")] views: Query<&ExtractedView, With<TerrainView>>,
+    #[cfg(feature = "builtin_shaders")] keys: Res<ViewKeyCache>,
     mut state: ResMut<WarmupState>,
 ) {
-    let Some(key) = views
+    #[cfg(not(feature = "builtin_shaders"))]
+    let key = views
         .iter()
-        .find_map(|view| keys.get(&view.retained_view_entity).copied())
-    else {
-        return;
-    };
+        .next()
+        .map(|(view, msaa)| (view.target_format, msaa.samples()));
+    #[cfg(feature = "builtin_shaders")]
+    let key = views
+        .iter()
+        .find_map(|view| keys.get(&view.retained_view_entity).copied());
+    let Some(key) = key else { return };
     if state.view_key == Some(key) {
         return;
     }
     if state.view_key.is_some() {
-        state.seen.clear();
+        state.seen_layers.clear();
+        state.seen_entities.clear();
+        state.listed_blocks = false;
         state.entries.clear();
         state.seed();
     }
@@ -252,6 +284,10 @@ fn warm(world: &mut World) {
         return;
     };
     let created = world.resource::<PipelineCache>().pipelines().count();
+    #[cfg(not(feature = "builtin_shaders"))]
+    let (format, samples) = view_key;
+    #[cfg(feature = "builtin_shaders")]
+    let (format, samples) = (view_key.target_format(), view_key.msaa_samples());
     let mut unexamined = world.resource::<WarmupState>().entries.len();
     let mut queued = 0;
     while queued < PIPELINES_PER_FRAME && unexamined > 0 {
@@ -262,7 +298,10 @@ fn warm(world: &mut World) {
         let outcome = match &entry.item {
             Item::Terrain(stream) => terrain(world, view_key, *stream),
             Item::Hud(kind) => hud(world, *kind),
-            Item::Material(mesh, material) => material_pipeline(world, view_key, *mesh, *material),
+            Item::Layer(entity) => own_pipeline(scene_layer::warm(world, *entity, format, samples)),
+            Item::Entity(mesh, style) => {
+                own_pipeline(entity_draw::warm(world, *mesh, *style, view_key))
+            }
         };
         match outcome {
             Outcome::Specialized(id) => {
@@ -289,7 +328,15 @@ fn warm(world: &mut World) {
     }
 }
 
-fn terrain(world: &mut World, view_key: MeshPipelineKey, stream: u32) -> Outcome {
+fn own_pipeline(warmed: Option<Option<CachedRenderPipelineId>>) -> Outcome {
+    match warmed {
+        Some(Some(id)) => Outcome::Specialized(id),
+        Some(None) => Outcome::Skipped,
+        None => Outcome::NotReady,
+    }
+}
+
+fn terrain(world: &mut World, view_key: ViewKey, stream: u32) -> Outcome {
     let Some(tier) = world.get_resource::<TerrainTier>() else {
         return Outcome::NotReady;
     };
@@ -331,47 +378,6 @@ fn hud(world: &mut World, kind: GuiPipelineKind) -> Outcome {
             Outcome::Specialized(id)
         },
     )
-}
-
-fn material_pipeline(
-    world: &mut World,
-    view_key: MeshPipelineKey,
-    mesh: AssetId<Mesh>,
-    material: UntypedAssetId,
-) -> Outcome {
-    let Some((mesh_bits, layout)) = world
-        .resource::<RenderAssets<RenderMesh>>()
-        .get(mesh)
-        .map(|mesh| (mesh.key_bits.bits(), mesh.layout.clone()))
-    else {
-        return Outcome::NotReady;
-    };
-    let Some(properties) = world
-        .resource::<ErasedRenderAssets<PreparedMaterial>>()
-        .get(material)
-        .map(|material| material.properties.clone())
-    else {
-        return Outcome::NotReady;
-    };
-    let Some(base_specialize) = properties.base_specialize else {
-        return Outcome::Skipped;
-    };
-
-    let mut material_bits: MeshPipelineKey = properties.mesh_pipeline_key_bits.downcast();
-    material_bits.insert(alpha_mode_pipeline_key(
-        properties.alpha_mode,
-        &Msaa::from_samples(view_key.msaa_samples()),
-    ));
-    let mesh_key = view_key | MeshPipelineKey::from_bits_retain(mesh_bits) | material_bits;
-    let key = ErasedMaterialPipelineKey {
-        type_id: material.type_id(),
-        mesh_key: ErasedMeshPipelineKey::new(mesh_key),
-        material_key: properties.material_key.clone(),
-    };
-    match base_specialize(world, key, &layout, &properties) {
-        Ok(id) => Outcome::Specialized(id),
-        Err(_) => Outcome::Skipped,
-    }
 }
 
 fn measure(mut state: ResMut<WarmupState>) {

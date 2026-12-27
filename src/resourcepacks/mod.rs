@@ -343,6 +343,12 @@ fn owned(source: &Source) -> Result<OwnedLayer, String> {
     })
 }
 
+fn is_asset_key(key: &str) -> bool {
+    key.starts_with("assets/")
+        && crate::util::identifier::plain_parts(key)
+        && !key.contains(['\\', ':'])
+}
+
 fn inflate(source: &Source) -> Result<(Vec<u8>, Vec<(String, std::ops::Range<usize>)>), String> {
     let meta = source
         .read_text("/pack.mcmeta")
@@ -357,7 +363,7 @@ fn inflate(source: &Source) -> Result<(Vec<u8>, Vec<(String, std::ops::Range<usi
         for file in &files {
             if let Some(key) = file
                 .strip_prefix(prefix.as_str())
-                .filter(|key| key.starts_with("assets/"))
+                .filter(|key| is_asset_key(key))
             {
                 chosen.insert(key.to_owned(), file);
             }
@@ -456,6 +462,22 @@ mod tests {
             server_file_name("https://example.com/../..", sha1),
             "server-01234567.zip"
         );
+    }
+
+    #[test]
+    fn a_file_that_could_leave_the_assets_folder_is_dropped() {
+        assert!(is_asset_key("assets/minecraft/textures/gui/sprites/x.png"));
+        assert!(is_asset_key("assets/minecraft/textures/Old Copy.PNG"));
+        for key in [
+            "pack.png",
+            "assets/minecraft/textures/gui/sprites//x.png",
+            "assets/minecraft/../../x.png",
+            "assets/./x.png",
+            "assets/minecraft/textures/\\\\host\\share\\x.png",
+            "assets/minecraft/C:/x.png",
+        ] {
+            assert!(!is_asset_key(key), "{key}");
+        }
     }
 
     #[test]

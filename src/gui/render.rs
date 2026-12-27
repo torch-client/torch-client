@@ -19,14 +19,6 @@ use crate::gui::{GuiState, Screen, keybinds, screens};
 use crate::session::SharedMutex;
 use crate::text::{UNIHEX_LAYER_SIDE, UNIHEX_MIN_LAYERS};
 
-pub fn clipboard_get() -> String {
-    crate::platform::clipboard::get()
-}
-
-pub fn clipboard_set(text: &str) {
-    crate::platform::clipboard::set(text)
-}
-
 #[derive(Resource)]
 pub struct GuiAssets {
     pub atlas: Arc<GuiAtlas>,
@@ -444,6 +436,8 @@ fn setup_gui(
     commands.remove_resource::<PendingGuiAtlas>();
 }
 
+const ICON_BAKES_PER_FRAME: usize = 4;
+
 fn upload_banner_icons(
     assets: Option<Res<GuiAssets>>,
     items: Option<Res<crate::renderer::item_assets::ItemAssets>>,
@@ -452,16 +446,24 @@ fn upload_banner_icons(
     let (Some(assets), Some(items)) = (assets, items) else {
         return;
     };
-    let (edge, pending) = crate::gui::banner_icons::take_pending();
-    if pending.is_empty() {
-        return;
-    }
-
-    for (slot, key) in pending {
-        let Some(region) = assets.atlas.banner_icon(slot) else {
-            continue;
-        };
-        let Some(icon) = items.bake_pattern_icon(&key, edge) else {
+    let pending = crate::gui::banner_icons::take_pending(ICON_BAKES_PER_FRAME);
+    for crate::gui::banner_icons::Pending {
+        slot,
+        edge,
+        key,
+        look,
+    } in pending
+    {
+        let id =
+            crate::items::mesh::ItemMeshes::item_of(crate::items::dispatch::parse_leaf_key(&key).0);
+        let tree = assets.atlas.item_tree(id);
+        let icon =
+            assets
+                .atlas
+                .banner_icon(slot)
+                .zip(items.bake_icon(&key, edge, look.as_ref(), tree));
+        crate::gui::banner_icons::finish(slot, icon.is_some());
+        let Some((region, icon)) = icon else {
             continue;
         };
         writes.push(
@@ -471,9 +473,8 @@ fn upload_banner_icons(
                 w: edge,
                 h: edge,
             },
-            icon.as_raw().clone(),
+            icon.into_raw(),
         );
-        crate::gui::banner_icons::mark_ready(slot);
     }
 }
 
@@ -936,7 +937,7 @@ pub(crate) fn collect_input(
             Key::Enter => enter_key(&mut input),
             Key::Space => {
                 edit_key(&mut input, &ev.logical_key);
-                input.select = true;
+                input.select |= !crate::modules::inventory_move::takes_space(&state);
             }
             #[cfg(target_os = "android")]
             Key::BrowserBack => {

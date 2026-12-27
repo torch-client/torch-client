@@ -357,6 +357,10 @@ fn install(
             .pass
             .as_ref()
             .map(|p| (p.globals.clone(), p.draw_layout.clone(), p.color_format));
+        #[cfg(feature = "render_lod")]
+        let terrain = terrain
+            .zip(geometry.as_ref().map(|g| g.distant.clone()))
+            .map(|((terrain, quads), distant)| (terrain, quads, distant));
         Building::spawn(move || {
             build_pipelines(
                 &device,
@@ -405,13 +409,18 @@ fn white_target(device: &RenderDevice, queue: &RenderQueue) -> Target {
     white
 }
 
+#[cfg(feature = "render_lod")]
+type TerrainLayouts = (BindGroupLayout, BindGroupLayout, BindGroupLayout);
+#[cfg(not(feature = "render_lod"))]
+type TerrainLayouts = (BindGroupLayout, BindGroupLayout);
+
 fn build_pipelines(
     device: &RenderDevice,
     installed: &NativeInstalled,
     layouts: &[BindGroupLayout],
     formats: &[TextureFormat],
     group_layouts: &[BindGroupLayout],
-    terrain: Option<&(BindGroupLayout, BindGroupLayout)>,
+    terrain: Option<&TerrainLayouts>,
     shadow: Option<&(BindGroupLayout, BindGroupLayout, Option<TextureFormat>)>,
 ) -> Pipelines {
     let generation = installed.generation;
@@ -450,12 +459,15 @@ fn build_pipelines(
         out.layouts.push(pipeline_layout);
         out.passes.push(pipeline);
     }
-    if let Some((terrain, quads)) = terrain {
+    if let Some(layouts) = terrain {
+        let (terrain, quads) = (&layouts.0, &layouts.1);
         for (index, globals) in group_layouts.iter().enumerate() {
             let layouts = GroupLayouts {
                 globals,
                 terrain,
                 quads,
+                #[cfg(feature = "render_lod")]
+                distant: &layouts.2,
             };
             out.groups
                 .push(group_pipelines(device, installed, index, layouts, formats));

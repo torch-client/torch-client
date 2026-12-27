@@ -1,7 +1,7 @@
 use super::kit::Tone;
 use super::{
-    BIND_H, BindTarget, ClickGuiState, Focus, INDENT, KeyOwner, Look, Overlay, PILL_H, PILL_W,
-    TAB_MODS, TIP_LINE, Tab, Ui, Window, kit,
+    BIND_H, BindTarget, ClickGuiState, ERROR, Focus, INDENT, KeyOwner, Look, Overlay, PENDING,
+    PILL_H, PILL_W, TAB_MODS, TIP_LINE, Tab, Ui, Window, kit,
 };
 use crate::gui::painter::Painter;
 use crate::lang::{Key, tr, trf, trn};
@@ -12,9 +12,6 @@ pub(crate) fn tab_is_up(state: &crate::gui::GuiState) -> bool {
     state.screen == crate::gui::Screen::ClickGui && state.clickgui.tab == Tab::Mods
 }
 
-pub(super) const PENDING: u32 = crate::text::YELLOW;
-
-pub(super) const ERROR: u32 = crate::text::RED;
 pub(super) const OK: u32 = crate::text::GREEN;
 
 pub(super) const CARD_PAD: f32 = 5.0;
@@ -84,6 +81,8 @@ impl ClickGuiState {
         if matches!(&self.owner, KeyOwner::Capture(BindTarget::Module(id)) if row(*id)) {
             self.owner = KeyOwner::None;
         }
+        #[cfg(not(feature = "module_panel"))]
+        self.strips.forget(COUNT);
         self.release_slots(slot);
         if matches!(&self.overlay, Some(Overlay::Picker(p)) if p.list.inline) {
             self.overlay = None;
@@ -767,40 +766,5 @@ impl ClickGuiState {
             y = self.paragraph(p, x, y, w, &trf!("clickgui.mods.source", source), ink);
         }
         y
-    }
-
-    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
-    pub(super) fn paragraph(
-        &mut self,
-        p: &mut Painter,
-        x: f32,
-        y: f32,
-        w: f32,
-        text: &str,
-        argb: u32,
-    ) -> f32 {
-        self.wrap(p, text, w);
-        for (i, &(a, b)) in self.tip_lines.iter().enumerate() {
-            self.label(p, &text[a..b], x, y + i as f32 * TIP_LINE, w, argb);
-        }
-        y + self.tip_lines.len().max(1) as f32 * TIP_LINE
-    }
-
-    #[allow(clippy::too_many_arguments, reason = "one widget, flat arguments")]
-    pub(super) fn button(
-        &mut self,
-        p: &mut Painter,
-        ui: &Ui,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        text: &str,
-        style: Tone,
-        active: bool,
-    ) -> bool {
-        let lit = self.lit(ui, x, y, w, h, active);
-        kit::paint_button(p, self.look, x, y, w, h, text, style, lit);
-        self.press(ui, x, y, w, h, active)
     }
 }

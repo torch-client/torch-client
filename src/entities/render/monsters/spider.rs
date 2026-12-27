@@ -21,6 +21,7 @@ pub fn register(registry: &mut Registry) {
         )
         .with_root(root)
         .with_blend(Blend::Additive)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -28,7 +29,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "cave_spider",
             spider::cave_spider_layer,
-            cave_spider_texture,
+            |_| "entity/spider/cave_spider".into(),
             spider::setup_anim,
         )
         .with_root(root),
@@ -43,16 +44,13 @@ pub fn register(registry: &mut Registry) {
         )
         .with_root(root)
         .with_blend(Blend::Additive)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
 }
 
 fn texture(_st: &EntityState) -> TexturePath {
     "entity/spider/spider".into()
-}
-
-fn cave_spider_texture(_st: &EntityState) -> TexturePath {
-    "entity/spider/cave_spider".into()
 }
 
 fn eyes_texture(_st: &EntityState) -> TexturePath {

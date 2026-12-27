@@ -13,7 +13,7 @@ use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseButton;
 use parking_lot::Mutex;
 
-use super::chat_math::{GREEN, RED, show_local_colored};
+use super::chat_math::{RED, say, tell};
 use super::registry::{Id, ui_utils as setting};
 use super::{Edge, Phase, store};
 use crate::gui::keybinds::Bound;
@@ -178,10 +178,6 @@ fn take_actions(shared: &SharedMutex) -> (Vec<Action>, Option<(i32, u32)>) {
     (actions, horse)
 }
 
-fn say(shared: &SharedMutex, text: &str, color: u32) {
-    show_local_colored(&mut shared.lock().unwrap().session, text, color);
-}
-
 fn apply(bot: &Client, shared: &SharedMutex, action: Action, horse: Option<(i32, u32)>) {
     match action {
         Action::CloseSilently => {
@@ -193,7 +189,7 @@ fn apply(bot: &Client, shared: &SharedMutex, action: Action, horse: Option<(i32,
         Action::Desync => {
             let container_id = match horse {
                 Some((id, _)) => id,
-                None => bot.component::<Inventory>().map(|i| i.id).unwrap_or(0),
+                None => crate::play::inventory_bridge::window_id(bot),
             };
             bot.write_packet(ServerboundContainerClose { container_id });
         }
@@ -231,9 +227,9 @@ fn flush(bot: &Client, shared: &SharedMutex) {
         for packet in packets {
             send_bypass(bot, packet);
         }
-        say(shared, &trf!("modmsg.ui_utils.sent", n), GREEN);
+        tell(shared, &trf!("modmsg.ui_utils.sent", n));
     } else {
-        say(shared, &trf!("modmsg.ui_utils.dropped", n), RED);
+        say(shared, RED, &trf!("modmsg.ui_utils.dropped", n));
     }
 }
 
@@ -247,7 +243,7 @@ fn disconnect(shared: &SharedMutex) {
 
 fn save(bot: &Client, shared: &SharedMutex, horse: bool) {
     if horse {
-        say(shared, tr!("modmsg.ui_utils.mount_no_save"), RED);
+        say(shared, RED, tr!("modmsg.ui_utils.mount_no_save"));
         return;
     }
     let saved = bot.component::<Inventory>().ok().and_then(|inv| {
@@ -263,9 +259,9 @@ fn save(bot: &Client, shared: &SharedMutex, horse: bool) {
     match saved {
         Some(saved) => {
             *SAVED.lock() = Some(saved);
-            say(shared, tr!("modmsg.ui_utils.saved"), GREEN);
+            tell(shared, tr!("modmsg.ui_utils.saved"));
         }
-        None => say(shared, tr!("modmsg.ui_utils.nothing_to_save"), RED),
+        None => say(shared, RED, tr!("modmsg.ui_utils.nothing_to_save")),
     }
 }
 
@@ -289,7 +285,7 @@ fn restore(bot: &Client, shared: &SharedMutex) {
         })
     };
     let Some((id, menu, title, state_id, crafter)) = saved else {
-        say(shared, tr!("modmsg.ui_utils.no_saved"), RED);
+        say(shared, RED, tr!("modmsg.ui_utils.no_saved"));
         return;
     };
     let live = bot
@@ -413,7 +409,10 @@ fn wake_up(bot: &Client) {
             *look = LookDirection::new(yaw, 0.0);
         }
         ecs.entity_mut(entity)
-            .insert(azalea::movement::ServerSetLook);
+            .insert(azalea::movement::ServerSetLook {
+                yaw: azalea::movement::LookTurn::To(yaw),
+                pitch: azalea::movement::LookTurn::To(0.0),
+            });
     }
     if let Some(mut pose) = ecs.get_mut::<Pose>(entity) {
         *pose = Pose::Standing;

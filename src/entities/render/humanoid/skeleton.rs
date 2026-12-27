@@ -8,9 +8,8 @@ use crate::entities::state::EntityState;
 
 use super::armor;
 
-const SKELETON_ARMOR_KINDS: [EntityKind; 5] = [
+const SKELETON_ARMOR_KINDS: [EntityKind; 4] = [
     EntityKind::Skeleton,
-    EntityKind::WitherSkeleton,
     EntityKind::Stray,
     EntityKind::Bogged,
     EntityKind::Parched,
@@ -22,7 +21,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "skeleton",
             skeleton::skeleton_layer,
-            skeleton_texture,
+            |_| "entity/skeleton/skeleton".into(),
             skeleton::setup_anim,
         ),
     );
@@ -30,8 +29,8 @@ pub fn register(registry: &mut Registry) {
         EntityKind::WitherSkeleton,
         RenderSpec::new(
             "wither_skeleton",
-            skeleton::skeleton_layer,
-            wither_skeleton_texture,
+            skeleton::wither_skeleton_layer,
+            |_| "entity/skeleton/wither_skeleton".into(),
             skeleton::setup_anim,
         ),
     );
@@ -41,7 +40,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "stray",
             skeleton::skeleton_layer,
-            stray_texture,
+            |_| "entity/skeleton/stray".into(),
             skeleton::setup_anim,
         ),
     );
@@ -60,7 +59,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "bogged",
             skeleton::bogged_layer,
-            bogged_texture,
+            |_| "entity/skeleton/bogged".into(),
             skeleton::bogged_setup_anim,
         ),
     );
@@ -97,26 +96,23 @@ pub fn register(registry: &mut Registry) {
         skeleton::setup_anim,
         armor::FILLED,
     );
-}
-
-fn skeleton_texture(_st: &EntityState) -> TexturePath {
-    "entity/skeleton/skeleton".into()
-}
-
-fn wither_skeleton_texture(_st: &EntityState) -> TexturePath {
-    "entity/skeleton/wither_skeleton".into()
-}
-
-fn stray_texture(_st: &EntityState) -> TexturePath {
-    "entity/skeleton/stray".into()
+    armor::register_set(
+        registry,
+        &[EntityKind::WitherSkeleton],
+        [
+            "wither_skeleton_helmet",
+            "wither_skeleton_chestplate",
+            "wither_skeleton_leggings",
+            "wither_skeleton_boots",
+        ],
+        armor::WITHER_SKELETON,
+        skeleton::setup_anim,
+        armor::FILLED,
+    );
 }
 
 fn stray_overlay_texture(_st: &EntityState) -> TexturePath {
     "entity/skeleton/stray_overlay".into()
-}
-
-fn bogged_texture(_st: &EntityState) -> TexturePath {
-    "entity/skeleton/bogged".into()
 }
 
 fn bogged_overlay_texture(_st: &EntityState) -> TexturePath {

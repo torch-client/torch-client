@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::gui::ScreenCtx;
 use crate::gui::focus;
 use crate::gui::painter::Painter;
-use crate::gui::render::{EditKey, GuiInput, clipboard_get, clipboard_set};
+use crate::gui::render::{EditKey, GuiInput};
+use crate::platform::clipboard;
 use crate::text::{Font, LINE_HEIGHT, Span, Style};
 
 #[derive(Default)]
@@ -14,6 +15,7 @@ pub struct TextBox {
     pub focused: bool,
     pub scroll: usize,
     pub max_len: usize,
+    longer: Option<(usize, fn(&str) -> bool)>,
     pub placeholder: String,
     pub color: u32,
     pub bordered: bool,
@@ -83,6 +85,29 @@ impl TextBox {
         self
     }
 
+    pub fn longer_for(mut self, max: usize, test: fn(&str) -> bool) -> TextBox {
+        self.longer = Some((max, test));
+        self
+    }
+
+    fn cap(&self, whole: &str) -> usize {
+        match self.longer {
+            Some((max, test)) if test(whole) => max,
+            _ => self.max_len,
+        }
+    }
+
+    fn hard_cap(&self) -> usize {
+        self.longer.map_or(self.max_len, |(max, _)| max)
+    }
+
+    fn capped(&self, mut text: String) -> String {
+        if let Some((end, _)) = text.char_indices().nth(self.cap(&text)) {
+            text.truncate(end);
+        }
+        text
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;
@@ -91,11 +116,12 @@ impl TextBox {
     }
 
     pub fn set_text(&mut self, s: &str) {
-        let text = s
-            .chars()
-            .filter(|c| allowed_char(*c))
-            .take(self.max_len)
-            .collect();
+        let text = self.capped(
+            s.chars()
+                .filter(|c| allowed_char(*c))
+                .take(self.hard_cap())
+                .collect(),
+        );
         self.replace_text(text);
     }
 
@@ -163,18 +189,25 @@ impl TextBox {
 
     fn insert(&mut self, s: &str, limit: Limit<'_>) -> bool {
         let raw = self.raw;
-        let mut filtered = s
+        let filtered: String = s
             .chars()
             .filter(|&c| if raw { code_char(c) } else { allowed_char(c) })
-            .peekable();
-        if filtered.peek().is_none() && !s.is_empty() {
+            .take(self.hard_cap())
+            .collect();
+        if filtered.is_empty() && !s.is_empty() {
             return false;
         }
         let (lo, hi) = self.selection_range();
-        let room = self.max_len - (self.char_count() - (hi - lo)).min(self.max_len);
-        let add: String = filtered.take(room).collect();
+        let (bl, bh) = (self.byte_index(lo), self.byte_index(hi));
+        let kept = self.char_count() - (hi - lo);
+        let cap = if self.longer.is_some() && kept + filtered.chars().count() > self.max_len {
+            self.cap(&[&self.text[..bl], &filtered, &self.text[bh..]].concat())
+        } else {
+            self.max_len
+        };
+        let room = cap.saturating_sub(kept);
+        let add: String = filtered.chars().take(room).collect();
         if let Some((font, max)) = limit {
-            let (bl, bh) = (self.byte_index(lo), self.byte_index(hi));
             let kept = font.width_str(&self.text) - font.width_str(&self.text[bl..bh]);
             if kept + font.width_str(&add) > max {
                 self.cursor = lo;
@@ -266,17 +299,18 @@ impl TextBox {
         if self.keyboard_active
             && let Some((text, cursor, anchor)) = crate::platform::keyboard::poll(self.keyboard_id)
         {
-            let mut clamped: String = text
-                .chars()
-                .filter(|&c| {
-                    if self.raw {
-                        code_char(c)
-                    } else {
-                        allowed_char(c)
-                    }
-                })
-                .take(self.max_len)
-                .collect();
+            let mut clamped = self.capped(
+                text.chars()
+                    .filter(|&c| {
+                        if self.raw {
+                            code_char(c)
+                        } else {
+                            allowed_char(c)
+                        }
+                    })
+                    .take(self.hard_cap())
+                    .collect(),
+            );
             if let Some((font, max)) = limit
                 && font.width_str(&clamped) > max
             {
@@ -306,7 +340,7 @@ impl TextBox {
             id: self.keyboard_id,
             kind: self.keyboard,
             multiline: self.multiline,
-            max_len: self.max_len,
+            max_len: self.hard_cap(),
         }
     }
 
@@ -321,7 +355,7 @@ impl TextBox {
         let Some((text, cursor, anchor)) = keyboard::poll(field.id) else {
             return false;
         };
-        let (raw, multiline) = (self.raw, self.multiline);
+        let (raw, multiline, cap) = (self.raw, self.multiline, self.cap(&text));
         let mut clamped = String::with_capacity(text.len());
         let mut kept = 0;
         let (mut caret_at, mut anchor_at) = (None, None);
@@ -337,7 +371,7 @@ impl TextBox {
             } else {
                 allowed_char(c) || (multiline && c == '\n')
             };
-            if keep && kept < self.max_len {
+            if keep && kept < cap {
                 clamped.push(c);
                 kept += 1;
             }
@@ -525,15 +559,15 @@ impl TextBox {
             return Some(false);
         }
         if input.copy {
-            clipboard_set(&self.selected_text());
+            clipboard::set(&self.selected_text());
             return Some(false);
         }
         if input.cut {
-            clipboard_set(&self.selected_text());
+            clipboard::set(&self.selected_text());
             return Some(self.delete_selection());
         }
         if input.paste {
-            let text = clipboard_get();
+            let text = clipboard::get();
             let text = if self.strip_formatting {
                 strip_format_codes(&text)
             } else if self.raw {
@@ -797,7 +831,7 @@ impl TextBox {
         if input.select_all {
             self.select_all();
         } else if input.copy {
-            clipboard_set(&self.selected_text());
+            clipboard::set(&self.selected_text());
         }
     }
 
@@ -1255,9 +1289,9 @@ impl MultiLineTextBox {
             self.inner.cursor = self.len();
             self.inner.anchor = 0;
         } else if input.copy {
-            clipboard_set(&self.inner.selected_text());
+            clipboard::set(&self.inner.selected_text());
         } else if input.paste {
-            let text = clipboard_get();
+            let text = clipboard::get();
             let text = if self.inner.raw {
                 code_text(&text)
             } else {
@@ -1265,7 +1299,7 @@ impl MultiLineTextBox {
             };
             edited |= self.insert(&text, font, width);
         } else if input.cut {
-            clipboard_set(&self.inner.selected_text());
+            clipboard::set(&self.inner.selected_text());
             edited |= self.insert("", font, width);
         }
         if self.inner.take_browser_backspace() {
@@ -2083,6 +2117,21 @@ pub(in crate::gui) fn draw_slider(
         HANDLE_WIDTH,
         h,
     );
+}
+
+#[cfg(any(self_update, feature = "benchmark_feature"))]
+pub(in crate::gui) const BAR_H: f32 = 10.0;
+
+#[cfg(any(self_update, feature = "benchmark_feature"))]
+pub(in crate::gui) fn bar(p: &mut Painter, ctx: &ScreenCtx, y: f32, frac: f32) {
+    let w = 220.0_f32.min(ctx.vw - 40.0).max(60.0).floor();
+    let x = ((ctx.vw - w) * 0.5).floor();
+    p.fill(x, y, w, BAR_H, 0xFF0A_0A0C);
+    let filled = ((w - 2.0) * frac).floor();
+    if filled >= 1.0 {
+        p.fill(x + 1.0, y + 1.0, filled, BAR_H - 2.0, 0xFF4C_C46A);
+    }
+    p.outline(x, y, w, BAR_H, 0xFF6E_6E7A);
 }
 
 pub struct Slider<F: Fn(i32) -> String> {

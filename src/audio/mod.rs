@@ -36,7 +36,7 @@ pub use web::devices;
 #[cfg(target_arch = "wasm32")]
 use web::engine;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::{compact, store};
+pub(crate) use web::{compact, full, store};
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -103,21 +103,33 @@ pub fn init(index_id: &str) {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn init_from_archive() {
-    if ready() {
-        return;
+    if running_set().is_none()
+        && let Some(sounds) = store::Sounds::from_archive()
+    {
+        adopt(sounds);
     }
-    match store::Sounds::from_archive() {
-        Some(sounds) => adopt(sounds),
-        None => crate::log_info!(
-            "audio",
-            "the asset archive holds no sounds; the client will be silent"
-        ),
-    }
+    crate::platform::executor::spawn(async {
+        match full::load().await {
+            Some(sounds) => adopt(sounds),
+            None if running_set().is_none() => {
+                crate::log_info!(
+                    "audio",
+                    "no sound set is installed; the client will be silent"
+                );
+            }
+            None => {}
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn running_set() -> Option<subset::Set> {
+    engine::running()
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn adopt(sounds: store::Sounds) {
-    if ready() {
+    if running_set().is_some_and(|set| set == subset::Set::Full || set == sounds.set()) {
         return;
     }
     INSTALLED.store(true, Ordering::Relaxed);
@@ -179,10 +191,6 @@ pub(crate) fn installed_defs() -> Option<String> {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn replace_defs(text: String) {
     engine::replace_defs(text);
-}
-
-pub fn ready() -> bool {
-    DEFS.read().is_some()
 }
 
 pub fn installed() -> bool {
@@ -659,7 +667,7 @@ fn submit(
         event: name,
         category,
         volume: instance_volume.clamp(0.0, 1.0) * bus * attenuation,
-        pitch: (pitch * entry.pitch).clamp(0.5, 2.0),
+        pitch: voice::rate(pitch, entry.pitch),
         relative,
         stream: entry.stream,
     });

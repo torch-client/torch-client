@@ -17,8 +17,8 @@ use super::super::node::record::color_attachment;
 use super::super::targets::DEPTH_FORMAT;
 use super::super::{GPU_LABEL, pipeline_label};
 use super::install::NativeInstalled;
-use crate::renderer::esp_material::EspMaterial;
 use crate::renderer::hand::HAND_DEPTH_BAND;
+use crate::renderer::scene_layer::{LayerKind, SceneLayer};
 
 const IMPORT_PATH: &str = "#define_import_path client::esp_common";
 
@@ -27,7 +27,7 @@ fn module_text() -> String {
     format!("{common}\n{}", include_str!("esp.wgsl"))
 }
 
-const VIEW_FLOATS: usize = 24;
+const VIEW_FLOATS: usize = 20;
 const VIEW_BYTES: u64 = (VIEW_FLOATS * size_of::<f32>()) as u64;
 
 const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
@@ -38,16 +38,16 @@ const STRIDE: u64 = 20;
 pub(super) struct EspDraws(Vec<(AssetId<Mesh>, bool)>);
 
 pub(super) fn extract_esp(
-    meshes: Extract<Query<(&Mesh3d, &MeshMaterial3d<EspMaterial>, &ViewVisibility)>>,
-    materials: Extract<Res<Assets<EspMaterial>>>,
+    layers: Extract<Query<(&SceneLayer, &ViewVisibility)>>,
     mut draws: ResMut<EspDraws>,
 ) {
     draws.0.clear();
-    for (mesh, material, visible) in &meshes {
+    for (layer, visible) in &layers {
         if visible.get()
-            && let Some(material) = materials.get(&material.0)
+            && let LayerKind::Esp { through } = layer.kind
+            && let Some(mesh) = &layer.mesh
         {
-            draws.0.push((mesh.0.id(), material.through));
+            draws.0.push((mesh.id(), through));
         }
     }
 }
@@ -112,8 +112,7 @@ impl Esp {
         let camera = world_from_view.w_axis.truncate();
         let mut floats = [0.0f32; VIEW_FLOATS];
         floats[..16].copy_from_slice(&clip_from_world.to_cols_array());
-        floats[16..20].copy_from_slice(&camera.extend(1.0 - HAND_DEPTH_BAND).to_array());
-        floats[20..].copy_from_slice(&EspMaterial::default().params.line.to_array());
+        floats[16..].copy_from_slice(&camera.extend(1.0 - HAND_DEPTH_BAND).to_array());
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&floats));
     }
 
@@ -135,9 +134,7 @@ impl Esp {
             label: Some(gpu_label!("native esp")),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(depth),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            ..Default::default()
         });
         for &(id, through) in &draws.0 {
             let (Some(mesh), Some(vertices), Some(indices)) = (

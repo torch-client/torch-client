@@ -2,6 +2,12 @@ use serde_json::{Map, Value, json};
 
 use super::defs::{DEFAULT_ATTENUATION, SILENT_RANGE};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Set {
+    Full,
+    Small,
+}
+
 pub(crate) const MATERIALS: [&str; 10] = [
     "stone", "wood", "grass", "gravel", "sand", "wool", "glass", "metal", "snow", "ladder",
 ];
@@ -37,6 +43,7 @@ const PREFIXES: &[&str] = &[
     "block.lever.",
     "block.stone_button.",
     "block.wooden_button.",
+    "block.fire.extinguish",
     "block.lava.ambient",
     "block.water.ambient",
 ];

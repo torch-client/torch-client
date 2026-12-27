@@ -1,8 +1,8 @@
-use azalea::ecs::query::{Has, QueryState};
+use azalea::ecs::query::QueryState;
 use azalea::ecs::world::WorldId;
+use azalea::entity::Position;
 use azalea::entity::dimensions::EntityDimensions;
 use azalea::entity::metadata::{EffectAmbience, EffectParticles, Invisible};
-use azalea::entity::{LocalEntity, Position};
 use azalea::prelude::*;
 use azalea_core::entity_id::MinecraftEntityId;
 use azalea_world::WorldName;
@@ -20,7 +20,6 @@ type EffectQuery = QueryState<(
     &'static EffectParticles,
     &'static EffectAmbience,
     &'static Invisible,
-    Has<LocalEntity>,
 )>;
 
 struct State {
@@ -43,10 +42,9 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
     let query = crate::play::entity_feed::cached_query(bot, query);
     let rng = rng.get_or_insert_with(JavaRandom::time_seeded);
 
-    let attributes = crate::client::tracking::attributes().lock().unwrap();
     let ecs = bot.ecs.read();
     let mut emits = Vec::new();
-    for (name, pos, dims, id, particles, ambience, invisible, local) in query.iter(&ecs) {
+    for (name, pos, dims, id, particles, ambience, invisible) in query.iter(&ecs) {
         if particles.0.is_empty()
             || !viewer.in_world(name)
             || !viewer.near(**pos)
@@ -60,16 +58,11 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
             continue;
         }
         let particle = &particles.0[rng.next_int(particles.0.len() as u32) as usize];
-        let scale = emit::box_scale(&attributes, id.0, local);
-        let (width, height) = (
-            f64::from(dims.width * scale),
-            f64::from(dims.height * scale),
-        );
+        let (width, height) = (f64::from(dims.width), f64::from(dims.height));
         let at = emit::random_point(rng, [pos.x, pos.y, pos.z], width, height, 0.5);
         emits.push(LevelParticle::add(particle.clone(), at, [1.0; 3]));
     }
     drop(ecs);
-    drop(attributes);
     drop(state);
 
     emit::queue(shared, emits, ParticleEmit::Level);

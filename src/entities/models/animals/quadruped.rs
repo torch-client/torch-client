@@ -1,6 +1,5 @@
 use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
 
 pub fn body_mesh(leg_size: i32, mirror_left_leg: bool, mirror_right_leg: bool, g: Grow) -> MeshDef {
     let mut mesh = MeshDef::new();
@@ -45,36 +44,34 @@ pub fn create_legs(
         .mirror_if(mirror_left_leg)
         .tex_offs(0, 16)
         .add_box_grow(-2.0, 0.0, -2.0, 4.0, leg_size as f32, 4.0, g);
-    let y = (24 - leg_size) as f32;
-    root.child(
-        "right_hind_leg",
-        right_leg.clone(),
-        PartPose::offset(-3.0, y, 7.0),
-    );
-    root.child(
-        "left_hind_leg",
-        left_leg.clone(),
-        PartPose::offset(3.0, y, 7.0),
-    );
-    root.child(
-        "right_front_leg",
+    root.legs(
         right_leg,
-        PartPose::offset(-3.0, y, -5.0),
+        left_leg,
+        [-3.0, 3.0],
+        (24 - leg_size) as f32,
+        [7.0, -5.0],
     );
-    root.child("left_front_leg", left_leg, PartPose::offset(3.0, y, -5.0));
 }
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+    parts[model.id("head")].look(st);
+    let legs = [
+        model.id("right_hind_leg"),
+        model.id("left_hind_leg"),
+        model.id("right_front_leg"),
+        model.id("left_front_leg"),
+    ];
+    walk(parts, legs, st);
+}
 
+#[inline]
+pub fn walk(
+    parts: &mut [PartState],
+    [right_hind, left_hind, right_front, left_front]: [usize; 4],
+    st: &EntityState,
+) {
     let pos = st.walk_pos;
     let speed = st.walk_speed;
-    let right_hind = model.id("right_hind_leg");
-    let left_hind = model.id("left_hind_leg");
-    let right_front = model.id("right_front_leg");
-    let left_front = model.id("left_front_leg");
     parts[right_hind].x_rot = (pos * 0.6662).cos() * 1.4 * speed;
     parts[left_hind].x_rot = (pos * 0.6662 + std::f32::consts::PI).cos() * 1.4 * speed;
     parts[right_front].x_rot = (pos * 0.6662 + std::f32::consts::PI).cos() * 1.4 * speed;

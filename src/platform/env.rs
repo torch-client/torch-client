@@ -271,13 +271,6 @@ const ALL: &[Var] = &[
         enabled: cfg!(not(target_arch = "wasm32")),
     },
     Var {
-        name: "MC_NO_GPU_PREPROCESS",
-        what: "`1` builds mesh uniforms on the CPU, without Bevy's per-view compute passes; draws \
-               no meshes on a device that has compute shaders",
-        default: "off",
-        enabled: cfg!(not(target_arch = "wasm32")),
-    },
-    Var {
         name: "MC_NO_PERF_HINT",
         what: "`1` creates no ADPF performance hint sessions for the main and render threads",
         default: "off",

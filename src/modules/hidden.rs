@@ -30,7 +30,6 @@ fn build() -> Built {
     (rows, keys)
 }
 
-#[cfg_attr(not(feature = "click_gui"), allow(dead_code))]
 pub fn hidden(id: ModuleIx) -> bool {
     LIST.key_enabled(id.0 as u32)
 }

@@ -55,7 +55,7 @@ pub struct CommandTree {
 impl CommandTree {
     pub fn from_stubs(entries: &[BrigadierNodeStub], root_index: u32) -> CommandTree {
         let n = entries.len();
-        let nodes: Vec<Node> = entries
+        let mut nodes: Vec<Node> = entries
             .iter()
             .map(|stub| Node {
                 kind: match &stub.node_type {
@@ -91,6 +91,15 @@ impl CommandTree {
                 restricted: stub.is_restricted,
             })
             .collect();
+        if nodes.is_empty() {
+            nodes.push(Node {
+                kind: NodeKind::Root,
+                children: Vec::new(),
+                redirect: None,
+                executable: false,
+                restricted: false,
+            });
+        }
         let root = (root_index as usize).min(n.saturating_sub(1));
         CommandTree { nodes, root }
     }

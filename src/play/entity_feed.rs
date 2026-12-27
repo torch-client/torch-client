@@ -7,13 +7,15 @@ use azalea_core::{
     position::{BlockPos as AzBlockPos, Vec3 as AzVec3},
 };
 
-use crate::client::tick::held_item;
+use crate::client::tick::{held_item, local_pose};
 use crate::client::tracking::{
     EntityAttributes, add_entity_data, anim_states, entity_anims, equipment, flag, game_time,
-    has_map, head_yaws, meta_index_18, on_grounds, passengers, velocities,
+    has_map, head_yaws, meta_index_18, on_grounds, passengers, player_anim_key, velocities,
 };
 use crate::entities;
 use crate::entities::physics::{CollideMemo, MEMO_CELLS, RestMemo};
+use crate::entities::state::{Avatar, AvatarSkin};
+use crate::play::mannequin_skin;
 
 pub(crate) mod entity_event {
     pub const ARROW_POOF: u8 = 0;
@@ -110,6 +112,16 @@ pub(crate) fn is_living(kind: azalea_registry::builtin::EntityKind) -> bool {
     ) && crate::play::riding::Hull::of(kind).is_none()
 }
 
+fn is_unseen(kind: azalea_registry::builtin::EntityKind) -> bool {
+    use azalea_registry::builtin::EntityKind;
+    matches!(kind, EntityKind::Interaction | EntityKind::Marker)
+}
+
+pub(crate) fn is_mob(kind: azalea_registry::builtin::EntityKind) -> bool {
+    use azalea_registry::builtin::EntityKind;
+    is_living(kind) && !matches!(kind, EntityKind::Player | EntityKind::Mannequin)
+}
+
 struct EntityView<'w>(azalea::ecs::world::EntityRef<'w>);
 
 impl EntityView<'_> {
@@ -129,11 +141,7 @@ fn hanging_position(
     pos: [f64; 3],
     direction: entities::Direction,
 ) -> [f64; 3] {
-    if !matches!(
-        kind,
-        azalea_registry::builtin::EntityKind::ItemFrame
-            | azalea_registry::builtin::EntityKind::GlowItemFrame
-    ) {
+    if !is_item_frame(kind) {
         return pos;
     }
     const SHIFT_TO_BLOCK_WALL: f64 = 0.46875;
@@ -165,6 +173,13 @@ fn panda_variant(main: u8, hidden: u8) -> i32 {
     } else {
         main
     }
+}
+
+fn is_tool(id: &str) -> bool {
+    matches!(id, "shears" | "mace" | "trident")
+        || ["_sword", "_axe", "_pickaxe", "_shovel", "_hoe"]
+            .iter()
+            .any(|kind| id.ends_with(kind))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +290,7 @@ struct MetaCache {
     head_target_ids: [i32; 2],
     sleeping_pos: Option<AzBlockPos>,
     framed_map: Option<i32>,
+    skin_wait: Option<u32>,
 }
 
 crate::util::global! {
@@ -297,8 +313,9 @@ struct Pending {
     fresh: bool,
     animal: bool,
     camel_pose: (bool, i64),
-    glow_uuid: Option<u128>,
+    glow: Glow,
     framed_map: Option<i32>,
+    skin_wait: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -308,6 +325,7 @@ struct Mount {
     of: usize,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn seat_riders(
     mounts: &HashMap<i32, Mount>,
     pending: &[Pending],
@@ -315,12 +333,13 @@ fn seat_riders(
     anims: &mut HashMap<i32, entities::feed::EntityAnim>,
     player_anims: &mut HashMap<i32, crate::renderer::HumanoidAnim>,
     players: &mut [crate::session::OtherPlayerInfo],
+    local: (i32, crate::session::PlayerBody),
     world_tick: &crate::client::tick_rate::WorldTick,
 ) -> Vec<(i32, [f64; 3])> {
     use crate::play::riding::{
         Hull, Passenger, SeatPose, passenger_attachment, vehicle_attachment,
     };
-    use crate::session::OtherPlayerInfo;
+    use crate::session::{OtherPlayerInfo, PlayerBody};
     use azalea_registry::builtin::EntityKind;
 
     const MAX_DEPTH: usize = 4;
@@ -337,11 +356,14 @@ fn seat_riders(
     let mut order: Vec<(usize, i32)> = mounts.keys().map(|&id| (depth(id), id)).collect();
     order.sort_unstable();
 
-    let player_scale = |players: &[OtherPlayerInfo], id: i32| {
+    let player_body = |players: &[OtherPlayerInfo], id: i32| {
+        if id == local.0 {
+            return local.1;
+        }
         players
             .iter()
             .find(|p| p.id == id)
-            .map_or(1.0, |p| p.body.scale as f64)
+            .map_or(PlayerBody::STANDING, |p| p.body)
     };
     let pending_of = |id: i32| at.get(&id).map(|&i| &pending[i as usize]);
     let mut seated = Vec::with_capacity(order.len());
@@ -350,26 +372,33 @@ fn seat_riders(
             continue;
         }
         let m = mounts[&rider];
-        let (vehicle_kind, vehicle, ride) = match anims.get(&m.vehicle) {
-            Some(a) => (a.kind, a.seat_body(), a.cart_ride()),
-            None => match player_anims.get(&m.vehicle) {
+        let seated_rider = match anims.get(&rider) {
+            Some(a) => Some((a.kind, a.seat_body())),
+            None => player_anims.get(&rider).map(|a| {
+                (
+                    EntityKind::Player,
+                    a.seat_body(&player_body(players, rider)),
+                )
+            }),
+        };
+        let (vehicle_kind, vehicle, ride) = match anims.get_mut(&m.vehicle) {
+            Some(a) => {
+                if m.index == 0 {
+                    a.set_carries_mob(seated_rider.is_some_and(|(kind, _)| is_mob(kind)));
+                }
+                (a.kind, a.seat_body(), a.cart_ride())
+            }
+            None => match player_anims.get(&player_anim_key(m.vehicle)) {
                 Some(a) => (
                     EntityKind::Player,
-                    a.seat_body(player_scale(players, m.vehicle)),
+                    a.seat_body(&player_body(players, m.vehicle)),
                     None,
                 ),
                 None => continue,
             },
         };
-        let (rider_kind, body) = match anims.get(&rider) {
-            Some(a) => (a.kind, a.seat_body()),
-            None => match player_anims.get(&rider) {
-                Some(a) => (
-                    EntityKind::Player,
-                    a.seat_body(player_scale(players, rider)),
-                ),
-                None => continue,
-            },
+        let Some((rider_kind, body)) = seated_rider else {
+            continue;
         };
         let (camel_sitting, camel_pose_time) =
             pending_of(m.vehicle).map_or((false, i64::MAX), |p| p.camel_pose);
@@ -384,8 +413,14 @@ fn seat_riders(
             index: m.index,
             of: m.of,
         };
-        let seat =
-            passenger_attachment(vehicle_kind, vehicle.y_rot, vehicle.scale, passenger, pose);
+        let seat = passenger_attachment(
+            vehicle_kind,
+            vehicle.y_rot,
+            vehicle.scale,
+            vehicle.height,
+            passenger,
+            pose,
+        );
         let drop = vehicle_attachment(rider_kind, body.scale, body.width, vehicle.width);
         let pos = [
             vehicle.pos[0] + seat.x,
@@ -438,6 +473,14 @@ fn write_back_seats(bot: &Client, seated: &[(i32, [f64; 3])]) {
     if seated.is_empty() {
         return;
     }
+    {
+        let mut movers = crate::client::tracking::movers().lock().unwrap();
+        for &(id, pos) in seated {
+            if let Some(walk) = movers.get_mut(&id).and_then(|mover| mover.walk.as_mut()) {
+                walk.seat(pos);
+            }
+        }
+    }
     let mut ecs = bot.ecs.write();
     let Some(index) = ecs.get::<EntityIdIndex>(bot.entity) else {
         return;
@@ -453,18 +496,31 @@ fn write_back_seats(bot: &Client, seated: &[(i32, [f64; 3])]) {
     }
 }
 
-fn glow_outline(glow_uuid: Option<u128>) -> u32 {
-    if glow_uuid.is_some() { 0xFFFF_FFFF } else { 0 }
+#[derive(Clone, Copy)]
+enum Glow {
+    Off,
+    Team(u128),
+    Fixed(u32),
+}
+
+impl Glow {
+    fn outline(self) -> u32 {
+        match self {
+            Glow::Off => 0,
+            Glow::Team(_) => 0xFFFF_FFFF,
+            Glow::Fixed(rgb) => 0xFF00_0000 | rgb,
+        }
+    }
 }
 
 fn team_outlines(pending: &mut [Pending]) {
-    if pending.iter().all(|p| p.glow_uuid.is_none()) {
+    if !pending.iter().any(|p| matches!(p.glow, Glow::Team(_))) {
         return;
     }
     crate::client::tablist::with_lookup(|tab| {
         let mut buf = [0u8; uuid::fmt::Hyphenated::LENGTH];
         for p in pending.iter_mut() {
-            let Some(uuid) = p.glow_uuid else { continue };
+            let Glow::Team(uuid) = p.glow else { continue };
             let name = uuid::Uuid::from_u128(uuid)
                 .hyphenated()
                 .encode_lower(&mut buf);
@@ -479,7 +535,7 @@ fn seat_and_glow(
     eref: &EntityView<'_>,
     kind: azalea_registry::builtin::EntityKind,
     rider: bool,
-) -> (bool, (bool, i64), Option<u128>) {
+) -> (bool, (bool, i64), Glow) {
     use azalea::entity::metadata;
     use azalea_registry::builtin::EntityKind;
 
@@ -489,13 +545,19 @@ fn seat_and_glow(
     } else {
         (false, i64::MAX)
     };
-    let glow_uuid = flag::<metadata::CurrentlyGlowing>(eref)
-        .then(|| {
-            eref.get_component::<azalea::entity::EntityUuid>()
-                .map(|u| u.as_u128())
-        })
-        .flatten();
-    (animal, camel_pose, glow_uuid)
+    let glow = if !flag::<metadata::CurrentlyGlowing>(eref) {
+        Glow::Off
+    } else if let Some(rgb) = eref
+        .get_component::<metadata::GlowColorOverride>()
+        .map(|c| c.0)
+        .filter(|rgb| *rgb != -1)
+    {
+        Glow::Fixed(rgb as u32)
+    } else {
+        eref.get_component::<azalea::entity::EntityUuid>()
+            .map_or(Glow::Off, |u| Glow::Team(u.as_u128()))
+    };
+    (animal, camel_pose, glow)
 }
 
 fn par_map<T: Sync, R: Send + 'static>(items: &[T], f: impl Fn(&T) -> R + Send + Sync) -> Vec<R> {
@@ -658,6 +720,7 @@ fn item_label(stack: &azalea_inventory::ItemStack) -> (std::sync::Arc<[crate::te
     )
 }
 
+#[inline]
 fn is_item_frame(kind: azalea_registry::builtin::EntityKind) -> bool {
     use azalea_registry::builtin::EntityKind;
     matches!(kind, EntityKind::ItemFrame | EntityKind::GlowItemFrame)
@@ -750,9 +813,25 @@ pub(crate) fn collect_entities(
     let leash_guard = crate::client::tracking::leashes().lock().unwrap();
     let leash_map = (!leash_guard.is_empty()).then_some(&*leash_guard);
     let now = game_time();
+    let local_id = crate::client::tracking::local_entity_id();
+    let mut local_body = crate::session::PlayerBody::STANDING;
+    if vehicles.contains(&local_id) {
+        let pose = local_pose(
+            bot.component::<azalea::entity::Pose>()
+                .map(|p| *p)
+                .unwrap_or_default(),
+            bot.component::<metadata::SleepingPos>()
+                .is_ok_and(|p| p.0.is_some()),
+            flag::<metadata::FallFlying>(bot),
+        );
+        local_body.scale = EntityAttributes::of(attributes_map, local_id).scale();
+        let d = crate::session::player_dimensions(pose, local_body.scale);
+        local_body.bounding_box = [d.width, d.height];
+    }
 
     let feed_cap = max_fed_entities();
-    let ranges = crate::play::render_range::ranges(entity_view_scale(bot));
+    let view_scale = entity_view_scale(bot);
+    let ranges = crate::play::render_range::ranges(view_scale);
     let refs = {
         let _t = crate::diag::timed(crate::diag::Phase::Nearest);
         nearby_entities(bot, origin, feed_cap)
@@ -772,7 +851,7 @@ pub(crate) fn collect_entities(
         };
         let view = EntityView(entity_ref);
         live_ids.insert(id);
-        if taken.contains(&id) {
+        if taken.contains(&id) || entity_ref.contains::<crate::play::crystals::Hidden>() {
             continue;
         }
         if seen.len() >= feed_cap {
@@ -781,18 +860,20 @@ pub(crate) fn collect_entities(
         let Some(kind) = view.get_component::<EntityKindComponent>().map(|k| **k) else {
             continue;
         };
-        if !ranges.drawn(
-            kind,
-            pos.distance_squared_to(origin),
-            || {
-                view.get_component::<metadata::BeamTarget>()
-                    .is_some_and(|t| t.0.is_some())
-            },
-            || {
-                view.get_component::<metadata::AttachedToTarget>()
-                    .is_some_and(|t| t.0.0.is_some())
-            },
-        ) {
+        if !(is_unseen(kind) && vehicles.contains(&id))
+            && !ranges.drawn(
+                kind,
+                pos.distance_squared_to(origin),
+                || {
+                    view.get_component::<metadata::BeamTarget>()
+                        .is_some_and(|t| t.0.is_some())
+                },
+                || {
+                    view.get_component::<metadata::AttachedToTarget>()
+                        .is_some_and(|t| t.0.0.is_some())
+                },
+            )
+        {
             continue;
         }
         seen.insert(id);
@@ -801,6 +882,13 @@ pub(crate) fn collect_entities(
     drop(taken);
 
     let mut meta_cache_guard = meta_cache().lock().unwrap();
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static FILED_AT: AtomicU64 = AtomicU64::new(0);
+        if FILED_AT.swap(view_scale.to_bits(), Ordering::Relaxed) != view_scale.to_bits() {
+            meta_cache_guard.clear();
+        }
+    }
     let mut meta_dirty_guard = crate::client::tracking::meta_dirty().lock().unwrap();
     let meta_cache_ref = &*meta_cache_guard;
     let dirty_ref = &*meta_dirty_guard;
@@ -832,6 +920,18 @@ pub(crate) fn collect_entities(
                     refiled = true;
                 }
             }
+            let mut skin_wait = c.skin_wait;
+            if skin_wait.is_some_and(|seen| seen != mannequin_skin::generation())
+                && let Some(profile) = eref.get_component::<metadata::Profile>()
+                && let Some(worn) = input.shared.avatar.as_deref().copied()
+            {
+                let (skin, wait) = mannequin_skin::resolve(profile, Some(worn.skin));
+                skin_wait = wait;
+                if skin != worn.skin {
+                    input.shared_mut().avatar = Some(Box::new(Avatar { skin, ..worn }));
+                }
+                refiled = true;
+            }
             input.simulate = true;
             input.pos =
                 hanging_position(kind, [pos.x, pos.y, pos.z], input.shared.hanging_direction);
@@ -847,8 +947,8 @@ pub(crate) fn collect_entities(
             input.attach = None;
             input.attack_target = None;
             input.leash_holder = leash_map.and_then(|m| m.get(&id).copied());
-            let (animal, camel_pose, glow_uuid) = seat_and_glow(eref, kind, input.is_passenger);
-            input.outline = glow_outline(glow_uuid);
+            let (animal, camel_pose, glow) = seat_and_glow(eref, kind, input.is_passenger);
+            input.outline = glow.outline();
             input.camel_pose = camel_pose;
             let deferred = EntityDeferred {
                 variant: c.variant,
@@ -865,8 +965,9 @@ pub(crate) fn collect_entities(
                 fresh: refiled,
                 animal,
                 camel_pose,
-                glow_uuid,
+                glow,
                 framed_map: c.framed_map,
+                skin_wait,
             };
         }
         let living = is_living(kind);
@@ -882,6 +983,12 @@ pub(crate) fn collect_entities(
         } else {
             1.0
         };
+        let attributes = EntityAttributes::of(attributes_map, id);
+        let max_health = |default: f32| {
+            attributes
+                .value(azalea_registry::builtin::Attribute::MaxHealth)
+                .map_or(default, |v| v as f32)
+        };
         let mut shared = crate::entities::state::ExtrasShared::default();
 
         if living {
@@ -890,7 +997,11 @@ pub(crate) fn collect_entities(
                 || flag::<metadata::ZoglinBaby>(eref)
                 || flag::<metadata::PiglinBaby>(eref);
 
-            shared.powered = flag::<metadata::IsPowered>(eref);
+            shared.powered = if kind == EntityKind::Wither {
+                health <= max_health(300.0) / 2.0
+            } else {
+                flag::<metadata::IsPowered>(eref)
+            };
 
             shared.size = meta::<metadata::AbstractCubeMobSize>(eref)
                 .or_else(|| meta::<metadata::PhantomSize>(eref))
@@ -939,7 +1050,7 @@ pub(crate) fn collect_entities(
             shared.color = meta::<metadata::ShulkerColor>(eref).unwrap_or(16);
         }
         let peek_target = if living {
-            meta::<metadata::Peek>(eref).unwrap_or(0) as f32 * 0.01
+            f32::from(meta::<metadata::Peek>(eref).unwrap_or(0) as i8) * 0.01
         } else {
             0.0
         };
@@ -1036,9 +1147,8 @@ pub(crate) fn collect_entities(
                 .unwrap_or(0);
         }
 
-        shared.crouching = flag::<metadata::FoxCrouching>(eref)
-            || flag::<metadata::AbstractEntityShiftKeyDown>(eref);
         if living {
+            shared.crouching = pose == Pose::Crouching || flag::<metadata::FoxCrouching>(eref);
             shared.sleeping = flag::<metadata::Sleeping>(eref);
             shared.pouncing = flag::<metadata::Pouncing>(eref);
             shared.faceplanted = flag::<metadata::Faceplanted>(eref);
@@ -1058,7 +1168,11 @@ pub(crate) fn collect_entities(
 
             shared.has_pumpkin = meta::<metadata::HasPumpkin>(eref).unwrap_or(true);
 
-            shared.charged = flag::<metadata::Charged>(eref);
+            shared.charged = if kind == EntityKind::Ghast {
+                flag::<metadata::IsCharging>(eref)
+            } else {
+                flag::<metadata::Charged>(eref)
+            };
             shared.moving = flag::<metadata::Moving>(eref);
             shared.attack_target = meta::<metadata::AttackTarget>(eref).unwrap_or(0);
 
@@ -1206,14 +1320,45 @@ pub(crate) fn collect_entities(
         shared.main_hand = worn.main_hand;
         shared.off_hand = worn.off_hand;
         shared.head = worn.head;
-        shared.chestplate = worn.chestplate;
-        shared.leggings = worn.leggings;
-        shared.boots = worn.boots;
+        shared.armor_look = worn.armor_look;
         shared.armor_foil = worn.armor_foil;
         shared.armor_trim = worn.armor_trim;
         shared.body_armor = worn.body_armor;
-        if living {
+        shared.body_look = worn.body_look;
+        let mut skin_wait = None;
+        if kind == EntityKind::Mannequin {
+            let worn = meta_cache_ref
+                .get(&id)
+                .filter(|c| c.kind == kind)
+                .and_then(|c| c.input.shared.avatar.as_deref())
+                .map(|avatar| avatar.skin);
+            let mut avatar = Avatar {
+                skin: worn.unwrap_or(AvatarSkin::DEFAULT),
+                parts: meta::<metadata::PlayerModeCustomisation>(eref).unwrap_or(Avatar::ALL_PARTS),
+                arrows: meta::<metadata::ArrowCount>(eref).unwrap_or(0).max(0) as u32,
+                stingers: meta::<metadata::StingerCount>(eref).unwrap_or(0).max(0) as u32,
+            };
+            if let Some(profile) = eref.get_component::<metadata::Profile>() {
+                (avatar.skin, skin_wait) = mannequin_skin::resolve(profile, worn);
+            }
+            shared.avatar = Some(Box::new(avatar));
+            shared.left_handed = meta::<metadata::PlayerMainHand>(eref)
+                .is_some_and(|arm| matches!(arm, azalea::entity::HumanoidArm::Left));
+        } else if living {
             shared.left_handed = flag::<metadata::LeftHanded>(eref);
+        }
+        if kind == EntityKind::SulfurCube
+            && let Some(id) = shared.body_armor.filter(|id| entities::is_skull(id))
+        {
+            shared.head = crate::renderer::anim::HeldItem {
+                id,
+                count: 1,
+                ..Default::default()
+            };
+            shared.block_state = None;
+        }
+        if matches!(kind, EntityKind::Piglin | EntityKind::PiglinBrute) {
+            shared.holding_tool = is_tool(shared.main_hand.id);
         }
 
         let custom_name = meta::<metadata::CustomName>(eref).flatten();
@@ -1236,7 +1381,8 @@ pub(crate) fn collect_entities(
             shared.tail_angle = if shared.anger_ticks > 0 {
                 1.539_380_4
             } else if shared.tame {
-                let damaged = (40.0 - health.min(40.0)) / 40.0;
+                let max = max_health(40.0);
+                let damaged = (max - health) / max;
                 (0.55 - damaged * 0.4) * std::f32::consts::PI
             } else {
                 0.628_318_55
@@ -1277,7 +1423,7 @@ pub(crate) fn collect_entities(
         };
 
         if kind == EntityKind::IronGolem {
-            let fraction = health / 100.0;
+            let fraction = health / max_health(100.0);
             shared.crackiness = match fraction {
                 f if f < 0.25 => 3,
                 f if f < 0.5 => 2,
@@ -1325,7 +1471,8 @@ pub(crate) fn collect_entities(
                 right_rotation: meta::<metadata::RightRotation>(eref)
                     .map(quat)
                     .unwrap_or(d.right_rotation),
-                view_range: meta::<metadata::ViewRange>(eref).unwrap_or(d.view_range),
+                view_range: meta::<metadata::ViewRange>(eref).unwrap_or(d.view_range)
+                    * view_scale as f32,
                 width: meta::<metadata::AbstractDisplayWidth>(eref).unwrap_or(d.width),
                 height: meta::<metadata::AbstractDisplayHeight>(eref).unwrap_or(d.height),
                 ..d
@@ -1362,7 +1509,7 @@ pub(crate) fn collect_entities(
                 let d = EntityDimensions::from(kind);
                 (d.width, d.height, d.eye_height)
             });
-        let scale = EntityAttributes::of(attributes_map, id).scale();
+        let scale = attributes.scale();
 
         let now_pos = hanging_position(kind, [pos.x, pos.y, pos.z], shared.hanging_direction);
         let halted = matches!(kind, EntityKind::Camel | EntityKind::CamelHusk)
@@ -1379,10 +1526,39 @@ pub(crate) fn collect_entities(
         let playing_dead = living && flag::<metadata::PlayingDead>(eref);
         let no_ai = matches!(
             kind,
-            EntityKind::Rabbit | EntityKind::CopperGolem | EntityKind::EnderDragon
+            EntityKind::Rabbit
+                | EntityKind::CopperGolem
+                | EntityKind::EnderDragon
+                | EntityKind::Piglin
+                | EntityKind::PiglinBrute
+                | EntityKind::Hoglin
         ) && flag::<metadata::NoAi>(eref);
 
-        let (animal, camel_pose, glow_uuid) = seat_and_glow(eref, kind, riders.contains(&id));
+        let frozen =
+            meta::<metadata::TicksFrozen>(eref).is_some_and(|t| t >= TICKS_REQUIRED_TO_FREEZE);
+        let zombifies = |immune: bool| {
+            !immune
+                && !no_ai
+                && crate::renderer::dimension::current()
+                    != crate::renderer::dimension::Dimension::Nether
+        };
+        let is_shaking = match kind {
+            EntityKind::Skeleton => flag::<metadata::StrayConversion>(eref),
+            EntityKind::Zombie | EntityKind::Husk | EntityKind::Drowned => {
+                frozen || flag::<metadata::DrownedConversion>(eref)
+            }
+            EntityKind::ZombieVillager => frozen || flag::<metadata::Converting>(eref),
+            EntityKind::Piglin | EntityKind::PiglinBrute => {
+                frozen || zombifies(flag::<metadata::AbstractPiglinImmuneToZombification>(eref))
+            }
+            EntityKind::Hoglin => {
+                frozen || zombifies(flag::<metadata::HoglinImmuneToZombification>(eref))
+            }
+            EntityKind::Strider => frozen || shared.suffocating,
+            _ => frozen,
+        };
+
+        let (animal, camel_pose, glow) = seat_and_glow(eref, kind, riders.contains(&id));
         let input = TickInput {
             simulate: true,
             pos: now_pos,
@@ -1395,8 +1571,7 @@ pub(crate) fn collect_entities(
             is_in_water: false,
             is_in_lava: false,
             velocity: velocity_map.get(&id).copied(),
-            is_fully_frozen: meta::<metadata::TicksFrozen>(eref)
-                .is_some_and(|t| t >= TICKS_REQUIRED_TO_FREEZE),
+            is_shaking,
             is_auto_spin_attack,
             is_invisible: flag::<metadata::Invisible>(eref),
             display_fire: flag::<metadata::OnFire>(eref),
@@ -1432,7 +1607,7 @@ pub(crate) fn collect_entities(
             eating,
             driven: false,
             leash_holder: leash_map.and_then(|m| m.get(&id).copied()),
-            outline: glow_outline(glow_uuid),
+            outline: glow.outline(),
             camel_pose,
             no_ai,
             dragon_egg_y: None,
@@ -1469,8 +1644,9 @@ pub(crate) fn collect_entities(
             fresh: true,
             animal,
             camel_pose,
-            glow_uuid,
+            glow,
             framed_map,
+            skin_wait,
         }
     });
     drop(ecs);
@@ -1599,19 +1775,15 @@ pub(crate) fn collect_entities(
                 fresh,
                 ..
             } = entry;
+            if entities::feed::is_display(*kind) {
+                return;
+            }
             use azalea::block::fluid_state::FluidKind;
             use azalea::entity::dimensions::EntityDimensions;
             let bed = extra
                 .sleeping_pos
                 .and_then(|pos| level.and_then(|g| g.get_block_state(pos)))
-                .and_then(|state| {
-                    use azalea::block::BlockTrait;
-                    let block: Box<dyn BlockTrait> = state.into();
-                    if !block.id().ends_with("_bed") {
-                        return None;
-                    }
-                    bed_orientation(block.get_property("facing")?)
-                });
+                .and_then(bed_orientation);
             let feet = level
                 .and_then(|g| g.get_fluid_state(extra.block_pos))
                 .map(|f| f.kind);
@@ -1674,6 +1846,7 @@ pub(crate) fn collect_entities(
         deferred: extra,
         fresh,
         framed_map,
+        skin_wait,
         ..
     } in &pending
     {
@@ -1688,6 +1861,7 @@ pub(crate) fn collect_entities(
                         head_target_ids: extra.head_target_ids,
                         sleeping_pos: extra.sleeping_pos,
                         framed_map: *framed_map,
+                        skin_wait: *skin_wait,
                     },
                 );
             } else {
@@ -1752,6 +1926,19 @@ pub(crate) fn collect_entities(
         Some(level) => level,
         None => &entities::physics::Void,
     };
+    if world_tick.runs() {
+        crate::client::tracking::tick_display_clock();
+    }
+    let display_clock = crate::client::tracking::display_clock();
+    let mut displays = pending
+        .iter()
+        .any(|p| entities::feed::is_display(p.kind))
+        .then(|| {
+            (
+                crate::client::tracking::movers().lock().unwrap(),
+                crate::client::tracking::displays().lock().unwrap(),
+            )
+        });
     let mut anims = entity_anims().lock().unwrap();
     let mut ticked: Vec<i32> = Vec::with_capacity(pending.len());
     let _tick_timer = crate::diag::timed(crate::diag::Phase::Tick);
@@ -1766,9 +1953,36 @@ pub(crate) fn collect_entities(
         if new_carts {
             anim.set_cart_lerp(cart_views.get(&id));
         }
+        if let Some((movers, displays)) = displays.as_mut()
+            && entities::feed::is_display(kind)
+        {
+            if !anim.is_started() {
+                match movers.get(&id).and_then(|mover| mover.walk.as_ref()) {
+                    Some(walk) => {
+                        let (handler, now, old) = walk.state();
+                        anim.start_display(handler, now, old);
+                    }
+                    None => {
+                        let length = displays
+                            .get(&id)
+                            .map_or(0, |display| display.pos_rot_duration());
+                        let handler = crate::util::interp::Interpolation::linear(length);
+                        let at = (entry.input.pos, entry.input.y_rot, entry.input.x_rot);
+                        anim.start_display(&handler, at, at);
+                    }
+                }
+            }
+            if let Some(display) = displays.get_mut(&id) {
+                if world_tick.entity_ticks(id) {
+                    display.tick(display_clock);
+                }
+                anim.set_display(display.anim());
+            }
+        }
         ticked.push(id);
         at.insert(id, i as u32);
     }
+    drop(displays);
 
     let mut work: Vec<(&mut EntityAnim, &TickInput, bool)> = Vec::with_capacity(ticked.len());
     for (id, anim) in anims.iter_mut() {
@@ -1804,6 +2018,7 @@ pub(crate) fn collect_entities(
             &mut anims,
             &mut player_anims,
             players,
+            (local_id, local_body),
             world_tick,
         );
         mounts
@@ -1814,14 +2029,19 @@ pub(crate) fn collect_entities(
                     .get(vehicle)
                     .filter(|anim| anim.is_living())
                     .map(|anim| anim.body_rot_pair())
-                    .or_else(|| player_anims.get(vehicle).map(|anim| anim.body_yaw_pair()))?;
+                    .or_else(|| {
+                        player_anims
+                            .get(&player_anim_key(*vehicle))
+                            .map(|anim| anim.body_yaw_pair())
+                    })?;
                 Some((*rider, pair))
             })
             .collect()
     };
     for id in &ticked {
         if let Some(anim) = anims.get_mut(id) {
-            anim.set_vehicle_body_rot(pairs.get(id).copied());
+            let pair = pairs.get(id).copied().filter(|_| anim.is_living());
+            anim.set_vehicle_body_rot(pair);
         }
     }
     let camera_anim = camera.and_then(|id| anims.get(&id)).cloned();
@@ -1830,6 +2050,7 @@ pub(crate) fn collect_entities(
         .iter()
         .filter(|id| Some(**id) != hidden)
         .filter_map(|id| anims.get(id))
+        .filter(|anim| !is_unseen(anim.kind))
         .collect();
     let out = publish_snapshot(&live);
 
@@ -1846,6 +2067,7 @@ pub(crate) fn collect_entities(
     let live = |id: &i32| live_ids.contains(id) || seen_players.contains(id);
     evict(meta_index_18(), only_live);
     evict(add_entity_data(), only_live);
+    evict(crate::client::tracking::displays(), only_live);
     meta_cache().lock().unwrap().retain(|id, _| only_live(id));
     evict(crate::client::tracking::meta_dirty(), only_live);
     evict(velocities(), only_live);
@@ -1955,7 +2177,7 @@ fn resolve_attachments(bot: &Client, pending: &mut [Pending]) {
                         .is_some_and(|h| matches!(h.0, azalea::entity::HumanoidArm::Left))
                 };
                 let yaw = yaw + if left { -80.0 } else { 80.0 };
-                let (sin, cos) = (-yaw * 0.017_453_292_f32).sin_cos();
+                let (sin, cos) = (-yaw * crate::util::mth::DEG_TO_RAD).sin_cos();
                 [f64::from(sin) * 0.5, 0.0, f64::from(cos) * 0.5]
             }
             None => [0.0; 3],
@@ -2415,19 +2637,19 @@ impl entities::physics::Level for ChunkLevel<'_> {
 }
 
 pub(crate) fn bed_orientation_at(bot: &Client, pos: AzBlockPos) -> Option<entities::Direction> {
-    use azalea::block::BlockTrait;
     let world = bot.world().ok()?;
     let guard = world.read();
-    let state = guard.get_block_state(pos)?;
+    bed_orientation(guard.get_block_state(pos)?)
+}
+
+#[inline]
+fn bed_orientation(state: azalea::block::BlockState) -> Option<entities::Direction> {
+    use azalea::block::BlockTrait;
     let block: Box<dyn BlockTrait> = state.into();
     if !block.id().ends_with("_bed") {
         return None;
     }
-    bed_orientation(block.get_property("facing")?)
-}
-
-fn bed_orientation(name: &str) -> Option<entities::Direction> {
-    match name {
+    match block.get_property("facing")? {
         "north" => Some(entities::Direction::North),
         "south" => Some(entities::Direction::South),
         "west" => Some(entities::Direction::West),

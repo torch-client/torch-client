@@ -407,21 +407,14 @@ fn draw_dialog(
     let (content_w, content_h) = (cached.content_w, cached.content_h);
     let content_x = ((ctx.vw - content_w) / 2.0).floor();
 
-    options::scroll_input(
+    let list_input = options::scroll_masked(
         &mut state.scroll,
         &mut state.scroll_drag,
         ctx,
         content_x,
         content_w,
-        list_y,
-        list_h,
-        content_h,
-    );
-
-    let list_input = options::masked_input(
-        ctx,
         (list_x, list_y, list_w, list_h),
-        state.scroll_drag.is_some(),
+        content_h,
     );
     let list_ctx = ctx.with_input(&list_input);
 
@@ -579,6 +572,7 @@ struct Layout {
     dialog: usize,
     vw: f32,
     vh: f32,
+    fonts: u32,
     links: Vec<ServerLink>,
     rows: Vec<Row>,
     frame: HeaderFooter,
@@ -588,7 +582,10 @@ struct Layout {
 
 impl Layout {
     fn matches(&self, dialog: &Arc<Dialog>, ctx: &ScreenCtx) -> bool {
-        self.dialog == Arc::as_ptr(dialog) as usize && self.vw == ctx.vw && self.vh == ctx.vh
+        self.dialog == Arc::as_ptr(dialog) as usize
+            && self.vw == ctx.vw
+            && self.vh == ctx.vh
+            && self.fonts == crate::renderer::reload::generation()
     }
 
     fn measure(p: &Painter, dialog: &Arc<Dialog>, ctx: &ScreenCtx, shared: &SharedMutex) -> Layout {
@@ -624,6 +621,7 @@ impl Layout {
             dialog: Arc::as_ptr(dialog) as usize,
             vw: ctx.vw,
             vh: ctx.vh,
+            fonts: crate::renderer::reload::generation(),
             links,
             rows,
             frame: HeaderFooter::new(HeaderFooter::DEFAULT_H, footer_h),

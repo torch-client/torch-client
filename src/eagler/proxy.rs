@@ -23,12 +23,12 @@ pub(super) enum Transport {
 
 pub(crate) static ALL: [Proxy; 3] = [
     Proxy {
-        name: "anura.pro",
-        transport: Transport::Wisp("wss://anura.pro/"),
-    },
-    Proxy {
         name: "xpncvr",
         transport: Transport::Relay("wss://proxier.xpncvr.workers.dev/test/tcp/"),
+    },
+    Proxy {
+        name: "anura.pro",
+        transport: Transport::Wisp("wss://anura.pro/"),
     },
     Proxy {
         name: "mercurywork",
@@ -135,6 +135,8 @@ pub(super) async fn resolve(destination: &Destination) -> ServerAddr {
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(&destination.host);
+    let encoded = crate::platform::address::ascii_host(host);
+    let host = encoded.as_deref().unwrap_or(host);
     let direct = |port| ServerAddr {
         host: host.to_string(),
         port,
@@ -228,9 +230,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_anura() {
-        assert_eq!(ALL[0].name, "anura.pro");
-        assert!(matches!(ALL[0].transport, Transport::Wisp(_)));
+    fn the_default_is_xpncvr() {
+        assert_eq!(ALL[0].name, "xpncvr");
+        assert!(matches!(ALL[0].transport, Transport::Relay(_)));
     }
 
     #[test]

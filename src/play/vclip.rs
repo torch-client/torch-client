@@ -4,7 +4,6 @@ use azalea::entity::{HasClientLoaded, LastSentPosition, LocalEntity, Physics, Po
 use azalea::packet::game::SendGamePacketEvent;
 use azalea_core::position::Vec3;
 use azalea_core::tick::GameTick;
-use azalea_protocol::common::movements::MoveFlags;
 use azalea_protocol::packets::game::s_move_player_pos::ServerboundMovePlayerPos;
 use azalea_protocol::packets::game::s_move_player_status_only::ServerboundMovePlayerStatusOnly;
 
@@ -35,10 +34,7 @@ fn vclip(
     };
 
     for (entity, physics, mut position, mut last_sent) in &mut query {
-        let filler = MoveFlags {
-            on_ground: physics.on_ground(),
-            horizontal_collision: physics.horizontal_collision,
-        };
+        let filler = super::move_flags(physics, physics.on_ground());
         for _ in 1..module::packets(blocks) {
             commands.trigger(SendGamePacketEvent::new(
                 entity,
@@ -50,10 +46,7 @@ fn vclip(
             entity,
             ServerboundMovePlayerPos {
                 pos,
-                flags: MoveFlags {
-                    on_ground: true,
-                    ..filler
-                },
+                flags: super::move_flags(physics, true),
             },
         ));
         *position = Position::new(pos);

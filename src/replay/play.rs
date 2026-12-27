@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{self, Cursor};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -9,25 +9,37 @@ use std::time::Duration;
 use azalea_protocol::connect::{Connection, transport};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use super::classes::{Class, Phase, chunk_of, classes, id_of, write_varint};
+use super::classes::{Class, Phase, chunk_of, classes, id_of};
 use super::format::{self, Backing, Kind, Opened, Source};
 use super::index;
 use crate::platform::time::Instant;
+use crate::util::wire::write_varint;
 
-const BURST: Duration = Duration::from_millis(10);
+const BURST: Duration = Duration::from_millis(20);
+const STEP_WAIT: Duration = Duration::from_millis(300);
+const CHAT_MS: u32 = 10_000;
+const TITLE_MS: u32 = 2_000;
+const SETTLE_TICKS: u32 = 5;
 const READ_CHUNK: usize = 64 * 1024;
 pub(crate) const SPEEDS: [f32; 7] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
 const TICK: Duration = Duration::from_millis(50);
+
+struct Seek {
+    target: u32,
+    asked: Instant,
+    wait: Duration,
+}
 
 struct Ctrl {
     base_ms: f64,
     anchor: Instant,
     speed: f32,
     paused: bool,
-    seek: Option<u32>,
+    seek: Option<Seek>,
+    heading: Option<u32>,
+    rewinding: bool,
     position_ms: u32,
     duration_ms: u32,
-    seeking: bool,
     ended: bool,
     index: index::Shared,
 }
@@ -40,12 +52,45 @@ impl Ctrl {
             speed: 1.0,
             paused: false,
             seek: None,
+            heading: None,
+            rewinding: false,
             position_ms: 0,
             duration_ms,
-            seeking: false,
             ended: false,
             index,
         }
+    }
+
+    fn target(&self) -> Option<u32> {
+        self.seek.as_ref().map(|s| s.target).or(self.heading)
+    }
+
+    fn length(&self) -> u32 {
+        match self.duration_ms {
+            0 => self.index.duration_ms().unwrap_or(0),
+            d => d,
+        }
+    }
+
+    fn ask(&mut self, ms: u32, wait: Duration) {
+        let end = match self.length() {
+            0 => u32::MAX,
+            d => d.max(self.position_ms),
+        };
+        self.seek = Some(Seek {
+            target: ms.min(end),
+            asked: Instant::now(),
+            wait,
+        });
+    }
+
+    fn apply_tick_period(&self) {
+        let catching_up = self.heading.is_some() || SETTLING.load(Ordering::Relaxed) > 0;
+        set_tick_period(if catching_up {
+            Some(TICK)
+        } else {
+            (!self.paused).then(|| TICK.div_f32(self.speed))
+        });
     }
 
     fn now_ms(&self) -> f64 {
@@ -73,14 +118,19 @@ static PLACED: AtomicBool = AtomicBool::new(false);
 static PLACED_TICKS: AtomicU32 = AtomicU32::new(0);
 static CAMERA_READY: AtomicBool = AtomicBool::new(false);
 static FOLLOW: AtomicBool = AtomicBool::new(false);
+static SETTLING: AtomicU32 = AtomicU32::new(0);
+static HOLD_CAMERA: AtomicBool = AtomicBool::new(false);
+static REWOUND: AtomicBool = AtomicBool::new(false);
 static TICK_MICROS: AtomicU32 = AtomicU32::new(50_000);
 
 pub(crate) struct Status {
     pub position_ms: u32,
+    pub reached_ms: u32,
     pub duration_ms: u32,
     pub speed: f32,
     pub paused: bool,
     pub seeking: bool,
+    pub rewinding: bool,
     pub ended: bool,
     pub index_ready: bool,
     pub following: bool,
@@ -90,16 +140,19 @@ pub(crate) fn status() -> Option<Status> {
     let guard = ctrl();
     let c = guard.as_ref()?;
     let index_ready = c.index.get().is_some() || c.index.failed();
-    let duration_ms = match c.duration_ms {
-        0 => c.index.duration_ms().unwrap_or(c.position_ms),
-        d => d,
-    };
+    let position_ms = c.target().unwrap_or(c.position_ms);
     Some(Status {
-        position_ms: c.position_ms,
-        duration_ms,
+        position_ms,
+        reached_ms: if c.heading.is_some() {
+            c.position_ms.min(position_ms)
+        } else {
+            position_ms
+        },
+        duration_ms: c.length(),
         speed: c.speed,
         paused: c.paused,
-        seeking: c.seeking,
+        seeking: c.target().is_some(),
+        rewinding: c.rewinding,
         ended: c.ended,
         index_ready,
         following: FOLLOW.load(Ordering::Relaxed),
@@ -107,62 +160,92 @@ pub(crate) fn status() -> Option<Status> {
 }
 
 pub(crate) fn free_camera() -> bool {
-    super::active() && CAMERA_READY.load(Ordering::Relaxed) && !FOLLOW.load(Ordering::Relaxed)
+    world_shown() && (!FOLLOW.load(Ordering::Relaxed) || HOLD_CAMERA.load(Ordering::Relaxed))
+}
+
+pub(crate) fn world_shown() -> bool {
+    super::active() && CAMERA_READY.load(Ordering::Relaxed)
+}
+
+pub(crate) fn take_rewound() -> bool {
+    REWOUND.load(Ordering::Relaxed) && REWOUND.swap(false, Ordering::Relaxed)
 }
 
 pub(crate) fn tick_secs() -> f32 {
     TICK_MICROS.load(Ordering::Relaxed) as f32 / 1_000_000.0
 }
 
-fn apply_tick_period(speed: f32, paused: bool) {
-    let period = (!paused).then(|| TICK.div_f32(speed));
+fn set_tick_period(period: Option<Duration>) {
     azalea::set_game_tick_period(period);
     TICK_MICROS.store(period.unwrap_or(TICK).as_micros() as u32, Ordering::Relaxed);
 }
 
-pub(crate) fn toggle_pause() {
+fn retime(change: impl FnOnce(&mut Ctrl)) {
     let mut guard = ctrl();
     let Some(c) = guard.as_mut() else { return };
     let now = c.now_ms();
-    c.paused = !c.paused;
+    change(c);
     c.rebase(now);
-    apply_tick_period(c.speed, c.paused);
+    c.apply_tick_period();
+}
+
+pub(crate) fn toggle_pause() {
+    retime(|c| c.paused = !c.paused);
+}
+
+pub(crate) fn play_pause() {
+    if let Some(c) = ctrl().as_mut()
+        && c.ended
+        && c.target().is_none()
+    {
+        c.paused = false;
+        c.ask(0, Duration::ZERO);
+        return;
+    }
+    toggle_pause();
 }
 
 pub(crate) fn following() -> bool {
-    super::active() && FOLLOW.load(Ordering::Relaxed)
+    super::active() && FOLLOW.load(Ordering::Relaxed) && !HOLD_CAMERA.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_speed(speed: f32) {
+    retime(|c| c.speed = speed);
 }
 
 pub(crate) fn step_speed(up: bool) {
-    let mut guard = ctrl();
-    let Some(c) = guard.as_mut() else { return };
-    let at = SPEEDS.iter().position(|s| *s >= c.speed).unwrap_or(2);
-    let next = if up {
-        (at + 1).min(SPEEDS.len() - 1)
-    } else {
-        at.saturating_sub(1)
-    };
-    let now = c.now_ms();
-    c.speed = SPEEDS[next];
-    c.rebase(now);
-    apply_tick_period(c.speed, c.paused);
+    retime(|c| {
+        let at = SPEEDS.iter().position(|s| *s >= c.speed).unwrap_or(2);
+        let next = if up {
+            (at + 1).min(SPEEDS.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        c.speed = SPEEDS[next];
+    });
 }
 
 pub(crate) fn seek(ms: u32) {
     if let Some(c) = ctrl().as_mut() {
-        let end = match c.duration_ms {
-            0 => c.index.duration_ms().unwrap_or(u32::MAX),
-            d => d,
-        };
-        c.seek = Some(ms.min(end.max(c.position_ms)));
+        c.ask(ms, Duration::ZERO);
+    }
+}
+
+pub(crate) fn seek_end() {
+    if let Some(c) = ctrl().as_mut() {
+        let end = c.length();
+        if end > 0 {
+            c.ask(end, Duration::ZERO);
+        }
     }
 }
 
 pub(crate) fn seek_by(delta_ms: i64) {
-    let Some(at) = ctrl().as_ref().map(|c| c.position_ms) else {
-        return;
-    };
-    seek((i64::from(at) + delta_ms).max(0) as u32);
+    if let Some(c) = ctrl().as_mut() {
+        let from = c.target().unwrap_or(c.position_ms);
+        let to = (i64::from(from) + delta_ms).clamp(0, i64::from(u32::MAX));
+        c.ask(to as u32, STEP_WAIT);
+    }
 }
 
 pub(crate) fn toggle_follow() {
@@ -187,9 +270,25 @@ pub(crate) fn tick() {
             CAMERA_READY.store(true, Ordering::Relaxed);
         }
     }
+    if SETTLING.load(Ordering::Relaxed) > 0 && SETTLING.fetch_sub(1, Ordering::Relaxed) == 1 {
+        HOLD_CAMERA.store(false, Ordering::Relaxed);
+        if let Some(c) = ctrl().as_ref() {
+            c.apply_tick_period();
+        }
+    }
+}
+
+fn reset_seek_state() {
+    SETTLING.store(0, Ordering::Relaxed);
+    HOLD_CAMERA.store(false, Ordering::Relaxed);
+    REWOUND.store(false, Ordering::Relaxed);
+    set_tick_period(Some(TICK));
 }
 
 pub(crate) fn start(backing: Backing, kind: Kind, part: bool, name: String) -> Result<(), String> {
+    if crate::client::bot::busy() {
+        return Err(crate::lang::tr!("client.status.still_closing").to_string());
+    }
     let mut opened = if part {
         format::mcpr::open_part(backing)?
     } else {
@@ -207,7 +306,7 @@ pub(crate) fn start(backing: Backing, kind: Kind, part: bool, name: String) -> R
     PLACED_TICKS.store(0, Ordering::Relaxed);
     CAMERA_READY.store(false, Ordering::Relaxed);
     FOLLOW.store(false, Ordering::Relaxed);
-    apply_tick_period(1.0, false);
+    reset_seek_state();
 
     let pipe = Pipe(Mutex::new(State::new(opened, source, index)));
     let connection: transport::HandshakeConn = Connection::wrap_stream(pipe);
@@ -223,7 +322,7 @@ pub(crate) fn start(backing: Backing, kind: Kind, part: bool, name: String) -> R
 
 pub(crate) fn ended() {
     *ctrl() = None;
-    apply_tick_period(1.0, false);
+    reset_seek_state();
     CAMERA_READY.store(false, Ordering::Relaxed);
     PLACED.store(false, Ordering::Relaxed);
     if FOLLOW.swap(false, Ordering::Relaxed) {
@@ -247,7 +346,7 @@ struct State {
     ff: Option<u32>,
     burst: Option<Instant>,
     chunk_k: u32,
-    skipped: HashSet<(i32, i32)>,
+    skipped: HashMap<(i32, i32), u32>,
     index: index::Shared,
     ends: Option<Arc<[u32]>>,
     place_next: bool,
@@ -255,8 +354,10 @@ struct State {
     config_done: bool,
     ended: bool,
     in_bundle: bool,
+    after_login: bool,
     broken: bool,
     clock_started: bool,
+    first_ms: u32,
 }
 
 impl State {
@@ -273,7 +374,7 @@ impl State {
             ff: None,
             burst: None,
             chunk_k: 0,
-            skipped: HashSet::new(),
+            skipped: HashMap::new(),
             index,
             ends: None,
             place_next: true,
@@ -281,8 +382,10 @@ impl State {
             config_done: false,
             ended: false,
             in_bundle: false,
+            after_login: false,
             broken: false,
             clock_started: false,
+            first_ms: 0,
         }
     }
 
@@ -312,11 +415,12 @@ impl State {
     }
 
     fn emit(&mut self, frame: &[u8], class: Class) {
-        write_varint(&mut self.out, frame.len() as u32);
+        write_varint(&mut self.out, frame.len() as i32);
         self.out.extend_from_slice(frame);
         if class == Class::Bundle {
             self.in_bundle = !self.in_bundle;
         }
+        self.after_login |= class == Class::LoginFinished;
         if !self.config_done && self.phase == Phase::Config {
             self.config.push(frame.to_vec());
             if class == Class::FinishConfig {
@@ -324,6 +428,12 @@ impl State {
             }
         }
         self.phase = self.phase.after(class);
+    }
+
+    fn reaches(&self, target: u32) -> bool {
+        target >= self.last_ms
+            && (self.ff.is_none_or(|heading| target >= heading)
+                || self.skipped.values().all(|end| *end <= target))
     }
 
     fn fill(&mut self) {
@@ -334,18 +444,25 @@ impl State {
         let seek = {
             let mut guard = ctrl();
             let Some(c) = guard.as_mut() else { return };
-            let seek = c.seek.take();
-            if seek.is_some() {
+            let seek = c.seek.take_if(|s| {
+                self.reaches(s.target.max(self.first_ms))
+                    || (self.config_done && s.asked.elapsed() >= s.wait)
+            });
+            seek.map(|s| {
+                let target = s.target.max(self.first_ms);
+                let reaches = self.reaches(target);
                 c.ended = false;
-            }
-            seek
+                c.heading = Some(target);
+                c.rewinding |= !reaches;
+                SETTLING.store(0, Ordering::Relaxed);
+                c.apply_tick_period();
+                (target, reaches)
+            })
         };
-        if let Some(target) = seek {
-            if target < self.last_ms {
-                self.rewind(target);
-            } else {
-                self.ff = Some(target);
-            }
+        match seek {
+            Some((target, true)) => self.ff = Some(target),
+            Some((target, false)) => self.rewind(target),
+            None => {}
         }
         let Some(mut now_ms) = ctrl().as_ref().map(|c| {
             if self.clock_started {
@@ -396,8 +513,12 @@ impl State {
             let frame = std::mem::take(&mut self.frame);
             self.hand_over(&frame);
             self.frame = frame;
+            if self.after_login {
+                break;
+            }
             if !self.clock_started && self.phase == Phase::Game {
                 self.clock_started = true;
+                self.first_ms = t;
                 now_ms = f64::from(t);
                 if let Some(c) = ctrl().as_mut() {
                     c.rebase(now_ms);
@@ -415,17 +536,19 @@ impl State {
             Class::Drop => {}
             Class::Disconnect => self.ended = true,
             Class::Transient if seeking => {}
+            Class::Chat if self.long_before_target(CHAT_MS) => {}
+            Class::Title if self.long_before_target(TITLE_MS) => {}
             Class::ChunkLoad => {
                 let k = self.chunk_k as usize;
                 self.chunk_k += 1;
                 let key = chunk_of(class, body);
                 let gone = match (self.ff, &self.ends) {
-                    (Some(target), Some(ends)) => ends.get(k).is_some_and(|end| *end <= target),
-                    _ => false,
+                    (Some(target), Some(ends)) => ends.get(k).copied().filter(|end| *end <= target),
+                    _ => None,
                 };
-                match key {
-                    Some(key) if gone => {
-                        self.skipped.insert(key);
+                match (key, gone) {
+                    (Some(key), Some(end)) => {
+                        self.skipped.insert(key, end);
                     }
                     _ => {
                         if let Some(key) = key {
@@ -438,9 +561,9 @@ impl State {
             Class::ChunkForget | Class::BlockAt | Class::SectionAt | Class::LightAt => {
                 let skipped = chunk_of(class, body).is_some_and(|key| {
                     if class == Class::ChunkForget {
-                        self.skipped.remove(&key)
+                        self.skipped.remove(&key).is_some()
                     } else {
-                        self.skipped.contains(&key)
+                        self.skipped.contains_key(&key)
                     }
                 });
                 if !skipped {
@@ -471,6 +594,11 @@ impl State {
         }
     }
 
+    fn long_before_target(&self, ms: u32) -> bool {
+        self.ff
+            .is_some_and(|target| self.last_ms.saturating_add(ms) < target)
+    }
+
     fn emit_rewritten(&mut self, frame: &[u8], class: Class) {
         match rewrite(self.phase, frame) {
             Some(new) => self.emit(&new, class),
@@ -490,22 +618,19 @@ impl State {
         self.skipped.clear();
         if let Some(c) = ctrl().as_mut() {
             c.rebase(f64::from(target));
+            c.heading = None;
+            SETTLING.store(SETTLE_TICKS, Ordering::Relaxed);
+            c.apply_tick_period();
         }
         self.last_ms = target;
     }
 
     fn rewind(&mut self, target: u32) {
-        if self.phase != Phase::Game || !self.config_done {
-            crate::log_warn!(
-                "replay",
-                "cannot seek back before the recording has reached the game"
-            );
-            return;
-        }
         let source = match self.opened.frames() {
             Ok(s) => s,
             Err(e) => {
                 crate::log_warn!("replay", "cannot seek back: {e}");
+                SETTLING.store(1, Ordering::Relaxed);
                 return;
             }
         };
@@ -516,13 +641,17 @@ impl State {
             && let Some(delimiter) = id_of(Phase::Game, "bundle_delimiter")
         {
             let mut frame = Vec::with_capacity(1);
-            write_varint(&mut frame, delimiter);
+            write_varint(&mut frame, delimiter as i32);
             self.emit(&frame, Class::Bundle);
         }
+        REWOUND.store(true, Ordering::Relaxed);
+        HOLD_CAMERA.store(FOLLOW.load(Ordering::Relaxed), Ordering::Relaxed);
         crate::client::bot::reset_for_replay_seek();
-        let mut frame = Vec::with_capacity(1);
-        write_varint(&mut frame, start_config);
-        self.emit(&frame, Class::StartConfig);
+        if self.phase == Phase::Game {
+            let mut frame = Vec::with_capacity(1);
+            write_varint(&mut frame, start_config as i32);
+            self.emit(&frame, Class::StartConfig);
+        }
         for f in std::mem::take(&mut self.config) {
             let (class, _) = classes().frame(self.phase, &f);
             self.emit(&f, class);
@@ -557,7 +686,8 @@ impl State {
                     c.duration_ms = self.last_ms;
                 }
             }
-            c.seeking = self.ff.is_some();
+            c.heading = self.ff;
+            c.rewinding &= self.ff.is_some();
             c.ended = self.ended;
         }
     }
@@ -614,7 +744,7 @@ impl AsyncRead for Pipe {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let mut st = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if st.out_at >= st.out.len() {
+        if st.out_at >= st.out.len() && !std::mem::take(&mut st.after_login) {
             st.fill();
         }
         if st.out_at >= st.out.len() {

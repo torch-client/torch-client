@@ -4,7 +4,7 @@ use bevy::prelude::Mesh;
 
 use crate::gui::atlas::GuiAtlas;
 use crate::gui::painter::unpack;
-use crate::text::{Span, Style};
+use crate::text::{Span, Style, has_shadow};
 
 use super::feed::{INHERIT_COLOR, SignFace};
 
@@ -176,16 +176,39 @@ impl<'a> TextMesh<'a> {
     }
 
     fn line(&mut self, spans: &[Span], x: f32, y: f32) {
+        if has_shadow(spans, false) {
+            self.pass(spans, x + SHADOW_OFFSET, y + SHADOW_OFFSET, true);
+        }
+        self.pass(spans, x, y, false);
+    }
+
+    fn pass(&mut self, spans: &[Span], x: f32, y: f32, as_shadow: bool) {
+        let atlas = self.atlas;
         let mut pen = x;
         for span in spans {
             let st = span.style;
-            let color = unpack(0xFF00_0000 | st.color);
+            let argb = if as_shadow {
+                st.shadow_argb(false, 255)
+            } else {
+                0xFF00_0000 | st.color
+            };
+            if argb >> 24 == 0 {
+                pen += atlas.font.width(std::slice::from_ref(span));
+                continue;
+            }
+            let color = unpack(argb);
+            let face = atlas.font.face(st.font);
             let start = pen;
             for ch in span.text.chars() {
-                let Some(glyph) = self.atlas.font.glyph(ch).copied() else {
-                    pen += self.atlas.font.advance(ch, st.bold);
+                let Some(mut glyph) = face.glyph(ch).copied() else {
                     continue;
                 };
+                if face.is_unihex(ch) {
+                    glyph = crate::text::Glyph {
+                        advance: glyph.advance,
+                        ..atlas.font.missing_glyph()
+                    };
+                }
                 self.glyph(&glyph, pen, y, color, st.italic);
                 if st.bold {
                     self.glyph(&glyph, pen + 1.0, y, color, st.italic);
@@ -208,7 +231,7 @@ impl<'a> TextMesh<'a> {
         }
         let region = self.atlas.glyph_region(glyph.rect);
         let (u0, v0) = (region.x as f32, region.y as f32);
-        let shear = if italic { 1.0 } else { 0.0 };
+        let shear = if italic { glyph.slant() } else { [0.0; 2] };
         self.quad(
             x,
             y + glyph.y_off,
@@ -230,21 +253,30 @@ impl<'a> TextMesh<'a> {
             h,
             [u0, v0, u0 + white.w as f32, v0 + white.h as f32],
             color,
-            0.0,
+            [0.0; 2],
         );
     }
 
-    fn quad(&mut self, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], color: [f32; 4], shear: f32) {
+    fn quad(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        uv: [f32; 4],
+        color: [f32; 4],
+        [top, bottom]: [f32; 2],
+    ) {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
         let [au0, av0] = self.atlas.uv(uv[0], uv[1]);
         let [au1, av1] = self.atlas.uv(uv[2], uv[3]);
         let base = self.positions.len() as u32;
-        self.positions.push([x + shear, y, 0.0]);
-        self.positions.push([x + w + shear, y, 0.0]);
-        self.positions.push([x + w, y + h, 0.0]);
-        self.positions.push([x, y + h, 0.0]);
+        self.positions.push([x + top, y, 0.0]);
+        self.positions.push([x + w + top, y, 0.0]);
+        self.positions.push([x + w + bottom, y + h, 0.0]);
+        self.positions.push([x + bottom, y + h, 0.0]);
         self.uvs.push([au0, av0]);
         self.uvs.push([au1, av0]);
         self.uvs.push([au1, av1]);

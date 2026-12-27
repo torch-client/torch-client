@@ -255,17 +255,15 @@ fn text(tag: &NbtTag, path: &str) -> Result<FormattedText, String> {
 }
 
 fn int(tag: &NbtTag, path: &str) -> Result<i32, String> {
-    let n: Option<i64> = match unwrapped(tag) {
-        NbtTag::Byte(v) => Some((*v).into()),
-        NbtTag::Short(v) => Some((*v).into()),
-        NbtTag::Int(v) => Some((*v).into()),
-        NbtTag::Long(v) => Some(*v),
-        NbtTag::Float(v) if v.fract() == 0.0 => Some(*v as i64),
-        NbtTag::Double(v) if v.fract() == 0.0 => Some(*v as i64),
-        _ => None,
-    };
-    n.and_then(|n| i32::try_from(n).ok())
-        .ok_or_else(|| format!("{path} is a whole number"))
+    match unwrapped(tag) {
+        NbtTag::Byte(v) => Ok((*v).into()),
+        NbtTag::Short(v) => Ok((*v).into()),
+        NbtTag::Int(v) => Ok(*v),
+        NbtTag::Long(v) => Ok(*v as i32),
+        NbtTag::Float(v) => Ok(*v as i32),
+        NbtTag::Double(v) => Ok(*v as i32),
+        _ => Err(format!("{path} is a number")),
+    }
 }
 
 fn int_in(tag: &NbtTag, path: &str, range: std::ops::RangeInclusive<i32>) -> Result<i32, String> {
@@ -285,6 +283,8 @@ fn boolean(tag: &NbtTag, path: &str) -> Result<bool, String> {
         NbtTag::Short(v) => Ok(*v != 0),
         NbtTag::Int(v) => Ok(*v != 0),
         NbtTag::Long(v) => Ok(*v != 0),
+        NbtTag::Float(v) => Ok(*v != 0.0),
+        NbtTag::Double(v) => Ok(*v != 0.0),
         _ => Err(format!("{path} is true or false")),
     }
 }
@@ -296,8 +296,21 @@ fn compound<'a>(tag: &'a NbtTag, path: &str) -> Result<&'a NbtCompound, String> 
     }
 }
 
+fn compound_or_snbt(tag: &NbtTag, path: &str) -> Result<NbtCompound, String> {
+    let NbtTag::String(s) = unwrapped(tag) else {
+        return compound(tag, path).cloned();
+    };
+    match snbt::parse(&s.to_str()) {
+        Ok(NbtTag::Compound(c)) => Ok(c),
+        Ok(_) => Err(format!(
+            "{path} is a compound {{...}}, or a string holding one"
+        )),
+        Err(e) => Err(format!("{path}: {e}")),
+    }
+}
+
 fn typed_data<K: FromStr>(tag: &NbtTag, path: &str, of: &str) -> Result<(K, NbtCompound), String> {
-    let mut data = compound(tag, path)?.clone();
+    let mut data = compound_or_snbt(tag, path)?;
     let id = match data.remove("id") {
         Some(NbtTag::String(s)) => s.to_str().into_owned(),
         _ => return Err(format!("{path} needs an id, the {of} type, as a string")),
@@ -357,7 +370,7 @@ fn set_one(
             stack.with_component(comp::Lore { lines })
         }
         "custom_data" => {
-            let nbt = compound(tag, path)?.clone();
+            let nbt = compound_or_snbt(tag, path)?;
             stack.with_component(comp::CustomData {
                 nbt: simdnbt::owned::Nbt::new("".into(), nbt),
             })
@@ -737,7 +750,7 @@ mod tests {
     fn component_list_refuses_what_item_parser_refuses() {
         assert!(parse_components("custom_name='x'").is_err());
         assert!(parse_components("[damage=1,damage=2]").is_err());
-        assert!(parse_components("[damage=1,]").is_err());
+        assert!(parse_components("[damage=1,]").is_ok());
         assert!(parse_components("[damage 1]").is_err());
         assert!(parse_components("[not_a_component=1]").is_err());
         assert!(parse_components("[damage=1] x").is_err());
@@ -763,8 +776,26 @@ mod tests {
     fn ints_follow_codec_int() {
         assert_eq!(int(&NbtTag::Byte(5), "x"), Ok(5));
         assert_eq!(int(&NbtTag::Double(2.0), "x"), Ok(2));
-        assert!(int(&NbtTag::Double(2.5), "x").is_err());
-        assert!(int(&NbtTag::Long(i64::MAX), "x").is_err());
+        assert_eq!(int(&NbtTag::Double(2.5), "x"), Ok(2));
+        assert_eq!(int(&NbtTag::Float(-2.5), "x"), Ok(-2));
+        assert_eq!(int(&NbtTag::Long((1 << 32) + 7), "x"), Ok(7));
+        assert!(int(&NbtTag::String("5".into()), "x").is_err());
         assert!(int_in(&NbtTag::Int(100), "x", 1..=99).is_err());
+    }
+
+    #[test]
+    fn booleans_follow_codec_bool() {
+        assert_eq!(boolean(&NbtTag::Double(0.5), "x"), Ok(true));
+        assert_eq!(boolean(&NbtTag::Float(0.0), "x"), Ok(false));
+        assert!(boolean(&NbtTag::String("yes".into()), "x").is_err());
+    }
+
+    #[test]
+    fn data_compounds_read_from_an_snbt_string() {
+        let data = compound_or_snbt(&NbtTag::String("{a:1} ".into()), "x").unwrap();
+        assert_eq!(data.int("a"), Some(1));
+        assert!(compound_or_snbt(&NbtTag::String("[1]".into()), "x").is_err());
+        assert!(compound_or_snbt(&NbtTag::String("{a:1} b".into()), "x").is_err());
+        assert!(compound_or_snbt(&NbtTag::Int(1), "x").is_err());
     }
 }

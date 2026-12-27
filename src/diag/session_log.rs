@@ -19,7 +19,7 @@ const SLOTS: u32 = 8;
 
 pub(crate) fn start() {
     set_everything(crate::gui::saved_log_everything());
-    let dir = crate::platform::storage::dir().join("logs");
+    let dir = crate::platform::storage::logs_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
         crate::log_warn!("log", "could not create {}: {e}", dir.display());
         return;
@@ -138,7 +138,7 @@ fn strip_codes(text: &str) -> String {
     out
 }
 
-fn claim(path: &Path) -> Option<File> {
+pub(crate) fn claim(path: &Path) -> Option<File> {
     let file = OpenOptions::new()
         .create(true)
         .write(true)

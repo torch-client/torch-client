@@ -19,9 +19,7 @@ use azalea_inventory::components::EquipmentSlot;
 use azalea_protocol::packets::game::ClientboundGamePacket;
 use azalea_registry::builtin::{BlockKind, EntityKind, ItemKind};
 
-use crate::client::tracking::{
-    EntityAttributes, Equipment, attributes, entity_anims, equipment, local_entity_id, velocities,
-};
+use crate::client::tracking::{Equipment, entity_anims, equipment, local_entity_id, velocities};
 use crate::play::emit;
 use crate::play::entity_feed::entity_event::JUMP;
 use crate::session::{FireworkEmit, ItemUseEmit, LevelParticle, ParticleEmit, SideMutex};
@@ -179,15 +177,12 @@ pub(crate) fn emit_event_particles(
     let local = local_entity_id();
 
     let mut bodies = snapshot_bodies(&pending);
-    {
-        let attributes = attributes().lock().unwrap();
-        for (body, p) in bodies.iter_mut().zip(&pending) {
-            if body.is_none() {
-                *body = p
-                    .entity
-                    .and_then(|e| entities.get(e).ok())
-                    .map(|q| ecs_body(q, p.id, &attributes));
-            }
+    for (body, p) in bodies.iter_mut().zip(&pending) {
+        if body.is_none() {
+            *body = p
+                .entity
+                .and_then(|e| entities.get(e).ok())
+                .map(|q| ecs_body(q));
         }
     }
     fill_items(&mut bodies, &pending, local, &inventories);
@@ -305,7 +300,7 @@ fn distance_sq(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]) * (a[i] - b[i])).sum()
 }
 
-fn find_entity(
+pub(crate) fn find_entity(
     event: &ReceiveGamePacketEvent,
     id: MinecraftEntityId,
     indexes: &Query<&EntityIdIndex>,
@@ -356,10 +351,7 @@ fn ecs_body(
         bool,
         Option<&AbstractThrownItemProjectileItemStack>,
     ),
-    id: i32,
-    attributes: &bevy::platform::collections::HashMap<i32, EntityAttributes>,
 ) -> Body {
-    let scale = emit::box_scale(attributes, id, is_local);
     let dims = dims
         .cloned()
         .unwrap_or_else(|| EntityDimensions::from(kind.0));
@@ -372,9 +364,9 @@ fn ecs_body(
         living,
         pos: [pos.x, pos.y, pos.z],
         old: [old.x, old.y, old.z],
-        width: f64::from(dims.width * scale),
-        height: f64::from(dims.height * scale),
-        eye_height: f64::from(dims.eye_height * scale),
+        width: f64::from(dims.width),
+        height: f64::from(dims.height),
+        eye_height: f64::from(dims.eye_height),
         x_rot: look.map_or(0.0, |l| l.x_rot()),
         y_rot: look.map_or(0.0, |l| l.y_rot()),
         velocity,
@@ -383,7 +375,7 @@ fn ecs_body(
     }
 }
 
-fn break_slot(event: u8) -> Option<EquipmentSlot> {
+pub(crate) fn break_slot(event: u8) -> Option<EquipmentSlot> {
     Some(match event {
         MAINHAND_BREAK => EquipmentSlot::Mainhand,
         OFFHAND_BREAK => EquipmentSlot::Offhand,
@@ -484,7 +476,7 @@ fn on_pos_legacy(pos: [f64; 3]) -> BlockPos {
     )
 }
 
-fn invisible(state: BlockState) -> bool {
+pub(crate) fn invisible(state: BlockState) -> bool {
     use BlockKind as B;
     crate::blocks::state_is_air(state)
         || matches!(

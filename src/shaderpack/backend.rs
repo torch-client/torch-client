@@ -23,6 +23,34 @@ pub(crate) fn to_wgsl_used(
     Ok((wgsl, reached(&module, &info, set)))
 }
 
+#[cfg(feature = "post_effects")]
+pub(crate) fn to_wgsl_sized(
+    source: &str,
+    stage: ShaderStage,
+    set: u32,
+) -> Result<(String, Vec<(u32, u32)>), String> {
+    let (wgsl, module, info) = translate(source, stage, &[])?;
+    let size = |binding: u32| {
+        module
+            .global_variables
+            .iter()
+            .map(|(_, var)| var)
+            .find(|var| {
+                var.binding
+                    .as_ref()
+                    .is_some_and(|b| b.group == set && b.binding == binding)
+            })
+            .filter(|var| var.space == naga::AddressSpace::Uniform)
+            .and_then(|var| module.types[var.ty].inner.try_size(module.to_ctx()))
+            .unwrap_or(0)
+    };
+    let used = reached(&module, &info, set)
+        .into_iter()
+        .map(|binding| (binding, size(binding)))
+        .collect();
+    Ok((wgsl, used))
+}
+
 pub(crate) fn reached(module: &naga::Module, info: &ModuleInfo, set: u32) -> Vec<u32> {
     let entry = info.get_entry_point(0);
     let mut used: Vec<u32> = module

@@ -52,8 +52,7 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
     let left_arm = model.id("left_arm");
     let right_arm = model.id("right_arm");
 
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[head].look(st);
     parts[upper_body].y_rot = st.y_rot * DEG_TO_RAD * 0.25;
     let body_y_rot = parts[upper_body].y_rot;
     let sin = body_y_rot.sin();

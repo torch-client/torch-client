@@ -156,7 +156,7 @@ fn the_tree_completes_commands_modules_settings_and_options() {
         !sizing.is_empty() && sizing.iter().all(|s| s.chars().all(|c| !c.is_uppercase())),
         "{sizing:?}"
     );
-    assert_eq!(complete(&t, ".profile b"), ["blatant"]);
+    assert_eq!(complete(&t, ".mode b"), ["blatant"]);
     let dia = complete(&t, ".mine dia");
     for name in ["diamond", "diamond_ore", "diamond_block"] {
         assert!(dia.contains(&name.to_string()), "{dia:?}");
@@ -258,19 +258,20 @@ fn follow_completes_tab_list_names_and_parses_bare() {
         player_names: vec!["Alex".to_string(), "Steve".to_string()],
         ..Source::default()
     };
-    let line = ".follow St";
-    let info = update_command_info(
-        Some(&tree),
-        line,
-        line.chars().count(),
-        &source,
-        options,
-        None,
-    );
-    assert!(info.ask_server.is_none(), "{line} asked the server");
-    let names: Vec<String> = info.suggestions.list.into_iter().map(|s| s.text).collect();
-    assert_eq!(names, ["Steve"]);
-    for line in [".follow", ".follow Steve"] {
+    for line in [".follow St", ".flyfollow St"] {
+        let info = update_command_info(
+            Some(&tree),
+            line,
+            line.chars().count(),
+            &source,
+            options,
+            None,
+        );
+        assert!(info.ask_server.is_none(), "{line} asked the server");
+        let names: Vec<String> = info.suggestions.list.into_iter().map(|s| s.text).collect();
+        assert_eq!(names, ["Steve"], "{line}");
+    }
+    for line in [".follow", ".follow Steve", ".flyfollow", ".flyfollow Steve"] {
         let info = update_command_info(
             Some(&tree),
             line,

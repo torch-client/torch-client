@@ -17,7 +17,17 @@ pub(crate) fn normalize(address: &str) -> String {
     if cfg!(target_arch = "wasm32") && !is_websocket(address) {
         return format!("wss://{address}");
     }
-    address.to_string()
+    if address.is_ascii() || is_websocket(address) {
+        return address.to_string();
+    }
+    let (host, port) = match address.find(':') {
+        Some(colon) => address.split_at(colon),
+        None => (address, ""),
+    };
+    match ascii_host(host) {
+        Some(host) => format!("{host}{port}"),
+        None => address.to_string(),
+    }
 }
 
 pub(crate) fn is_websocket(address: &str) -> bool {
@@ -40,9 +50,6 @@ pub(crate) fn check(address: &str) -> Result<(), String> {
 }
 
 pub(crate) fn transfer_target(host: &str, port: u32) -> Option<(String, u16)> {
-    const MAX_HOST: usize = 254;
-    const MAX_LABEL: usize = 63;
-
     let port = u16::try_from(port).ok()?;
     let bare = match host.strip_prefix('[') {
         Some(rest) => rest.strip_suffix(']')?,
@@ -52,7 +59,17 @@ pub(crate) fn transfer_target(host: &str, port: u32) -> Option<(String, u16)> {
         let ip: std::net::Ipv6Addr = bare.parse().ok()?;
         return Some((ip.to_string(), port));
     }
-    if bare.len() != host.len() || host.len() > MAX_HOST {
+    if bare.len() != host.len() {
+        return None;
+    }
+    Some((ascii_host(host)?, port))
+}
+
+pub(crate) fn ascii_host(host: &str) -> Option<String> {
+    const MAX_HOST: usize = 254;
+    const MAX_LABEL: usize = 63;
+
+    if host.len() > MAX_HOST {
         return None;
     }
     let dotted = host.replace(['\u{3002}', '\u{FF0E}', '\u{FF61}'], ".");
@@ -71,7 +88,7 @@ pub(crate) fn transfer_target(host: &str, port: u32) -> Option<(String, u16)> {
         labels.push(label);
     }
     let name = labels.join(".");
-    (name.len() < MAX_HOST).then_some((name, port))
+    (name.len() < MAX_HOST).then_some(name)
 }
 
 pub(crate) fn transfer_name(host: &str, port: u16) -> String {
@@ -185,6 +202,26 @@ mod tests {
         }
         assert_eq!(host(&"a".repeat(64)), None);
         assert_eq!(host(&"a.".repeat(200)), None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_typed_host_is_encoded_and_the_rest_is_left_alone() {
+        use super::normalize;
+        assert_eq!(
+            normalize(" M\u{dc}nchen.example:25566 "),
+            "xn--mnchen-3ya.example:25566"
+        );
+        assert_eq!(
+            normalize("m\u{fc}nchen\u{3002}example"),
+            "xn--mnchen-3ya.example"
+        );
+        assert_eq!(normalize("Play.Example:1"), "Play.Example:1");
+        assert_eq!(
+            normalize("wss://m\u{fc}nchen.example"),
+            "wss://m\u{fc}nchen.example"
+        );
+        assert_eq!(normalize("\u{fc} \u{fc}"), "\u{fc} \u{fc}");
     }
 
     #[test]

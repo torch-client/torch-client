@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use azalea::app::{App, Plugin};
 use azalea::ecs::prelude::*;
 use azalea::entity::inventory::Inventory;
@@ -13,7 +11,7 @@ use azalea_registry::builtin::ItemKind;
 use crate::modules::no_fall as module;
 
 #[derive(Resource, Default)]
-struct ClaimedGround(HashSet<Entity>);
+struct ClaimedGround(Option<Entity>);
 
 pub struct NoFallPlugin;
 
@@ -45,7 +43,7 @@ fn no_fall_claim_ground(
     >,
     mut claimed: ResMut<ClaimedGround>,
 ) {
-    claimed.0.clear();
+    claimed.0 = None;
     if !module::enabled() {
         return;
     }
@@ -60,7 +58,7 @@ fn no_fall_claim_ground(
         ) {
             continue;
         }
-        let is_mace = |stack: &ItemStack| matches!(stack, ItemStack::Present(data) if data.kind == ItemKind::Mace);
+        let is_mace = |stack: &ItemStack| stack.kind() == ItemKind::Mace;
         let mace = is_mace(inventory.held_item())
             || (crate::modules::auto_mace::enabled() && {
                 let menu = inventory.menu();
@@ -71,23 +69,19 @@ fn no_fall_claim_ground(
             continue;
         }
         physics.set_on_ground(true);
-        claimed.0.insert(entity);
+        claimed.0 = Some(entity);
     }
 }
 
 fn no_fall_restore(
-    mut query: Query<(Entity, &mut Physics), With<LocalEntity>>,
+    mut query: Query<&mut Physics, With<LocalEntity>>,
     mut claimed: ResMut<ClaimedGround>,
 ) {
-    if claimed.0.is_empty() {
+    let Some(claimed) = claimed.0.take() else {
         return;
+    };
+    if let Ok(mut physics) = query.get_mut(claimed) {
+        physics.set_on_ground(false);
+        physics.set_last_on_ground(false);
     }
-
-    for (entity, mut physics) in &mut query {
-        if claimed.0.contains(&entity) {
-            physics.set_on_ground(false);
-            physics.set_last_on_ground(false);
-        }
-    }
-    claimed.0.clear();
 }

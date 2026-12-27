@@ -7,6 +7,7 @@ pub struct ClientMovementState {
     pub last_horizontal_collision: bool,
     pub was_sprinting: bool,
     pub trying_to_sprint: bool,
+    pub sprint_key_down: bool,
 
     pub trying_to_crouch: bool,
 

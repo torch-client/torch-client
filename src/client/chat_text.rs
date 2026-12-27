@@ -4,7 +4,7 @@ use simdnbt::owned::{Nbt, NbtCompound, NbtTag};
 
 use crate::play::dialog::Click;
 use crate::text::events::{self, Events, Hover, SpanEvent};
-use crate::text::{Span, Style};
+use crate::text::{Shadow, Span, Style, font_id};
 
 pub fn from_nbt_tag(tag: &NbtTag) -> Option<FormattedText> {
     use simdnbt::{FromNbtTag, Mutf8String};
@@ -103,6 +103,12 @@ fn walk(text: &FormattedText, inherited: Style, out: &mut Vec<Span>, sink: &mut 
     if let Some(v) = az.obfuscated {
         style.obfuscated = v;
     }
+    if let Some(font) = az.font.as_deref().and_then(font_id::intern) {
+        style.font = font;
+    }
+    if let Some(argb) = az.shadow_color {
+        style.shadow = Shadow::argb(argb);
+    }
     if let Some(sink) = sink.as_mut()
         && (az.click_event.is_some() || az.hover_event.is_some() || az.insertion.is_some())
     {
@@ -177,10 +183,7 @@ impl Sink<'_> {
             ),
             Az::Custom { id, payload } => Click::Custom {
                 id: id.clone(),
-                payload: match payload {
-                    Nbt::Some(base) => Some(NbtTag::Compound(base.clone().as_compound())),
-                    Nbt::None => None,
-                },
+                payload: payload.clone(),
             },
             Az::OpenFile { .. } => return None,
         })
@@ -212,5 +215,37 @@ impl Sink<'_> {
                 Hover::Lines(lines)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn font_and_shadow_reach_every_child() {
+        let text: FormattedText = serde_json::from_value(serde_json::json!({
+            "text": "a\u{a7}cb",
+            "font": "chat_text_test:effects",
+            "shadow_color": 0,
+            "extra": ["c", { "text": "d", "font": "minecraft:default", "shadow_color": -16777216 }],
+        }))
+        .unwrap();
+        let spans = to_spans_styled(&text, Style::default());
+        let font = font_id::intern("chat_text_test:effects").unwrap();
+        let got: Vec<_> = spans
+            .iter()
+            .map(|s| (s.text.as_str(), s.style.font, s.style.shadow))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a", font, Shadow::NONE),
+                ("b", font, Shadow::NONE),
+                ("c", font, Shadow::NONE),
+                ("d", font_id::DEFAULT, Shadow::argb(0xFF00_0000)),
+            ]
+        );
+        assert_eq!(Style::default().shadow, Shadow::UNSET);
     }
 }

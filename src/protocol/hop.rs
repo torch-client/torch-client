@@ -83,35 +83,12 @@ const V774: HopSpec = HopSpec {
     protocol: 774,
     login: LOGIN_LAYOUT,
     configuration: CONFIGURATION,
-    layout_in: LAYOUT_IN,
-    inbound: &[
+    layout_in: &[
+        ("login", login),
+        ("set_player_team", set_player_team),
         ("set_time", set_time),
-        ("level_chunk_with_light", level_chunk),
-        ("block_update", block_update),
-        ("section_blocks_update", section_blocks_update),
-        ("block_entity_data", block_entity_data),
-        ("set_entity_data", entity_data),
-        ("container_set_content", container_set_content),
-        ("container_set_slot", container_set_slot),
-        ("set_cursor_item", set_cursor_item),
-        ("set_player_inventory", set_player_inventory),
-        ("set_equipment", set_equipment),
-        ("add_entity", add_entity),
-        ("update_attributes", update_attributes),
-        ("block_event", block_event),
-        ("award_stats", award_stats),
-        ("level_event", level_event),
-        ("level_particles", level_particles),
-        ("explode", explode),
-        ("sound", sound),
-        ("sound_entity", sound),
-        ("update_recipes", update_recipes),
-        ("recipe_book_add", recipe_book_add),
-        ("place_ghost_recipe", place_ghost_recipe),
-        ("update_advancements", update_advancements),
-        ("merchant_offers", merchant_offers),
-        ("update_tags", update_tags),
     ],
+    inbound: V775.inbound,
     outbound: &[
         ("attack", "interact", attack),
         ("interact", "interact", interact_use),
@@ -762,13 +739,6 @@ fn shifted_metadata(body: &[u8], runs: &[Run]) -> Option<Box<[u8]>> {
 }
 
 fn passed_through(way: &str, phase: ConnectionProtocol, raw: &[u8]) {
-    let phase_key = match phase {
-        ConnectionProtocol::Handshake => Phase::Handshake,
-        ConnectionProtocol::Status => Phase::Status,
-        ConnectionProtocol::Login => Phase::Login,
-        ConnectionProtocol::Configuration => Phase::Configuration,
-        ConnectionProtocol::Game => Phase::Game,
-    };
     let dir = if way == "in" {
         Direction::Clientbound
     } else {
@@ -777,7 +747,7 @@ fn passed_through(way: &str, phase: ConnectionProtocol, raw: &[u8]) {
     let id = Reader::new(raw).varint().unwrap_or(-1);
     let name = u32::try_from(id)
         .ok()
-        .and_then(|id| PacketTable::native().name_of(phase_key, dir, id))
+        .and_then(|id| PacketTable::native().name_of(phase.into(), dir, id))
         .unwrap_or("?");
     crate::log_debug!("proto", "{way} {phase:?} {name}({id}) passed through");
 }
@@ -1268,24 +1238,8 @@ const ONLINE_MODE: u8 = 0;
 
 fn login(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
-    r.take(4 + 1)?;
-    let levels = r.count()?;
-    for _ in 0..levels {
-        skip_string(&mut r)?;
-    }
-    for _ in 0..3 {
-        r.varint()?;
-    }
-    r.take(3)?;
-    r.varint()?;
-    skip_string(&mut r)?;
-    r.take(8 + 1 + 1 + 1 + 1)?;
-    if r.u8()? != 0 {
-        skip_string(&mut r)?;
-        r.take(8)?;
-    }
-    r.varint()?;
-    r.varint()?;
+    login_prefix(&mut r)?;
+    previous_game_type_at(&mut r)?;
     let spawn_info_end = r.pos();
     r.u8()?;
     if r.remaining() != 0 {
@@ -1296,6 +1250,19 @@ fn login(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     out.push(ONLINE_MODE);
     out.extend_from_slice(&body[spawn_info_end..]);
     Some(out.into_boxed_slice())
+}
+
+fn login_prefix(r: &mut Reader) -> Option<()> {
+    r.take(4 + 1)?;
+    let levels = r.count()?;
+    for _ in 0..levels {
+        skip_string(r)?;
+    }
+    for _ in 0..3 {
+        r.varint()?;
+    }
+    r.take(3)?;
+    Some(())
 }
 
 const TEAM_COLORS: i32 = 16;
@@ -1443,9 +1410,7 @@ fn sound_holder_way(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> O
     let raw = r.varint()?;
     if raw == 0 {
         write_varint(out, 0);
-        let name = r.count()?;
-        write_varint(out, name as i32);
-        out.extend_from_slice(r.take(name)?);
+        identifier(r, out)?;
         if flag(r, out)? {
             out.extend_from_slice(r.take(4)?);
         }
@@ -1620,13 +1585,7 @@ fn nested(
         DataComponentKind::UseRemainder => (false, false),
         _ => return widened(ids, way, kind, r, out),
     };
-    let n = if list {
-        let n = r.count()?;
-        write_varint(out, n as i32);
-        n
-    } else {
-        1
-    };
+    let n = if list { copied_count(r, out)? } else { 1 };
     for _ in 0..n {
         if !ids.v774() {
             if optional && !flag(r, out)? {
@@ -1684,8 +1643,7 @@ fn widened(
         }
         DataComponentKind::BlocksAttacks => {
             out.extend_from_slice(r.take(8)?);
-            let n = r.count()?;
-            write_varint(out, n as i32);
+            let n = copied_count(r, out)?;
             for _ in 0..n {
                 out.extend_from_slice(r.take(4)?);
                 if flag(r, out)? {
@@ -1704,16 +1662,14 @@ fn widened(
             }
         }
         DataComponentKind::CanPlaceOn | DataComponentKind::CanBreak => {
-            let n = r.count()?;
-            write_varint(out, n as i32);
+            let n = copied_count(r, out)?;
             for _ in 0..n {
                 block_predicate(ids, way, r, out)?;
             }
         }
         DataComponentKind::TooltipDisplay => {
             out.push(r.u8()?);
-            let n = r.count()?;
-            write_varint(out, n as i32);
+            let n = copied_count(r, out)?;
             for _ in 0..n {
                 write_varint(out, way.map(ids, IdSpace::DataComponentType, r.varint()?)?);
             }
@@ -1846,18 +1802,22 @@ fn rewrite_value<T: AzBuf>(
     out: &mut Vec<u8>,
     edit: impl FnOnce(&mut T) -> Option<()>,
 ) -> Option<()> {
-    let mut cursor = std::io::Cursor::new(r.rest());
-    let mut value = match T::azalea_read(&mut cursor) {
-        Ok(value) => value,
-        Err(e) => {
-            trail::fail_decode(kind, &e);
-            return None;
-        }
-    };
+    let (mut value, len) = decode::<T>(kind, r)?;
     edit(&mut value)?;
     value.azalea_write(out).ok()?;
-    r.take(usize::try_from(cursor.position()).ok()?)?;
+    r.take(len)?;
     Some(())
+}
+
+fn decode<T: AzBuf>(kind: DataComponentKind, r: &Reader) -> Option<(T, usize)> {
+    let mut cursor = std::io::Cursor::new(r.rest());
+    match T::azalea_read(&mut cursor) {
+        Ok(value) => Some((value, usize::try_from(cursor.position()).ok()?)),
+        Err(e) => {
+            trail::fail_decode(kind, &e);
+            None
+        }
+    }
 }
 
 fn registry_entry<R: azalea_registry::Registry>(
@@ -1947,6 +1907,13 @@ fn sound_entry(
     }
 }
 
+#[inline]
+fn copied_count(r: &mut Reader, out: &mut Vec<u8>) -> Option<usize> {
+    let n = r.count()?;
+    write_varint(out, n as i32);
+    Some(n)
+}
+
 fn flag(r: &mut Reader, out: &mut Vec<u8>) -> Option<bool> {
     let b = r.u8()?;
     out.push(b);
@@ -1965,8 +1932,7 @@ fn block_predicate(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Op
         }
     }
     if flag(r, out)? {
-        let n = r.count()?;
-        write_varint(out, n as i32);
+        let n = copied_count(r, out)?;
         for _ in 0..n {
             identifier(r, out)?;
             if flag(r, out)? {
@@ -1984,8 +1950,7 @@ fn block_predicate(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Op
         nbt_tag(r, out)?;
     }
     exact_components(ids, way, r, out)?;
-    let partial = r.count()?;
-    write_varint(out, partial as i32);
+    let partial = copied_count(r, out)?;
     for _ in 0..partial {
         let predicate_type = flag(r, out)?;
         let id = r.varint()?;
@@ -2062,8 +2027,7 @@ fn entity_data(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
                 continue;
             }
             SERIALIZER_PARTICLES => {
-                let count = r.count()?;
-                write_varint(&mut out, count as i32);
+                let count = copied_count(&mut r, &mut out)?;
                 for _ in 0..count {
                     particle(ids, &mut r, &mut out, &mut probe)?;
                 }
@@ -2091,9 +2055,7 @@ fn stacks(
         write_varint(&mut out, r.varint()?);
     }
     let count = if counted {
-        let count = r.count()?;
-        write_varint(&mut out, count as i32);
-        count
+        copied_count(&mut r, &mut out)?
     } else {
         1
     };
@@ -2134,19 +2096,16 @@ fn update_recipes(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     let mut out = Vec::with_capacity(body.len() + 64);
 
-    let sets = r.count()?;
-    write_varint(&mut out, sets as i32);
+    let sets = copied_count(&mut r, &mut out)?;
     for _ in 0..sets {
         identifier(&mut r, &mut out)?;
-        let items = r.count()?;
-        write_varint(&mut out, items as i32);
+        let items = copied_count(&mut r, &mut out)?;
         for _ in 0..items {
             item(ids, &mut r, &mut out)?;
         }
     }
 
-    let entries = r.count()?;
-    write_varint(&mut out, entries as i32);
+    let entries = copied_count(&mut r, &mut out)?;
     for _ in 0..entries {
         ingredient(ids, &mut r, &mut out)?;
         slot_display(ids, &mut r, &mut out)?;
@@ -2156,8 +2115,7 @@ fn update_recipes(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
 }
 
 fn identifier(r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
-    let len = r.count()?;
-    write_varint(out, len as i32);
+    let len = copied_count(r, out)?;
     out.extend_from_slice(r.take(len)?);
     Some(())
 }
@@ -2169,8 +2127,7 @@ fn item(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
 }
 
 fn ingredient(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
-    let size = r.count()?;
-    write_varint(out, size as i32);
+    let size = copied_count(r, out)?;
     if size == 0 {
         return identifier(r, out);
     }
@@ -2220,8 +2177,7 @@ fn slot_display(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
             slot_display(ids, r, out)?;
         }
         SLOT_DISPLAY_COMPOSITE => {
-            let count = r.count()?;
-            write_varint(out, count as i32);
+            let count = copied_count(r, out)?;
             for _ in 0..count {
                 slot_display(ids, r, out)?;
             }
@@ -2265,8 +2221,7 @@ fn update_advancements(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     let mut out = Vec::with_capacity(body.len() + 16);
     out.push(r.u8()?);
-    let added = r.count()?;
-    write_varint(&mut out, added as i32);
+    let added = copied_count(&mut r, &mut out)?;
     for _ in 0..added {
         let mut position: &[u8] = &[0; 8];
         identifier(&mut r, &mut out)?;
@@ -2285,11 +2240,9 @@ fn update_advancements(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
             }
             position = r.take(8)?;
         }
-        let groups = r.count()?;
-        write_varint(&mut out, groups as i32);
+        let groups = copied_count(&mut r, &mut out)?;
         for _ in 0..groups {
-            let names = r.count()?;
-            write_varint(&mut out, names as i32);
+            let names = copied_count(&mut r, &mut out)?;
             for _ in 0..names {
                 identifier(&mut r, &mut out)?;
             }
@@ -2304,16 +2257,14 @@ fn update_advancements(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
 fn recipe_book_add(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     let mut out = Vec::with_capacity(body.len() + 16);
-    let entries = r.count()?;
-    write_varint(&mut out, entries as i32);
+    let entries = copied_count(&mut r, &mut out)?;
     for _ in 0..entries {
         write_varint(&mut out, r.varint()?);
         recipe_display(ids, &mut r, &mut out)?;
         write_varint(&mut out, r.varint()?);
         write_varint(&mut out, r.varint()?);
         if flag(&mut r, &mut out)? {
-            let n = r.count()?;
-            write_varint(&mut out, n as i32);
+            let n = copied_count(&mut r, &mut out)?;
             for _ in 0..n {
                 ingredient(ids, &mut r, &mut out)?;
             }
@@ -2366,8 +2317,7 @@ fn slot_displays(ids: &Ids, n: usize, r: &mut Reader, out: &mut Vec<u8>) -> Opti
 }
 
 fn slot_display_list(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
-    let n = r.count()?;
-    write_varint(out, n as i32);
+    let n = copied_count(r, out)?;
     slot_displays(ids, n, r, out)
 }
 
@@ -2375,8 +2325,7 @@ fn merchant_offers(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     let mut out = Vec::with_capacity(body.len() + 16);
     write_varint(&mut out, r.varint()?);
-    let offers = r.count()?;
-    write_varint(&mut out, offers as i32);
+    let offers = copied_count(&mut r, &mut out)?;
     for _ in 0..offers {
         item_cost(ids, &mut r, &mut out)?;
         item_stack(ids, &mut r, &mut out)?;
@@ -2444,14 +2393,12 @@ fn hashed_stack(ids: &Ids, r: &mut Reader, out: &mut Vec<u8>) -> Option<bool> {
     let mut ok = true;
     back(ids, IdSpace::Item, r.varint()?, out, &mut ok);
     write_varint(out, r.varint()?);
-    let added = r.count()?;
-    write_varint(out, added as i32);
+    let added = copied_count(r, out)?;
     for _ in 0..added {
         back(ids, IdSpace::DataComponentType, r.varint()?, out, &mut ok);
         out.extend_from_slice(r.take(4)?);
     }
-    let removed = r.count()?;
-    write_varint(out, removed as i32);
+    let removed = copied_count(r, out)?;
     for _ in 0..removed {
         back(ids, IdSpace::DataComponentType, r.varint()?, out, &mut ok);
     }
@@ -2590,8 +2537,7 @@ fn creative_slot(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
 fn update_tags(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     let mut out = Vec::with_capacity(body.len());
-    let registries = r.count()?;
-    write_varint(&mut out, registries as i32);
+    let registries = copied_count(&mut r, &mut out)?;
     let mut moved = Vec::new();
     for _ in 0..registries {
         let at = r.pos();
@@ -2599,8 +2545,7 @@ fn update_tags(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
         let name = std::str::from_utf8(r.take(len)?).ok()?;
         out.extend_from_slice(r.slice_from(at));
         let space = IdSpace::of_registry(name.strip_prefix("minecraft:").unwrap_or(name));
-        let tags = r.count()?;
-        write_varint(&mut out, tags as i32);
+        let tags = copied_count(&mut r, &mut out)?;
         for _ in 0..tags {
             identifier(&mut r, &mut out)?;
             let n = r.count()?;
@@ -2649,8 +2594,7 @@ fn explode(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     particle(ids, &mut r, &mut out, &mut probe)?;
     sound_holder(ids, &mut r, &mut out)?;
 
-    let count = r.count()?;
-    write_varint(&mut out, count as i32);
+    let count = copied_count(&mut r, &mut out)?;
     for _ in 0..count {
         particle(ids, &mut r, &mut out, &mut probe)?;
         out.extend_from_slice(r.take(4 + 4)?);
@@ -2736,13 +2680,11 @@ fn update_attributes(ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     let mut out = Vec::with_capacity(body.len());
     write_varint(&mut out, r.varint()?);
-    let n = r.count()?;
-    write_varint(&mut out, n as i32);
+    let n = copied_count(&mut r, &mut out)?;
     for _ in 0..n {
         write_varint(&mut out, Way::In.map(ids, IdSpace::Attribute, r.varint()?)?);
         out.extend_from_slice(r.take(8)?);
-        let modifiers = r.count()?;
-        write_varint(&mut out, modifiers as i32);
+        let modifiers = copied_count(&mut r, &mut out)?;
         for _ in 0..modifiers {
             identifier(&mut r, &mut out)?;
             out.extend_from_slice(r.take(8)?);
@@ -3267,15 +3209,7 @@ fn with_previous_game_type(body: &[u8], at: usize) -> Option<Box<[u8]>> {
 
 fn login_777(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
-    r.take(4 + 1)?;
-    let levels = r.count()?;
-    for _ in 0..levels {
-        skip_string(&mut r)?;
-    }
-    for _ in 0..3 {
-        r.varint()?;
-    }
-    r.take(3)?;
+    login_prefix(&mut r)?;
     let at = previous_game_type_at(&mut r)?;
     r.take(2)?;
     if r.remaining() != 0 {
@@ -3333,13 +3267,11 @@ fn commands(_ids: &Ids, body: &[u8]) -> Option<Box<[u8]>> {
     let mut r = Reader::new(body);
     let mut out = Vec::with_capacity(body.len());
     let mut probe = Vec::new();
-    let nodes = r.count()?;
-    write_varint(&mut out, nodes as i32);
+    let nodes = copied_count(&mut r, &mut out)?;
     for _ in 0..nodes {
         let flags = r.u8()?;
         out.push(flags);
-        let children = r.count()?;
-        write_varint(&mut out, children as i32);
+        let children = copied_count(&mut r, &mut out)?;
         for _ in 0..children {
             write_varint(&mut out, r.varint()?);
         }
@@ -3391,12 +3323,8 @@ fn added_in_777(native: i32) -> bool {
 }
 
 fn copy_value<T: AzBuf>(kind: DataComponentKind, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
-    let mut cursor = std::io::Cursor::new(r.rest());
-    if let Err(e) = T::azalea_read(&mut cursor) {
-        trail::fail_decode(kind, &e);
-        return None;
-    }
-    out.extend_from_slice(r.take(usize::try_from(cursor.position()).ok()?)?);
+    let (_, len) = decode::<T>(kind, r)?;
+    out.extend_from_slice(r.take(len)?);
     Some(())
 }
 
@@ -3421,8 +3349,7 @@ const CONSUME_TELEPORT_RANDOMLY: i32 = 3;
 const CONSUME_PLAY_SOUND: i32 = 4;
 
 fn consume_effects(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Option<()> {
-    let n = r.count()?;
-    write_varint(out, n as i32);
+    let n = copied_count(r, out)?;
     let mut probe = Vec::new();
     for _ in 0..n {
         let kind = r.varint()?;
@@ -3472,16 +3399,11 @@ fn pot_decorations(ids: &Ids, way: Way, r: &mut Reader, out: &mut Vec<u8>) -> Op
             }
         }
         Way::Out => {
-            let mut cursor = std::io::Cursor::new(r.rest());
-            let value = match azalea_inventory::components::PotDecorations::azalea_read(&mut cursor)
-            {
-                Ok(value) => value,
-                Err(e) => {
-                    trail::fail_decode(DataComponentKind::PotDecorations, &e);
-                    return None;
-                }
-            };
-            r.take(usize::try_from(cursor.position()).ok()?)?;
+            let (value, len) = decode::<azalea_inventory::components::PotDecorations>(
+                DataComponentKind::PotDecorations,
+                r,
+            )?;
+            r.take(len)?;
             write_varint(out, 4);
             for side in [&value.back, &value.left, &value.right, &value.front] {
                 let native = side

@@ -1,7 +1,6 @@
 use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 
-use super::scaling;
 use crate::util::mth::DEG_TO_RAD;
 use crate::util::mth::lerp;
 
@@ -74,12 +73,11 @@ fn body_mesh(g: Grow) -> MeshDef {
         g,
         PartPose::ZERO,
     );
-    root.child(
+    root.part_mirror(
         "left_hind_leg",
-        CubeList::new()
-            .tex_offs(48, 21)
-            .mirror()
-            .add_box_grow(-3.0, -1.01, -1.0, 4.0, 11.0, 4.0, g),
+        (48, 21),
+        [-3.0, -1.01, -1.0, 4.0, 11.0, 4.0],
+        g,
         PartPose::offset(4.0, 14.0, 7.0),
     );
     root.part_grow(
@@ -89,12 +87,11 @@ fn body_mesh(g: Grow) -> MeshDef {
         g,
         PartPose::offset(-4.0, 14.0, 7.0),
     );
-    root.child(
+    root.part_mirror(
         "left_front_leg",
-        CubeList::new()
-            .tex_offs(48, 21)
-            .mirror()
-            .add_box_grow(-3.0, -1.01, -1.9, 4.0, 11.0, 4.0, g),
+        (48, 21),
+        [-3.0, -1.01, -1.9, 4.0, 11.0, 4.0],
+        g,
         PartPose::offset(4.0, 14.0, -10.0),
     );
     root.part_grow(
@@ -332,13 +329,11 @@ pub fn baby_donkey_layer() -> LayerDef {
         [-2.0, -6.5, -0.3, 2.0, 7.0, 1.0],
         PartPose::offset_rotation(2.0, -3.5, -1.0, 0.48, 0.0, 0.48),
     );
-    head.child(
+    head.part_mirror(
         "right_ear",
-        CubeList::new()
-            .tex_offs(22, 0)
-            .mirror()
-            .add_box(-2.0, -6.5, -0.3, 2.0, 7.0, 1.0)
-            .mirror_if(false),
+        (22, 0),
+        [-2.0, -6.5, -0.3, 2.0, 7.0, 1.0],
+        Grow::NONE,
         PartPose::offset_rotation(-2.0, -3.5, -1.0, 0.48, 0.0, -0.48),
     );
     let body = root.get("body");
@@ -356,19 +351,19 @@ pub fn baby_donkey_layer() -> LayerDef {
 }
 
 pub fn horse_layer() -> LayerDef {
-    LayerDef::create(scaling(body_mesh(Grow::NONE), LIVING_HORSE_SCALE), 64, 64)
+    LayerDef::create(body_mesh(Grow::NONE).scaling(LIVING_HORSE_SCALE), 64, 64)
 }
 
 pub fn horse_armor_layer() -> LayerDef {
     LayerDef::create(
-        scaling(body_mesh(Grow::all(0.1)), LIVING_HORSE_SCALE),
+        body_mesh(Grow::all(0.1)).scaling(LIVING_HORSE_SCALE),
         64,
         64,
     )
 }
 
 pub fn horse_saddle_layer() -> LayerDef {
-    LayerDef::create(scaling(saddle_mesh(), LIVING_HORSE_SCALE), 64, 64)
+    LayerDef::create(saddle_mesh().scaling(LIVING_HORSE_SCALE), 64, 64)
 }
 
 pub fn baby_horse_layer() -> LayerDef {
@@ -390,25 +385,25 @@ pub fn undead_horse_saddle_layer() -> LayerDef {
 pub fn donkey_layer() -> LayerDef {
     let mut mesh = body_mesh(Grow::NONE);
     donkey_modify(&mut mesh);
-    LayerDef::create(scaling(mesh, DONKEY_SCALE), 64, 64)
+    LayerDef::create(mesh.scaling(DONKEY_SCALE), 64, 64)
 }
 
 pub fn donkey_saddle_layer() -> LayerDef {
     let mut mesh = saddle_mesh();
     donkey_modify(&mut mesh);
-    LayerDef::create(scaling(mesh, DONKEY_SCALE), 64, 64)
+    LayerDef::create(mesh.scaling(DONKEY_SCALE), 64, 64)
 }
 
 pub fn mule_layer() -> LayerDef {
     let mut mesh = body_mesh(Grow::NONE);
     donkey_modify(&mut mesh);
-    LayerDef::create(scaling(mesh, MULE_SCALE), 64, 64)
+    LayerDef::create(mesh.scaling(MULE_SCALE), 64, 64)
 }
 
 pub fn mule_saddle_layer() -> LayerDef {
     let mut mesh = saddle_mesh();
     donkey_modify(&mut mesh);
-    LayerDef::create(scaling(mesh, MULE_SCALE), 64, 64)
+    LayerDef::create(mesh.scaling(MULE_SCALE), 64, 64)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -535,7 +530,11 @@ fn setup(model: &BakedModel, parts: &mut [PartState], st: &EntityState, t: &Trai
     parts[id.tail].x_rot = t.tail_x_rot_offset + DEG_30 + speed * 0.75;
     parts[id.tail].y += speed * age_scale;
     parts[id.tail].z += speed * 2.0 * age_scale;
-    parts[id.tail].y_rot = if e.rearing { (age * 0.7).cos() } else { 0.0 };
+    parts[id.tail].y_rot = if e.animate_tail {
+        (age * 0.7).cos()
+    } else {
+        0.0
+    };
 }
 
 fn head_parts_placement(parts: &mut [PartState], id: &Ids, t: &Traits, eating: f32, standing: f32) {

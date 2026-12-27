@@ -78,13 +78,13 @@ pub(super) fn standing() -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Screen {
+pub(super) enum Screen {
     Hand,
     Slots,
     Other,
 }
 
-fn screen(st: &SharedState) -> Option<Screen> {
+pub(super) fn screen(st: &SharedState) -> Option<Screen> {
     if !st.in_world
         || st.session.dead
         || matches!(

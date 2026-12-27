@@ -2,7 +2,7 @@ use azalea_registry::builtin::EntityKind;
 use bevy::prelude::{Quat, Vec3};
 
 use crate::entities::TexturePath;
-use crate::entities::models::humanoid::zombie;
+use crate::entities::models::humanoid::{humanoid, zombie};
 use crate::entities::registry::Registry;
 use crate::entities::state::EntityState;
 use crate::entities::{RenderSpec, RootPose, rotate_around, setup_rotations};
@@ -23,7 +23,7 @@ fn register_zombie(registry: &mut Registry) {
         &[EntityKind::Zombie],
         RenderSpec::new(
             "zombie",
-            zombie::zombie_layer,
+            humanoid::humanoid_layer,
             zombie_texture,
             zombie::setup_anim,
         ),
@@ -97,7 +97,7 @@ fn register_drowned(registry: &mut Registry) {
         .with_root(drowned_root),
         RenderSpec::new(
             "drowned_baby",
-            zombie::baby_drowned_layer,
+            zombie::baby_zombie_layer,
             drowned_texture,
             zombie::drowned_setup_anim,
         )

@@ -194,8 +194,12 @@ fn shared() -> &'static (Vec<&'static str>, Vec<(u32, u32)>) {
 }
 
 fn build_with(on: fn(&str) -> bool, color: fn(&str) -> u32) -> Built {
-    let (names, keys) = shared();
-    let entries = names
+    (entries(on, color), shared().1.clone())
+}
+
+fn entries(on: impl Fn(&str) -> bool, color: impl Fn(&str) -> u32) -> Vec<Entry> {
+    shared()
+        .0
         .iter()
         .map(|n| Entry {
             group: group_of(n),
@@ -204,8 +208,7 @@ fn build_with(on: fn(&str) -> bool, color: fn(&str) -> u32) -> Built {
             on: on(n),
             color: color(n),
         })
-        .collect();
-    (entries, keys.clone())
+        .collect()
 }
 
 #[cfg(lua_mods)]
@@ -214,24 +217,13 @@ pub(crate) fn mod_list(
     title: &'static str,
     on: impl Fn(&str) -> bool,
 ) -> &'static BitList {
-    let (names, _) = shared();
-    let entries = names
-        .iter()
-        .map(|n| Entry {
-            group: group_of(n),
-            label: Cow::Borrowed(*n),
-            shown: Key::NONE,
-            on: on(n),
-            color: 0,
-        })
-        .collect();
     BitList::dynamic(
         key,
         title,
         XRAY.width,
         &GROUPS,
         PRESETS,
-        (entries, Vec::new()),
+        (entries(on, |_| 0), Vec::new()),
     )
 }
 
@@ -242,10 +234,6 @@ pub(in crate::modules) fn ids() -> &'static [&'static str] {
 #[cfg(lua_mods)]
 pub(crate) fn is_row(id: &str) -> bool {
     ids().binary_search(&id).is_ok()
-}
-
-fn build_xray() -> Built {
-    build_with(is_ore, color_of)
 }
 
 fn build_ores() -> Built {
@@ -263,7 +251,7 @@ pub static XRAY: BitList = BitList::new(
     &GROUPS,
     true,
     PRESETS,
-    build_xray,
+    build_ores,
 );
 
 pub static ORES: BitList = BitList::new(

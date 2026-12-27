@@ -179,14 +179,12 @@ fn emit_stream(region: u32, m: SlotMeta, stream: u32, first: u32, count: u32, ma
         }
     }
     if (cull.compact == 0u) {
-        for (var r = runs; r < FACE_RUNS; r = r + 1u) {
-            write_zero(region, slot * FACE_RUNS + r);
-        }
+        zero_runs(region, slot, runs);
     }
 }
 
-fn zero_stream(region: u32, slot: u32) {
-    for (var r = 0u; r < FACE_RUNS; r = r + 1u) {
+fn zero_runs(region: u32, slot: u32, first: u32) {
+    for (var r = first; r < FACE_RUNS; r = r + 1u) {
         write_zero(region, slot * FACE_RUNS + r);
     }
 }
@@ -235,13 +233,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             if (has_solid && m.pool == pool) {
                 emit_stream(base + STREAM_SOLID, m, STREAM_SOLID, m.first_index, m.solid_count, mask, slot);
             } else {
-                zero_stream(base + STREAM_SOLID, slot);
+                zero_runs(base + STREAM_SOLID, slot, 0u);
             }
             if (has_cutout && m.pool == pool) {
                 emit_stream(base + STREAM_CUTOUT, m, STREAM_CUTOUT, m.cutout_first,
                     m.index_count - m.solid_count, mask, slot);
             } else {
-                zero_stream(base + STREAM_CUTOUT, slot);
+                zero_runs(base + STREAM_CUTOUT, slot, 0u);
             }
         }
         return;

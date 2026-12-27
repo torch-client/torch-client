@@ -21,6 +21,7 @@ pub fn register(registry: &mut Registry) {
             breeze::setup_anim,
         )
         .with_blend(Blend::Translucent)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -32,6 +33,7 @@ pub fn register(registry: &mut Registry) {
             breeze::setup_anim,
         )
         .with_blend(Blend::Additive)
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
 }

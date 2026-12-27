@@ -1,107 +1,36 @@
-use bevy::asset::{Asset, RenderAssetUsages, embedded_asset};
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::math::{DVec3, IVec3};
-use bevy::mesh::{
-    Indices, Mesh, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexFormat,
-};
-use bevy::pbr::{Material, MaterialPipeline, MaterialPlugin};
+use bevy::mesh::{Indices, Mesh, MeshVertexAttribute, PrimitiveTopology, VertexFormat};
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, BlendFactor as F, DepthBiasState, RenderPipelineDescriptor, ShaderType,
-    SpecializedMeshPipelineError,
-};
-use bevy::shader::ShaderRef;
 
 use super::AppState;
+use super::scene_layer::{LayerKind, SceneLayer};
 use crate::gui::GuiState;
 
 pub const ATTRIBUTE_WALL: MeshVertexAttribute =
     MeshVertexAttribute::new("WorldBorder_Wall", 930, VertexFormat::Uint32);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
-pub struct BorderParams {
-    pub bounds: Vec4,
-    pub tint: Vec4,
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct WorldBorderMaterial {
-    #[texture(0)]
-    #[sampler(1)]
-    pub texture: Handle<Image>,
-    #[uniform(2)]
-    pub params: BorderParams,
-}
-
-impl Material for WorldBorderMaterial {
-    crate::renderer::material_shader_fns!();
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
-    }
-
-    crate::renderer::material_no_prepass_no_shadows!();
-
-    fn depth_bias(&self) -> f32 {
-        1.0e7
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
-            ATTRIBUTE_WALL.at_shader_location(2),
-        ])?;
-        descriptor.vertex.buffers = vec![vertex_layout];
-        descriptor.primitive.cull_mode = None;
-        if let Some(target) = descriptor
-            .fragment
-            .as_mut()
-            .and_then(|f| f.targets.first_mut())
-            .and_then(Option::as_mut)
-        {
-            target.blend = Some(super::blend(F::SrcAlpha, F::One, F::One, F::Zero));
-        }
-        if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.bias = DepthBiasState {
-                constant: 3,
-                slope_scale: 3.0,
-                clamp: 0.0,
-            };
-        }
-        Ok(())
-    }
-}
-
-fn shader() -> ShaderRef {
-    super::embedded_shader("renderer/world_border.wgsl")
-}
+const SORT_BIAS: f32 = 1.0e7;
 
 pub struct WorldBorderPlugin;
 
 impl Plugin for WorldBorderPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "world_border.wgsl");
-        app.add_plugins(MaterialPlugin::<WorldBorderMaterial>::default())
-            .add_systems(
-                Update,
-                setup.run_if(
-                    resource_exists::<super::systems::AssetsReady>
-                        .and_then(not(resource_exists::<BorderAssets>)),
-                ),
-            )
-            .add_systems(
-                PostUpdate,
-                update_border
-                    .in_set(super::CameraPinnedMeshes)
-                    .run_if(in_state(AppState::InGame))
-                    .run_if(resource_exists::<BorderAssets>),
-            );
+        app.add_systems(
+            Update,
+            setup.run_if(
+                resource_exists::<super::systems::AssetsReady>
+                    .and_then(not(resource_exists::<BorderAssets>)),
+            ),
+        )
+        .add_systems(
+            PostUpdate,
+            update_border
+                .in_set(super::CameraPinnedMeshes)
+                .run_if(in_state(AppState::InGame))
+                .run_if(resource_exists::<BorderAssets>),
+        );
     }
 }
 
@@ -116,33 +45,24 @@ struct BuildKey {
 
 #[derive(Resource)]
 struct BorderAssets {
-    mesh: Option<Handle<Mesh>>,
-    material: Handle<WorldBorderMaterial>,
     built: Option<BuildKey>,
     last_min: DVec3,
 }
 
-fn setup(
-    mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<WorldBorderMaterial>>,
-) {
+fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let path = crate::textures_dir().join("misc").join("forcefield.png");
     let texture = super::sky::add_celestial(&mut images, path, true);
-    let material = materials.add(WorldBorderMaterial {
-        texture,
-        params: BorderParams::default(),
-    });
+    let mut layer = SceneLayer::new(LayerKind::WorldBorder, None);
+    layer.textures[0] = Some(texture);
+    layer.sort_bias = SORT_BIAS;
     commands.spawn((
-        MeshMaterial3d(material.clone()),
+        layer,
         Transform::default(),
         Visibility::Hidden,
         NoFrustumCulling,
         BorderLayer,
     ));
     commands.insert_resource(BorderAssets {
-        mesh: None,
-        material,
         built: None,
         last_min: DVec3::ZERO,
     });
@@ -157,16 +77,14 @@ fn in_range(cam: DVec3, [min_x, max_x, min_z, max_z]: [f64; 4], rd: f64) -> bool
 }
 
 fn update_border(
-    mut commands: Commands,
     view: Res<super::FrameView>,
     gui: Res<GuiState>,
     origin: Res<super::RenderOrigin>,
     mut assets: ResMut<BorderAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<WorldBorderMaterial>>,
-    mut layer: Query<(Entity, &mut Transform, &mut Visibility), With<BorderLayer>>,
+    mut layer: Query<(&mut SceneLayer, &mut Transform, &mut Visibility), With<BorderLayer>>,
 ) {
-    let Ok((layer, mut transform, mut visibility)) = layer.single_mut() else {
+    let Ok((mut layer, mut transform, mut visibility)) = layer.single_mut() else {
         return;
     };
     let border = &view.border;
@@ -193,17 +111,13 @@ fn update_border(
     let key = BuildKey { bounds, section };
     if assets.built != Some(key) {
         let (mesh, last_min) = write_mesh(bounds, cam, rd);
-        match &assets.mesh {
+        match &layer.mesh {
             Some(handle) => {
                 if let Some(mut slot) = meshes.get_mut(handle) {
                     *slot = mesh;
                 }
             }
-            None => {
-                let handle = meshes.add(mesh);
-                commands.entity(layer).insert(Mesh3d(handle.clone()));
-                assets.mesh = Some(handle);
-            }
+            None => layer.mesh = Some(meshes.add(mesh)),
         }
         assets.built = Some(key);
         assets.last_min = last_min;
@@ -217,17 +131,8 @@ fn update_border(
     let low = origin.to_render(DVec3::new(min_x, 0.0, min_z));
     let high = origin.to_render(DVec3::new(max_x, 0.0, max_z));
     let [r, g, b, _] = crate::gui::painter::unpack(0xFF00_0000 | border.status().color());
-    let params = BorderParams {
-        bounds: Vec4::new(low.x, high.x, low.z, high.z),
-        tint: Vec4::new(r, g, b, rd as f32),
-    };
-    if materials
-        .get(&assets.material)
-        .is_some_and(|m| m.params != params)
-        && let Some(mut material) = materials.get_mut(&assets.material)
-    {
-        material.params = params;
-    }
+    layer.params[0] = Vec4::new(low.x, high.x, low.z, high.z);
+    layer.params[1] = Vec4::new(r, g, b, rd as f32);
 }
 
 fn write_mesh(

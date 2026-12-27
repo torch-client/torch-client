@@ -14,8 +14,8 @@ use azalea_registry::{
 };
 
 use super::{
-    PlaceContext, accepts, axis_name, bool_str, is_full_water, property_digit, replaceable,
-    rotation_segment, segment_name,
+    PlaceContext, accepts, axis_name, bool_str, facing_of, is_full_water, property_digit,
+    replaceable, rotation_segment, segment_name,
 };
 use crate::blocks::facing::{
     clockwise, counter_clockwise, from_name as direction_from_name, name as direction_name,
@@ -202,10 +202,7 @@ fn wall_hanging_holds(facing: Direction, ctx: &PlaceContext) -> bool {
     let attaches = |side: Direction, face: Direction| {
         let state = ctx.at(ctx.pos + side.normal());
         if WALL_HANGING_SIGNS.contains(&state.as_block_kind()) {
-            Box::<dyn BlockTrait>::from(state)
-                .get_property("facing")
-                .and_then(direction_from_name)
-                .is_some_and(|other| axis_name(other) == axis_name(facing))
+            facing_of(state).is_some_and(|other| axis_name(other) == axis_name(facing))
         } else {
             is_face_sturdy(state, face)
         }

@@ -8,14 +8,14 @@ use azalea::movement::NotControlledCamera;
 use azalea::packet::game::SendGamePacketEvent;
 use azalea::physics::collision::world_collisions::get_block_collisions;
 use azalea::world::{World, WorldName, Worlds};
+use azalea_core::aabb::Aabb;
 use azalea_core::position::{BlockPos, Vec3};
 use azalea_core::tick::GameTick;
-use azalea_protocol::common::movements::MoveFlags;
 use azalea_protocol::packets::game::s_move_player_pos::ServerboundMovePlayerPos;
 use azalea_protocol::packets::game::s_move_player_status_only::ServerboundMovePlayerStatusOnly;
 
-use crate::modules::auto_spear as module;
 use crate::modules::sent::{Look, view_vector};
+use crate::modules::spear_kill as module;
 
 const STEP: f64 = 0.5;
 
@@ -24,9 +24,9 @@ const LEAST: f64 = 1.0;
 const BUDGET: f64 = 100.0;
 const COUNTED: u32 = 5;
 
-pub struct AutoSpearPlugin;
+pub struct SpearKillPlugin;
 
-impl Plugin for AutoSpearPlugin {
+impl Plugin for SpearKillPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             GameTick,
@@ -83,10 +83,7 @@ fn run_up(
         };
         module::ran(speed);
 
-        let flags = MoveFlags {
-            on_ground: physics.on_ground(),
-            horizontal_collision: physics.horizontal_collision,
-        };
+        let flags = super::move_flags(physics, physics.on_ground());
         for _ in 1..packets(start.distance_to(sent)) {
             commands.trigger(SendGamePacketEvent::new(
                 entity,
@@ -137,7 +134,20 @@ fn find_start(
     best
 }
 
-fn way_clear(world: &World, dimensions: &EntityDimensions, from: Vec3, to: Vec3) -> bool {
+pub(crate) fn way_clear(
+    world: &World,
+    dimensions: &EntityDimensions,
+    from: Vec3,
+    to: Vec3,
+) -> bool {
+    legs(dimensions, from, to).iter().all(|swept| {
+        get_block_collisions(world, swept)
+            .iter()
+            .all(|shape| shape.is_empty())
+    })
+}
+
+pub(crate) fn legs(dimensions: &EntityDimensions, from: Vec3, to: Vec3) -> [Aabb; 3] {
     let (dx, dy, dz) = (to.x - from.x, to.y - from.y, to.z - from.z);
     let (along_x, along_z) = (Vec3::new(dx, 0.0, 0.0), Vec3::new(0.0, 0.0, dz));
     let across = if dx.abs() < dz.abs() {
@@ -146,20 +156,14 @@ fn way_clear(world: &World, dimensions: &EntityDimensions, from: Vec3, to: Vec3)
         [along_x, along_z]
     };
     let mut at = from;
-    for leg in [Vec3::new(0.0, dy, 0.0), across[0], across[1]] {
+    [Vec3::new(0.0, dy, 0.0), across[0], across[1]].map(|leg| {
         let swept = dimensions
             .make_bounding_box(at)
             .deflate_all(1.0e-7)
             .expand_towards(leg);
-        if get_block_collisions(world, &swept)
-            .iter()
-            .any(|shape| !shape.is_empty())
-        {
-            return false;
-        }
         at = Vec3::new(at.x + leg.x, at.y + leg.y, at.z + leg.z);
-    }
-    true
+        swept
+    })
 }
 
 #[cfg(test)]

@@ -456,7 +456,7 @@ fn best_slot(hotbar: &[SlotStack], selected: u8, p: &Prefs, ctx: &Ctx) -> Option
     best
 }
 
-fn level(stack: &SlotStack, name: &str) -> i32 {
+pub(super) fn level(stack: &SlotStack, name: &str) -> i32 {
     stack
         .extra
         .enchantments

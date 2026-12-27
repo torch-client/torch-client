@@ -49,7 +49,5 @@
   "farmer.state.waiting": "Waiting",
   "farmer.state.walking": "Walking",
   "farmer.stuck": "AutoFarm: stuck in %s, restarting the step",
-  "farmer.stuck_trips": "AutoFarm: stuck %s times in a row; walking home",
-  "farmer.switched_other_off": "AutoFarm: switched %s off, the two cannot run together",
-  "farmer.switched_self_off": "AutoFarm: switched off, %s is on and the two cannot run together"
+  "farmer.stuck_trips": "AutoFarm: stuck %s times in a row; walking home"
 }

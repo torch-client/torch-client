@@ -2,7 +2,9 @@ use std::sync::Mutex;
 
 use azalea::Client;
 use azalea::attack::AttackQueued;
-use azalea::entity::{EntityKindComponent, Physics, Position};
+use azalea::ecs::prelude::{Commands, Entity, Query, With};
+use azalea::entity::{EntityKindComponent, LocalEntity, Physics, Position};
+use azalea::interact::pick::HitResultComponent;
 use azalea_core::aabb::Aabb;
 use azalea_core::entity_id::MinecraftEntityId;
 use azalea_core::hit_result::{BlockHitResult, HitResult};
@@ -13,9 +15,10 @@ use super::crystal_aura::{
     BLOCK_REACH, CrystalReplace, ENTITY_REACH, aim_in_reach, click_on, sees_box,
 };
 use super::registry::{Id, crystal_macro as setting};
-use super::sent::{Look, box_distance, look_at, sent_view};
-use super::turn::{self, Shape, SilentTurn};
-use super::{Edge, Phase, delay_ticks, roll, store};
+use super::sent::{Look, box_distance, sent_view};
+use super::turn::SilentTurn;
+use super::{Edge, Phase, delay_ticks, roll_range, store};
+use crate::play::crystals;
 use crate::play::interaction::{is_using_item, module_use_on};
 use crate::session::{InteractionHand, SharedMutex};
 
@@ -30,8 +33,9 @@ struct Run {
     next_place: i64,
     next_break: i64,
     last_hit: Option<(i32, i64)>,
-    pending: Option<(azalea_core::position::BlockPos, i64)>,
-    clock: i64,
+    pending: Option<(BlockPos, i64, u32)>,
+    armed: bool,
+    sighted: Option<i32>,
     target: Option<(i32, i64)>,
     aim: Option<[f64; 3]>,
     turn: f32,
@@ -39,12 +43,37 @@ struct Run {
 }
 
 impl Run {
+    fn just_hit(&self, id: i32, now: i64) -> bool {
+        self.last_hit
+            .is_some_and(|(last, at)| last == id && now - at < RETRY_TICKS)
+    }
+
+    fn note_hit(&mut self, id: i32, now: i64) {
+        self.last_hit = Some((id, now));
+        self.pending = None;
+        self.next_break = now + delay_ticks(store().range(setting::BREAK_DELAY));
+    }
+
+    fn waits(&self, bot: &Client, base: BlockPos, now: i64) -> bool {
+        self.pending.is_some_and(|(at_base, at, sequence)| {
+            at_base == base
+                && now - at < PENDING_TICKS
+                && crystals::last_acknowledged(bot) < sequence
+        })
+    }
+
+    fn note_place(&mut self, bot: &Client, base: BlockPos, now: i64) {
+        self.pending = Some((base, now, crystals::last_sequence(bot)));
+        self.next_place = now + delay_ticks(store().range(setting::PLACE_DELAY));
+    }
+
     const IDLE: Run = Run {
         next_place: 0,
         next_break: 0,
         last_hit: None,
         pending: None,
-        clock: 0,
+        armed: false,
+        sighted: None,
         target: None,
         aim: None,
         turn: 0.0,
@@ -56,27 +85,52 @@ pub fn enabled() -> bool {
     store().enabled(Id::CrystalMacro)
 }
 
+pub(crate) fn hides() -> bool {
+    enabled()
+        && store().flag(setting::HIDE)
+        && store().choice(setting::REPLACE) != CrystalReplace::Legit
+}
+
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
     let mut run = RUN.lock().unwrap();
-    let want = match run.aim {
-        Some(aim) => {
-            let Ok(eye) = bot.eye_position() else {
-                run.silent.drop_out();
-                return None;
-            };
-            Some(look_at([eye.x, eye.y, eye.z], aim))
-        }
-        None => None,
+    let (aim, rate) = (run.aim, run.turn);
+    run.silent
+        .toward(bot, Look { yaw, pitch }, flags, aim, rate, true)
+}
+
+pub(crate) fn hit_on_sight(
+    mut commands: Commands,
+    local: Query<(Entity, &HitResultComponent, Option<&AttackQueued>), With<LocalEntity>>,
+    entities: Query<(&EntityKindComponent, &MinecraftEntityId)>,
+) {
+    if !enabled() {
+        return;
+    }
+    let mut run = RUN.lock().unwrap();
+    if !std::mem::take(&mut run.armed) || is_using_item() {
+        return;
+    }
+    let now = crate::client::tracking::client_ticks() + 1;
+    let Some((player, crosshair, queued)) = local.iter().next() else {
+        return;
     };
-    let rate = run.turn;
-    let next = run
-        .silent
-        .next(bot, Look { yaw, pitch }, want, rate, Shape::Eased)?;
-    Some((
-        next.yaw,
-        next.pitch,
-        turn::walk_keys(flags, yaw, next.yaw, true),
-    ))
+    let HitResult::Entity(hit) = &**crosshair else {
+        return;
+    };
+    let Ok((kind, id)) = entities.get(hit.entity) else {
+        return;
+    };
+    if kind.0 != EntityKind::EndCrystal
+        || queued.is_some()
+        || now < run.next_break
+        || run.just_hit(id.0, now)
+    {
+        return;
+    }
+    commands
+        .entity(player)
+        .insert(AttackQueued { target: hit.entity });
+    run.sighted = Some(id.0);
 }
 
 pub fn tick(
@@ -107,8 +161,17 @@ pub fn tick(
     };
 
     let mut run = RUN.lock().unwrap();
-    run.clock += 1;
-    let now = run.clock;
+    let now = crate::client::tracking::client_ticks();
+    if let Some(id) = run.sighted.take() {
+        crate::play::interaction::swing_attack(bot, shared);
+        crate::play::interaction::note_entity_attack(bot);
+        run.note_hit(id, now);
+    }
+    let replace = s.choice(setting::REPLACE);
+    run.armed = ready
+        && s.flag(setting::REQUIRE_LOOK)
+        && replace != CrystalReplace::SameTick
+        && !super::freecam::active();
     if !ready {
         run.target = None;
         run.aim = None;
@@ -121,7 +184,6 @@ pub fn tick(
     run.target = None;
     run.aim = None;
 
-    let replace = s.choice(setting::REPLACE);
     match crosshair {
         Some(HitResult::Entity(e)) => {
             if !bot
@@ -136,16 +198,12 @@ pub fn tick(
             else {
                 return false;
             };
-            let fresh = !run
-                .last_hit
-                .is_some_and(|(last, at)| last == id && now - at < RETRY_TICKS);
+            let fresh = !run.just_hit(id, now);
             if fresh && now >= run.next_break && bot.component::<AttackQueued>().is_err() {
                 bot.attack(e.entity);
                 crate::play::interaction::swing_attack(bot, shared);
                 crate::play::interaction::note_entity_attack(bot);
-                run.last_hit = Some((id, now));
-                run.pending = None;
-                run.next_break = now + delay_ticks(s.range(setting::BREAK_DELAY));
+                run.note_hit(id, now);
                 if replace == CrystalReplace::SameTick {
                     place_through(bot, shared, &mut run, e.entity, id, now, true);
                 }
@@ -162,13 +220,9 @@ pub fn tick(
             if !can_place(bot, hit, ignore) {
                 return false;
             }
-            let waiting = run
-                .pending
-                .is_some_and(|(base, at)| base == hit.block_pos && now - at < PENDING_TICKS);
-            if now >= run.next_place && !waiting {
+            if now >= run.next_place && !run.waits(bot, hit.block_pos, now) {
                 module_use_on(bot, shared, hit, InteractionHand::Main);
-                run.pending = Some((hit.block_pos, now));
-                run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
+                run.note_place(bot, hit.block_pos, now);
             }
             true
         }
@@ -206,8 +260,8 @@ fn silent_break(
     };
     let pending_base = run
         .pending
-        .filter(|&(_, at)| now - at < PENDING_TICKS)
-        .map(|(base, _)| cells_above(base));
+        .filter(|&(_, at, _)| now - at < PENDING_TICKS)
+        .map(|(base, ..)| cells_above(base));
 
     let mut best: Option<(
         i32,
@@ -228,7 +282,7 @@ fn silent_break(
         if looked_entity != Some(e.entity) && !on_base(&looked_base) && !on_base(&pending_base) {
             return;
         }
-        let (min, max) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+        let (min, max) = super::auto_web::corners(b);
         let Some(aim) = aim_in_reach(eye, min, max, reach) else {
             return;
         };
@@ -248,16 +302,13 @@ fn silent_break(
 
     if run.target.is_none_or(|(t, _)| t != id) {
         run.target = Some((id, now));
-        let (lo, hi) = s.range(setting::TURN);
-        run.turn = roll(lo, hi);
+        run.turn = roll_range(s.range(setting::TURN));
     }
     run.aim = Some(aim);
     let chosen_at = run.target.map_or(now, |(_, at)| at);
 
     let waited = now - chosen_at >= s.num(setting::SILENT_DELAY).round() as i64;
-    let fresh = !run
-        .last_hit
-        .is_some_and(|(last, at)| last == id && now - at < RETRY_TICKS);
+    let fresh = !run.just_hit(id, now) && bot.entity_component::<crystals::Hidden>(entity).is_err();
     if waited && fresh && bot.component::<AttackQueued>().is_err() {
         let lands = sent_view(bot).is_some_and(|(sent_eye, look)| {
             bot.world()
@@ -291,7 +342,7 @@ fn place_through(
     if now < run.next_place {
         return;
     }
-    let Ok(pos) = bot.entity_component::<Position>(crystal) else {
+    let Ok(pos) = bot.entity_component::<Position>(crystal).map(|p| **p) else {
         return;
     };
     let base = BlockPos::new(
@@ -311,10 +362,7 @@ fn place_through(
     let Some(hit) = hit else {
         return;
     };
-    let waiting = run
-        .pending
-        .is_some_and(|(at_base, at)| at_base == base && now - at < PENDING_TICKS);
-    if waiting || !can_place(bot, &hit, Some(id)) {
+    if run.waits(bot, base, now) || !can_place(bot, &hit, Some(id)) {
         return;
     }
     if after_attack {
@@ -327,8 +375,7 @@ fn place_through(
     } else {
         module_use_on(bot, shared, &hit, InteractionHand::Main);
     }
-    run.pending = Some((base, now));
-    run.next_place = now + delay_ticks(store().range(setting::PLACE_DELAY));
+    run.note_place(bot, base, now);
 }
 
 fn can_place(bot: &Client, hit: &BlockHitResult, ignore: Option<i32>) -> bool {
@@ -361,9 +408,12 @@ fn can_place(bot: &Client, hit: &BlockHitResult, ignore: Option<i32>) -> bool {
     {
         return false;
     }
+    let see_past = store().choice(setting::REPLACE) != CrystalReplace::Legit;
     let mut blocked = false;
     super::nearby::each(bot, |e| {
-        blocked |= Some(e.id) != ignore && e.physics.bounding_box.intersects_aabb(&cells);
+        blocked |= Some(e.id) != ignore
+            && e.physics.bounding_box.intersects_aabb(&cells)
+            && !(see_past && crystals::hidden(e.world, e.entity));
     });
     !blocked
 }

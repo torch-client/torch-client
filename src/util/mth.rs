@@ -1,4 +1,5 @@
 use std::f32::consts::{PI, TAU};
+use std::sync::LazyLock;
 
 pub const DEG_TO_RAD: f32 = 0.017_453_292;
 
@@ -24,8 +25,17 @@ pub fn lerp(t: f32, a: f32, b: f32) -> f32 {
     a + t * (b - a)
 }
 
+pub fn lerp_int(t: f32, a: i32, b: i32) -> i32 {
+    a + (t * (b - a) as f32).floor() as i32
+}
+
 pub fn lerp_f64(t: f32, a: f64, b: f64) -> f64 {
     a + t as f64 * (b - a)
+}
+
+#[inline]
+pub fn lerp_d(t: f64, a: f64, b: f64) -> f64 {
+    a + t * (b - a)
 }
 
 pub fn wrap_degrees_f64(mut degrees: f64) -> f64 {
@@ -172,12 +182,16 @@ pub fn srgb_to_linear(c: f32) -> f32 {
     }
 }
 
+pub(crate) static SRGB_BYTES: LazyLock<[f32; 256]> =
+    LazyLock::new(|| std::array::from_fn(|i| srgb_to_linear(i as f32 / 255.0)));
+
 pub fn srgb_byte_to_linear(c: u8) -> f32 {
-    srgb_to_linear(c as f32 / 255.0)
+    SRGB_BYTES[c as usize]
 }
 
 pub fn rgb_to_linear(rgb: u32) -> [f32; 4] {
-    let channel = |shift: u32| srgb_byte_to_linear((rgb >> shift) as u8);
+    let table = &*SRGB_BYTES;
+    let channel = |shift: u32| table[(rgb >> shift) as usize & 0xFF];
     [channel(16), channel(8), channel(0), 1.0]
 }
 
@@ -199,6 +213,19 @@ mod tests {
         assert_eq!(wrap_rad(0.5), 0.5);
         assert!((wrap_rad(PI + 0.25) - (0.25 - PI)).abs() < 1e-5);
         assert!((wrap_rad(-PI - 0.25) - (PI - 0.25)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_byte_table_is_the_transfer_function() {
+        for c in 0..=255u8 {
+            assert_eq!(
+                srgb_byte_to_linear(c),
+                srgb_to_linear(c as f32 / 255.0),
+                "{c}"
+            );
+        }
+        let [r, g, b] = [0x12, 0xAB, 0xFF].map(srgb_byte_to_linear);
+        assert_eq!(rgb_to_linear(0x40_12_AB_FF), [r, g, b, 1.0]);
     }
 
     #[test]

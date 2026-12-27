@@ -88,6 +88,12 @@ struct SceneBlitBindGroup {
     main: Vec<((TextureViewId, TextureViewId), BindGroup)>,
 }
 
+#[derive(Resource, Default)]
+pub(crate) struct ScenePost(pub(crate) Option<BindGroup>);
+
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct GuiPlanSystems;
+
 #[cfg_attr(
     target_arch = "wasm32",
     allow(dead_code, reason = "renderer::scene_pass is native only")
@@ -112,6 +118,7 @@ pub struct GuiPipeline {
 pub enum GuiPipelineKind {
     Gui,
     Blit,
+    PostBlit,
     Vignette,
     Invert,
     InvertSquare,
@@ -143,7 +150,7 @@ fn two_texture_layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor::new("gui", &entries)
 }
 
-fn blit_layout() -> BindGroupLayoutDescriptor {
+pub(crate) fn blit_layout() -> BindGroupLayoutDescriptor {
     let entries = BindGroupLayoutEntries::sequential(
         ShaderStages::FRAGMENT,
         (
@@ -168,62 +175,46 @@ impl SpecializedRenderPipeline for GuiPipeline {
             defs.push(ShaderDefVal::Bool("ICON_PAGES".into(), true));
             defs
         };
+        let quads = |label: &'static str, fragment_entry: &'static str, blend: BlendState| {
+            (
+                label,
+                &self.shaders.gui,
+                self.gui_layout.clone(),
+                "vertex",
+                fragment_entry,
+                vec![gui_vertex_layout()],
+                Some(blend),
+                glint_def(),
+            )
+        };
         let (label, shader, layout, vertex_entry, fragment_entry, buffers, blend, defs) =
             match key.kind {
-                GuiPipelineKind::Gui => (
-                    "gui",
-                    &self.shaders.gui,
-                    self.gui_layout.clone(),
-                    "vertex",
-                    "fragment",
-                    vec![gui_vertex_layout()],
-                    Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    glint_def(),
-                ),
-                GuiPipelineKind::Vignette => (
+                GuiPipelineKind::Gui => {
+                    quads("gui", "fragment", BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+                }
+                GuiPipelineKind::Vignette => quads(
                     "gui_vignette",
-                    &self.shaders.gui,
-                    self.gui_layout.clone(),
-                    "vertex",
                     "vignette_fragment",
-                    vec![gui_vertex_layout()],
-                    Some(crate::renderer::blend(
-                        F::Zero,
-                        F::OneMinusSrc,
-                        F::Zero,
-                        F::One,
-                    )),
-                    glint_def(),
+                    crate::renderer::blend(F::Zero, F::OneMinusSrc, F::Zero, F::One),
                 ),
-                GuiPipelineKind::Invert => (
+                GuiPipelineKind::Invert => quads(
                     "gui_invert",
-                    &self.shaders.gui,
-                    self.gui_layout.clone(),
-                    "vertex",
                     "invert_fragment",
-                    vec![gui_vertex_layout()],
-                    Some(crate::renderer::blend(
-                        F::OneMinusDst,
-                        F::OneMinusSrcAlpha,
-                        F::Zero,
-                        F::One,
-                    )),
-                    glint_def(),
+                    crate::renderer::blend(F::OneMinusDst, F::OneMinusSrcAlpha, F::Zero, F::One),
                 ),
-                GuiPipelineKind::InvertSquare => (
+                GuiPipelineKind::InvertSquare => quads(
                     "gui_invert_square",
-                    &self.shaders.gui,
-                    self.gui_layout.clone(),
-                    "vertex",
                     "invert_square_fragment",
-                    vec![gui_vertex_layout()],
-                    Some(crate::renderer::blend(F::Zero, F::Dst, F::Zero, F::One)),
-                    glint_def(),
+                    crate::renderer::blend(F::Zero, F::Dst, F::Zero, F::One),
                 ),
-                GuiPipelineKind::Blit | GuiPipelineKind::BlurDown | GuiPipelineKind::BlurUp => (
+                GuiPipelineKind::Blit
+                | GuiPipelineKind::PostBlit
+                | GuiPipelineKind::BlurDown
+                | GuiPipelineKind::BlurUp => (
                     match key.kind {
                         GuiPipelineKind::BlurDown => "gui_blur_down",
                         GuiPipelineKind::BlurUp => "gui_blur_up",
+                        GuiPipelineKind::PostBlit => "gui_post_blit",
                         _ => "gui_scene_blit",
                     },
                     &self.shaders.blit,
@@ -232,6 +223,7 @@ impl SpecializedRenderPipeline for GuiPipeline {
                     match key.kind {
                         GuiPipelineKind::BlurDown => "blur_down_fragment",
                         GuiPipelineKind::BlurUp => "blur_up_fragment",
+                        GuiPipelineKind::PostBlit => "post_blit_fragment",
                         _ => "blit_fragment",
                     },
                     Vec::new(),
@@ -289,6 +281,7 @@ struct WindowPass {
     clear: LinearRgba,
     blit: Option<CachedRenderPipelineId>,
     gui: Option<CachedRenderPipelineId>,
+    post: Option<CachedRenderPipelineId>,
     vignette: Option<CachedRenderPipelineId>,
     invert: Option<(CachedRenderPipelineId, CachedRenderPipelineId)>,
     blur: Option<BlurPipelines>,
@@ -444,9 +437,7 @@ fn full_pass(
             },
         })],
         depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
+        ..Default::default()
     });
     pass.set_render_pipeline(pipeline);
     pass.set_bind_group(0, group, &[]);
@@ -582,7 +573,11 @@ fn plan_gui_passes(
     gui_pipeline: Res<GuiPipeline>,
     mut pipelines: ResMut<SpecializedRenderPipelines<GuiPipeline>>,
     mut blit_group: ResMut<SceneBlitBindGroup>,
-    (menu_blur, fsr_upscale): (Option<Res<MenuBlur>>, Option<Res<FsrUpscale>>),
+    (menu_blur, fsr_upscale, scene_post): (
+        Option<Res<MenuBlur>>,
+        Option<Res<FsrUpscale>>,
+        Res<ScenePost>,
+    ),
     (mut blur_chain, mut fsr_target): (ResMut<BlurChain>, ResMut<FsrTarget>),
     #[cfg(feature = "benchmark_feature")] bench: Option<
         Res<crate::renderer::benchmark::BenchImage>,
@@ -718,6 +713,13 @@ fn plan_gui_passes(
         } else {
             None
         };
+        let post = (wants_blit
+            && bench_image.is_none()
+            && !blur_wanted
+            && !fsr_wanted
+            && scene_post.0.is_some())
+        .then(|| specialize(GuiPipelineKind::PostBlit, format))
+        .flatten();
         let gui = if !has_ranges {
             None
         } else {
@@ -786,6 +788,7 @@ fn plan_gui_passes(
                 LinearRgba::BLACK
             },
             blit,
+            post,
             gui,
             vignette,
             invert,
@@ -859,9 +862,7 @@ fn clear_uncovered_windows(
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+                ..Default::default()
             });
     }
 }
@@ -916,6 +917,7 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
     };
     let chain = world.resource::<BlurChain>();
     let fsr_image = world.resource::<FsrTarget>().0.as_ref();
+    let scene_post = world.resource::<ScenePost>().0.as_ref();
 
     let recorder = ctx.diagnostic_recorder();
     let recorder = recorder.as_deref();
@@ -957,9 +959,7 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
             label: Some("gui"),
             color_attachments: &[Some(attachment.get_attachment(Some(pass.clear)))],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            ..Default::default()
         });
         let span = recorder.pass_span(&mut render_pass, "gui");
 
@@ -970,6 +970,12 @@ pub(crate) fn gui_pass(world: &World, mut ctx: RenderContext) {
         } else if let Some((_, sharpen, _, image)) = fsr {
             render_pass.set_render_pipeline(sharpen);
             render_pass.set_bind_group(0, &image.group, &[]);
+            render_pass.draw(0..3, 0..1);
+        } else if let (Some(id), Some(group)) = (pass.post, scene_post)
+            && let Some(pipeline) = pipeline_cache.get_render_pipeline(id)
+        {
+            render_pass.set_render_pipeline(pipeline);
+            render_pass.set_bind_group(0, group, &[]);
             render_pass.draw(0..3, 0..1);
         } else if let (Some(id), Some(group)) = (pass.blit, blit_group)
             && let Some(pipeline) = pipeline_cache.get_render_pipeline(id)
@@ -1092,6 +1098,7 @@ pub fn build(app: &mut App) {
         .init_resource::<GuiImageViews>()
         .init_resource::<GuiImageGroups>()
         .init_resource::<SceneBlitBindGroup>()
+        .init_resource::<ScenePost>()
         .init_resource::<BlurChain>()
         .init_resource::<FsrTarget>()
         .init_resource::<GuiPlan>()
@@ -1110,6 +1117,7 @@ pub fn build(app: &mut App) {
                     .after(bevy::render::view::prepare_windows),
                 plan_gui_passes
                     .in_set(RenderSystems::PrepareViews)
+                    .in_set(GuiPlanSystems)
                     .after(bevy::render::view::prepare_view_targets),
                 prepare_gui_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 prepare_gui_image_groups.in_set(RenderSystems::PrepareBindGroups),

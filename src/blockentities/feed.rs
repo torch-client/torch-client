@@ -568,13 +568,7 @@ fn component_spans(tag: &NbtTag) -> Vec<Span> {
 }
 
 fn line_spans(text: &azalea_chat::FormattedText) -> Vec<Span> {
-    let mut spans = crate::client::chat_text::to_spans(text);
-    for span in &mut spans {
-        if span.style.color == Style::default().color {
-            span.style.color = INHERIT_COLOR;
-        }
-    }
-    spans
+    crate::client::chat_text::to_spans_styled(text, Style::colored(INHERIT_COLOR))
 }
 
 pub const INHERIT_COLOR: u32 = 0x0100_0000;
@@ -835,5 +829,18 @@ mod tests {
         let spans = component_spans(&tag);
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].style.color, 0xFF_5555);
+    }
+
+    #[test]
+    fn a_white_sign_line_stays_white() {
+        let tag = NbtTag::Compound(compound(vec![
+            ("text", string("hi")),
+            ("color", string("white")),
+        ]));
+        assert_eq!(component_spans(&tag)[0].style.color, 0xFF_FFFF);
+        assert_eq!(
+            component_spans(&string("\u{a7}fhi"))[0].style.color,
+            0xFF_FFFF
+        );
     }
 }

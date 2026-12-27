@@ -1,6 +1,6 @@
 use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::{DEG_TO_RAD, triangle_wave};
+use crate::util::mth::triangle_wave;
 
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new();
@@ -41,12 +41,11 @@ pub fn layer() -> LayerDef {
         [-3.5, -3.0, -3.0, 6.0, 16.0, 5.0],
         PartPose::offset(-4.0, 11.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(60, 0)
-            .mirror()
-            .add_box(-3.5, -3.0, -3.0, 6.0, 16.0, 5.0),
+        (60, 0),
+        [-3.5, -3.0, -3.0, 6.0, 16.0, 5.0],
+        Grow::NONE,
         PartPose::offset(5.0, 11.0, 0.0),
     );
     LayerDef::create(mesh, 128, 128)
@@ -74,8 +73,7 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
         parts[left_arm].x_rot = (-0.2 - 1.5 * triangle_wave(pos, 13.0)) * speed;
     }
 
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[head].look(st);
     parts[right_leg].x_rot = -1.5 * triangle_wave(pos, 13.0) * speed;
     parts[left_leg].x_rot = 1.5 * triangle_wave(pos, 13.0) * speed;
     parts[right_leg].y_rot = 0.0;

@@ -128,11 +128,7 @@ pub fn update_command_info(
             }
             if literals > 0 {
                 info.usage.push((
-                    format!(
-                        "Incorrect argument for command at position {}: {}",
-                        parse.cursor,
-                        error_context(&input, parse.cursor)
-                    ),
+                    error_at_cursor("Incorrect argument for command", &parse, &input),
                     true,
                 ));
             }
@@ -165,6 +161,10 @@ fn parse_exception(parse: &Parse, input: &[char]) -> String {
     } else {
         "Incorrect argument for command"
     };
+    error_at_cursor(message, parse, input)
+}
+
+fn error_at_cursor(message: &str, parse: &Parse, input: &[char]) -> String {
     format!(
         "{message} at position {}: {}",
         parse.cursor,

@@ -50,6 +50,8 @@ impl Plugin for ConnectionPlugin {
     }
 }
 
+pub static STOP_READING: AtomicBool = AtomicBool::new(false);
+
 pub fn read_packets(ecs: &mut World) {
     let mut entity_and_conn_query = ecs.query::<(Entity, &mut RawConnection)>();
     let mut conn_query = ecs.query::<&mut RawConnection>();
@@ -99,7 +101,11 @@ pub fn read_packets(ecs: &mut World) {
     let bundle_delimiter = bundle_delimiter_byte();
 
     for entity in entities_handling_packets {
+        let mut waiting: Vec<Arc<[u8]>> = Vec::new();
         loop {
+            if STOP_READING.load(atomic::Ordering::Relaxed) {
+                break;
+            }
             let mut conn = conn_query.get_mut(ecs, entity).unwrap();
             #[cfg(target_arch = "wasm32")]
             if matches!(conn.state, ConnectionProtocol::Game) {
@@ -130,6 +136,20 @@ pub fn read_packets(ecs: &mut World) {
                     #[cfg(feature = "packet-record")]
                     azalea_protocol::packet_trace::note_frame(state, &raw_packet);
                     let raw_packet = Arc::<[u8]>::from(raw_packet);
+                    if matches!(state, ConnectionProtocol::Game)
+                        && conn.bundle.is_none()
+                        && run_byte(&raw_packet).is_some()
+                    {
+                        waiting.push(raw_packet);
+                        if waiting.len() >= RUN_LIMIT {
+                            handle_bundle(ecs, entity, &waiting, &mut queued_packet_events);
+                            waiting.clear();
+                        }
+                        continue;
+                    }
+                    handle_bundle(ecs, entity, &waiting, &mut queued_packet_events);
+                    waiting.clear();
+                    let mut conn = conn_query.get_mut(ecs, entity).unwrap();
                     if matches!(state, ConnectionProtocol::Game) {
                         if raw_packet.len() == 1 && Some(raw_packet[0]) == bundle_delimiter {
                             if mem::take(&mut conn.bundle_overflowed) {
@@ -193,6 +213,7 @@ pub fn read_packets(ecs: &mut World) {
                 }
             }
         }
+        handle_bundle(ecs, entity, &waiting, &mut queued_packet_events);
     }
 
     queued_packet_events.write_messages(ecs);
@@ -261,17 +282,89 @@ fn bundle_delimiter_byte() -> Option<u8> {
     u8::try_from(id).ok().filter(|id| *id < 0x80)
 }
 
+static RUN_BYTES: std::sync::LazyLock<[Option<u8>; 2]> = std::sync::LazyLock::new(|| {
+    ["entity_position_sync", "set_entity_data"].map(|run| {
+        let id = ClientboundGamePacket::NAMES.iter().position(|name| *name == run)?;
+        u8::try_from(id).ok().filter(|id| *id < 0x80)
+    })
+});
+
+fn run_byte(frame: &[u8]) -> Option<u8> {
+    let byte = *frame.first()?;
+    RUN_BYTES.contains(&Some(byte)).then_some(byte)
+}
+
+const RUN_LIMIT: usize = 64;
+
 fn handle_bundle(
     ecs: &mut World,
     entity: Entity,
     frames: &[Arc<[u8]>],
     queued_packet_events: &mut QueuedPacketEvents,
 ) {
-    for frame in frames {
+    let mut rest = frames;
+    while let Some(frame) = rest.first() {
         let Some(state) = ecs.get::<RawConnection>(entity).map(|conn| conn.state) else {
             return;
         };
-        handle_read_frame(ecs, frame, entity, state, queued_packet_events);
+        let run = match run_byte(frame) {
+            Some(byte) if matches!(state, ConnectionProtocol::Game) => {
+                rest.iter().take_while(|frame| frame.first() == Some(&byte)).count()
+            }
+            _ => 0,
+        };
+        if run > 1 {
+            handle_run(ecs, entity, &rest[..run], queued_packet_events);
+            rest = &rest[run..];
+        } else {
+            handle_read_frame(ecs, frame, entity, state, queued_packet_events);
+            rest = &rest[1..];
+        }
+    }
+}
+
+fn handle_run(
+    ecs: &mut World,
+    entity: Entity,
+    frames: &[Arc<[u8]>],
+    queued_packet_events: &mut QueuedPacketEvents,
+) {
+    let state = ConnectionProtocol::Game;
+    let mut packets = Vec::with_capacity(frames.len());
+    for frame in frames {
+        let stream = &mut Cursor::new(&**frame);
+        match traced(state, frame, || deserialize_packet::<ClientboundGamePacket>(stream)) {
+            Ok(packet) => packets.push(Arc::new(packet)),
+            Err(e) => note_read_error(&e, state, frame),
+        }
+    }
+    match packets.first().map(|packet| &**packet) {
+        Some(ClientboundGamePacket::EntityPositionSync(_)) => game::position_syncs(
+            ecs,
+            entity,
+            packets.iter().filter_map(|packet| match &**packet {
+                ClientboundGamePacket::EntityPositionSync(p) => Some(p),
+                _ => None,
+            }),
+        ),
+        Some(ClientboundGamePacket::SetEntityData(_)) => game::entity_data(
+            ecs,
+            entity,
+            packets.iter().filter_map(|packet| match &**packet {
+                ClientboundGamePacket::SetEntityData(p) => Some(p),
+                _ => None,
+            }),
+        ),
+        _ => {}
+    }
+    let observer = GAME_PACKET_OBSERVER.get();
+    for packet in packets {
+        if let Some(observer) = observer {
+            observer(ecs, entity, packet.as_ref());
+        }
+        queued_packet_events
+            .game
+            .push(ReceiveGamePacketEvent { entity, packet });
     }
 }
 
@@ -285,21 +378,25 @@ fn handle_read_frame(
     #[cfg(target_arch = "wasm32")]
     let packet_started = bevy_platform::time::Instant::now();
     if let Err(e) = handle_raw_packet(ecs, raw_packet, entity, state, queued_packet_events) {
-        let first = azalea_registry::unknown::note_packet(match &*e {
-            ReadPacketError::Parse { packet_name, .. }
-            | ReadPacketError::LeftoverData { packet_name, .. } => packet_name.as_str(),
-            _ => "unnamed",
-        });
-        if first {
-            let head = &raw_packet[..raw_packet.len().min(16)];
-            error!(
-                "Error reading packet: {e} ({state:?}, {} bytes, starts {head:02x?})",
-                raw_packet.len()
-            );
-        }
+        note_read_error(&e, state, raw_packet);
     }
     #[cfg(target_arch = "wasm32")]
     warn_slow_packet(state, raw_packet, packet_started.elapsed());
+}
+
+fn note_read_error(e: &ReadPacketError, state: ConnectionProtocol, raw_packet: &[u8]) {
+    let first = azalea_registry::unknown::note_packet(match e {
+        ReadPacketError::Parse { packet_name, .. }
+        | ReadPacketError::LeftoverData { packet_name, .. } => packet_name.as_str(),
+        _ => "unnamed",
+    });
+    if first {
+        let head = &raw_packet[..raw_packet.len().min(16)];
+        error!(
+            "Error reading packet: {e} ({state:?}, {} bytes, starts {head:02x?})",
+            raw_packet.len()
+        );
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -615,5 +712,25 @@ mod tests {
         let mut body = Vec::new();
         packet.write(&mut body).unwrap();
         assert!(body.is_empty());
+    }
+
+    #[test]
+    fn the_frames_of_a_run_are_told_by_their_id() {
+        use azalea_core::entity_id::MinecraftEntityId;
+        use azalea_core::position::Vec3;
+        use azalea_protocol::packets::game::c_entity_position_sync::{
+            ClientboundEntityPositionSync, PositionPath,
+        };
+        let packet = ClientboundGamePacket::EntityPositionSync(ClientboundEntityPositionSync {
+            id: MinecraftEntityId(7),
+            position: PositionPath::Linear(Vec3::new(1.0, 2.0, 3.0)),
+            look_direction: Default::default(),
+            on_ground: false,
+        });
+        let frame = serialize_packet(&packet).unwrap();
+        assert_eq!(run_byte(&frame), RUN_BYTES[0]);
+        assert!(RUN_BYTES.iter().all(Option::is_some));
+        let delimiter = [bundle_delimiter_byte().expect("one byte")];
+        assert_eq!(run_byte(&delimiter), None);
     }
 }

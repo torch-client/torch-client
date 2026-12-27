@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use image::RgbaImage;
 
@@ -106,6 +106,11 @@ fn profiles() -> Mutex<std::collections::HashMap<u128, SkinRef>>
 }
 
 pub(crate) fn remember(uuid: u128, refs: SkinRef) {
+    request_all(&refs);
+    profiles().lock().unwrap().insert(uuid, refs);
+}
+
+fn request_all(refs: &SkinRef) {
     if let Some(url) = &refs.body {
         request(url, Kind::Body);
     }
@@ -115,7 +120,6 @@ pub(crate) fn remember(uuid: u128, refs: SkinRef) {
     if let Some(url) = &refs.elytra {
         request(url, Kind::Cape);
     }
-    profiles().lock().unwrap().insert(uuid, refs);
 }
 
 pub(crate) fn of(uuid: u128) -> SkinRef {
@@ -138,8 +142,13 @@ pub(crate) fn profile_skin(
 ) -> Option<crate::renderer::anim::ProfileSkin> {
     use crate::renderer::anim::ProfileSkin;
 
-    if let Some(body) = &profile.skin_patch.body {
-        return Some(ProfileSkin::Resource(Arc::from(body.id.path())));
+    if let Some(name) = profile
+        .skin_patch
+        .body
+        .as_ref()
+        .and_then(|body| crate::entities::patch_texture(&body.id))
+    {
+        return Some(ProfileSkin::Resource(Arc::from(name)));
     }
     Some(match resolvable(profile) {
         Resolvable::Static { textures, id } => {
@@ -153,6 +162,52 @@ pub(crate) fn profile_skin(
         }
         Resolvable::Dynamic(key) => dynamic_skin(key),
     })
+}
+
+pub(crate) fn mannequin_skin(
+    profile: &azalea_inventory::components::Profile,
+) -> Option<crate::entities::state::AvatarSkin> {
+    use crate::entities::state::AvatarSkin;
+
+    let (refs, default_index) = match resolvable(profile) {
+        Resolvable::Static { textures, id } => {
+            let refs = textures.map(parse_textures).unwrap_or_default();
+            request_all(&refs);
+            (refs, crate::client::tablist::default_skin(id))
+        }
+        Resolvable::Dynamic(key) => {
+            let (refs, index) = dynamic_refs(&key);
+            (refs?, index)
+        }
+    };
+    let ready = {
+        let uploaded = uploaded().lock().unwrap();
+        [&refs.body, &refs.cape, &refs.elytra]
+            .into_iter()
+            .flatten()
+            .all(|url| uploaded.contains(url))
+    };
+    let refs = match ready {
+        true => refs,
+        false if cfg!(target_arch = "wasm32") => SkinRef::default(),
+        false => return None,
+    };
+    let name = |url: &Arc<str>| crate::util::intern(texture_name(url));
+    let shipped = AvatarSkin::shipped(default_index);
+    let (body, slim) = match &refs.body {
+        Some(url) => (name(url), refs.slim),
+        None => (shipped.body, shipped.slim),
+    };
+    Some(AvatarSkin {
+        body,
+        slim,
+        cape: refs.cape.as_ref().map(name),
+        elytra: refs.elytra.as_ref().map(name),
+    })
+}
+
+pub(crate) fn texture_name(url: &str) -> String {
+    format!("skin/{url}")
 }
 
 #[derive(Debug, PartialEq)]
@@ -197,18 +252,34 @@ fn is_valid_player_name(name: &str) -> bool {
 }
 
 fn dynamic_skin(key: crate::renderer::anim::ProfileKey) -> crate::renderer::anim::ProfileSkin {
-    use crate::client::tablist;
-    use crate::renderer::anim::{ProfileKey, ProfileSkin};
+    use crate::renderer::anim::ProfileSkin;
 
-    let (listed, fallback, askable) = match &key {
+    match dynamic_refs(&key) {
+        (
+            Some(SkinRef {
+                body: Some(url), ..
+            }),
+            _,
+        ) => ProfileSkin::Url(url),
+        (Some(_), index) => ProfileSkin::Default(index),
+        (None, fallback) => ProfileSkin::Lookup { key, fallback },
+    }
+}
+
+fn dynamic_refs(key: &crate::renderer::anim::ProfileKey) -> (Option<SkinRef>, u8) {
+    use crate::client::tablist;
+    use crate::renderer::anim::ProfileKey;
+
+    let (listed, fallback, askable) = match key {
         ProfileKey::Name(name) => (
             tablist::uuid_by_name(name),
             tablist::default_skin(offline_uuid(name)),
             is_valid_player_name(name) && !name.is_empty(),
         ),
         ProfileKey::Id(id) => {
-            if let Some(url) = of(*id).body {
-                return ProfileSkin::Url(url);
+            let refs = of(*id);
+            if refs.body.is_some() {
+                return (Some(refs), tablist::default_skin(*id));
             }
             (
                 tablist::has_player(*id).then_some(*id),
@@ -218,15 +289,12 @@ fn dynamic_skin(key: crate::renderer::anim::ProfileKey) -> crate::renderer::anim
         }
     };
     if let Some(uuid) = listed {
-        return match of(uuid).body {
-            Some(url) => ProfileSkin::Url(url),
-            None => ProfileSkin::Default(tablist::default_skin(uuid)),
-        };
+        return (Some(of(uuid)), tablist::default_skin(uuid));
     }
     if !askable {
-        return ProfileSkin::Default(fallback);
+        return (Some(SkinRef::default()), fallback);
     }
-    lookup::ask(key, fallback)
+    (lookup::ask(key), fallback)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -235,15 +303,15 @@ mod lookup {
     use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
     use std::time::Duration;
 
-    use crate::renderer::anim::{ProfileKey, ProfileSkin};
+    use super::SkinRef;
+    use crate::renderer::anim::ProfileKey;
 
     const CAP: usize = 256;
-    const SPACING: Duration = Duration::from_millis(500);
     const BACKOFF: Duration = Duration::from_secs(30);
 
     #[derive(Default)]
     struct State {
-        done: HashMap<ProfileKey, Option<Arc<str>>>,
+        done: HashMap<ProfileKey, SkinRef>,
         pending: HashSet<ProfileKey>,
         queue: VecDeque<ProfileKey>,
     }
@@ -258,14 +326,14 @@ mod lookup {
             .get_or_insert_with(State::default))
     }
 
-    pub(super) fn ask(key: ProfileKey, fallback: u8) -> ProfileSkin {
+    pub(super) fn ask(key: &ProfileKey) -> Option<SkinRef> {
         let answer = with(|s| {
-            if let Some(done) = s.done.get(&key) {
+            if let Some(done) = s.done.get(key) {
                 return Some(done.clone());
             }
-            if !s.pending.contains(&key) {
+            if !s.pending.contains(key) {
                 if s.done.len() + s.pending.len() >= CAP {
-                    return Some(None);
+                    return Some(SkinRef::default());
                 }
                 s.pending.insert(key.clone());
                 s.queue.push_back(key.clone());
@@ -274,18 +342,14 @@ mod lookup {
             }
             None
         });
-        match answer {
-            Some(Some(url)) => {
-                super::request(&url, super::Kind::Body);
-                ProfileSkin::Url(url)
-            }
-            Some(None) => ProfileSkin::Default(fallback),
-            None => ProfileSkin::Lookup { key, fallback },
+        if let Some(refs) = &answer {
+            super::request_all(refs);
         }
+        answer
     }
 
     pub(super) fn looked_up(key: &ProfileKey) -> Option<Arc<str>> {
-        with(|s| s.done.get(key).cloned().flatten())
+        with(|s| s.done.get(key)?.body.clone())
     }
 
     fn start() {
@@ -312,20 +376,18 @@ mod lookup {
                 }
             };
             match resolve(&key) {
-                Some(url) => {
+                Some(refs) => {
                     crate::log_debug!(
                         "skins",
                         "profile {key:?}: {}",
-                        url.as_deref().unwrap_or("no skin")
+                        refs.body.as_deref().unwrap_or("no skin")
                     );
                     with(|s| {
                         s.pending.remove(&key);
-                        s.done.insert(key, url.clone());
+                        s.done.insert(key, refs.clone());
                     });
-                    if let Some(url) = url {
-                        super::request(&url, super::Kind::Body);
-                    }
-                    std::thread::sleep(SPACING);
+                    super::request_all(&refs);
+                    super::changed();
                 }
                 None => {
                     crate::log_debug!("skins", "profile {key:?}: rate limited, retrying");
@@ -336,20 +398,21 @@ mod lookup {
         }
     }
 
-    fn resolve(key: &ProfileKey) -> Option<Option<Arc<str>>> {
+    fn resolve(key: &ProfileKey) -> Option<SkinRef> {
         let id = match key {
             ProfileKey::Id(id) => *id,
             ProfileKey::Name(name) => {
                 let json = get(&format!(
                     "https://api.minecraftservices.com/minecraft/profile/lookup/name/{}",
-                    encode(name)
+                    crate::util::percent::encode(name)
                 ))?;
                 let id = json
                     .as_ref()
                     .and_then(|v| v["id"].as_str())
                     .and_then(|id| uuid::Uuid::parse_str(id).ok());
-                let Some(id) = id else { return Some(None) };
-                std::thread::sleep(SPACING);
+                let Some(id) = id else {
+                    return Some(SkinRef::default());
+                };
                 id.as_u128()
             }
         };
@@ -365,10 +428,11 @@ mod lookup {
                 .as_str()
                 .map(super::parse_textures)
         });
-        Some(textures.and_then(|t| t.body))
+        Some(textures.unwrap_or_default())
     }
 
     fn get(url: &str) -> Option<Option<serde_json::Value>> {
+        crate::util::mojang::wait_turn();
         match crate::platform::http::get_status_blocking(url) {
             Ok((429, _)) => None,
             Ok((200, body)) => Some(serde_json::from_slice(&body).ok()),
@@ -382,26 +446,15 @@ mod lookup {
             }
         }
     }
-
-    fn encode(name: &str) -> String {
-        let mut out = String::with_capacity(name.len());
-        for b in name.bytes() {
-            if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.' {
-                out.push(b as char);
-            } else {
-                out.push_str(&format!("%{b:02X}"));
-            }
-        }
-        out
-    }
 }
 
 #[cfg(target_arch = "wasm32")]
 mod lookup {
-    use crate::renderer::anim::{ProfileKey, ProfileSkin};
+    use super::SkinRef;
+    use crate::renderer::anim::ProfileKey;
 
-    pub(super) fn ask(_key: ProfileKey, fallback: u8) -> ProfileSkin {
-        ProfileSkin::Default(fallback)
+    pub(super) fn ask(_key: &ProfileKey) -> Option<SkinRef> {
+        Some(SkinRef::default())
     }
 
     pub(super) fn looked_up(_key: &ProfileKey) -> Option<std::sync::Arc<str>> {
@@ -419,17 +472,33 @@ pub(crate) fn reset() {
     crate::eagler::skins::forget();
 }
 
-static REQUESTED: OnceLock<Mutex<std::collections::HashSet<Arc<str>>>> = OnceLock::new();
+global! {
+fn requested() -> Mutex<std::collections::HashSet<Arc<str>>>
+}
+
+global! {
+fn uploaded() -> Mutex<std::collections::HashSet<Arc<str>>>
+}
+
+static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn generation() -> u32 {
+    GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn changed() {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+pub(crate) fn mark_uploaded(url: Arc<str>) {
+    uploaded().lock().unwrap().insert(url);
+    changed();
+}
 
 static READY: Mutex<Vec<(Arc<str>, Kind, RgbaImage)>> = Mutex::new(Vec::new());
 
 pub(crate) fn request(url: &Arc<str>, kind: Kind) {
-    let first = REQUESTED
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap()
-        .insert(url.clone());
-    if first {
+    if requested().lock().unwrap().insert(url.clone()) {
         submit(url.clone(), kind);
     }
 }
@@ -451,7 +520,7 @@ pub(crate) fn provide(url: Arc<str>, image: RgbaImage) {
 fn submit(url: Arc<str>, kind: Kind) {
     use std::sync::mpsc::{Sender, channel};
 
-    static QUEUE: OnceLock<Sender<(Arc<str>, Kind)>> = OnceLock::new();
+    static QUEUE: std::sync::OnceLock<Sender<(Arc<str>, Kind)>> = std::sync::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (tx, rx) = channel::<(Arc<str>, Kind)>();
         let spawned = std::thread::Builder::new()

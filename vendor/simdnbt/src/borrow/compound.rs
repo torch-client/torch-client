@@ -268,14 +268,12 @@ impl ParsingStack {
 
     #[inline]
     pub fn push(&mut self, state: ParsingStackElement) -> Result<(), NonRootError> {
+        if self.depth >= MAX_DEPTH {
+            return Err(NonRootError::max_depth_exceeded());
+        }
         unsafe { self.stack.get_unchecked_mut(self.depth).write(state) };
         self.depth += 1;
-
-        if self.depth >= MAX_DEPTH {
-            Err(NonRootError::max_depth_exceeded())
-        } else {
-            Ok(())
-        }
+        Ok(())
     }
 
     #[inline]

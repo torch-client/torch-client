@@ -15,9 +15,12 @@ use azalea_registry::builtin::BlockEntityKind;
 use bevy::prelude::*;
 
 use crate::entities::geom::{BakedModel, LayerDef, PartState, bake};
-use crate::entities::{Blend, CameraView, Carried, CarriedEntities, Carrier, EntityState};
+use crate::entities::{
+    Blend, CameraView, Carried, CarriedEntities, Carrier, EntityState, lit_by, shown,
+};
 use crate::renderer::entity_material::{
-    EntityMaterial, LightMode, Lit, SharedMaterials, diffuse_lights,
+    DrawOrder, EntityLook, EntityMaterial, EntityMesh, LightMode, Lit, SharedMaterials,
+    diffuse_lights,
 };
 use feed::{BlockEntityData, BlockEntityInfo, BlockStateInfo};
 use sim::Anim;
@@ -321,7 +324,7 @@ impl BeRegistry {
         self.by_kind.get(&kind).map_or(&[], |entry| &entry.specs)
     }
 
-    #[allow(dead_code, reason = "read by the block entity coverage test")]
+    #[cfg(test)]
     pub fn registered_kinds(&self) -> impl Iterator<Item = BlockEntityKind> + '_ {
         self.by_kind.keys().copied()
     }
@@ -658,7 +661,7 @@ fn sync_block_entities(
     gui: Option<Res<crate::gui::render::GuiAssets>>,
     origin: Res<crate::renderer::RenderOrigin>,
     mut nodes: Query<(&mut Transform, &mut Visibility), With<BeRigNode>>,
-    mut mats: Query<&mut MeshMaterial3d<EntityMaterial>>,
+    mut mats: Query<&mut EntityLook>,
     lightmap: Res<crate::renderer::systems::LightmapState>,
     gui_state: Option<Res<crate::gui::GuiState>>,
     mut carried: ResMut<CarriedEntities>,
@@ -819,14 +822,7 @@ fn sync_block_entities(
             let spec = &registry.specs[layer.spec];
             let show = distance_sq < spec.view_distance * spec.view_distance;
             if let Ok((_, mut visibility)) = nodes.get_mut(layer.root) {
-                let want = if show {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
-                if *visibility != want {
-                    *visibility = want;
-                }
+                visibility.set_if_neq(shown(show));
             }
             if !show {
                 continue;
@@ -956,23 +952,21 @@ fn lit_for(
     cell: crate::renderer::lightmap::CellLight,
     dirs: [Vec3; 2],
 ) -> Lit {
+    let light = if (spec.full_bright)(st) {
+        crate::renderer::lightmap::CellLight::full_bright()
+    } else {
+        cell
+    };
     Lit {
         tint: (spec.tint)(st),
-        light: if (spec.full_bright)(st) {
-            crate::renderer::lightmap::CellLight::full_bright()
-        } else {
-            cell
-        },
-        dirs,
-        overlay_alpha: 1.0,
-        overlay_white: false,
+        ..lit_by(light, dirs)
     }
 }
 
 fn set_layer_material(
     layer: &mut LayerRig,
     material: &Handle<EntityMaterial>,
-    mats: &mut Query<&mut MeshMaterial3d<EntityMaterial>>,
+    mats: &mut Query<&mut EntityLook>,
 ) {
     let mut point_at = |entity: Entity| {
         if let Ok(mut slot) = mats.get_mut(entity) {
@@ -1070,21 +1064,9 @@ fn spawn_layer(
                         Name::new(part.name.clone()),
                     ))
                     .id();
-                let geom_node = gpu.meshes[i].as_ref().map(|mesh| {
-                    #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
-                    let mut spawned = commands.spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
-                        Transform::default(),
-                        Visibility::Inherited,
-                        BeRigNode,
-                    ));
-                    #[cfg(feature = "builtin_shaders")]
-                    spawned.insert(bevy::light::NotShadowCaster);
-                    let entity = spawned.id();
-                    commands.entity(part_node).add_child(entity);
-                    entity
-                });
+                let geom_node = gpu.meshes[i]
+                    .as_ref()
+                    .map(|mesh| spawn_geometry(commands, idx, mesh, &material, part_node));
                 parts.push(PartNodes {
                     node: part_node,
                     geom: geom_node,
@@ -1117,18 +1099,7 @@ fn spawn_layer(
             let (root, node) = spawn_roots(commands, spec, st);
             let material = assets.material(spec, Some(image.clone()), levels, lit, materials);
             let handle = meshes.add(mesh);
-            #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
-            let mut spawned = commands.spawn((
-                Mesh3d(handle.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::default(),
-                Visibility::Inherited,
-                BeRigNode,
-            ));
-            #[cfg(feature = "builtin_shaders")]
-            spawned.insert(bevy::light::NotShadowCaster);
-            let geom_node = spawned.id();
-            commands.entity(node).add_child(geom_node);
+            let geom_node = spawn_geometry(commands, idx, &handle, &material, node);
             Some(LayerRig {
                 spec: idx,
                 root,
@@ -1144,6 +1115,29 @@ fn spawn_layer(
             })
         }
     }
+}
+
+fn spawn_geometry(
+    commands: &mut Commands,
+    idx: usize,
+    mesh: &Handle<Mesh>,
+    material: &Handle<EntityMaterial>,
+    parent: Entity,
+) -> Entity {
+    #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
+    let mut spawned = commands.spawn((
+        EntityMesh(mesh.clone()),
+        EntityLook(material.clone()),
+        DrawOrder(idx as u16),
+        Transform::default(),
+        Visibility::Inherited,
+        BeRigNode,
+    ));
+    #[cfg(feature = "builtin_shaders")]
+    spawned.insert(bevy::light::NotShadowCaster);
+    let node = spawned.id();
+    commands.entity(parent).add_child(node);
+    node
 }
 
 fn spawn_roots(commands: &mut Commands, spec: &BeSpec, st: &BeState) -> (Entity, Entity) {
@@ -1185,39 +1179,20 @@ fn apply_layer(
         }
     }
     if let Ok((mut t, _)) = nodes.get_mut(layer.node) {
-        if *t != *transform {
-            *t = *transform;
-        }
+        t.set_if_neq(*transform);
     }
     let RigBody::Parts(parts) = &layer.body else {
         return;
     };
     for (part, state) in parts.iter().zip(&layer.states) {
         if let Ok((mut t, mut visibility)) = nodes.get_mut(part.node) {
-            let pose = state.transform();
-            if *t != pose {
-                *t = pose;
-            }
-            let want = if state.visible {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-            if *visibility != want {
-                *visibility = want;
-            }
+            t.set_if_neq(state.transform());
+            visibility.set_if_neq(shown(state.visible));
         }
         if let Some(geom) = part.geom
             && let Ok((_, mut visibility)) = nodes.get_mut(geom)
         {
-            let want = if state.skip_draw {
-                Visibility::Hidden
-            } else {
-                Visibility::Inherited
-            };
-            if *visibility != want {
-                *visibility = want;
-            }
+            visibility.set_if_neq(shown(!state.skip_draw));
         }
     }
 }

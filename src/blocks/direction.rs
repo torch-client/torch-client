@@ -131,12 +131,6 @@ impl Direction {
         self.offset().0 as f32
     }
 
-    #[allow(dead_code, reason = "completes getStepX/Y/Z; the other two are used")]
-    #[inline]
-    pub const fn step_y(self) -> f32 {
-        self.offset().1 as f32
-    }
-
     #[inline]
     pub const fn step_z(self) -> f32 {
         self.offset().2 as f32

@@ -5,6 +5,7 @@ use crate::entities::TexturePath;
 use crate::entities::models::aquatic::frog;
 use crate::entities::registry::Registry;
 use crate::entities::state::EntityState;
+use crate::items::model::path_or;
 
 pub fn register(registry: &mut Registry) {
     registry.add(
@@ -16,17 +17,14 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "tadpole",
             frog::tadpole_layer,
-            tadpole_texture,
+            |_| "entity/tadpole/tadpole".into(),
             frog::tadpole_setup,
         ),
     );
 }
 
 fn frog_texture(st: &EntityState) -> TexturePath {
-    let variant = match &st.extras.variant {
-        Some(id) => id.rsplit(':').next().unwrap_or("temperate"),
-        None => "temperate",
-    };
+    let variant = path_or(st.extras.variant.as_deref(), "temperate");
     if let Some(entry) = crate::util::variants::frog(variant) {
         return entry.texture(false).into();
     }
@@ -35,8 +33,4 @@ fn frog_texture(st: &EntityState) -> TexturePath {
         "warm" => "entity/frog/frog_warm".into(),
         _ => "entity/frog/frog_temperate".into(),
     }
-}
-
-fn tadpole_texture(_st: &EntityState) -> TexturePath {
-    "entity/tadpole/tadpole".into()
 }

@@ -89,22 +89,7 @@ pub fn fur_layer() -> LayerDef {
         4.0,
         Grow::all(0.5),
     );
-    root.child(
-        "right_hind_leg",
-        leg.clone(),
-        PartPose::offset(-3.0, 12.0, 7.0),
-    );
-    root.child(
-        "left_hind_leg",
-        leg.clone(),
-        PartPose::offset(3.0, 12.0, 7.0),
-    );
-    root.child(
-        "right_front_leg",
-        leg.clone(),
-        PartPose::offset(-3.0, 12.0, -5.0),
-    );
-    root.child("left_front_leg", leg, PartPose::offset(3.0, 12.0, -5.0));
+    root.legs(leg.clone(), leg, [-3.0, 3.0], 12.0, [7.0, -5.0]);
     LayerDef::create(mesh, 64, 32)
 }
 

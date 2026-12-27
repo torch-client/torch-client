@@ -12,6 +12,10 @@ const WORDS: usize = COUNT.div_ceil(64);
 
 const ON_BY_DEFAULT: &[Id] = &[Id::Commands];
 
+pub(super) fn on_by_default(id: ModuleIx) -> bool {
+    ON_BY_DEFAULT.iter().any(|&d| ModuleIx::from(d) == id)
+}
+
 pub struct Store {
     enabled: [AtomicU64; WORDS],
     values: [AtomicU64; SETTING_COUNT],

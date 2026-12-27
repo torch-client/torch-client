@@ -1,12 +1,11 @@
 use azalea_registry::builtin::EntityKind;
 use bevy::math::{Mat4, Vec3};
 
-use crate::entities::TexturePath;
-use crate::entities::geom::{BakedModel, PartState};
 use crate::entities::models::monsters::snow_golem;
 use crate::entities::registry::Registry;
+use crate::entities::render::head_anchor;
 use crate::entities::state::EntityState;
-use crate::entities::{Anchors, BlockMount, BlockRef, RenderSpec};
+use crate::entities::{BlockMount, BlockRef, RenderSpec};
 use crate::util::mth::DEG_TO_RAD;
 
 pub fn register(registry: &mut Registry) {
@@ -15,7 +14,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "snow_golem",
             snow_golem::layer,
-            texture,
+            |_| "entity/snow_golem/snow_golem".into(),
             snow_golem::setup_anim,
         )
         .with_anchors(head_anchor),
@@ -34,17 +33,6 @@ pub fn register(registry: &mut Registry) {
         .with_visible(|st| st.extras.has_pumpkin)
         .outlined_while_invisible(),
     );
-}
-
-fn texture(_st: &EntityState) -> TexturePath {
-    "entity/snow_golem/snow_golem".into()
-}
-
-fn head_anchor(model: &BakedModel, s: &[PartState], _st: &EntityState) -> Anchors {
-    Anchors {
-        block: s[model.id("head")].transform().to_matrix(),
-        ..Anchors::default()
-    }
 }
 
 fn pumpkin(st: &EntityState) -> Option<BlockRef> {

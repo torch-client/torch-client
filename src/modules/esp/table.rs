@@ -109,27 +109,34 @@ struct Source {
 }
 
 fn key(sources: &[Option<Source>; COUNT]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut eat = |v: u64| {
-        h ^= v;
-        h = h.wrapping_mul(0x1000_0000_01b3);
-    };
-    for s in sources {
-        match s {
-            None => eat(0),
-            Some(s) => {
-                eat(s.list.generation() as u64 | 1 << 32);
-                eat(s.range as u64);
-                eat(s.alpha as u64
+    hash(sources.iter().flat_map(|s| {
+        s.as_ref().map_or([0; 3], |s| {
+            [
+                s.list.generation() as u64 | 1 << 32,
+                s.range as u64,
+                s.alpha as u64
                     | (s.lines as u64) << 8
                     | (s.sides as u64) << 9
                     | (s.lava as u64) << 10
                     | (s.exposed as u64) << 11
-                    | (s.lava_fade as u64) << 12);
-            }
-        }
-    }
-    h
+                    | (s.lava_fade as u64) << 12,
+            ]
+        })
+    }))
+}
+
+pub(in crate::modules) fn hash(values: impl IntoIterator<Item = u64>) -> u64 {
+    values.into_iter().fold(0xcbf2_9ce4_8422_2325, |h: u64, v| {
+        (h ^ v).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+pub(in crate::modules) fn intern(slots: &mut Vec<Slot>, slot: Slot) -> u16 {
+    let at = slots.iter().position(|s| *s == slot).unwrap_or_else(|| {
+        slots.push(slot);
+        slots.len() - 1
+    });
+    at as u16
 }
 
 pub(in crate::modules) fn look(shape: Shape, fill: f32) -> (u8, bool, bool) {
@@ -208,13 +215,7 @@ fn fold(sources: &[Option<Source>; COUNT]) -> Merged {
                     exposed: source.exposed,
                     fade: source.lava_fade && lava_row == Some(row),
                 };
-                *cached = match slots.iter().position(|s| *s == slot) {
-                    Some(i) => i as u16,
-                    None => {
-                        slots.push(slot);
-                        (slots.len() - 1) as u16
-                    }
-                };
+                *cached = intern(&mut slots, slot);
             }
             *dst = entry(row, *cached);
         }

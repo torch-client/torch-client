@@ -343,8 +343,7 @@ impl EditorState {
     }
 
     fn place_element(&mut self, id: ElementId, rect: Rect, scale: f32) {
-        let anchor = Anchor::nearest(rect, self.vw, self.vh);
-        let offset = anchor.offset_for(self.vw, self.vh, rect.size(), rect.pos());
+        let (anchor, offset) = Anchor::placed(rect, self.vw, self.vh);
         self.layout.set_free(id, anchor, offset, scale);
     }
 
@@ -354,8 +353,7 @@ impl EditorState {
             return;
         };
         stack.moved = true;
-        stack.anchor = Anchor::nearest(rect, vw, vh);
-        stack.offset = stack.anchor.offset_for(vw, vh, rect.size(), rect.pos());
+        (stack.anchor, stack.offset) = Anchor::placed(rect, vw, vh);
     }
 
     fn set_scale(&mut self, g: Grab, scale: f32, now: f32) {
@@ -477,8 +475,7 @@ impl EditorState {
                 };
                 let top = if above { tr.y - rect.h } else { tr.y };
                 let r = Rect::new(tr.x, top, tr.w.max(rect.w), tr.h + rect.h);
-                let anchor = Anchor::nearest(r, self.vw, self.vh);
-                let offset = anchor.offset_for(self.vw, self.vh, r.size(), r.pos());
+                let (anchor, offset) = Anchor::placed(r, self.vw, self.vh);
                 let scale = self.layout.scale_of(target);
                 let members = if above { [id, target] } else { [target, id] };
                 self.layout.new_stack(anchor, offset, scale, &members);

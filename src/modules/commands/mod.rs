@@ -13,6 +13,8 @@ mod tree;
 pub use args::{Arg, ArgKind, ArgValue, bind, usage};
 #[cfg(lua_mods)]
 pub use builtin::norm;
+#[cfg(feature = "click_gui")]
+pub use table::profiles_changed;
 #[cfg(lua_mods)]
 pub use table::{Decl, ScriptCommand, install_scripts, resolve_script};
 
@@ -27,6 +29,12 @@ pub fn intercept(_: &SharedMutex, line: String) -> Option<String> {
 #[cfg(not(feature = "click_gui"))]
 #[inline(always)]
 pub fn is_client_line(_: &str) -> bool {
+    false
+}
+
+#[cfg(not(feature = "click_gui"))]
+#[inline(always)]
+pub fn is_builtin_line(_: &str) -> bool {
     false
 }
 
@@ -236,6 +244,19 @@ mod on {
 
     pub fn is_client_line(line: &str) -> bool {
         !plain(line) && store().enabled(Id::Commands) && split(line, &prefix()).is_some()
+    }
+
+    pub fn is_builtin_line(line: &str) -> bool {
+        if plain(line) || !store().enabled(Id::Commands) {
+            return false;
+        }
+        let Some((name, _)) = split(line, &prefix()) else {
+            return false;
+        };
+        let table = table::table();
+        rescued(&name, |n| {
+            table.find(n).map(|c| matches!(c.owner, Owner::Builtin(_)))
+        }) == Some(true)
     }
 
     pub fn completion_at(line: &str, cursor: usize) -> Option<(char, Arc<CommandTree>)> {

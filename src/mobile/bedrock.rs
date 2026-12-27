@@ -37,7 +37,6 @@ pub enum Key {
     Mods,
 }
 
-#[cfg(feature = "module_panel")]
 pub const KEYS: &[Key] = &[
     Key::Jump,
     Key::Sneak,
@@ -52,23 +51,8 @@ pub const KEYS: &[Key] = &[
     Key::Debug,
     Key::Drop,
     Key::Offhand,
+    #[cfg(feature = "module_panel")]
     Key::Mods,
-];
-#[cfg(not(feature = "module_panel"))]
-pub const KEYS: &[Key] = &[
-    Key::Jump,
-    Key::Sneak,
-    Key::Sprint,
-    Key::Attack,
-    Key::Use,
-    Key::Inventory,
-    Key::Chat,
-    Key::Command,
-    Key::Pause,
-    Key::Camera,
-    Key::Debug,
-    Key::Drop,
-    Key::Offhand,
 ];
 
 impl Key {
@@ -446,19 +430,11 @@ fn tile(i: usize, pressed: bool) -> [u32; T * T] {
     };
     for y in 0..T as i32 {
         for x in 0..T as i32 {
+            let at = y as usize * T + x as usize;
             if on(x, y, &rows) {
-                continue;
-            }
-            let near = (-1..=1).any(|dy| (-1..=1).any(|dx| on(x + dx, y + dy, &rows)));
-            if near {
-                px[y as usize * T + x as usize] = ICON_EDGE;
-            }
-        }
-    }
-    for y in 0..T as i32 {
-        for x in 0..T as i32 {
-            if on(x, y, &rows) {
-                px[y as usize * T + x as usize] = ICON;
+                px[at] = ICON;
+            } else if (-1..=1).any(|dy| (-1..=1).any(|dx| on(x + dx, y + dy, &rows))) {
+                px[at] = ICON_EDGE;
             }
         }
     }

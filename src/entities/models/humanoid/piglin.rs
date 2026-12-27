@@ -33,18 +33,18 @@ fn add_head(g: Grow, mesh: &mut MeshDef) -> &mut PartDef {
             .add_box_grow(-3.0, -2.0, -5.0, 1.0, 2.0, 1.0, g),
         PartPose::ZERO,
     );
-    head.child(
+    head.part_grow(
         "left_ear",
-        CubeList::new()
-            .tex_offs(51, 6)
-            .add_box_grow(0.0, 0.0, -2.0, 1.0, 5.0, 4.0, g),
+        (51, 6),
+        [0.0, 0.0, -2.0, 1.0, 5.0, 4.0],
+        g,
         PartPose::offset_rotation(4.5, -6.0, 0.0, 0.0, 0.0, -0.523_598_8),
     );
-    head.child(
+    head.part_grow(
         "right_ear",
-        CubeList::new()
-            .tex_offs(39, 6)
-            .add_box_grow(-1.0, 0.0, -2.0, 1.0, 5.0, 4.0, g),
+        (39, 6),
+        [-1.0, 0.0, -2.0, 1.0, 5.0, 4.0],
+        g,
         PartPose::offset_rotation(-4.5, -6.0, 0.0, 0.0, 0.0, 0.523_598_8),
     );
     head
@@ -52,11 +52,10 @@ fn add_head(g: Grow, mesh: &mut MeshDef) -> &mut PartDef {
 
 pub fn adult_piglin_layer() -> LayerDef {
     let mut mesh = humanoid::player_mesh(Grow::NONE, false);
-    mesh.root().child(
+    mesh.root().part(
         "body",
-        CubeList::new()
-            .tex_offs(16, 16)
-            .add_box(-4.0, 0.0, -2.0, 8.0, 12.0, 4.0),
+        (16, 16),
+        [-4.0, 0.0, -2.0, 8.0, 12.0, 4.0],
         PartPose::ZERO,
     );
     let head = add_head(Grow::NONE, &mut mesh);
@@ -67,11 +66,10 @@ pub fn adult_piglin_layer() -> LayerDef {
 pub fn baby_piglin_layer() -> LayerDef {
     let mut mesh = MeshDef::new();
     let root = mesh.root();
-    root.child(
+    root.part(
         "body",
-        CubeList::new()
-            .tex_offs(0, 13)
-            .add_box(-3.0, -3.0, -1.0, 6.0, 5.0, 3.0),
+        (0, 13),
+        [-3.0, -3.0, -1.0, 6.0, 5.0, 3.0],
         PartPose::offset(0.0, 18.0, -0.5),
     );
     let head = root.child(
@@ -89,11 +87,10 @@ pub fn baby_piglin_layer() -> LayerDef {
         CubeList::new(),
         PartPose::offset(4.2, -4.0, 0.0),
     )
-    .child(
+    .part(
         "left_ear_r1",
-        CubeList::new()
-            .tex_offs(0, 21)
-            .add_box(-0.5, -3.0, -2.0, 1.0, 6.0, 4.0),
+        (0, 21),
+        [-0.5, -3.0, -2.0, 1.0, 6.0, 4.0],
         PartPose::offset_rotation(1.0, 1.75, 0.0, 0.0, 0.0, -0.610_9),
     );
     head.child(
@@ -101,39 +98,34 @@ pub fn baby_piglin_layer() -> LayerDef {
         CubeList::new(),
         PartPose::offset(-4.2, -4.0, 0.0),
     )
-    .child(
+    .part(
         "right_ear_r1",
-        CubeList::new()
-            .tex_offs(18, 13)
-            .add_box(-0.5, -3.0, -2.0, 1.0, 6.0, 4.0),
+        (18, 13),
+        [-0.5, -3.0, -2.0, 1.0, 6.0, 4.0],
         PartPose::offset_rotation(-1.0, 1.75, 0.0, 0.0, 0.0, 0.610_9),
     );
-    root.child(
+    root.part(
         "left_arm",
-        CubeList::new()
-            .tex_offs(28, 13)
-            .add_box(-1.0, 0.0, -1.5, 2.0, 5.0, 3.0),
+        (28, 13),
+        [-1.0, 0.0, -1.5, 2.0, 5.0, 3.0],
         PartPose::offset(4.0, 15.0, 0.0),
     );
-    root.child(
+    root.part(
         "right_arm",
-        CubeList::new()
-            .tex_offs(10, 30)
-            .add_box(-1.0, 0.0, -1.5, 2.0, 5.0, 3.0),
+        (10, 30),
+        [-1.0, 0.0, -1.5, 2.0, 5.0, 3.0],
         PartPose::offset(-4.0, 15.0, 0.0),
     );
-    root.child(
+    root.part(
         "right_leg",
-        CubeList::new()
-            .tex_offs(22, 23)
-            .add_box(-1.5, 0.0, -1.5, 3.0, 4.0, 3.0),
+        (22, 23),
+        [-1.5, 0.0, -1.5, 3.0, 4.0, 3.0],
         PartPose::offset(-1.5, 20.0, 0.0),
     );
-    root.child(
+    root.part(
         "left_leg",
-        CubeList::new()
-            .tex_offs(10, 23)
-            .add_box(-1.5, 0.0, -1.5, 3.0, 4.0, 3.0),
+        (10, 23),
+        [-1.5, 0.0, -1.5, 3.0, 4.0, 3.0],
         PartPose::offset(1.5, 20.0, 0.0),
     );
     LayerDef::create(mesh, 64, 64)
@@ -156,7 +148,7 @@ fn setup_ears(model: &BakedModel, parts: &mut [PartState], st: &EntityState, bab
 }
 
 pub fn arm_pose(st: &EntityState, brute: bool) -> PiglinArmPose {
-    let melee = st.extras.aggressive && is_melee_weapon(st.extras.main_hand.id);
+    let melee = st.extras.aggressive && st.extras.holding_tool;
     if brute {
         return if melee {
             PiglinArmPose::AttackingWithMeleeWeapon
@@ -177,10 +169,6 @@ pub fn arm_pose(st: &EntityState, brute: bool) -> PiglinArmPose {
     } else {
         PiglinArmPose::Default
     }
-}
-
-fn is_melee_weapon(id: &str) -> bool {
-    id.ends_with("_sword") || id.ends_with("_axe")
 }
 
 fn setup_attack(l: &mut Limbs, st: &EntityState, poses: humanoid::ArmPoses) {

@@ -26,7 +26,7 @@ use azalea::packet::game::SendGamePacketEvent;
 use azalea::physics::PhysicsSystems;
 use azalea::physics::client_movement::ClientMovementState;
 use azalea::physics::collision::entity_collisions::{
-    AabbQuery, CollidableEntityQuery, VehicleCollidableQuery, VehicleCollisions,
+    AabbQuery, CollidableEntityQuery, SameVehicle, VehicleCollidableQuery, VehicleCollisions,
 };
 use azalea::physics::collision::{
     BorderSource, MoveCtx, MoverType, MovingBlocks, block_speed_factor_with, move_colliding,
@@ -43,7 +43,7 @@ use azalea_core::math;
 use azalea_core::position::Vec3;
 use azalea_core::tick::GameTick;
 use azalea_inventory::components::EquipmentSlot;
-use azalea_protocol::common::movements::{MoveFlags, PositionMoveRotation, RelativeMovements};
+use azalea_protocol::common::movements::{PositionMoveRotation, RelativeMovements};
 use azalea_protocol::packets::game::c_teleport_entity::ClientboundTeleportEntity;
 use azalea_protocol::packets::game::s_move_player_rot::ServerboundMovePlayerRot;
 use azalea_protocol::packets::game::s_move_vehicle::ServerboundMoveVehicle;
@@ -488,6 +488,42 @@ pub(crate) fn piston_moved(id: i32, pos: Vec3, on_ground: bool, last_yd: f64) {
     }
 }
 
+#[cfg(feature = "mobile_ui")]
+pub(crate) fn own_vehicle(bot: &azalea::Client) -> Vec<Entity> {
+    let ecs = bot.ecs.read();
+    ecs.get::<EntityIdIndex>(bot.entity)
+        .map_or_else(Vec::new, own_vehicle_entities)
+}
+
+fn own_vehicle_entities(index: &EntityIdIndex) -> Vec<Entity> {
+    let Some(mut root) = crate::client::tracking::local_vehicle_id() else {
+        return Vec::new();
+    };
+    let ids = {
+        let passengers = crate::client::tracking::passengers().lock().unwrap();
+        for _ in 0..8 {
+            match passengers.iter().find(|(_, riders)| riders.contains(&root)) {
+                Some((&below, _)) => root = below,
+                None => break,
+            }
+        }
+        let mut ids = vec![root];
+        let mut next = 0;
+        while let Some(id) = ids.get(next).copied() {
+            next += 1;
+            for rider in passengers.get(&id).into_iter().flatten() {
+                if !ids.contains(rider) {
+                    ids.push(*rider);
+                }
+            }
+        }
+        ids
+    };
+    ids.into_iter()
+        .filter_map(|id| index.get_by_minecraft_entity(MinecraftEntityId(id)))
+        .collect()
+}
+
 pub(crate) fn passenger_entities(
     id_index: &EntityIdIndex,
     vehicle_id: i32,
@@ -570,6 +606,9 @@ pub(crate) fn note_removed(ids: &[i32]) {
     };
     let carriers = {
         let map = crate::client::tracking::passengers().lock().unwrap();
+        if !ids.iter().any(|id| *id == vehicle || map.contains_key(id)) {
+            return;
+        }
         let mut chain = vec![vehicle];
         for _ in 0..4 {
             match map.iter().find(|(_, riders)| riders.contains(&vehicle)) {
@@ -611,6 +650,33 @@ fn apply_removed_vehicle_teleports(
     }
 }
 
+fn publish_same_vehicle(
+    local: Query<(Entity, &EntityIdIndex, Option<&SameVehicle>), With<LocalEntity>>,
+    mut commands: Commands,
+) {
+    let Ok((player, index, have)) = local.single() else {
+        return;
+    };
+    let want = crate::client::tracking::local_vehicle_id()
+        .filter(|id| {
+            index
+                .get_by_minecraft_entity(MinecraftEntityId(*id))
+                .is_some()
+        })
+        .map(|_| SameVehicle(own_vehicle_entities(index)));
+    if have == want.as_ref() {
+        return;
+    }
+    match want {
+        Some(want) => {
+            commands.entity(player).insert(want);
+        }
+        None => {
+            commands.entity(player).remove::<SameVehicle>();
+        }
+    }
+}
+
 pub(crate) fn reset(blocking: bool) {
     let guard = if blocking {
         Some(RIDING.lock().unwrap())
@@ -631,6 +697,14 @@ fn seat(vehicle_id: i32) -> Option<(usize, usize)> {
     Some((index, riders.len()))
 }
 
+fn is_passenger(id: i32) -> bool {
+    crate::client::tracking::passengers()
+        .lock()
+        .unwrap()
+        .values()
+        .any(|riders| riders.contains(&id))
+}
+
 pub struct RidingPlugin;
 
 impl Plugin for RidingPlugin {
@@ -639,6 +713,7 @@ impl Plugin for RidingPlugin {
             GameTick,
             (
                 apply_removed_vehicle_teleports.before(PhysicsSystems),
+                publish_same_vehicle.before(PhysicsSystems),
                 ride_pre_travel
                     .in_set(PhysicsSystems)
                     .after(azalea::physics::ai_step)
@@ -646,6 +721,7 @@ impl Plugin for RidingPlugin {
                     .before(azalea::movement::send_player_input_packet),
                 ride_post_travel
                     .after(PhysicsSystems)
+                    .after(super::pick_box::step_pick_boxes)
                     .before(azalea::movement::send_position),
                 cart_lerp::tick_cart_lerps
                     .after(PhysicsSystems)
@@ -688,10 +764,7 @@ fn send_rider_rotation(
             entity,
             ServerboundMovePlayerRot {
                 look_direction: *direction,
-                flags: MoveFlags {
-                    on_ground,
-                    horizontal_collision,
-                },
+                flags: super::move_flags(&physics, on_ground),
             },
         ));
         let vehicle_move = RIDING
@@ -1271,6 +1344,7 @@ fn ride_post_travel(
             &Physics,
             &LookDirection,
             &EntityKindComponent,
+            &EntityDimensions,
             &WorldName,
             Option<&AbstractHorseStanding>,
             Option<&LastPoseChangeTick>,
@@ -1305,6 +1379,7 @@ fn ride_post_travel(
         mount_physics,
         mount_direction,
         kind,
+        dimensions,
         world_name,
         standing,
         pose_change,
@@ -1314,24 +1389,40 @@ fn ride_post_travel(
         return;
     };
 
+    let driven = riding.driven.as_ref().is_some_and(|d| d.id == vehicle_id);
+    let eased = if driven {
+        None
+    } else {
+        super::pick_box::eased(vehicle_id)
+    };
+    let (mount_at, mount_yaw) = match eased {
+        Some((_, yaw)) if is_passenger(vehicle_id) => (**mount_position, yaw),
+        Some(eased) => eased,
+        None => (**mount_position, mount_direction.y_rot()),
+    };
+
     let fluid_box = Hull::of(**kind).and_then(|_| {
+        let hull = mount_physics
+            .bounding_box
+            .move_relative(mount_at - **mount_position);
         let under_water = match &riding.driven {
             Some(d) if d.id == vehicle_id => d.boat.is_under_water(),
             _ => worlds
                 .get(world_name)
-                .is_some_and(|w| hull_under_water(&w.read(), &mount_physics.bounding_box)),
+                .is_some_and(|w| hull_under_water(&w.read(), &hull)),
         };
-        (!under_water).then_some(PassengerFluidBox::AboveHull(
-            mount_physics.bounding_box.max.y,
-        ))
+        (!under_water).then_some(PassengerFluidBox::AboveHull(hull.max.y))
     });
     set_fluid_box(&mut commands, local, fluid_box_now, fluid_box);
 
     if riding.boarded.take() == Some(vehicle_id) && Hull::of(**kind).is_some() {
-        *look = LookDirection::new(mount_direction.y_rot(), look.x_rot());
+        *look = LookDirection::new(mount_yaw, look.x_rot());
         commands
             .entity(local)
-            .insert(azalea::movement::ServerSetLook);
+            .insert(azalea::movement::ServerSetLook {
+                yaw: azalea::movement::LookTurn::To(mount_yaw),
+                pitch: azalea::movement::LookTurn::By(0.0),
+            });
     }
 
     let riding = &mut *riding;
@@ -1350,7 +1441,6 @@ fn ride_post_travel(
         camel_pose_time,
     };
 
-    let mount_yaw = mount_direction.y_rot();
     let (mount_scale, own_scale) = {
         use crate::client::tracking::{EntityAttributes, attributes, local_entity_id};
         let map = attributes().lock().unwrap();
@@ -1363,8 +1453,15 @@ fn ride_post_travel(
         index,
         of: riders,
     };
-    let seat_pos = **mount_position
-        + mount::passenger_attachment(**kind, mount_yaw, mount_scale, passenger, pose);
+    let seat_pos = mount_at
+        + mount::passenger_attachment(
+            **kind,
+            mount_yaw,
+            mount_scale,
+            dimensions.height as f64,
+            passenger,
+            pose,
+        );
     physics.velocity = Vec3::ZERO;
     **position = Vec3 {
         x: seat_pos.x,

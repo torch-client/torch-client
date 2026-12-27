@@ -153,7 +153,8 @@ fn lift_box(pos: BlockPos, height: i32) -> Aabb {
     }
 }
 
-fn state_at(world: &World, pos: BlockPos) -> BlockState {
+#[inline]
+pub(super) fn state_at(world: &World, pos: BlockPos) -> BlockState {
     world.get_block_state(pos).unwrap_or_default()
 }
 

@@ -8,9 +8,9 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::ClearColorConfig;
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
-use bevy::light::cluster::{ClusterConfig, GlobalClusterSettings};
+#[cfg(feature = "builtin_shaders")]
+use bevy::light::cluster::ClusterConfig;
 use bevy::math::DVec3;
-use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
@@ -24,9 +24,10 @@ use super::input::{
 };
 use super::overlays::{
     BlockOutline, BlockOutlineMarker, BreakOverlay, BreakOverlayMarker, ChunkBorderMarker,
-    ChunkBorderOverlay, LineMaterial, chunk_border_mesh, crumbling_mesh, outline_mesh,
+    ChunkBorderOverlay, chunk_border_mesh, crumbling_mesh, flat_layer, outline_mesh,
     update_block_outline, update_break_overlay, update_chunk_borders,
 };
+use super::scene_layer::{LayerKind, SceneLayer};
 
 const SKY_COLOR: Color = Color::srgb(0.753, 0.847, 1.0);
 
@@ -46,16 +47,6 @@ pub struct Shared(pub Arc<SharedMutex>);
 
 #[derive(Component)]
 pub struct WorldCamera;
-
-#[derive(Resource)]
-pub struct ChunkMaterial(pub Handle<StandardMaterial>);
-
-#[derive(Resource)]
-#[allow(
-    dead_code,
-    reason = "resource holds the handle that keeps the asset alive"
-)]
-pub struct WaterMaterial(pub Handle<StandardMaterial>);
 
 #[derive(Resource)]
 pub struct LightmapState {
@@ -371,7 +362,7 @@ impl ChunkIndex {
         self.columns.get(&(cx, cz)).is_some_and(|c| c.complete)
     }
 
-    #[cfg(seed_lod)]
+    #[cfg(feature = "render_lod")]
     pub fn complete_columns(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.columns
             .iter()
@@ -453,10 +444,6 @@ pub(crate) struct RendererSetup;
 
 fn setup(
     mut commands: Commands,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    #[cfg(feature = "click_gui")] mut esp_materials: ResMut<
-        Assets<crate::renderer::esp_material::EspMaterial>,
-    >,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut cursor_opts: Query<&mut CursorOptions, With<PrimaryWindow>>,
@@ -466,28 +453,6 @@ fn setup(
     let atlas = images.add(std::mem::take(&mut pending_atlas.0));
     commands.remove_resource::<PendingAtlas>();
     commands.insert_resource(BlockAtlasHandle(atlas.clone()));
-    let chunk_material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        base_color_texture: Some(atlas.clone()),
-        perceptual_roughness: 0.95,
-        unlit: true,
-        alpha_mode: AlphaMode::Mask(0.1),
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    commands.insert_resource(ChunkMaterial(chunk_material));
-
-    let water_material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        base_color_texture: Some(atlas.clone()),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    commands.insert_resource(WaterMaterial(water_material));
 
     let lightmap = images.add(super::terrain::new_lightmap_image());
     commands.insert_resource(super::terrain_pool::TerrainParams {
@@ -503,13 +468,8 @@ fn setup(
         lightmap,
     });
 
-    let break_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(2.0, 2.0, 2.0),
-        base_color_texture: Some(atlas.clone()),
-        unlit: true,
-        alpha_mode: AlphaMode::Multiply,
-        ..default()
-    });
+    let mut cracks = SceneLayer::new(LayerKind::Cracks, None);
+    cracks.textures[0] = Some(atlas.clone());
     let (entity, mesh) = spawn_overlay(
         &mut commands,
         &mut meshes,
@@ -517,26 +477,20 @@ fn setup(
             &[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]],
             super::atlas::SpriteTile::PLACEHOLDER.uv_rect(super::AtlasGrid { cols: 1, rows: 1 }),
         ),
-        break_mat.clone(),
+        cracks.clone(),
         BreakOverlayMarker,
     );
     commands.insert_resource(BreakOverlay {
         pool: vec![(entity, mesh)],
-        material: break_mat,
+        layer: cracks,
         shown: None,
     });
 
-    let outline_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.0, 0.0, 0.0, 0.4),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        ..default()
-    });
     let (entity, mesh) = spawn_overlay(
         &mut commands,
         &mut meshes,
         outline_mesh(&[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]),
-        outline_mat,
+        flat_layer(LinearRgba::new(0.0, 0.0, 0.0, 0.4)),
         BlockOutlineMarker,
     );
     commands.insert_resource(BlockOutline {
@@ -545,21 +499,13 @@ fn setup(
         shown: None,
     });
 
-    let chunk_border_mat = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        cull_mode: None,
-        ..default()
-    });
     let (entity, mesh) = spawn_overlay(
         &mut commands,
         &mut meshes,
         chunk_border_mesh(-64.0, 320.0, -64.0),
-        chunk_border_mat.clone(),
+        flat_layer(LinearRgba::WHITE),
         ChunkBorderMarker,
     );
-    commands.insert_resource(LineMaterial(chunk_border_mat));
     commands.insert_resource(ChunkBorderOverlay {
         entity,
         mesh,
@@ -568,12 +514,11 @@ fn setup(
 
     #[cfg(feature = "click_gui")]
     {
-        let esp_mat = esp_materials.add(crate::renderer::esp_material::EspMaterial::default());
-        let (entity, mesh) = spawn_overlay(
+        let (entity, mesh) = spawn_esp(
             &mut commands,
             &mut meshes,
             super::overlays::empty_esp_mesh(),
-            esp_mat,
+            true,
             super::overlays::EspMarker,
         );
         commands.insert_resource(super::overlays::EspOverlay {
@@ -584,16 +529,12 @@ fn setup(
     }
     #[cfg(feature = "click_gui")]
     {
-        use crate::renderer::esp_material::EspMaterial;
         let mut spawn = |through: bool| {
-            spawn_overlay(
+            spawn_esp(
                 &mut commands,
                 &mut meshes,
                 super::overlays::empty_esp_mesh(),
-                esp_materials.add(EspMaterial {
-                    through,
-                    ..EspMaterial::default()
-                }),
+                through,
                 super::overlays::WorldDrawMarker,
             )
         };
@@ -613,20 +554,18 @@ fn setup(
     }
     #[cfg(feature = "click_gui")]
     {
-        use crate::renderer::esp_material::EspMaterial;
-        let material = esp_materials.add(EspMaterial::default());
-        let boxes = spawn_overlay(
+        let boxes = spawn_esp(
             &mut commands,
             &mut meshes,
             super::overlays::empty_esp_mesh(),
-            material.clone(),
+            true,
             super::overlays::PlayerEspMarker,
         );
-        let tracers = spawn_overlay(
+        let tracers = spawn_esp(
             &mut commands,
             &mut meshes,
             super::overlays::empty_esp_lines(),
-            material,
+            true,
             super::overlays::PlayerEspMarker,
         );
         commands.insert_resource(super::overlays::PlayerEspOverlay {
@@ -653,6 +592,7 @@ fn setup(
         WorldCamera,
         super::terrain_pool::TerrainView,
         Camera3d::default(),
+        #[cfg(feature = "builtin_shaders")]
         ClusterConfig::None,
         Camera {
             clear_color: ClearColorConfig::Custom(SKY_COLOR),
@@ -672,17 +612,15 @@ fn setup(
         Projection::Perspective(PerspectiveProjection {
             fov: VANILLA_FOV_DEGREES.to_radians(),
             near: WORLD_NEAR,
-            #[cfg(seed_lod)]
+            #[cfg(feature = "render_lod")]
             far: 8192.0,
             ..default()
         }),
-        DistanceFog {
+        super::fog::WorldFog {
             color: SKY_COLOR,
-            falloff: FogFalloff::Linear {
-                start: 96.0,
-                end: 160.0,
-            },
-            ..default()
+            environmental: (0.0, 0.0),
+            render: (96.0, 160.0),
+            edge: 0.0,
         },
         Transform::from_xyz(0.0, 64.0, 0.0),
         no_indirect_drawing(),
@@ -980,9 +918,11 @@ fn poll_shared_state(
 
     sync_bot_options(&mut state, &gui, &camera_view);
     view.fill(&state, true);
-    let drawn = angles.drawn();
-    view.camera_yaw += drawn.yaw - angles.yaw;
-    view.camera_pitch += drawn.pitch - angles.pitch;
+    if !camera_view.free() {
+        let drawn = angles.drawn();
+        view.camera_yaw = drawn.yaw;
+        view.camera_pitch = drawn.pitch;
+    }
     if let Ok(mut transform) = camera.single_mut() {
         let mut moved = *origin;
         place_camera(
@@ -1191,25 +1131,37 @@ fn tick_secs() -> f32 {
     TICK_SECS
 }
 
-pub(super) fn spawn_overlay<M: bevy::pbr::Material, K: Component>(
+pub(super) fn spawn_overlay<K: Component>(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mesh: Mesh,
-    material: Handle<M>,
+    mut layer: SceneLayer,
     marker: K,
 ) -> (Entity, Handle<Mesh>) {
     let mesh = meshes.add(mesh);
+    layer.mesh = Some(mesh.clone());
     let entity = commands
-        .spawn((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material),
-            Transform::default(),
-            Visibility::Hidden,
-            marker,
-        ))
+        .spawn((layer, Transform::default(), Visibility::Hidden, marker))
         .id();
 
     (entity, mesh)
+}
+
+#[cfg(feature = "click_gui")]
+fn spawn_esp<K: Component>(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mesh: Mesh,
+    through: bool,
+    marker: K,
+) -> (Entity, Handle<Mesh>) {
+    spawn_overlay(
+        commands,
+        meshes,
+        mesh,
+        SceneLayer::new(LayerKind::Esp { through }, None),
+        marker,
+    )
 }
 
 pub enum CameraStart {
@@ -1227,6 +1179,7 @@ pub fn scene_camera(
     (
         Camera3d::default(),
         Msaa::Off,
+        #[cfg(feature = "builtin_shaders")]
         ClusterConfig::None,
         Camera {
             order,
@@ -1281,15 +1234,6 @@ pub(crate) fn skip_redundant_blits(
 fn no_cutout() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
     *OFF.get_or_init(|| crate::platform::env::flag("MC_NO_CUTOUT"))
-}
-
-pub fn eye_height(crouching: bool) -> f32 {
-    let pose = if crouching {
-        azalea::entity::Pose::Crouching
-    } else {
-        azalea::entity::Pose::Standing
-    };
-    crate::session::player_dimensions(pose, 1.0).eye_height
 }
 
 const SLEEPING_CAMERA_NUDGE: f32 = 0.3;
@@ -1613,6 +1557,7 @@ fn collect_world_labels(projector: &TagProjector, out: &mut Vec<crate::gui::hud:
         let Some((x, y, _, distance)) = projector.place(projector.anchor(l.pos, 0.0), range) else {
             continue;
         };
+        let y = y - l.lift;
         let off = (Vec2::new(x, y) - centre).abs();
         out.push(crate::gui::hud::WorldLabel {
             label: l.clone(),
@@ -1712,7 +1657,7 @@ fn collect_hud_info(
     }
 
     #[cfg(feature = "budget")]
-    crate::diag::budget::note_drawn_entities(rig_node_q.iter().count());
+    crate::diag::budget::note_drawn_entities(rig_node_q.iter().count() + rigs.displays.len());
     #[cfg(feature = "budget")]
     crate::diag::budget::note_terrain(
         terrain_stats.0.drawn.load(AtomicOrdering::Relaxed),
@@ -1883,7 +1828,7 @@ fn measure_memory(
         texture_bytes,
         textures,
         entities: rigs.len(),
-        entity_nodes: rig_nodes.iter().count(),
+        entity_nodes: rig_nodes.iter().count() + rigs.displays.len(),
         block_entities: block_entity_rigs.len(),
     }
 }
@@ -2190,6 +2135,10 @@ pub(super) fn enter_screen(
     if next == crate::gui::Screen::HudEditor && state.screen != next {
         state.hud_state.opened();
     }
+    #[cfg(feature = "replay")]
+    if next.is_replay_controls() && state.screen != next {
+        state.replays.controls_opened();
+    }
     let advancements_closed =
         state.screen == crate::gui::Screen::Advancements && next != state.screen && !next.is_menu();
     if state.screen == crate::gui::Screen::Advancements && next != state.screen {
@@ -2213,7 +2162,7 @@ pub(super) fn enter_screen(
             .map(|info| info.rev);
         let update = state.sign_edit.close(rev);
         if !discard {
-            s.session.sign_update = Some(update);
+            s.session.sign_updates.push(update);
         }
         s.session.sign_edit_open_pos = None;
         if s.session.container_id != 0 && !next.is_container() {
@@ -2247,10 +2196,7 @@ pub(super) fn enter_screen(
             s.session.request_stats = true;
             state.stats.open(s.session.stats.updates);
         }
-        s.session.attack_held = false;
-        s.session.use_held = false;
-        s.session.attack_clicked = false;
-        s.session.use_clicked = false;
+        s.session.clear_clicks();
     }
     if open || world_cursor().0 == CursorGrabMode::None {
         crate::platform::pointer::unlock();
@@ -2483,7 +2429,7 @@ fn budget_post_start() {
 }
 
 #[cfg(feature = "budget")]
-fn budget_post_end() {
+pub(crate) fn budget_post_end() {
     crate::diag::budget::post_end();
 }
 
@@ -2606,6 +2552,8 @@ fn sync_app_state(
 struct ZoomEase(f32);
 
 fn apply_fov(
+    #[cfg(not(feature = "click_gui"))] keys: Res<ButtonInput<KeyCode>>,
+    #[cfg(not(feature = "click_gui"))] buttons: Res<ButtonInput<MouseButton>>,
     state: Res<crate::gui::GuiState>,
     view: Res<FrameView>,
     time: Res<Time>,
@@ -2619,7 +2567,14 @@ fn apply_fov(
         let modifier = view.fov_modifier;
 
         let zoom = crate::modules::zoom::settings();
-        let (target_fov, target) = (zoom.fov, if zoom.on { 1.0 } else { 0.0 });
+        #[cfg(feature = "click_gui")]
+        let held = false;
+        #[cfg(not(feature = "click_gui"))]
+        let held = !state.screen.is_open()
+            && state
+                .keybinds
+                .down(crate::gui::keybinds::Action::Zoom, &keys, &buttons);
+        let (target_fov, target) = (zoom.fov, if zoom.on || held { 1.0 } else { 0.0 });
         let step = time.delta_secs() / zoom.duration;
         ease.0 = if ease.0 < target {
             (ease.0 + step).min(target)
@@ -2691,7 +2646,11 @@ pub(crate) fn modify_fov_for_death_or_fluid(
 fn trace_reextracted_meshes(
     mut events: MessageReader<AssetEvent<Mesh>>,
     meshes: Res<Assets<Mesh>>,
-    holders: Query<(Entity, &Mesh3d, Option<&Name>)>,
+    holders: Query<(
+        Entity,
+        AnyOf<(&Mesh3d, &crate::renderer::entity_material::EntityMesh)>,
+        Option<&Name>,
+    )>,
     mut reported: Local<HashSet<AssetId<Mesh>>>,
 ) {
     for event in events.read() {
@@ -2712,7 +2671,12 @@ fn trace_reextracted_meshes(
         }
         let held_by = holders
             .iter()
-            .find(|(_, handle, _)| handle.0.id() == *id)
+            .find(|(_, (bevys, ours), _)| {
+                bevys
+                    .map(|mesh| mesh.0.id())
+                    .or(ours.map(|mesh| mesh.0.id()))
+                    == Some(*id)
+            })
             .map(|(entity, _, name)| {
                 format!("{entity:?} ({})", name.map_or("unnamed", |n| n.as_str()))
             })
@@ -2729,7 +2693,14 @@ fn trace_reextracted_meshes(
 
 fn sync_bot_options(s: &mut SharedState, state: &crate::gui::GuiState, camera: &CameraView) {
     #[cfg(feature = "render_lod")]
-    crate::client::chunk_cache::set_radius(state.options.cache_radius());
+    if state.screen != crate::gui::Screen::LodOptions {
+        crate::client::chunk_cache::set_radius(
+            state.options.cache_radius(),
+            state.options.lod_cache_radius(),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::client::lod_disk::set_enabled(state.options.lod_save);
+    }
     let wanted = state.options.render_distance;
     let signing = state.options.allow_signed_chat;
     let effects = state.options.fov_effects as f32 / 100.0;
@@ -2798,21 +2769,69 @@ fn tick_audio(
     });
 }
 
-fn sync_smooth_lighting(
+#[derive(Default)]
+struct SyncedMeshOptions {
+    smooth_lighting: Option<bool>,
+    cutout_leaves: Option<bool>,
+    biome_blend: Option<bool>,
+    fake_air_pocket: Option<u8>,
+    lighting_enabled: Option<bool>,
+}
+
+fn sync_mesh_option<T: Copy + PartialEq>(
+    last: &mut Option<T>,
+    now: T,
+    set: impl Fn(T),
+) -> Option<bool> {
+    if *last == Some(now) {
+        return None;
+    }
+    set(now);
+    Some(last.replace(now).is_some())
+}
+
+fn sync_mesh_options(
     state: Res<crate::gui::GuiState>,
     shared: Res<Shared>,
-    mut last: Local<Option<bool>>,
+    mut last: Local<SyncedMeshOptions>,
 ) {
-    let wanted = state.options.smooth_lighting;
-    if *last == Some(wanted) {
+    let options = &state.options;
+    let baked = [
+        sync_mesh_option(
+            &mut last.smooth_lighting,
+            options.smooth_lighting,
+            crate::renderer::set_smooth_lighting,
+        ),
+        sync_mesh_option(
+            &mut last.cutout_leaves,
+            options.cutout_leaves,
+            crate::renderer::set_cutout_leaves,
+        ),
+        sync_mesh_option(
+            &mut last.biome_blend,
+            options.biome_blend,
+            crate::renderer::set_biome_blend,
+        ),
+        sync_mesh_option(
+            &mut last.fake_air_pocket,
+            crate::modules::no_render::fake_air_pocket(),
+            crate::renderer::set_fake_air_pocket,
+        ),
+    ];
+    let lighting = sync_mesh_option(
+        &mut last.lighting_enabled,
+        options.lighting_enabled && !crate::modules::fullbright::active(),
+        crate::renderer::set_lighting_enabled,
+    );
+    if lighting.is_none() && baked.iter().all(Option::is_none) {
         return;
     }
-    let had_previous_value = last.is_some();
-    *last = Some(wanted);
-    crate::renderer::set_smooth_lighting(wanted);
-    forward_lighting_options();
-    if had_previous_value {
+    crate::client::mesh_worker::sync_options();
+    if baked.contains(&Some(true)) {
         shared.0.lock().unwrap().remesh_chunks_requested = true;
+    }
+    if lighting == Some(true) {
+        shared.0.lock().unwrap().reload_chunks_requested = true;
     }
 }
 
@@ -2825,28 +2844,6 @@ fn sync_mouse_options(state: Res<crate::gui::GuiState>, mut last: Local<Option<f
     super::input::set_look_scale(wanted);
 }
 
-fn forward_lighting_options() {
-    crate::client::mesh_worker::sync_options();
-}
-
-fn sync_cutout_leaves(
-    state: Res<crate::gui::GuiState>,
-    shared: Res<Shared>,
-    mut last: Local<Option<bool>>,
-) {
-    let wanted = state.options.cutout_leaves;
-    if *last == Some(wanted) {
-        return;
-    }
-    let had_previous_value = last.is_some();
-    *last = Some(wanted);
-    crate::renderer::set_cutout_leaves(wanted);
-    forward_lighting_options();
-    if had_previous_value {
-        shared.0.lock().unwrap().remesh_chunks_requested = true;
-    }
-}
-
 fn sync_chunk_fade(
     state: Res<crate::gui::GuiState>,
     params: Option<ResMut<super::terrain_pool::TerrainParams>>,
@@ -2856,38 +2853,6 @@ fn sync_chunk_fade(
         && params.fade_ms != fade_ms
     {
         params.fade_ms = fade_ms;
-    }
-}
-
-fn sync_fake_air(shared: Res<Shared>, mut last: Local<Option<u8>>) {
-    let wanted = crate::modules::no_render::fake_air_pocket();
-    if *last == Some(wanted) {
-        return;
-    }
-    let had_previous_value = last.is_some();
-    *last = Some(wanted);
-    crate::renderer::set_fake_air_pocket(wanted);
-    forward_lighting_options();
-    if had_previous_value {
-        shared.0.lock().unwrap().remesh_chunks_requested = true;
-    }
-}
-
-fn sync_lighting_enabled(
-    state: Res<crate::gui::GuiState>,
-    shared: Res<Shared>,
-    mut last: Local<Option<bool>>,
-) {
-    let wanted = state.options.lighting_enabled && !crate::modules::fullbright::active();
-    if *last == Some(wanted) {
-        return;
-    }
-    let had_previous_value = last.is_some();
-    *last = Some(wanted);
-    crate::renderer::set_lighting_enabled(wanted);
-    forward_lighting_options();
-    if had_previous_value {
-        shared.0.lock().unwrap().reload_chunks_requested = true;
     }
 }
 
@@ -3228,6 +3193,7 @@ pub fn run(
     have_assets: bool,
 ) {
     let options = crate::gui::GuiOptions::default();
+    let item_definitions = gui_atlas.item_definitions();
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let window_size = crate::gui::window_size(&options);
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
@@ -3238,6 +3204,7 @@ pub fn run(
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Torch Client".into(),
+                    name: Some("torch-client".into()),
                     resolution: window_size.into(),
                     #[cfg(target_os = "android")]
                     present_mode: bevy::window::PresentMode::AutoNoVsync,
@@ -3273,12 +3240,6 @@ pub fn run(
                 )),
                 ..default()
             })
-            .set(bevy::pbr::PbrPlugin {
-                use_gpu_instance_buffer_builder: !crate::platform::env::flag(
-                    "MC_NO_GPU_PREPROCESS",
-                ),
-                ..default()
-            })
             .disable::<bevy::app::PanicHandlerPlugin>(),
     )
     .add_plugins(super::gpu_guard::GpuGuardPlugin)
@@ -3301,14 +3262,20 @@ pub fn run(
     .add_plugins(crate::renderer::terrain::TerrainMaterialPlugin)
     .add_plugins(crate::renderer::terrain_pool::TerrainPoolPlugin)
     .add_plugins(crate::renderer::entity_material::EntityMaterialPlugin)
-    .add_plugins(crate::renderer::esp_material::EspMaterialPlugin)
+    .add_plugins(crate::renderer::scene_layer::SceneLayerPlugin)
+    .add_plugins(crate::renderer::entity_draw::EntityDrawPlugin)
     .add_plugins(crate::renderer::outline::OutlinePlugin)
     .add_plugins((
-        #[cfg(seed_lod)]
+        #[cfg(feature = "render_lod")]
         crate::renderer::lod::LodPlugin,
     ))
+    .add_plugins(super::fog::WorldFogPlugin)
     .add_plugins(crate::renderer::sky::SkyPlugin)
     .add_plugins(crate::renderer::ssaa::SsaaPlugin)
+    .add_plugins((
+        #[cfg(feature = "post_effects")]
+        crate::renderer::post_effect::PostEffectPlugin,
+    ))
     .add_plugins(crate::renderer::clouds::CloudPlugin)
     .add_plugins(crate::renderer::weather::WeatherPlugin)
     .add_plugins(crate::renderer::world_border::WorldBorderPlugin)
@@ -3342,7 +3309,9 @@ pub fn run(
     .init_resource::<super::input::FreecamTouch>()
     .init_resource::<ProfVisible>()
     .init_resource::<FrameGate>()
-    .insert_resource(crate::renderer::item_assets::ItemAssets::new())
+    .insert_resource(crate::renderer::item_assets::ItemAssets::new(
+        item_definitions,
+    ))
     .add_systems(
         Update,
         crate::renderer::item_assets::step_item_world.after(FrameViewSystems),
@@ -3350,7 +3319,11 @@ pub fn run(
     .init_state::<AppState>()
     .add_systems(
         Startup,
-        (setup.in_set(RendererSetup), disable_gpu_clustering),
+        (
+            setup.in_set(RendererSetup),
+            #[cfg(feature = "builtin_shaders")]
+            disable_gpu_clustering,
+        ),
     )
     .init_resource::<LightmapState>()
     .init_resource::<super::environment::Environment>()
@@ -3417,12 +3390,9 @@ pub fn run(
         super::input::remember_window_size.after(fullscreen_key),
     );
     app.add_systems(Last, trace_reextracted_meshes)
-        .add_systems(Update, sync_smooth_lighting)
+        .add_systems(Update, sync_mesh_options)
         .add_systems(Update, sync_mouse_options.before(mouse_look))
-        .add_systems(Update, sync_lighting_enabled)
-        .add_systems(Update, sync_cutout_leaves)
         .add_systems(Update, sync_chunk_fade)
-        .add_systems(Update, sync_fake_air)
         .add_systems(Update, toggle_screen.after(apply_gui_nav))
         .add_systems(
             Update,
@@ -3490,71 +3460,33 @@ pub fn run(
                 .after(apply_gui_nav)
                 .after(toggle_screen)
                 .run_if(in_state(AppState::InGame)),
+        );
+    #[cfg(feature = "click_gui")]
+    app.add_systems(
+        Update,
+        (
+            super::overlays::update_esp,
+            super::overlays::update_world_draw,
+            super::overlays::update_player_esp,
+            super::overlays::update_trajectory,
         )
-        .add_systems(Update, {
-            #[cfg(feature = "click_gui")]
-            {
-                super::overlays::update_esp
-                    .after(FrameViewSystems)
-                    .run_if(in_state(AppState::InGame))
-            }
-            #[cfg(not(feature = "click_gui"))]
-            {
-                || {}
-            }
-        })
-        .add_systems(Update, {
-            #[cfg(feature = "click_gui")]
-            {
-                super::overlays::update_world_draw
-                    .after(FrameViewSystems)
-                    .run_if(in_state(AppState::InGame))
-            }
-            #[cfg(not(feature = "click_gui"))]
-            {
-                || {}
-            }
-        })
-        .add_systems(Update, {
-            #[cfg(feature = "click_gui")]
-            {
-                (
-                    super::overlays::update_player_esp,
-                    super::overlays::update_trajectory,
-                )
-                    .after(FrameViewSystems)
-                    .run_if(in_state(AppState::InGame))
-            }
-            #[cfg(not(feature = "click_gui"))]
-            {
-                || {}
-            }
-        })
-        .add_systems(Update, {
-            #[cfg(lua_mods)]
-            {
-                super::ghosts::update_ghosts
-                    .after(FrameViewSystems)
-                    .run_if(in_state(AppState::InGame))
-            }
-            #[cfg(not(lua_mods))]
-            {
-                || {}
-            }
-        })
-        .add_systems(Update, {
-            #[cfg(lua_mods)]
-            {
-                super::world_images::update_world_images
-                    .after(FrameViewSystems)
-                    .after(update_lightmap)
-            }
-            #[cfg(not(lua_mods))]
-            {
-                || {}
-            }
-        })
-        .add_systems(Update, toggle_freecam.run_if(in_state(AppState::InGame)))
+            .after(FrameViewSystems)
+            .run_if(in_state(AppState::InGame)),
+    );
+    #[cfg(lua_mods)]
+    app.add_systems(
+        Update,
+        super::ghosts::update_ghosts
+            .after(FrameViewSystems)
+            .run_if(in_state(AppState::InGame)),
+    )
+    .add_systems(
+        Update,
+        super::world_images::update_world_images
+            .after(FrameViewSystems)
+            .after(update_lightmap),
+    );
+    app.add_systems(Update, toggle_freecam.run_if(in_state(AppState::InGame)))
         .add_systems(
             Update,
             super::input::poll_module_binds
@@ -3748,7 +3680,7 @@ pub fn run(
     app.add_systems(Update, track_native_window_size.before(log_window_geometry))
         .add_systems(Update, log_frame_rate);
 
-    #[cfg(feature = "opengl")]
+    #[cfg(all(feature = "opengl", feature = "builtin_shaders"))]
     app.add_plugins(crate::renderer::gl_shadow_patch::GlShadowPatchPlugin);
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -3934,7 +3866,8 @@ mod tests {
     }
 }
 
-fn disable_gpu_clustering(settings: Option<ResMut<GlobalClusterSettings>>) {
+#[cfg(feature = "builtin_shaders")]
+fn disable_gpu_clustering(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>) {
     if let Some(mut settings) = settings {
         settings.gpu_clustering = None;
     }

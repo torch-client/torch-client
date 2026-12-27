@@ -353,8 +353,7 @@ pub fn draw(
                             ui.selected[tab] = Some(i);
                         }
                         if ui.selected[tab] == Some(i) {
-                            p.fill(left, top, ROW_W, row_h, 0xFFFF_FFFF);
-                            p.fill(left + 1.0, top + 1.0, ROW_W - 2.0, row_h - 2.0, 0xFF00_0000);
+                            crate::gui::menu::selection(p, left, top, ROW_W, row_h, true);
                         }
                         let lists = ui.lists.as_ref().unwrap();
                         if tab == MOBS {

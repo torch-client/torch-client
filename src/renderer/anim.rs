@@ -49,6 +49,26 @@ pub enum UseAnimation {
     Bundle,
 }
 
+impl From<azalea_inventory::components::ItemUseAnimation> for UseAnimation {
+    fn from(animation: azalea_inventory::components::ItemUseAnimation) -> UseAnimation {
+        use azalea_inventory::components::ItemUseAnimation as A;
+        match animation {
+            A::None => UseAnimation::None,
+            A::Eat => UseAnimation::Eat,
+            A::Drink => UseAnimation::Drink,
+            A::BlockKind => UseAnimation::Block,
+            A::Bow => UseAnimation::Bow,
+            A::Trident => UseAnimation::Trident,
+            A::Crossbow => UseAnimation::Crossbow,
+            A::Spyglass => UseAnimation::Spyglass,
+            A::TootHorn => UseAnimation::TootHorn,
+            A::Brush => UseAnimation::Brush,
+            A::Bundle => UseAnimation::Bundle,
+            A::Spear => UseAnimation::Spear,
+        }
+    }
+}
+
 const SPEARS: &[&str] = &[
     "copper_spear",
     "diamond_spear",
@@ -103,27 +123,53 @@ const FOODS: &[&str] = &[
 
 const DRINKS: &[&str] = &["honey_bottle", "milk_bucket", "ominous_bottle", "potion"];
 
-pub fn use_animation(id: &str) -> UseAnimation {
-    match id {
-        "shield" => UseAnimation::Block,
+fn own_use_animation(id: &str) -> Option<UseAnimation> {
+    Some(match id {
         "bow" => UseAnimation::Bow,
         "trident" => UseAnimation::Trident,
         "crossbow" => UseAnimation::Crossbow,
         "spyglass" => UseAnimation::Spyglass,
         "goat_horn" => UseAnimation::TootHorn,
         "brush" => UseAnimation::Brush,
+        "bundle" => UseAnimation::Bundle,
+        _ if id.ends_with("_bundle") => UseAnimation::Bundle,
+        _ => return None,
+    })
+}
+
+pub fn stack_use_animation(data: &azalea_inventory::ItemStackData) -> UseAnimation {
+    use crate::items::component;
+    use azalea_inventory::components::{BlocksAttacks, Consumable, KineticWeapon};
+
+    if let Some(own) = own_use_animation(crate::util::identifier::item_path(data.kind)) {
+        own
+    } else if let Some(consumable) = component::<Consumable>(data) {
+        consumable.animation.into()
+    } else if component::<BlocksAttacks>(data).is_some() {
+        UseAnimation::Block
+    } else if component::<KineticWeapon>(data).is_some() {
+        UseAnimation::Spear
+    } else {
+        UseAnimation::None
+    }
+}
+
+pub fn use_animation(id: &str) -> UseAnimation {
+    if let Some(own) = own_use_animation(id) {
+        return own;
+    }
+    match id {
+        "shield" => UseAnimation::Block,
         _ if DRINKS.contains(&id) => UseAnimation::Drink,
         _ if FOODS.contains(&id) => UseAnimation::Eat,
         _ if SPEARS.contains(&id) => UseAnimation::Spear,
-        "bundle" => UseAnimation::Bundle,
-        _ if id.ends_with("_bundle") => UseAnimation::Bundle,
         _ => UseAnimation::None,
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Armor {
-    pub items: [Option<&'static str>; 4],
+    pub looks: [crate::entities::render::humanoid::armor::Look; 4],
     pub foil: [bool; 4],
     pub trim: [Option<&'static str>; 4],
 }
@@ -131,6 +177,7 @@ pub struct Armor {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeldItem {
     pub id: &'static str,
+    pub model: Option<std::sync::Arc<str>>,
     pub charged: bool,
     pub count: u8,
     pub tint: Option<u32>,
@@ -147,7 +194,11 @@ pub struct HeldItem {
     pub lodestone: Option<[i32; 3]>,
     pub broken: bool,
     pub use_duration: i32,
+    pub animation: Option<UseAnimation>,
     pub quick_charge: u8,
+    pub dye: Option<u32>,
+    pub custom: Option<std::sync::Arc<crate::items::dispatch::CustomData>>,
+    pub painting: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,23 +280,23 @@ impl HeldItem {
         self.id.is_empty()
     }
 
-    pub fn model_key(&self) -> String {
-        if let Some(layers) = &self.layers
-            && !layers.is_empty()
-        {
-            return crate::blockentities::banner::model_key(self.id, layers);
-        }
-        match self.tint {
-            Some(color) => crate::items::potions::tint_key(self.id, color),
-            None => self.id.to_string(),
-        }
+    pub fn model_id(&self) -> &str {
+        self.model.as_deref().unwrap_or(self.id)
+    }
+
+    pub fn use_animation(&self) -> UseAnimation {
+        self.animation.unwrap_or_else(|| use_animation(self.id))
+    }
+
+    pub fn model_key(&self) -> std::borrow::Cow<'_, str> {
+        crate::items::model_key(self.model_id(), self.layers.as_deref(), || self.tint)
     }
 
     pub fn same_model(&self, other: &HeldItem) -> bool {
         fn layers(item: &HeldItem) -> Option<&[crate::blockentities::banner::BannerLayer]> {
             item.layers.as_deref().filter(|l| !l.is_empty())
         }
-        if self.id != other.id {
+        if self.id != other.id || self.model != other.model {
             return false;
         }
         match (layers(self), layers(other)) {
@@ -264,7 +315,7 @@ pub fn arm_pose_for(item: &HeldItem, using: bool, swinging: bool, stab: bool) ->
         return ArmPose::CrossbowHold;
     }
     if using {
-        match use_animation(&item.id) {
+        match item.use_animation() {
             UseAnimation::Block => return ArmPose::Block,
             UseAnimation::Bow => return ArmPose::BowAndArrow,
             UseAnimation::Trident => return ArmPose::ThrowTrident,
@@ -399,9 +450,7 @@ pub struct HumanoidAnim {
     kinetic_hit_at: Option<u32>,
 
     #[cfg(feature = "skins")]
-    cloak: [f64; 3],
-    #[cfg(feature = "skins")]
-    cloak_old: [f64; 3],
+    cloak: Cloak,
     #[cfg(feature = "skins")]
     bob: f32,
     #[cfg(feature = "skins")]
@@ -452,7 +501,7 @@ impl HumanoidAnim {
         }
 
         #[cfg(feature = "skins")]
-        self.move_cloak();
+        self.cloak.tick(self.core.pos);
 
         let self_move = self.handle_movement_packets(&input);
 
@@ -552,6 +601,10 @@ impl HumanoidAnim {
         self.core.set_swing_effect(ticks);
     }
 
+    pub fn follow_held_swing(&mut self, held: [SwingAnimation; 2]) {
+        self.core.follow_held_swing(held, self.flags.main_arm_left);
+    }
+
     pub fn swing_hand(&mut self, off_hand: bool, animation: SwingAnimation) -> bool {
         self.core
             .swing(off_hand != self.flags.main_arm_left, animation)
@@ -601,12 +654,13 @@ impl HumanoidAnim {
         self.core.position(partial.clamp(0.0, 1.0))
     }
 
-    pub fn seat_body(&self, scale: f64) -> crate::entities::feed::SeatBody {
+    pub fn seat_body(&self, body: &crate::session::PlayerBody) -> crate::entities::feed::SeatBody {
         crate::entities::feed::SeatBody {
             pos: self.core.pos,
             y_rot: self.core.y_rot,
-            scale,
-            width: 0.6 * scale,
+            scale: body.scale as f64,
+            width: body.bounding_box[0] as f64,
+            height: body.bounding_box[1] as f64,
             stand: 0.0,
         }
     }
@@ -620,38 +674,10 @@ impl HumanoidAnim {
     }
 
     #[cfg(feature = "skins")]
-    fn move_cloak(&mut self) {
-        const TELEPORT: f64 = 10.0;
-
-        self.cloak_old = self.cloak;
-        for axis in 0..3 {
-            let delta = self.core.pos[axis] - self.cloak[axis];
-            if delta.abs() > TELEPORT {
-                self.cloak[axis] = self.core.pos[axis];
-                self.cloak_old[axis] = self.cloak[axis];
-            } else {
-                self.cloak[axis] += delta * 0.25;
-            }
-        }
-    }
-
-    #[cfg(feature = "skins")]
     fn cape(&self, t: f32) -> [f32; 3] {
-        let lerp = |old: f64, new: f64| crate::util::mth::lerp_f64(t, old, new);
         let c = &self.core;
-        let dx = lerp(self.cloak_old[0], self.cloak[0]) - lerp(c.pos_old[0], c.pos[0]);
-        let dy = lerp(self.cloak_old[1], self.cloak[1]) - lerp(c.pos_old[1], c.pos[1]);
-        let dz = lerp(self.cloak_old[2], self.cloak[2]) - lerp(c.pos_old[2], c.pos[2]);
-
-        let body_yaw = rot_lerp(t, c.body_rot_old, c.body_rot) * DEG_TO_RAD;
-        let (forward_x, forward_z) = (body_yaw.sin() as f64, -body_yaw.cos() as f64);
-
-        let fly_scale = self.fall_flying_scale(t);
-
-        let mut flap = ((dy * 10.0) as f32).clamp(-6.0, 32.0);
-        let lean = ((dx * forward_x + dz * forward_z) as f32 * 100.0 * (1.0 - fly_scale))
-            .clamp(0.0, 150.0);
-        let lean2 = ((dx * forward_z - dz * forward_x) as f32 * 100.0).clamp(-20.0, 20.0);
+        let body_rot = rot_lerp(t, c.body_rot_old, c.body_rot);
+        let [mut flap, lean, lean2] = self.cloak.cape(c, body_rot, self.fall_flying_scale(t), t);
 
         let walk = self.walk_dist_old + (self.walk_dist - self.walk_dist_old) * t;
         let bob = self.bob_old + (self.bob - self.bob_old) * t;
@@ -665,8 +691,6 @@ impl HumanoidAnim {
     }
 
     fn flying_y_rot(&self, t: f32) -> Option<f32> {
-        const MIN_HORIZONTAL_SQR: f64 = 9.999_999_747_378_752e-6;
-
         let c = &self.core;
         let (yaw, pitch) = if self.flags.interpolated {
             (
@@ -676,21 +700,9 @@ impl HumanoidAnim {
         } else {
             (c.head_rot, c.x_rot)
         };
-        let look = azalea::entity::view_vector(azalea::entity::LookDirection::new(yaw, pitch));
         let movement: [f64; 3] =
             std::array::from_fn(|i| crate::util::mth::lerp_f64(t, self.step_old[i], self.step[i]));
-
-        let move_sqr = movement[0] * movement[0] + movement[2] * movement[2];
-        let look_sqr = look.x * look.x + look.z * look.z;
-        if move_sqr <= MIN_HORIZONTAL_SQR || look_sqr <= MIN_HORIZONTAL_SQR {
-            return None;
-        }
-        let (move_len, look_len) = (move_sqr.sqrt(), look_sqr.sqrt());
-        let dot = (movement[0] / move_len) * (look.x / look_len)
-            + (movement[2] / move_len) * (look.z / look_len);
-        let sign = movement[0] * look.z - movement[2] * look.x;
-        let sign = if sign == 0.0 { 0.0 } else { sign.signum() };
-        Some((sign * dot.abs().min(1.0).acos()) as f32)
+        crate::entities::living::flying_y_rot(yaw, pitch, movement)
     }
 
     fn speed_value(&self) -> f32 {
@@ -795,7 +807,7 @@ pub fn hurt_tilt(hurt: f32, dir: f32, death: f32, strength: f32) -> bevy::math::
 }
 
 #[cfg(feature = "skins")]
-use crate::util::mth::DEG_TO_RAD;
+use crate::entities::living::Cloak;
 
 #[cfg(test)]
 mod tests {
@@ -949,6 +961,55 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_consumable_on_the_stack_picks_the_pose() {
+        use azalea_inventory::ItemStack;
+        use azalea_inventory::components::{Consumable, ItemUseAnimation};
+        use azalea_registry::builtin::ItemKind;
+
+        let consumable = || {
+            let bread = ItemStack::new(ItemKind::Bread, 1);
+            let default = bread
+                .as_present()
+                .unwrap()
+                .get_component::<Consumable>()
+                .unwrap()
+                .into_owned();
+            Consumable {
+                consume_seconds: 1e7,
+                animation: ItemUseAnimation::Trident,
+                ..default
+            }
+        };
+        let read = |stack: &ItemStack| stack_use_animation(stack.as_present().unwrap());
+
+        let stick = ItemStack::new(ItemKind::Stick, 1).with_component(consumable());
+        assert_eq!(read(&stick), UseAnimation::Trident);
+        let held = crate::client::tick::held_item(&stick);
+        assert_eq!(held.use_duration, 200_000_000);
+        assert_eq!(
+            arm_pose_for(&held, true, false, false),
+            ArmPose::ThrowTrident
+        );
+        assert_eq!(arm_pose_for(&held, false, false, false), ArmPose::Item);
+
+        assert_eq!(
+            read(&ItemStack::new(ItemKind::Stick, 1)),
+            UseAnimation::None
+        );
+        assert_eq!(read(&ItemStack::new(ItemKind::Bread, 1)), UseAnimation::Eat);
+        assert_eq!(
+            read(&ItemStack::new(ItemKind::Shield, 1)),
+            UseAnimation::Block
+        );
+        assert_eq!(
+            read(&ItemStack::new(ItemKind::IronSpear, 1)),
+            UseAnimation::Spear
+        );
+        let bow = ItemStack::new(ItemKind::Bow, 1).with_component(consumable());
+        assert_eq!(read(&bow), UseAnimation::Bow);
+    }
+
     fn item(id: &'static str) -> HeldItem {
         HeldItem {
             id,
@@ -1032,6 +1093,7 @@ mod tests {
         assert_eq!(use_animation("potion"), UseAnimation::Drink);
         assert_eq!(use_animation("shield"), UseAnimation::Block);
         assert_eq!(use_animation("stone"), UseAnimation::None);
+        assert_eq!(use_animation("red_bundle"), UseAnimation::Bundle);
     }
 
     #[test]

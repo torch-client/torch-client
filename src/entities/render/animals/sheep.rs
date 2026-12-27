@@ -13,11 +13,16 @@ pub fn register(registry: &mut Registry) {
     add_adult_and_baby(
         registry,
         &[EntityKind::Sheep],
-        RenderSpec::new("sheep", sheep::layer, adult_texture, sheep::setup_anim),
+        RenderSpec::new(
+            "sheep",
+            sheep::layer,
+            |_| "entity/sheep/sheep".into(),
+            sheep::setup_anim,
+        ),
         RenderSpec::new(
             "sheep_baby",
             sheep::baby_layer,
-            baby_texture,
+            |_| "entity/sheep/sheep_baby".into(),
             sheep::setup_anim,
         ),
     );
@@ -26,7 +31,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "sheep_wool_undercoat",
             sheep::layer,
-            undercoat_texture,
+            |_| "entity/sheep/sheep_wool_undercoat".into(),
             sheep::setup_anim,
         )
         .with_visible(undercoat_visible)
@@ -56,18 +61,6 @@ pub fn register(registry: &mut Registry) {
         .with_tint(dye::sheep_wool_tint)
         .outlined_while_invisible(),
     );
-}
-
-fn adult_texture(_st: &EntityState) -> TexturePath {
-    "entity/sheep/sheep".into()
-}
-
-fn baby_texture(_st: &EntityState) -> TexturePath {
-    "entity/sheep/sheep_baby".into()
-}
-
-fn undercoat_texture(_st: &EntityState) -> TexturePath {
-    "entity/sheep/sheep_wool_undercoat".into()
 }
 
 fn wool_texture(st: &EntityState) -> TexturePath {

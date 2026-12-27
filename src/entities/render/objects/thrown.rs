@@ -96,8 +96,8 @@ pub(crate) fn item_key(item: &crate::renderer::anim::HeldItem) -> TexturePath {
         .layers
         .as_ref()
         .is_some_and(|layers| !layers.is_empty());
-    if has_layers || item.tint.is_some() {
-        item.model_key().into()
+    if has_layers || item.tint.is_some() || item.model.is_some() {
+        item.model_key().into_owned().into()
     } else {
         item.id.into()
     }
@@ -128,7 +128,6 @@ fn item_entity_root(st: &EntityState) -> RootPose {
     let bob = (st.age_ticks / 10.0 + bob_offset).sin() * 0.1 + 0.1;
     let spin = st.age_ticks / 20.0 + bob_offset;
     RootPose {
-        scale: 1.0,
         hook: Transform {
             translation: Vec3::new(0.0, bob, 0.0),
             rotation: Quat::from_rotation_y(spin),
@@ -175,7 +174,6 @@ fn thrown_root(st: &EntityState, camera: &CameraView) -> RootPose {
         camera.orientation
     };
     RootPose {
-        scale: 1.0,
         hook: Transform {
             translation: Vec3::ZERO,
             rotation,
@@ -211,7 +209,6 @@ fn item_display_root(st: &EntityState, camera: &CameraView) -> RootPose {
         hook.rotation *= below;
     }
     RootPose {
-        scale: 1.0,
         hook,
         ..RootPose::default()
     }
@@ -226,7 +223,6 @@ fn spawner_root(st: &EntityState) -> RootPose {
     const ROTATION_SPEED: f32 = 40.0;
     let scale = (st.age_ticks / TICKS_SCALING).min(1.0);
     RootPose {
-        scale: 1.0,
         hook: Transform {
             translation: Vec3::ZERO,
             rotation: Quat::from_rotation_y((st.age_ticks * ROTATION_SPEED).to_radians()),

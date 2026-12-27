@@ -1,5 +1,6 @@
 use azalea_registry::builtin::EntityKind;
 
+use crate::entities::render::humanoid::armor::Look;
 use crate::renderer::anim::HeldItem;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -151,13 +152,73 @@ pub struct Display {
     pub item_context: &'static str,
 }
 
-impl Display {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DisplayPose {
+    pub translation: [f32; 3],
+    pub scale: [f32; 3],
+    pub left_rotation: [f32; 4],
+    pub right_rotation: [f32; 4],
+}
+
+impl Default for DisplayPose {
+    fn default() -> DisplayPose {
+        DisplayPose {
+            translation: [0.0; 3],
+            scale: [1.0; 3],
+            left_rotation: [0.0, 0.0, 0.0, 1.0],
+            right_rotation: [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+}
+
+fn slerp(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
+    if from == to {
+        return from;
+    }
+    let cosom: f32 = from.iter().zip(&to).map(|(a, b)| a * b).sum();
+    let abs = cosom.abs();
+    let (scale0, scale1) = if 1.0 - abs > 1.0e-6 {
+        let sin_sqr = 1.0 - abs * abs;
+        let sinom = 1.0 / sin_sqr.sqrt();
+        let omega = (sin_sqr * sinom).atan2(abs);
+        (((1.0 - t) * omega).sin() * sinom, (t * omega).sin() * sinom)
+    } else {
+        (1.0 - t, t)
+    };
+    let scale1 = if cosom >= 0.0 { scale1 } else { -scale1 };
+    std::array::from_fn(|i| scale0 * from[i] + scale1 * to[i])
+}
+
+impl DisplayPose {
+    pub fn slerp(&self, to: &DisplayPose, t: f32) -> DisplayPose {
+        let lerp = |a: [f32; 3], b: [f32; 3]| {
+            std::array::from_fn(|i| crate::util::mth::lerp(t, a[i], b[i]))
+        };
+        DisplayPose {
+            translation: lerp(self.translation, to.translation),
+            scale: lerp(self.scale, to.scale),
+            left_rotation: slerp(self.left_rotation, to.left_rotation, t),
+            right_rotation: slerp(self.right_rotation, to.right_rotation, t),
+        }
+    }
+
     pub fn uniform_scale(&self) -> bool {
         self.scale[0] == self.scale[1] && self.scale[1] == self.scale[2]
     }
 
     pub fn no_right_rotation(&self) -> bool {
         self.right_rotation == [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
+impl Display {
+    pub fn pose(&self) -> DisplayPose {
+        DisplayPose {
+            translation: self.translation,
+            scale: self.scale,
+            left_rotation: self.left_rotation,
+            right_rotation: self.right_rotation,
+        }
     }
 
     pub const FLAG_SHADOW: u8 = 1;
@@ -235,6 +296,7 @@ pub struct Extras {
     pub eat_animation: f32,
     pub stand_animation: f32,
     pub feeding_animation: f32,
+    pub animate_tail: bool,
     pub jump_cooldown: f32,
     pub ramming_x_head_rot: f32,
     pub attack_animation_remaining_ticks: i32,
@@ -256,11 +318,15 @@ pub struct Extras {
     pub spinning_progress: f32,
     pub holding_progress: f32,
     pub swim_amount: f32,
+    pub fall_flying_scale: f32,
+    pub flying_y_rot: f32,
+    pub cape: [f32; 3],
     pub elytra: [f32; 3],
     pub ticks_using_item: f32,
     pub wiggle: f32,
     pub squish: f32,
     pub fuse_remaining: f32,
+    pub eyes_glowing: bool,
     pub minecart_fuse: f32,
     pub spikes_animation: f32,
     pub tail_animation: f32,
@@ -279,6 +345,7 @@ pub struct Extras {
     pub head_y_rots: [f32; 2],
     pub head_x_rots: [f32; 2],
     pub dragon: Option<Box<DragonPose>>,
+    pub display_state: Option<(std::sync::Arc<crate::entities::display::RenderState>, f32)>,
     shared: std::sync::Arc<ExtrasShared>,
 }
 
@@ -362,13 +429,14 @@ pub struct ExtrasShared {
     pub main_hand: HeldItem,
     pub off_hand: HeldItem,
     pub head: HeldItem,
-    pub chestplate: Option<&'static str>,
-    pub leggings: Option<&'static str>,
-    pub boots: Option<&'static str>,
+    pub armor_look: [Look; 4],
     pub armor_foil: [bool; 4],
     pub armor_trim: [Option<&'static str>; 4],
     pub body_armor: Option<&'static str>,
+    pub body_look: Look,
+    pub avatar: Option<Box<Avatar>>,
     pub left_handed: bool,
+    pub holding_tool: bool,
     pub name: Option<String>,
     pub name_spans: std::sync::Arc<[crate::text::Span]>,
     pub name_visible: bool,
@@ -407,9 +475,58 @@ pub struct ExtrasShared {
     pub brightness_override: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AvatarSkin {
+    pub body: &'static str,
+    pub cape: Option<&'static str>,
+    pub elytra: Option<&'static str>,
+    pub slim: bool,
+}
+
+impl AvatarSkin {
+    pub const DEFAULT: AvatarSkin = AvatarSkin::shipped(0);
+
+    pub const fn shipped(index: u8) -> AvatarSkin {
+        use crate::gui::tablist::DEFAULT_SKINS;
+        AvatarSkin {
+            body: DEFAULT_SKINS[index as usize].sheet,
+            cape: None,
+            elytra: None,
+            slim: (index as usize) < DEFAULT_SKINS.len() / 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Avatar {
+    pub skin: AvatarSkin,
+    pub parts: u8,
+    pub arrows: u32,
+    pub stingers: u32,
+}
+
+impl Avatar {
+    pub const CAPE_BIT: u8 = 0;
+    pub const ALL_PARTS: u8 = 0x7F;
+    pub const DEFAULT: Avatar = Avatar {
+        skin: AvatarSkin::DEFAULT,
+        parts: Avatar::ALL_PARTS,
+        arrows: 0,
+        stingers: 0,
+    };
+
+    pub fn shows(&self, bit: u8) -> bool {
+        self.parts & (1 << bit) != 0
+    }
+
+    pub fn shown_cape(&self) -> Option<&'static str> {
+        self.skin.cape.filter(|_| self.shows(Avatar::CAPE_BIT))
+    }
+}
+
 impl ExtrasShared {
-    pub fn helmet(&self) -> Option<&'static str> {
-        (!self.head.is_empty()).then_some(self.head.id)
+    pub fn avatar(&self) -> Avatar {
+        self.avatar.as_deref().copied().unwrap_or(Avatar::DEFAULT)
     }
 
     pub fn bee_angry(&self) -> bool {
@@ -437,6 +554,13 @@ impl Extras {
     #[cfg(test)]
     pub fn shared_mut(&mut self) -> &mut ExtrasShared {
         std::sync::Arc::make_mut(&mut self.shared)
+    }
+
+    pub fn display_pose(&self) -> Option<DisplayPose> {
+        match &self.display_state {
+            Some((state, progress)) => Some(state.pose(*progress)),
+            None => self.display.as_deref().map(Display::pose),
+        }
     }
 
     pub fn with_shared(shared: std::sync::Arc<ExtrasShared>) -> Extras {
@@ -473,6 +597,7 @@ impl Extras {
             eat_animation: 0.0,
             stand_animation: 0.0,
             feeding_animation: 0.0,
+            animate_tail: false,
             jump_cooldown: 0.0,
             ramming_x_head_rot: 0.0,
             attack_animation_remaining_ticks: 0,
@@ -494,11 +619,15 @@ impl Extras {
             spinning_progress: 0.0,
             holding_progress: 0.0,
             swim_amount: 0.0,
+            fall_flying_scale: 0.0,
+            flying_y_rot: 0.0,
+            cape: [0.0; 3],
             elytra: [0.0; 3],
             ticks_using_item: 0.0,
             wiggle: 5.0,
             squish: 0.0,
             fuse_remaining: 0.0,
+            eyes_glowing: false,
             minecart_fuse: -1.0,
             spikes_animation: 0.0,
             tail_animation: 0.0,
@@ -517,6 +646,7 @@ impl Extras {
             head_y_rots: [0.0; 2],
             head_x_rots: [0.0; 2],
             dragon: None,
+            display_state: None,
             shared,
         }
     }
@@ -611,13 +741,14 @@ impl Default for ExtrasShared {
             main_hand: HeldItem::default(),
             off_hand: HeldItem::default(),
             head: HeldItem::default(),
-            chestplate: None,
-            leggings: None,
-            boots: None,
+            armor_look: [Look::default(); 4],
             armor_foil: [false; 4],
             armor_trim: [None; 4],
             body_armor: None,
+            body_look: Look::default(),
+            avatar: None,
             left_handed: false,
+            holding_tool: false,
             name: None,
             name_spans: std::sync::Arc::default(),
             name_visible: false,
@@ -753,7 +884,7 @@ pub struct EntityState {
     pub eye_height: f32,
     pub is_invisible: bool,
     pub is_in_water: bool,
-    pub is_fully_frozen: bool,
+    pub is_shaking: bool,
     pub is_upside_down: bool,
     pub is_auto_spin_attack: bool,
     pub has_red_overlay: bool,
@@ -821,7 +952,7 @@ impl EntityState {
             eye_height: crate::session::PlayerBody::STANDING.eye_height,
             is_invisible: false,
             is_in_water: false,
-            is_fully_frozen: false,
+            is_shaking: false,
             is_upside_down: false,
             is_auto_spin_attack: false,
             has_red_overlay: false,
@@ -835,5 +966,38 @@ impl EntityState {
             carrier: None,
             frozen_light: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(a: [f32; 4], b: [f32; 4]) -> bool {
+        a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1.0e-5)
+    }
+
+    #[test]
+    fn a_slerp_takes_the_short_way() {
+        let identity = [0.0, 0.0, 0.0, 1.0];
+        let quarter = std::f32::consts::FRAC_PI_4;
+        let to = [0.0, quarter.sin(), 0.0, quarter.cos()];
+        let eighth = [0.0, (quarter / 2.0).sin(), 0.0, (quarter / 2.0).cos()];
+        assert!(near(slerp(identity, to, 0.5), eighth));
+        assert!(near(slerp(identity, to.map(|v| -v), 0.5), eighth));
+        assert_eq!(slerp(identity, identity, 0.3), identity);
+    }
+
+    #[test]
+    fn a_transformation_eases_each_part() {
+        let to = DisplayPose {
+            translation: [2.0, 0.0, -4.0],
+            scale: [3.0; 3],
+            ..DisplayPose::default()
+        };
+        let half = DisplayPose::default().slerp(&to, 0.5);
+        assert_eq!(half.translation, [1.0, 0.0, -2.0]);
+        assert_eq!(half.scale, [2.0; 3]);
+        assert!(half.no_right_rotation() && half.uniform_scale());
     }
 }

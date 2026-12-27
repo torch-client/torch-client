@@ -197,6 +197,7 @@ fn read_tick_snapshot(
         let registries = world_guard.as_ref().map(|g| &g.registries);
         if let Some(registries) = registries {
             crate::items::dispatch::refresh_trims(registries);
+            crate::items::dispatch::refresh_paintings(registries);
             crate::items::kinetic::refresh_quick_charge(registries);
             publish_tip_registries(registries, ticks_connected);
         }
@@ -239,9 +240,13 @@ fn read_tick_snapshot(
                     .collect()
             })
             .unwrap_or_default();
+        use crate::entities::render::humanoid::armor::{ARMOR_SLOTS, Look};
         let armor_slot = |i: usize| player_slots.get(5 + i);
+        let looks: [Look; 4] = std::array::from_fn(|i| {
+            armor_slot(i).map_or_else(Look::default, |stack| Look::of(stack, ARMOR_SLOTS[i]))
+        });
         let armor = crate::renderer::Armor {
-            items: std::array::from_fn(|i| armor_slot(i).and_then(item_id)),
+            looks,
             foil: std::array::from_fn(|i| {
                 armor_slot(i)
                     .and_then(ItemStack::as_present)
@@ -249,7 +254,11 @@ fn read_tick_snapshot(
             }),
             trim: std::array::from_fn(|i| {
                 let stack = armor_slot(i)?;
-                crate::entities::render::humanoid::trim::resolve(stack, item_id(stack)?, registries)
+                crate::entities::render::humanoid::trim::resolve(
+                    stack,
+                    looks[i].asset()?,
+                    registries,
+                )
             }),
         };
         let head = armor_slot(0)
@@ -282,12 +291,13 @@ fn read_tick_snapshot(
                 } else {
                     ContainerKind::None
                 };
-                let title = inv
-                    .container_menu_title
-                    .as_ref()
-                    .map_or_else(crate::session::empty_spans, |t| {
-                        chat_text::to_spans(t).into()
-                    });
+                let title = inv.container_menu_title.as_ref().map_or_else(
+                    crate::session::empty_spans,
+                    |t| {
+                        let label = crate::text::Style::colored(crate::gui::container::LABEL_COLOR);
+                        chat_text::to_spans_styled(t, label).into()
+                    },
+                );
                 (inv.id, kind, title)
             })
             .unwrap_or_else(|_| (0, ContainerKind::None, crate::session::empty_spans()));
@@ -366,11 +376,7 @@ fn read_tick_snapshot(
         .component::<azalea::entity::ActiveEffects>()
         .map(|e| crate::play::mob_effects::tick_active_effects(&e))
         .unwrap_or_default();
-    let gamemode = bot
-        .component::<azalea_core::game_type::GameMode>()
-        .ok()
-        .map(|gm| Gamemode::from_azalea(*gm))
-        .unwrap_or(Gamemode::Survival);
+    let gamemode = interaction::game_mode(bot).map_or(Gamemode::Survival, Gamemode::from_azalea);
     let previous_gamemode = bot
         .component::<azalea::local_player::PreviousGameMode>()
         .ok()
@@ -383,10 +389,11 @@ fn read_tick_snapshot(
         max_health,
         vehicle_max_health,
     );
-    let crouching = bot
+    let azalea_pose = bot
         .component::<azalea::entity::Pose>()
-        .map(|p| *p == azalea::entity::Pose::Crouching)
-        .unwrap_or(false);
+        .map(|p| *p)
+        .unwrap_or_default();
+    let crouching = azalea_pose == azalea::entity::Pose::Crouching;
     let (fall_flying, swimming) = {
         use azalea::entity::metadata;
         (
@@ -396,30 +403,22 @@ fn read_tick_snapshot(
     };
     let sleeping = local_sleeping_pos.is_some();
     let bed_orientation = local_sleeping_pos.and_then(|pos| bed_orientation_at(bot, pos));
-    let local_body = {
-        use azalea::entity::Pose;
-        let pose = if sleeping {
-            Pose::Sleeping
-        } else if fall_flying {
-            Pose::FallFlying
-        } else {
-            bot.component::<Pose>().map(|p| *p).unwrap_or_default()
-        };
-        player_body(
-            bot,
-            pose,
-            scale,
-            gamemode == Gamemode::Spectator,
-            || {
-                let me = crate::client::bot::username();
-                crate::client::tablist::with_lookup(|tab| tab.sees_friendly_invisible(&me, &me))
-            },
-            || {
-                let me = crate::client::bot::username();
-                crate::client::tablist::with_lookup(|tab| tab.team_color(&me))
-            },
-        )
-    };
+    let local_body = player_body(
+        bot,
+        local_pose(azalea_pose, sleeping, fall_flying),
+        scale,
+        bot.component::<azalea::entity::Physics>()
+            .is_ok_and(|p| p.is_in_water()),
+        gamemode == Gamemode::Spectator,
+        || {
+            let me = crate::client::bot::username();
+            crate::client::tablist::with_lookup(|tab| tab.sees_friendly_invisible(&me, &me))
+        },
+        || {
+            let me = crate::client::bot::username();
+            crate::client::tablist::with_lookup(|tab| tab.team_color(&me))
+        },
+    );
 
     let attack_delay = {
         use azalea::attack::get_attack_strength_delay;
@@ -651,27 +650,45 @@ fn attack_strength_ticker(bot: &Client, hotbar: &[SlotStack], hotbar_sel: u8) ->
     (ticker.ticks, ticker.swap)
 }
 
-fn take_server_look(bot: &Client) -> Option<(f32, f32)> {
+fn take_server_look(bot: &Client) -> Option<azalea::movement::ServerSetLook> {
     use azalea::movement::ServerSetLook;
 
-    if !bot.component::<ServerSetLook>().is_ok() {
-        return None;
-    }
-    let look = bot
-        .component::<azalea::entity::LookDirection>()
-        .ok()
-        .map(|l| {
-            crate::modules::sent::Look {
-                yaw: l.y_rot(),
-                pitch: l.x_rot(),
-            }
-            .camera()
-        });
+    let look = bot.component::<ServerSetLook>().ok().map(|l| *l)?;
     bot.ecs
         .write()
         .entity_mut(bot.entity)
         .remove::<ServerSetLook>();
-    look
+    Some(look)
+}
+
+pub(crate) fn adopt_server_look(
+    shared: &SharedMutex,
+    look: azalea::movement::ServerSetLook,
+    base: Option<(f32, f32)>,
+) -> (f32, f32) {
+    let look = camera_look(look);
+    let mut s = shared.lock().unwrap();
+    let (yaw, pitch) = base.unwrap_or((s.camera_yaw, s.camera_pitch));
+    s.camera_yaw = look.yaw.apply(yaw);
+    s.camera_pitch = look.pitch.apply(pitch).clamp(-89., 89.);
+    s.pending_look = Some(s.pending_look.map_or(look, |waiting| waiting.then(look)));
+    (s.camera_yaw, s.camera_pitch)
+}
+
+fn camera_look(look: azalea::movement::ServerSetLook) -> crate::session::PendingLook {
+    use azalea::movement::LookTurn;
+
+    crate::session::PendingLook {
+        yaw: match look.yaw {
+            LookTurn::To(yaw) => LookTurn::To(-yaw - 180.0),
+            LookTurn::By(yaw) => LookTurn::By(-yaw),
+        },
+        pitch: match look.pitch {
+            LookTurn::To(pitch) => LookTurn::To(-pitch),
+            LookTurn::By(pitch) => LookTurn::By(-pitch),
+        },
+        glide: false,
+    }
 }
 
 static ATTACK_TICKER_RESET: std::sync::atomic::AtomicBool =
@@ -952,61 +969,17 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     crate::modules::ui_utils::tick(shared);
 
     let world_tick = crate::client::tick_rate::WorldTick::of(bot);
-    let Some(snapshot) = read_tick_snapshot(bot, shared, &world_tick) else {
+    let Some(mut read) = read_tick_snapshot(bot, shared, &world_tick) else {
         return;
     };
-    let TickSnapshot {
-        pos,
-        other_positions,
-        local_anim,
-        #[cfg(feature = "skins")]
-        local_skin,
-        entity_anims,
-        menu_slots,
-        hotbar,
-        armor,
-        head,
-        armor_stacks,
-        mut extra_hud,
-        carried,
-        container_id,
-        container_kind,
-        container_title,
-        hotbar_sel,
-        health,
-        dead,
-        death_score,
-        food,
-        saturation,
-        air_supply,
-        health_display,
-        active_effects,
-        gamemode,
-        previous_gamemode,
-        crouching,
-        fall_flying,
-        swimming,
-        sleeping,
-        bed_orientation,
-        camera_distance,
-        local_body,
-        in_portal,
-        attack_strength,
-        attack_delay,
-        item_swap,
-        fov_modifier,
-        xp_progress,
-        xp_level,
-        border,
-        spectate,
-    } = snapshot;
+    let (pos, hotbar_sel) = (read.pos, read.hotbar_sel);
 
-    let env_eye = match &spectate {
+    let env_eye = match &read.spectate {
         Some(view) => {
             let feet = view.frame(1.0).feet;
             [feet[0], feet[1] + view.eye_height as f64, feet[2]]
         }
-        None => [pos.x, pos.y + local_body.eye_height as f64, pos.z],
+        None => [pos.x, pos.y + read.local_body.eye_height as f64, pos.z],
     };
     let env = crate::client::envprobe::sample(bot, env_eye);
 
@@ -1026,7 +999,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         hotbar_target,
         spectator_teleport_target,
         drops,
-        sign_update,
+        sign_updates,
         command_block_update,
         game_master_send,
         command_block_pos,
@@ -1055,15 +1028,15 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             s.session.env_prev = s.session.env.or(Some(env));
             s.session.env = Some(env);
         }
-        _old_others = std::mem::replace(&mut s.session.other_players, other_positions);
-        s.session.local_anim = local_anim;
+        _old_others = std::mem::replace(&mut s.session.other_players, read.other_positions);
+        s.session.local_anim = read.local_anim;
         #[cfg(feature = "skins")]
         {
-            s.session.local_skin = local_skin;
+            s.session.local_skin = read.local_skin;
         }
         s.session.fov.prev = s.session.fov.cur;
-        s.session.fov.cur = fov_modifier;
-        _old_entities = std::mem::replace(&mut s.session.entities, entity_anims);
+        s.session.fov.cur = read.fov_modifier;
+        _old_entities = std::mem::replace(&mut s.session.entities, read.entity_anims);
         s.session.status = None;
         let click_in_flight = !s.session.inv_actions.is_empty();
         let horse_open = s
@@ -1071,37 +1044,43 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             .horse
             .as_ref()
             .is_some_and(|h| !h.slots.is_empty());
-        if !menu_slots.is_empty() && !click_in_flight && !horse_open {
+        if !read.menu_slots.is_empty() && !click_in_flight && !horse_open {
             trace_menu_change(
                 &s.session.menu_slots,
-                &menu_slots,
+                &read.menu_slots,
                 &s.session.carried,
-                &carried,
+                &read.carried,
                 applied_clicks,
             );
-            _old_menu = Some(std::mem::replace(&mut s.session.menu_slots, menu_slots));
+            _old_menu = Some(std::mem::replace(
+                &mut s.session.menu_slots,
+                read.menu_slots,
+            ));
         }
-        if !hotbar.is_empty() && !click_in_flight {
-            _old_hotbar = Some(std::mem::replace(&mut s.session.hotbar, hotbar));
+        if !read.hotbar.is_empty() && !click_in_flight {
+            _old_hotbar = Some(std::mem::replace(&mut s.session.hotbar, read.hotbar));
         }
         if !click_in_flight {
-            s.session.armor = armor;
-            s.session.head = head;
-            _old_armor = Some(std::mem::replace(&mut s.session.armor_stacks, armor_stacks));
+            s.session.armor = read.armor;
+            s.session.head = read.head;
+            _old_armor = Some(std::mem::replace(
+                &mut s.session.armor_stacks,
+                read.armor_stacks,
+            ));
         } else {
-            std::mem::swap(&mut extra_hud.held, &mut s.session.extra_hud.held);
+            std::mem::swap(&mut read.extra_hud.held, &mut s.session.extra_hud.held);
         }
         if s.session.current_address.is_none() {
-            extra_hud.ping = None;
+            read.extra_hud.ping = None;
         }
-        _old_extra_hud = std::mem::replace(&mut s.session.extra_hud, extra_hud);
+        _old_extra_hud = std::mem::replace(&mut s.session.extra_hud, read.extra_hud);
         let queued = if s.session.hotbar_target.is_some() {
             Vec::new()
         } else {
             std::mem::take(&mut s.session.pending_drops)
         };
         let mut drops: Vec<(DropRequest, bool)> = Vec::new();
-        if gamemode != Gamemode::Spectator {
+        if read.gamemode != Gamemode::Spectator {
             drops.reserve(queued.len());
             let menu_at = 36 + hotbar_sel as usize;
             for drop in queued {
@@ -1155,14 +1134,14 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             }
         }
         if !click_in_flight {
-            s.session.carried = carried;
+            s.session.carried = read.carried;
         }
-        if container_id != s.session.container_id {
+        if read.container_id != s.session.container_id {
             s.session.container_data = Default::default();
             s.session.merchant_hint = -1;
         }
-        s.session.container_id = container_id;
-        s.session.container_kind = container_kind;
+        s.session.container_id = read.container_id;
+        s.session.container_kind = read.container_kind;
         if let Some(horse) = s.session.horse.take() {
             if !horse.slots.is_empty() {
                 s.session.container_kind = ContainerKind::Horse(horse.columns);
@@ -1182,12 +1161,12 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             }
             s.session.horse = Some(horse);
         }
-        if container_id != 0 {
-            s.session.container_title = container_title;
+        if read.container_id != 0 {
+            s.session.container_title = read.container_title;
         }
         let future_xp = match (
-            container_kind,
-            crate::session::MerchantOffers::for_window(&s.session.merchant, container_id),
+            read.container_kind,
+            crate::session::MerchantOffers::for_window(&s.session.merchant, read.container_id),
             s.session.menu_slots.get(..3),
         ) {
             (ContainerKind::Merchant, Some(offers), Some([a, b, result])) if !result.is_empty() => {
@@ -1201,35 +1180,39 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             s.session.health_known = true;
             s.session.health_epoch = s.session.health_epoch.wrapping_add(1);
         }
-        s.session.health = if s.session.health_known { health } else { 20.0 };
-        if dead && !s.session.dead && !s.session.show_death_screen {
+        s.session.health = if s.session.health_known {
+            read.health
+        } else {
+            20.0
+        };
+        if read.dead && !s.session.dead && !s.session.show_death_screen {
             s.respawn_requested = true;
             s.respawns = s.respawns.wrapping_add(1);
         }
-        s.session.dead = dead;
-        s.session.death_score = death_score;
-        s.session.food = food;
-        s.session.saturation = saturation;
-        s.session.air_supply = air_supply;
-        s.session.health_display = health_display;
+        s.session.dead = read.dead;
+        s.session.death_score = read.death_score;
+        s.session.food = read.food;
+        s.session.saturation = read.saturation;
+        s.session.air_supply = read.air_supply;
+        s.session.health_display = read.health_display;
         _old_effects = Some(std::mem::replace(
             &mut s.session.active_effects,
-            active_effects,
+            read.active_effects,
         ));
-        s.session.gamemode = gamemode;
-        s.session.previous_gamemode = previous_gamemode;
-        s.session.crouching = crouching;
-        s.session.fall_flying = fall_flying;
-        s.session.swimming = swimming;
-        s.session.sleeping = sleeping;
-        s.session.bed_orientation = bed_orientation;
-        s.session.camera_distance = Some(camera_distance);
-        s.session.local_body = local_body;
+        s.session.gamemode = read.gamemode;
+        s.session.previous_gamemode = read.previous_gamemode;
+        s.session.crouching = read.crouching;
+        s.session.fall_flying = read.fall_flying;
+        s.session.swimming = read.swimming;
+        s.session.sleeping = read.sleeping;
+        s.session.bed_orientation = read.bed_orientation;
+        s.session.camera_distance = Some(read.camera_distance);
+        s.session.local_body = read.local_body;
         #[cfg(feature = "audio")]
-        if in_portal && s.session.portal_effect.cur == 0.0 {
+        if read.in_portal && s.session.portal_effect.cur == 0.0 {
             crate::play::player_sounds::portal_trigger();
         }
-        s.session.portal_effect.tick(in_portal);
+        s.session.portal_effect.tick(read.in_portal);
         let nausea =
             crate::play::mob_effects::effect_blend_factor(&s.session.active_effects, "nausea", 1.0);
         let portal = s.session.portal_effect.cur;
@@ -1239,13 +1222,13 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         }
         crate::client::hotbar_pop::tick(&mut s.session);
         crate::client::sky_flash::tick(&mut s.session, &world_tick);
-        let eye_target = match &spectate {
+        let eye_target = match &read.spectate {
             Some(view) => view.eye_height,
             None => crate::renderer::systems::session_eye_height(&s.session),
         };
         s.session.camera_eye.tick(eye_target);
-        _old_spectate = std::mem::replace(&mut s.session.spectate, spectate);
-        s.session.sleep_timer = if sleeping {
+        _old_spectate = std::mem::replace(&mut s.session.spectate, read.spectate);
+        s.session.sleep_timer = if read.sleeping {
             (s.session.sleep_timer + 1).min(100)
         } else if s.session.sleep_timer > 0 {
             let next = s.session.sleep_timer + 1;
@@ -1253,11 +1236,11 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         } else {
             0
         };
-        s.session.attack_strength = attack_strength;
-        s.session.attack_delay = attack_delay;
-        s.session.item_swap = item_swap;
+        s.session.attack_strength = read.attack_strength;
+        s.session.attack_delay = read.attack_delay;
+        s.session.item_swap = read.item_swap;
         if s.session.xp_seen {
-            if xp_progress != s.session.xp_progress {
+            if read.xp_progress != s.session.xp_progress {
                 s.session.xp_display_tick = crate::client::tracking::client_ticks();
             }
         } else {
@@ -1266,9 +1249,9 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         if s.session.container_kind == ContainerKind::Anvil {
             s.session.xp_display_tick = crate::client::tracking::client_ticks();
         }
-        s.session.xp_progress = xp_progress;
-        s.session.xp_level = xp_level;
-        s.session.border = border;
+        s.session.xp_progress = read.xp_progress;
+        s.session.xp_level = read.xp_level;
+        s.session.border = read.border;
         (
             (s.move_keys, s.hand_move_keys),
             crate::modules::hooks::auto_jump(s.session.auto_jump),
@@ -1277,7 +1260,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
             s.session.hotbar_target.take(),
             s.session.spectator_teleport_target.take(),
             drops,
-            s.session.sign_update.take(),
+            std::mem::take(&mut s.session.sign_updates),
             s.session.command_block_update.take(),
             std::mem::take(&mut s.session.game_master_send),
             s.session.command_block_pos,
@@ -1365,7 +1348,8 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         }
     }
 
-    if let Some(update) = sign_update {
+    for update in sign_updates {
+        crate::modules::auto_sign::sent(&update);
         bot.write_packet(ServerboundSignUpdate {
             pos: update.pos,
             is_front_text: update.front,
@@ -1419,7 +1403,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
                 .default,
             )
             + 4.0;
-        let eye = [pos.x, pos.y + local_body.eye_height as f64, pos.z];
+        let eye = [pos.x, pos.y + read.local_body.eye_height as f64, pos.z];
         if !still_sign || block_distance_sqr(sign_pos, eye) >= range * range {
             let mut s = shared.lock().unwrap();
             if s.session.sign_edit_open_pos == Some(sign_pos) {
@@ -1531,34 +1515,15 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     let script_look: Option<(f32, f32)> = None;
     let flags = crate::modules::hooks::script_flags(flags);
 
+    let script_look =
+        script_look.map(|(y, p)| crate::modules::sent::Look { yaw: y, pitch: p }.camera());
     let (yaw, pitch) = match take_server_look(bot) {
-        Some(look) => {
-            let mut s = shared.lock().unwrap();
-            (s.camera_yaw, s.camera_pitch) = look;
-            s.pending_look = Some(crate::session::PendingLook {
-                yaw: look.0,
-                pitch: look.1,
-                glide: false,
-            });
-            look
-        }
-        None => script_look.map_or((yaw, pitch), |(y, p)| {
-            crate::modules::sent::Look { yaw: y, pitch: p }.camera()
-        }),
+        Some(look) => adopt_server_look(shared, look, script_look),
+        None => script_look.unwrap_or((yaw, pitch)),
     };
 
     let camera = crate::modules::sent::Look::from_camera(yaw, pitch);
-    crate::play::riding::set_fly_input(
-        camera.yaw,
-        crate::play::riding::Keys {
-            up: flags & 1 != 0,
-            down: flags & 2 != 0,
-            left: flags & 4 != 0,
-            right: flags & 8 != 0,
-            jump: flags & crate::session::MOVE_JUMP != 0,
-            sprint: flags & crate::session::MOVE_SPRINT != 0,
-        },
-    );
+    crate::play::riding::set_fly_input(camera.yaw, crate::play::riding::Keys::of(flags));
     let sent_look =
         || crate::modules::hooks::sent_look(bot, shared, camera.yaw, camera.pitch, flags);
     let (sent_yaw, sent_pitch, flags) = sent_look();
@@ -1582,53 +1547,20 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     crate::modules::pathfinder::note_sprint_key(bot, keys);
 
     if let Some(power) = jump_power {
-        let id = bot
-            .component::<azalea_core::entity_id::MinecraftEntityId>()
-            .ok()
-            .map(|id| *id);
-        if let Some(id) = id {
-            bot.write_packet(ServerboundPlayerCommand {
-                id,
-                action: PlayerCommand::StartRidingJump,
-                data: power,
-            });
-        }
+        send_player_command(bot, PlayerCommand::StartRidingJump, power);
     }
     if open_inventory {
-        let id = bot
-            .component::<azalea_core::entity_id::MinecraftEntityId>()
-            .ok()
-            .map(|id| *id);
-        if let Some(id) = id {
-            bot.write_packet(ServerboundPlayerCommand {
-                id,
-                action: PlayerCommand::OpenInventory,
-                data: 0,
-            });
-        }
+        send_player_command(bot, PlayerCommand::OpenInventory, 0);
     }
     #[cfg(feature = "click_gui")]
     crate::modules::fake_player::tick(bot, shared);
     interaction::handle_interaction(bot, shared);
-    #[cfg(fight_log)]
-    crate::modules::fight_log::tick(bot, shared);
 
     viewwindow::apply_client_information_requests(bot, shared);
 
-    let (
-        quit,
-        disconnect,
-        reload_chunks,
-        remesh_chunks,
-        leave_bed,
-        respawn,
-        gamemode,
-        request_stats,
-    ) = {
+    let (reload_chunks, remesh_chunks, leave_bed, respawn, gamemode, request_stats) = {
         let mut s = shared.lock().unwrap();
         (
-            std::mem::take(&mut s.quit_requested),
-            std::mem::take(&mut s.disconnect_requested),
             std::mem::take(&mut s.reload_chunks_requested),
             std::mem::take(&mut s.remesh_chunks_requested),
             std::mem::take(&mut s.leave_bed_requested),
@@ -1638,14 +1570,6 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         )
     };
 
-    if quit {
-        bot.disconnect();
-    }
-
-    if disconnect {
-        bot.disconnect();
-    }
-
     if reload_chunks || crate::client::mesh_worker::take_died() {
         worldsync::reload_all_chunks(bot, shared);
     } else if remesh_chunks {
@@ -1653,17 +1577,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     }
 
     if leave_bed {
-        let id = bot
-            .component::<azalea_core::entity_id::MinecraftEntityId>()
-            .ok()
-            .map(|id| *id);
-        if let Some(id) = id {
-            bot.write_packet(ServerboundPlayerCommand {
-                id,
-                action: PlayerCommand::StopSleeping,
-                data: 0,
-            });
-        }
+        send_player_command(bot, PlayerCommand::StopSleeping, 0);
     }
 
     if respawn {
@@ -1685,6 +1599,16 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     }
 
     send_world_options_requests(bot, shared);
+}
+
+fn send_player_command(bot: &Client, action: PlayerCommand, data: u32) {
+    let id = bot
+        .component::<azalea_core::entity_id::MinecraftEntityId>()
+        .ok()
+        .map(|id| *id);
+    if let Some(id) = id {
+        bot.write_packet(ServerboundPlayerCommand { id, action, data });
+    }
 }
 
 fn send_world_options_requests(bot: &Client, shared: &SharedMutex) {
@@ -1806,6 +1730,14 @@ fn collect_other_players(bot: &Client) -> (Vec<OtherPlayerInfo>, HashSet<i32>) {
             let empty = crate::client::tracking::Equipment::default();
             let worn = equip.get(&id).unwrap_or(&empty);
             let health = eref.get_component::<metadata::Health>().map(|c| c.0);
+            let parts = if avatar_metadata_trusted {
+                eref.get_component::<metadata::PlayerModeCustomisation>()
+                    .map_or(ALL_MODEL_PARTS, |c| c.0)
+            } else {
+                ALL_MODEL_PARTS
+            };
+            let crouching = pose == Pose::Crouching;
+            let discrete = crouching || flag::<metadata::AbstractEntityShiftKeyDown>(eref);
             let input = AnimInput {
                 pos: [p.x, p.y, p.z],
                 pitch,
@@ -1815,7 +1747,7 @@ fn collect_other_players(bot: &Client) -> (Vec<OtherPlayerInfo>, HashSet<i32>) {
                 main_hand: worn.main_hand.clone(),
                 off_hand: worn.off_hand.clone(),
                 armor: crate::renderer::Armor {
-                    items: [worn.helmet(), worn.chestplate, worn.leggings, worn.boots],
+                    looks: worn.armor_look,
                     foil: worn.armor_foil,
                     trim: worn.armor_trim,
                 },
@@ -1825,16 +1757,18 @@ fn collect_other_players(bot: &Client) -> (Vec<OtherPlayerInfo>, HashSet<i32>) {
                 on_ground: eref
                     .get_component::<azalea::entity::Physics>()
                     .is_some_and(|p| p.on_ground()),
-                crouching: pose == Pose::Crouching
-                    || flag::<metadata::AbstractEntityShiftKeyDown>(eref),
+                crouching,
                 sprinting: flag::<metadata::Sprinting>(eref),
                 fall_flying: flag::<metadata::FallFlying>(eref),
                 visually_swimming: pose == Pose::Swimming,
                 spin_attack: flag::<metadata::AutoSpinAttack>(eref),
                 sleeping: pose == Pose::Sleeping,
-                bed_orientation: eref
-                    .get_component::<metadata::SleepingPos>()
-                    .and_then(|c| c.0)
+                bed_orientation: (pose == Pose::Sleeping)
+                    .then(|| {
+                        eref.get_component::<metadata::SleepingPos>()
+                            .and_then(|c| c.0)
+                    })
+                    .flatten()
                     .and_then(|pos| bed_orientation_at(bot, pos)),
                 using_item: flag::<metadata::AbstractLivingUsingItem>(eref),
                 passenger: riders.contains(&id),
@@ -1843,20 +1777,9 @@ fn collect_other_players(bot: &Client) -> (Vec<OtherPlayerInfo>, HashSet<i32>) {
                         .get_component::<metadata::PlayerMainHand>()
                         .is_some_and(|c| c.0 == azalea::entity::HumanoidArm::Left),
                 health: health.unwrap_or(20.0),
-                layers: avatar_layers(
-                    eref,
-                    id,
-                    if avatar_metadata_trusted {
-                        eref.get_component::<metadata::PlayerModeCustomisation>()
-                            .map_or(ALL_MODEL_PARTS, |c| c.0)
-                    } else {
-                        ALL_MODEL_PARTS
-                    },
-                    avatar_metadata_trusted,
-                ),
+                layers: avatar_layers(eref, id, parts, avatar_metadata_trusted),
             };
 
-            let discrete = input.crouching;
             let anim = anims.entry(id).or_default();
             anim.tick(input);
 
@@ -1870,10 +1793,12 @@ fn collect_other_players(bot: &Client) -> (Vec<OtherPlayerInfo>, HashSet<i32>) {
                 .as_ref()
                 .and_then(|g| tab.gamemode(g.0.uuid.as_u128()));
             let attrs = EntityAttributes::of(&attributes, id);
+            let in_water = pose == Pose::Swimming && flag::<metadata::Swimming>(eref);
             let body = player_body(
                 eref,
                 pose,
                 attrs.scale(),
+                in_water,
                 gamemode == Some(Gamemode::Spectator),
                 || tab.sees_friendly_invisible(&username, &viewer),
                 || tab.team_color(&username),
@@ -1902,13 +1827,7 @@ fn collect_other_players(bot: &Client) -> (Vec<OtherPlayerInfo>, HashSet<i32>) {
                     crate::client::skins::SkinState {
                         refs,
                         default_index,
-                        parts: if avatar_metadata_trusted {
-                            eref.get_component::<metadata::PlayerModeCustomisation>()
-                                .map(|c| c.0)
-                                .unwrap_or(crate::client::skins::ALL_PARTS)
-                        } else {
-                            crate::client::skins::ALL_PARTS
-                        },
+                        parts,
                     }
                 },
                 discrete,
@@ -1947,6 +1866,7 @@ fn tick_local_anim(
                 .get(i)
                 .map(|st| renderer::HeldItem {
                     id: st.item,
+                    model: st.extra.model.clone(),
                     charged: st.charged,
                     count: st.count,
                     tint: st.extra.potion.as_ref().map(|c| c.color()),
@@ -1959,10 +1879,14 @@ fn tick_local_anim(
                     profile_skin: None,
                     trim: st.trim,
                     block_state: st.block_state,
+                    dye: st.extra.dye,
+                    custom: st.extra.custom.clone(),
+                    painting: st.extra.painting.clone(),
                     has_lodestone: st.has_lodestone,
                     lodestone: st.lodestone,
                     broken: false,
                     use_duration: 0,
+                    animation: None,
                     quick_charge: 0,
                 })
                 .unwrap_or_default()
@@ -1993,10 +1917,21 @@ fn tick_local_anim(
             (&mut off_hand, crate::session::InteractionHand::Off),
         ] {
             if let Some(stack) = inventory.get_equipment(hand.equipment()) {
-                (held.broken, held.use_duration, held.quick_charge) = stack_state(stack);
+                (
+                    held.broken,
+                    held.use_duration,
+                    held.animation,
+                    held.quick_charge,
+                ) = stack_state(stack);
             }
         }
     }
+    let held_swing = [
+        crate::session::InteractionHand::Main,
+        crate::session::InteractionHand::Off,
+    ]
+    .map(|hand| interaction::hand_animation(bot, hand, true));
+    *crate::client::tracking::local_swing().lock().unwrap() = held_swing;
     let pose = bot.component::<Pose>().ok().map(|p| *p).unwrap_or_default();
     let local_sleeping_pos = bot
         .component::<metadata::SleepingPos>()
@@ -2051,6 +1986,7 @@ fn tick_local_anim(
     let mut anims = anim_states().lock().unwrap();
     let anim = anims.entry(LOCAL_ANIM_ID).or_default();
     anim.set_swing_effect(swing_effect);
+    anim.follow_held_swing(held_swing);
     anim.tick(input);
     if let Some(boat_yaw) = boat_yaw {
         anim.turn_in_boat(boat_yaw);
@@ -2155,13 +2091,14 @@ pub(crate) fn swing_local_player(
     started
 }
 
-fn stack_state(stack: &ItemStack) -> (bool, i32, u8) {
+fn stack_state(stack: &ItemStack) -> (bool, i32, Option<crate::renderer::anim::UseAnimation>, u8) {
     let ItemStack::Present(data) = stack else {
-        return (false, 0, 0);
+        return (false, 0, None, 0);
     };
     (
         crate::play::elytra::next_damage_will_break(stack),
         interaction::use_duration(data),
+        Some(crate::renderer::anim::stack_use_animation(data)),
         crate::items::kinetic::quick_charge(data),
     )
 }
@@ -2171,19 +2108,24 @@ pub(crate) fn held_item(stack: &ItemStack) -> renderer::HeldItem {
     let ItemStack::Present(data) = stack else {
         return renderer::HeldItem::default();
     };
-    let id = data.kind.to_str().trim_start_matches("minecraft:");
+    let id = crate::util::identifier::item_path(data.kind);
     let (has_lodestone, lodestone) = crate::items::dispatch::lodestone_of(data);
-    let (broken, use_duration, quick_charge) = stack_state(stack);
+    let (broken, use_duration, animation, quick_charge) = stack_state(stack);
     renderer::HeldItem {
         broken,
         use_duration,
+        animation,
         quick_charge,
         trim: crate::items::dispatch::trim_of(data),
         block_state: crate::items::dispatch::block_state_of(data),
+        dye: crate::items::dispatch::dye_of(data),
+        custom: crate::items::dispatch::CustomData::of(data),
+        painting: crate::items::dispatch::painting_of(data),
         has_lodestone,
         lodestone,
         tint: potion_contents(data).map(|c| c.color()),
         id,
+        model: crate::items::model_override(data),
         charged: data
             .get_component::<comp::ChargedProjectiles>()
             .is_some_and(|c| !c.items.is_empty()),
@@ -2218,7 +2160,7 @@ pub(crate) fn item_id(stack: &ItemStack) -> Option<&'static str> {
     let ItemStack::Present(data) = stack else {
         return None;
     };
-    Some(data.kind.to_str().trim_start_matches("minecraft:"))
+    Some(crate::util::identifier::item_path(data.kind))
 }
 
 fn health_display(
@@ -2301,10 +2243,26 @@ fn inside_nether_portal(
     })
 }
 
+pub(crate) fn local_pose(
+    azalea_pose: azalea::entity::Pose,
+    sleeping: bool,
+    fall_flying: bool,
+) -> azalea::entity::Pose {
+    use azalea::entity::Pose;
+    if sleeping {
+        Pose::Sleeping
+    } else if fall_flying {
+        Pose::FallFlying
+    } else {
+        azalea_pose
+    }
+}
+
 fn player_body(
     player: &impl Components,
     pose: azalea::entity::Pose,
     scale: f32,
+    in_water: bool,
     spectator: bool,
     team_sees: impl FnOnce() -> bool,
     team_color: impl FnOnce() -> Option<u32>,
@@ -2322,6 +2280,8 @@ fn player_body(
         invisible,
         team_sees: invisible && team_sees(),
         on_fire: flag::<metadata::OnFire>(player) && !spectator,
+        spectator,
+        in_water,
         scale,
         bounding_box: [d.width, d.height],
         eye_height: d.eye_height,
@@ -2383,20 +2343,7 @@ fn publish_passenger(bot: &Client) {
     let want = crate::client::tracking::local_vehicle_id().map(|_| Passenger {
         vehicle_can_sprint: crate::play::riding::vehicle_can_sprint(),
     });
-    let have = bot.component::<Passenger>().ok().map(|p| *p);
-    if have == want {
-        return;
-    }
-    let mut ecs = bot.ecs.write();
-    let mut player = ecs.entity_mut(bot.entity);
-    match want {
-        Some(p) => {
-            player.insert(p);
-        }
-        None => {
-            player.remove::<Passenger>();
-        }
-    }
+    interaction::publish_component(bot, want);
 }
 
 fn publish_controlled_camera(bot: &Client) {
@@ -2417,23 +2364,11 @@ fn publish_controlled_camera(bot: &Client) {
 }
 
 fn apply_movement(bot: &Client, flags: u8, auto_jump_enabled: bool) {
-    let fwd = flags & 1 != 0;
-    let back = flags & 2 != 0;
-    let left = flags & 4 != 0;
-    let right = flags & 8 != 0;
-    let jump = flags & 16 != 0;
+    let jump = flags & crate::session::MOVE_JUMP != 0;
     let sneak = flags & crate::session::MOVE_SNEAK != 0;
-    let sprint = flags & 32 != 0;
     publish_passenger(bot);
     publish_controlled_camera(bot);
-    crate::play::riding::set_keys(crate::play::riding::Keys {
-        left,
-        right,
-        up: fwd,
-        down: back,
-        jump,
-        sprint,
-    });
+    crate::play::riding::set_keys(crate::play::riding::Keys::of(flags));
 
     let flying = bot
         .component::<azalea::entity::PlayerAbilities>()
@@ -2441,6 +2376,13 @@ fn apply_movement(bot: &Client, flags: u8, auto_jump_enabled: bool) {
 
     if let Err(e) = bot.set_crouching(sneak && !flying) {
         note_movement_write("the sneak flag", e);
+    }
+
+    let sprint_key = flags & crate::session::MOVE_SPRINT != 0;
+    if let Err(e) = bot.query_self::<&mut azalea::physics::client_movement::ClientMovementState, _>(
+        |mut state| state.sprint_key_down = sprint_key,
+    ) {
+        note_movement_write("the sprint key", e);
     }
 
     match crate::modules::sent::walk_of(flags) {

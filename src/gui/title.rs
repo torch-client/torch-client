@@ -200,6 +200,17 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         }
     }
 
+    #[cfg(feature = "mobile_ui")]
+    {
+        #[cfg(feature = "tutorial")]
+        let tutorial = crate::gui::tutorial::running();
+        #[cfg(not(feature = "tutorial"))]
+        let tutorial = false;
+        if !tutorial && state.nav.is_none() && crate::gui::touchchoice::owed() {
+            state.nav = Some(Screen::TouchChoice);
+        }
+    }
+
     #[cfg(all(feature = "update_checker", not(target_arch = "wasm32")))]
     {
         #[cfg(feature = "tutorial")]

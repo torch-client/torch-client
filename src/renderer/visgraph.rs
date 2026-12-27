@@ -32,16 +32,6 @@ impl VisibilitySet {
         self.0 & Self::bit(a, b) != 0
     }
 
-    #[allow(
-        dead_code,
-        reason = "the camera's own section takes this branch once occlusion walks from inside it"
-    )]
-    pub fn any_to(self, to: Direction) -> bool {
-        Direction::ALL
-            .iter()
-            .any(|&from| self.visible_between(from, to))
-    }
-
     fn add(&mut self, faces: Faces) {
         for a in Direction::ALL.into_iter().filter(|&d| faces.contains(d)) {
             for b in Direction::ALL.into_iter().filter(|&d| faces.contains(d)) {

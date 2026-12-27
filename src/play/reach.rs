@@ -76,8 +76,7 @@ fn apply_pick_radius(
 ) {
     let expand = if hitboxes::enabled() {
         local.iter().next().map_or(0.0, |inv| {
-            let item = inv.held_item().kind();
-            hitboxes::expand_for_held(item.to_str().trim_start_matches("minecraft:"))
+            hitboxes::expand_for_held(crate::util::identifier::item_path(inv.held_item().kind()))
         })
     } else {
         0.0

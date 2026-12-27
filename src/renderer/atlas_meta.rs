@@ -110,13 +110,12 @@ pub struct AnimLayout {
     frame_w: u32,
     frame_h: u32,
     columns: u32,
-    pub(super) steps: Vec<(u32, u32)>,
-    #[cfg_attr(not(feature = "animated_textures"), allow(dead_code))]
-    pub(super) interpolate: bool,
+    pub(crate) steps: Vec<(u32, u32)>,
+    pub(crate) interpolate: bool,
 }
 
 impl AnimLayout {
-    pub(super) fn rect(&self, index: u32) -> FrameRect {
+    pub(crate) fn rect(&self, index: u32) -> FrameRect {
         FrameRect {
             x: index % self.columns * self.frame_w,
             y: index / self.columns * self.frame_h,

@@ -203,7 +203,7 @@ pub(super) fn snapshot(bot: &azalea::Client) -> Vec<Raw> {
                 tag.insert("DisabledSlots", NbtTag::Int(0));
                 tag.insert(
                     "NoBasePlate",
-                    flag(w.get::<ShowBasePlate>(seen.entity).is_some_and(|v| v.0)),
+                    flag(w.get::<ShowBasePlate>(seen.entity).is_some_and(|v| !v.0)),
                 );
                 if w.get::<ArmorStandMarker>(seen.entity).is_some_and(|v| v.0) {
                     tag.insert("Marker", flag(true));

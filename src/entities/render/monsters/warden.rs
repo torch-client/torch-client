@@ -18,7 +18,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "warden_bioluminescent",
             warden::bioluminescent_layer,
-            bioluminescent_texture,
+            |_| "entity/warden/warden_bioluminescent_layer".into(),
             warden::setup_anim,
         )
         .with_blend(Blend::Translucent),
@@ -28,7 +28,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "warden_pulsating_spots_1",
             warden::pulsating_spots_layer,
-            pulsating_spots_1_texture,
+            |_| "entity/warden/warden_pulsating_spots_1".into(),
             warden::setup_anim,
         )
         .with_blend(Blend::Translucent)
@@ -40,7 +40,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "warden_pulsating_spots_2",
             warden::pulsating_spots_layer,
-            pulsating_spots_2_texture,
+            |_| "entity/warden/warden_pulsating_spots_2".into(),
             warden::setup_anim,
         )
         .with_blend(Blend::Translucent)
@@ -64,7 +64,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "warden_heart",
             warden::heart_layer,
-            heart_texture,
+            |_| "entity/warden/warden_heart".into(),
             warden::setup_anim,
         )
         .with_blend(Blend::Translucent)
@@ -75,22 +75,6 @@ pub fn register(registry: &mut Registry) {
 
 fn texture(_st: &EntityState) -> TexturePath {
     "entity/warden/warden".into()
-}
-
-fn bioluminescent_texture(_st: &EntityState) -> TexturePath {
-    "entity/warden/warden_bioluminescent_layer".into()
-}
-
-fn pulsating_spots_1_texture(_st: &EntityState) -> TexturePath {
-    "entity/warden/warden_pulsating_spots_1".into()
-}
-
-fn pulsating_spots_2_texture(_st: &EntityState) -> TexturePath {
-    "entity/warden/warden_pulsating_spots_2".into()
-}
-
-fn heart_texture(_st: &EntityState) -> TexturePath {
-    "entity/warden/warden_heart".into()
 }
 
 fn spots_1_alpha(st: &EntityState) -> f32 {

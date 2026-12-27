@@ -4,38 +4,31 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::subset::Set;
+
 pub(crate) fn dir() -> PathBuf {
     crate::client::assets::root().join("sounds")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Set {
-    Full,
-    Small,
-}
+const SETS: [Set; 2] = [Set::Full, Set::Small];
 
-impl Set {
-    const ALL: [Set; 2] = [Set::Full, Set::Small];
-
-    fn suffix(self) -> &'static str {
-        match self {
-            Set::Full => "",
-            Set::Small => ".small",
-        }
+fn suffix(set: Set) -> &'static str {
+    match set {
+        Set::Full => "",
+        Set::Small => ".small",
     }
 }
 
 fn pack_path(index_id: &str, set: Set) -> PathBuf {
-    dir().join(format!("{index_id}{}.bin", set.suffix()))
+    dir().join(format!("{index_id}{}.bin", suffix(set)))
 }
 
 fn defs_path(index_id: &str, set: Set) -> PathBuf {
-    dir().join(format!("{index_id}{}.json", set.suffix()))
+    dir().join(format!("{index_id}{}.json", suffix(set)))
 }
 
 pub(crate) fn installed_set(index_id: &str) -> Option<Set> {
-    Set::ALL
-        .into_iter()
+    SETS.into_iter()
         .find(|&set| pack_path(index_id, set).is_file() && defs_path(index_id, set).is_file())
 }
 

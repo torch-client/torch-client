@@ -29,10 +29,12 @@ pub fn register(registry: &mut Registry) {
 
 #[cfg(test)]
 mod tests {
-    use azalea_registry::builtin::EntityKind;
+    use azalea_inventory::components::EquipmentSlot;
+    use azalea_registry::builtin::{EntityKind, ItemKind};
 
     use crate::entities::Geom;
     use crate::entities::registry::Registry;
+    use crate::entities::render::humanoid::armor::Look;
     use crate::entities::state::EntityState;
 
     fn model_geom(spec: &crate::entities::RenderSpec) -> Option<&crate::entities::ModelGeom> {
@@ -171,14 +173,15 @@ mod tests {
         }
 
         for material in [
-            "minecraft:copper_nautilus_armor",
-            "minecraft:iron_nautilus_armor",
-            "minecraft:golden_nautilus_armor",
-            "minecraft:diamond_nautilus_armor",
-            "minecraft:netherite_nautilus_armor",
+            ItemKind::CopperNautilusArmor,
+            ItemKind::IronNautilusArmor,
+            ItemKind::GoldenNautilusArmor,
+            ItemKind::DiamondNautilusArmor,
+            ItemKind::NetheriteNautilusArmor,
         ] {
             let mut st = EntityState::new(0, EntityKind::Nautilus);
-            st.extras.shared_mut().body_armor = Some(material);
+            st.extras.shared_mut().body_armor = Some(material.to_str());
+            st.extras.shared_mut().body_look = Look::of_item(material, EquipmentSlot::Body);
             st.extras.shared_mut().saddled = true;
             check(EntityKind::Nautilus, &st);
         }

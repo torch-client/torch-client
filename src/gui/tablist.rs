@@ -20,6 +20,7 @@ const SPECTATOR_ALPHA: f32 = 0x90 as f32 / 255.0;
 
 pub struct DefaultSkin {
     pub path: &'static str,
+    pub sheet: &'static str,
     pub face: &'static str,
     pub hat: &'static str,
 }
@@ -28,6 +29,7 @@ macro_rules! skin {
     ($path:literal) => {
         DefaultSkin {
             path: $path,
+            sheet: concat!("entity/player/", $path),
             face: concat!("player_face/", $path),
             hat: concat!("player_hat/", $path),
         }
@@ -110,20 +112,22 @@ pub fn draw(
     let panel_x0 = mid - half(max_line_width) - 1.0;
     let panel_w = half(max_line_width) * 2.0 + 2.0;
 
-    if !header_lines.is_empty() {
+    let text_block = |p: &mut Painter, lines: &[Vec<Span>], mut y: f32| {
         p.fill(
             panel_x0,
-            yyo - 1.0,
+            y - 1.0,
             panel_w,
-            header_lines.len() as f32 * LINE + 1.0,
+            lines.len() as f32 * LINE + 1.0,
             PANEL,
         );
-        for line in &header_lines {
-            let x = mid - half(width_of(line));
-            p.text(line, x, yyo, true);
-            yyo += LINE;
+        for line in lines {
+            p.text(line, mid - half(width_of(line)), y, true);
+            y += LINE;
         }
-        yyo += 1.0;
+        y
+    };
+    if !header_lines.is_empty() {
+        yyo = text_block(p, &header_lines, yyo) + 1.0;
     }
 
     p.fill(
@@ -158,19 +162,7 @@ pub fn draw(
     }
 
     if !footer_lines.is_empty() {
-        yyo += rows_per_col as f32 * LINE + 1.0;
-        p.fill(
-            panel_x0,
-            yyo - 1.0,
-            panel_w,
-            footer_lines.len() as f32 * LINE + 1.0,
-            PANEL,
-        );
-        for line in &footer_lines {
-            let x = mid - half(width_of(line));
-            p.text(line, x, yyo, true);
-            yyo += LINE;
-        }
+        text_block(p, &footer_lines, yyo + rows_per_col as f32 * LINE + 1.0);
     }
 }
 

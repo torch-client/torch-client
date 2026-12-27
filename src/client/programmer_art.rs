@@ -52,13 +52,9 @@ pub(crate) fn start() {
 
 async fn download() -> Result<(), Failure> {
     let index = language::fetch_index().await?;
-    let hash = index["objects"][OBJECT]["hash"]
-        .as_str()
-        .filter(|h| h.len() >= 2)
+    let (hash, _) = assets::index_object(&index, OBJECT)
         .ok_or_else(|| Failure::plain("The asset index lists no Programmer Art"))?;
-    let bytes = assets::get_object(hash, &|| false)
-        .await?
-        .ok_or_else(|| Failure::plain("The download was interrupted"))?;
+    let bytes = assets::get_whole_object(&hash).await?;
     crate::resourcepacks::install(FILE, &bytes)
         .map_err(|e| Failure::new("Could not save Programmer Art", e))
 }

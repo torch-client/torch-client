@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::gui::atlas::{PACK_ICON_SLOTS, SERVER_ICON_PX, SERVER_ICON_SLOTS};
+use crate::gui::painter::Painter;
 use crate::text::{Span, Style};
 
 pub const MOTD_COLOR: u32 = 0x80_8080;
@@ -56,23 +57,6 @@ impl PingInfo {
             _ => 1,
         }
     }
-}
-
-pub(crate) struct Status {
-    pub motd: Vec<Span>,
-    pub online: i32,
-    pub max: i32,
-    pub version: String,
-    pub protocol: i32,
-    pub latency_ms: u32,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(
-            dead_code,
-            reason = "`--ping` is the only reader, and the web build has no command line"
-        )
-    )]
-    pub sample: Vec<String>,
 }
 
 crate::util::global!(fn table() -> Mutex<HashMap<String, PingState>>);
@@ -194,6 +178,14 @@ pub fn ensure_icon(key: &str, pixels: &IconPixels) -> Option<usize> {
     None
 }
 
+pub fn draw_icon(p: &mut Painter, slot: Option<usize>, fallback: &str, x: f32, y: f32) {
+    let region = slot.and_then(|slot| p.atlas.server_icon(slot));
+    match region {
+        Some(region) => p.region(region, x, y, 32.0, 32.0),
+        None => p.sprite(fallback, x, y, 32.0, 32.0),
+    }
+}
+
 pub fn take_pending_icons() -> Vec<(usize, IconPixels)> {
     std::mem::take(&mut icons().lock().unwrap().pending)
 }
@@ -218,15 +210,7 @@ async fn ping_once(address: &str) -> PingState {
         Ok(status) => {
             #[cfg(feature = "multiversion")]
             crate::protocol::remember(address, status.protocol);
-            PingState::Ok(Box::new(PingInfo {
-                motd: status.motd,
-                online: status.online,
-                max: status.max,
-                version: status.version,
-                protocol: status.protocol,
-                latency_ms: status.latency_ms,
-                players: status.sample.into(),
-            }))
+            PingState::Ok(Box::new(status))
         }
         Err(failure) => PingState::Failed(failure),
     }
@@ -257,7 +241,7 @@ impl std::fmt::Display for Failure {
     }
 }
 
-pub(crate) async fn status_once(address: &str, icon: bool) -> Result<Status, Failure> {
+pub(crate) async fn status_once(address: &str, icon: bool) -> Result<PingInfo, Failure> {
     let started = Instant::now();
     let dial = crate::platform::address::normalize(address);
 
@@ -281,7 +265,7 @@ pub(crate) async fn status_once(address: &str, icon: bool) -> Result<Status, Fai
                 if icon && let Some(pixels) = status.icon {
                     note_icon(address, IconPixels::new(pixels));
                 }
-                Ok(Status {
+                Ok(PingInfo {
                     motd: status
                         .lines
                         .iter()
@@ -298,7 +282,7 @@ pub(crate) async fn status_once(address: &str, icon: bool) -> Result<Status, Fai
                     version: status.version,
                     protocol: status.protocol,
                     latency_ms: elapsed_ms(started),
-                    sample: Vec::new(),
+                    players: Vec::new().into(),
                 })
             }
             Ok(Err(e)) => Err(Failure::other(e.to_string())),
@@ -323,11 +307,11 @@ fn from_vanilla(
     status: azalea_protocol::packets::status::c_status_response::ClientboundStatusResponse,
     icon: bool,
     started: Instant,
-) -> Status {
+) -> PingInfo {
     if icon && let Some(pixels) = status.favicon.as_deref().and_then(decode_favicon) {
         note_icon(address, pixels);
     }
-    Status {
+    PingInfo {
         motd: crate::client::chat_text::to_spans_styled(
             &status.description,
             Style::colored(MOTD_COLOR),
@@ -337,7 +321,7 @@ fn from_vanilla(
         version: status.version.name,
         protocol: status.version.protocol,
         latency_ms: elapsed_ms(started),
-        sample: status
+        players: status
             .players
             .sample
             .into_iter()

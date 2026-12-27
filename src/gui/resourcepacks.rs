@@ -3,29 +3,25 @@ use std::sync::Arc;
 #[cfg(feature = "asset_download")]
 use crate::client::programmer_art::{self, Fetch};
 use crate::gui::dialog::CONFIRM_BUTTON_WIDTH;
-use crate::gui::packdrop::{self, Drops, GRAY, LAYOUT, Search};
+use crate::gui::packdrop::{self, Drops};
+use crate::gui::packlist::{
+    self, Action, BAR_ROW_W, HEADER_H, HOVER_FILL, ICON, LAYOUT, LIST_GAP, LIST_W, PADDING, ROW_H,
+    ROW_W, Search, TEXT_W, control, header,
+};
 use crate::gui::painter::Painter;
-use crate::gui::ping::IconPixels;
+use crate::gui::ping::{self, IconPixels};
 use crate::gui::tooltip::translate;
 use crate::gui::widgets::{Button, FOOTER_GAP, TextBox, WIDGET_HEIGHT};
 use crate::gui::{GuiState, Screen, ScreenCtx, confirmlink, focus};
 use crate::platform::packfs;
 use crate::resourcepacks::{self, Compat, Info, ServerPack};
 use crate::session::SharedMutex;
-use crate::text::{Span, Style};
+use crate::text::Span;
 
-use super::options::{SCROLLBAR_GAP, SCROLLBAR_W, draw_scrollbar, row_visible, scroll_masked};
+use super::options::{SCROLLBAR_W, draw_scrollbar, row_visible, scroll_masked};
 
 mod tr {
-    use crate::gui::tooltip::label;
-
-    macro_rules! keys {
-        ($($name:ident = $key:literal),* $(,)?) => {
-            $(pub fn $name() -> &'static str { label!($key) })*
-        };
-    }
-
-    keys! {
+    crate::gui::tooltip::keys! {
         title = "resourcePack.title",
         available = "pack.available.title",
         selected = "pack.selected.title",
@@ -47,22 +43,8 @@ const SAVE_TOOLTIP: crate::lang::Key = crate::lang::Key::of("gui.resource_packs.
 const SAVED_TOOLTIP: crate::lang::Key = crate::lang::Key::of("gui.resource_packs.saved_tooltip");
 const SAVE_W: f32 = 34.0;
 
-pub(in crate::gui) const LIST_W: f32 = 200.0;
-pub(in crate::gui) const LIST_GAP: f32 = 15.0;
-pub(in crate::gui) const ROW_H: f32 = 36.0;
-pub(in crate::gui) const HEADER_H: f32 = 13.0;
-pub(in crate::gui) const ROW_W: f32 = LIST_W - 4.0;
-pub(in crate::gui) const PADDING: f32 = 2.0;
-pub(in crate::gui) const ICON: f32 = 32.0;
-pub(in crate::gui) const TEXT_W: f32 = 157.0;
-pub(in crate::gui) const BAR_ROW_W: f32 = LIST_W - SCROLLBAR_W - SCROLLBAR_GAP;
-
 const INCOMPATIBLE_FILL: u32 = 0xFF77_0000;
-const HOVER_FILL: u32 = 0xA090_9090;
 pub(in crate::gui) const DESCRIPTION: u32 = 0x80_8080;
-const OUTLINE_FOCUSED: u32 = 0xFFFF_FFFF;
-const OUTLINE: u32 = 0xFF80_8080;
-const OUTLINE_INSIDE: u32 = 0xFF00_0000;
 
 pub(in crate::gui) fn icon_key(name: &str) -> String {
     format!("\u{0}resourcepack/{name}")
@@ -85,16 +67,7 @@ struct ServerRow {
 
 impl ServerRow {
     fn new(pack: Arc<ServerPack>) -> ServerRow {
-        let mut description = pack.info.description.clone();
-        for span in &mut description {
-            if span.style.color == Style::default().color {
-                span.style.color = GRAY;
-            }
-        }
-        description.push(Span::colored(
-            format!(" ({})", translate("pack.source.server", &[])),
-            GRAY,
-        ));
+        let description = packlist::decorate(pack.info.description.clone(), "pack.source.server");
         let text: String = description.iter().map(|s| s.text.as_str()).collect();
         let haystack = format!(
             "server/{}\n{}\n{text}",
@@ -119,13 +92,6 @@ enum Entry {
     #[cfg(feature = "asset_download")]
     ProgrammerArt,
     Default,
-}
-
-enum Action {
-    Select(usize),
-    Unselect(usize),
-    Up(usize),
-    Down(usize),
 }
 
 #[derive(Default)]
@@ -431,18 +397,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &Sha
             let is_cursor = packs.cursor[side] == Some(entry);
             if is_cursor {
                 let w = row_w - if scrolls { SCROLLBAR_W } else { 0.0 };
-                p.fill(
-                    row_x,
-                    y,
-                    w,
-                    ROW_H,
-                    if focused[side] {
-                        OUTLINE_FOCUSED
-                    } else {
-                        OUTLINE
-                    },
-                );
-                p.fill(row_x + 1.0, y + 1.0, w - 2.0, ROW_H - 2.0, OUTLINE_INSIDE);
+                crate::gui::menu::selection(p, row_x, y, w, ROW_H, focused[side]);
             }
             let index = match entry {
                 Entry::Default => {
@@ -733,29 +688,8 @@ fn draw_incompatible(p: &mut Painter, packs: &mut State, ctx: &ScreenCtx) {
 }
 
 fn draw_icon(p: &mut Painter, key: &str, pixels: Option<&IconPixels>, x: f32, y: f32) {
-    let slot = pixels.and_then(|pixels| crate::gui::ping::ensure_icon(key, pixels));
-    match slot.and_then(|slot| p.atlas.server_icon(slot)) {
-        Some(region) => p.region(region, x, y, ICON, ICON),
-        None => p.sprite("unknown_pack", x, y, ICON, ICON),
-    }
-}
-
-pub(in crate::gui) fn header(p: &mut Painter, title: &str, left: f32, top: f32, list_w: f32) {
-    let spans = [Span {
-        text: title.to_owned(),
-        style: Style {
-            bold: true,
-            underline: true,
-            ..Style::colored(0xFF_FFFF)
-        },
-    }];
-    let w = p.atlas.font.width(&spans);
-    p.text(
-        &spans,
-        (left + (list_w - w) / 2.0).floor(),
-        top + (HEADER_H - crate::text::LINE_HEIGHT) / 2.0 + 1.0,
-        true,
-    );
+    let slot = pixels.and_then(|pixels| ping::ensure_icon(key, pixels));
+    ping::draw_icon(p, slot, "unknown_pack", x, y);
 }
 
 pub(in crate::gui) fn entry_text(
@@ -778,30 +712,7 @@ fn entry_text_widths(
     name_w: f32,
     description_w: f32,
 ) {
-    let x = cx + ICON + PADDING;
-    let name = p
-        .atlas
-        .font
-        .trim_to_width(&[Span::colored(name, 0xFF_FFFF)], name_w);
-    p.text(&name, x, cy + 1.0, true);
-    let lines = p.atlas.font.wrap(&grey(description), description_w);
-    for (i, line) in lines.iter().take(2).enumerate() {
-        p.text(
-            line,
-            x,
-            cy + 12.0 + i as f32 * crate::text::LINE_HEIGHT,
-            true,
-        );
-    }
-}
-
-fn control(p: &mut Painter, name: &str, highlighted: bool, x: f32, y: f32) {
-    let sprite = if highlighted {
-        format!("transferable_list/{name}_highlighted")
-    } else {
-        format!("transferable_list/{name}")
-    };
-    p.sprite(&sprite, x, y, ICON, ICON);
+    packlist::entry_text(p, name, &grey(description), cx, cy, name_w, description_w);
 }
 
 pub(in crate::gui) fn plain(text: &str) -> Vec<Span> {
@@ -810,10 +721,6 @@ pub(in crate::gui) fn plain(text: &str) -> Vec<Span> {
 
 fn grey(spans: &[Span]) -> Vec<Span> {
     let mut spans = spans.to_vec();
-    for span in &mut spans {
-        if span.style.color == Style::default().color {
-            span.style.color = DESCRIPTION;
-        }
-    }
+    packlist::tint_default(&mut spans, DESCRIPTION);
     spans
 }

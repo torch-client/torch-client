@@ -30,6 +30,3 @@ pub fn submit_copy(pos: [i32; 3], copy: &MovingCopy, progress: f32, out: &mut Su
         );
     }
 }
-
-#[cfg(test)]
-pub(super) fn test_states(_out: &mut Vec<BeState>) {}

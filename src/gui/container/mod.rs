@@ -35,7 +35,7 @@ pub struct BeaconPick {
 pub struct TitleCache {
     pub container_id: i32,
     pub level: u32,
-    pub text: String,
+    pub text: Vec<crate::text::Span>,
 }
 
 impl Default for ContainerUi {
@@ -146,7 +146,7 @@ fn close_window(
     hovered
 }
 
-pub(in crate::gui) const LABEL_COLOR: u32 = 0x404040;
+pub(crate) const LABEL_COLOR: u32 = 0x404040;
 
 fn draw_labels(p: &mut Painter, snap: &Snapshot, left: f32, top: f32, img_h: f32, title_x: f32) {
     draw_title(p, &snap.container_title, left + title_x, top + 6.0);
@@ -178,17 +178,11 @@ fn draw_labels_centered(
 }
 
 fn draw_title(p: &mut Painter, title: &[crate::text::Span], x: f32, y: f32) {
-    let mut pen = x;
-    for span in title {
-        pen = p.text_plain(&span.text, pen, y, LABEL_COLOR, false);
-    }
+    p.text(title, x, y, false);
 }
 
 fn title_width(p: &Painter, title: &[crate::text::Span]) -> f32 {
-    title
-        .iter()
-        .map(|s| p.atlas.font.width_str(&s.text))
-        .sum::<f32>()
+    p.atlas.font.width(title)
 }
 
 fn inventory_label() -> &'static str {

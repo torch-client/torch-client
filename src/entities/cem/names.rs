@@ -244,15 +244,7 @@ const WOLF: Parts = &[
     ("leg4", "left_front_leg"),
 ];
 
-const WOLF_BABY: Parts = &[
-    ("body", "body"),
-    ("head", "head"),
-    ("tail", "tail"),
-    ("leg1", "right_hind_leg"),
-    ("leg2", "left_hind_leg"),
-    ("leg3", "right_front_leg"),
-    ("leg4", "left_front_leg"),
-];
+const WOLF_BABY: Parts = FOX;
 
 const FOX: Parts = &[
     ("head", "head"),
@@ -380,14 +372,7 @@ const TURTLE: Parts = &[
     ("leg4", "left_front_leg"),
 ];
 
-const TURTLE_BABY: Parts = &[
-    ("head", "head"),
-    ("body", "body"),
-    ("leg1", "right_hind_leg"),
-    ("leg2", "left_hind_leg"),
-    ("leg3", "right_front_leg"),
-    ("leg4", "left_front_leg"),
-];
+const TURTLE_BABY: Parts = QUADRUPED;
 
 const ARMADILLO: Parts = &[
     ("body", "body"),
@@ -723,14 +708,7 @@ const BREEZE: Parts = &[
     ("wind_top", "wind_top"),
 ];
 
-const COPPER_GOLEM: Parts = &[
-    ("body", "body"),
-    ("head", "head"),
-    ("right_arm", "right_arm"),
-    ("left_arm", "left_arm"),
-    ("right_leg", "right_leg"),
-    ("left_leg", "left_leg"),
-];
+const COPPER_GOLEM: Parts = IRON_GOLEM;
 
 const DRAGON: Parts = &[
     ("head", "head"),

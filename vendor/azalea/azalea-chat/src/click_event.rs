@@ -2,18 +2,36 @@ use serde::Serialize;
 #[cfg(feature = "simdnbt")]
 use simdnbt::{
     DeserializeError,
-    owned::{Nbt, NbtCompound, NbtTag},
+    owned::{NbtCompound, NbtTag},
 };
 
 #[cfg(feature = "simdnbt")]
 use crate::get_in_compound;
 
 macro_rules! define_click_event_struct {
+    (@read $compound:ident, $field:ident) => {
+        get_in_compound(&$compound, stringify!($field))?
+    };
+    (@read $compound:ident, $field:ident, $default:expr) => {
+        if $compound.contains(stringify!($field)) {
+            get_in_compound(&$compound, stringify!($field))?
+        } else {
+            $default
+        }
+    };
+    (@write $compound:ident, $field:ident) => {
+        $compound.insert(stringify!($field), $field);
+    };
+    (@write $compound:ident, $field:ident, $default:expr) => {
+        if let Some(value) = $field {
+            $compound.insert(stringify!($field), value);
+        }
+    };
     (
         $(
             $action_name:ident : $action_variant:ident {
                 $(
-                    $(#[$meta:meta])* $field:ident : $type:ty
+                    $(#[$meta:meta])* $field:ident : $type:ty $(= $default:expr)?
                 ),*
                 $(,)?
             }
@@ -42,7 +60,7 @@ macro_rules! define_click_event_struct {
                         Self::$action_variant { $($field),* } => {
                             compound.insert("action", stringify!($action_name));
                             $(
-                                compound.insert(stringify!($field), $field);
+                                define_click_event_struct!(@write compound, $field $(, $default)?);
                             )*
                         }
                     )*
@@ -61,7 +79,9 @@ macro_rules! define_click_event_struct {
                     $(
                         stringify!($action_name) => Self::$action_variant {
                             $(
-                                $field: get_in_compound(&compound, stringify!($field))?
+                                $field: define_click_event_struct!(
+                                    @read compound, $field $(, $default)?
+                                )
                             ),*
                         },
                     )*
@@ -99,6 +119,7 @@ define_click_event_struct! {
     custom: Custom {
         id: String,
         #[cfg(feature = "simdnbt")]
-        payload: Nbt,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        payload: Option<NbtTag> = None,
     },
 }

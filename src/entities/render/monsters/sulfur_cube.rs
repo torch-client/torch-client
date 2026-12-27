@@ -3,8 +3,9 @@ use std::f32::consts::PI;
 use azalea_registry::builtin::EntityKind;
 use bevy::prelude::{Mat4, Transform, Vec3};
 
-use crate::entities::models::monsters::{slime, sulfur_cube};
+use crate::entities::models::monsters::sulfur_cube;
 use crate::entities::registry::Registry;
+use crate::entities::render::no_anim;
 use crate::entities::render::objects::blocks::{is_lit, swell_amount};
 use crate::entities::state::EntityState;
 use crate::entities::{
@@ -21,7 +22,7 @@ pub fn register(registry: &mut Registry) {
             "sulfur_cube",
             sulfur_cube::outer_layer,
             outer_texture,
-            slime::setup_anim,
+            no_anim,
         )
         .with_root(cube_root)
         .with_blend(Blend::Translucent)
@@ -33,7 +34,7 @@ pub fn register(registry: &mut Registry) {
             "sulfur_cube_small",
             sulfur_cube::small_outer_layer,
             small_outer_texture,
-            slime::setup_anim,
+            no_anim,
         )
         .with_root(cube_root)
         .with_blend(Blend::Translucent)
@@ -45,7 +46,7 @@ pub fn register(registry: &mut Registry) {
             "sulfur_cube_inner",
             sulfur_cube::inner_layer,
             inner_texture,
-            slime::setup_anim,
+            no_anim,
         )
         .with_root(cube_root)
         .with_blend(Blend::Translucent)
@@ -59,7 +60,7 @@ pub fn register(registry: &mut Registry) {
             "sulfur_cube_small_inner",
             sulfur_cube::small_inner_layer,
             small_inner_texture,
-            slime::setup_anim,
+            no_anim,
         )
         .with_root(cube_root)
         .with_blend(Blend::Translucent)

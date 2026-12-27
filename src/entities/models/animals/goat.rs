@@ -1,4 +1,4 @@
-use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 
 use super::quadruped;
@@ -115,31 +115,25 @@ pub fn baby_layer() -> LayerDef {
         [-2.0, -3.8126, -5.1548, 4.0, 4.0, 6.0],
         PartPose::offset_rotation(0.0, 15.5, -3.0, 0.4363, 0.0, 0.0),
     );
-    head.child(
+    head.part_mirror(
         "right_horn",
-        CubeList::new()
-            .tex_offs(24, 0)
-            .mirror()
-            .add_box(0.0, -4.5, 0.0, 1.0, 2.0, 1.0)
-            .mirror_if(false),
+        (24, 0),
+        [0.0, -4.5, 0.0, 1.0, 2.0, 1.0],
+        Grow::NONE,
         PartPose::offset_rotation(-1.5, -1.5, -1.0, -0.3926991, 0.0, 0.0),
     );
-    head.child(
+    head.part_mirror(
         "left_horn",
-        CubeList::new()
-            .tex_offs(24, 0)
-            .mirror()
-            .add_box(2.0, -4.5, 0.0, 1.0, 2.0, 1.0)
-            .mirror_if(false),
+        (24, 0),
+        [2.0, -4.5, 0.0, 1.0, 2.0, 1.0],
+        Grow::NONE,
         PartPose::offset_rotation(-1.5, -1.5, -1.0, -0.3926991, 0.0, 0.0),
     );
-    head.child(
+    head.part_mirror(
         "right_ear",
-        CubeList::new()
-            .tex_offs(0, 12)
-            .mirror()
-            .add_box(-2.0, -0.5, -0.5, 2.0, 1.0, 1.0)
-            .mirror_if(false),
+        (0, 12),
+        [-2.0, -0.5, -0.5, 2.0, 1.0, 1.0],
+        Grow::NONE,
         PartPose::offset_rotation(-1.7, -2.3126, 0.1452, 0.0, -0.5236, 0.0),
     );
     head.part(

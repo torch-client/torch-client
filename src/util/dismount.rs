@@ -49,7 +49,7 @@ impl Step {
     }
 
     fn is_facing_angle(self, y_angle: f32) -> bool {
-        let radians = y_angle * 0.017_453_292;
+        let radians = y_angle * crate::util::mth::DEG_TO_RAD;
         let dx = -radians.sin();
         let dz = radians.cos();
         self.x as f32 * dx + self.z as f32 * dz > 0.0

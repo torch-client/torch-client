@@ -510,6 +510,60 @@ fn na_row_c(label: &'static str, in_world: bool, real: String, color: u32) -> It
     }
 }
 
+fn fps_row(info: &HudInfo, d: &DebugInfo) -> Row {
+    row_c(
+        "FPS",
+        format!("{:.0}", info.fps),
+        frame_ms_color(d.frame_ms),
+    )
+}
+
+fn frame_row(d: &DebugInfo) -> Row {
+    row_c(
+        "Frame",
+        format!("{:.2} ms", d.frame_ms),
+        frame_ms_color(d.frame_ms),
+    )
+}
+
+fn world_row(mem: &MemoryUse, in_world: bool) -> Item<'static> {
+    na_row(
+        "World",
+        in_world,
+        format!("{} in {} chunks", Bytes(mem.world_bytes), mem.world_chunks),
+    )
+}
+
+fn light_row(mem: &MemoryUse, in_world: bool) -> Item<'static> {
+    na_row(
+        "Light",
+        in_world,
+        format!(
+            "{} in {} sections",
+            Bytes(mem.light_bytes),
+            mem.light_sections
+        ),
+    )
+}
+
+fn mesh_peak_row(prof: &ChunkProfiling, in_world: bool) -> Item<'static> {
+    na_row_c(
+        "Mesh peak",
+        in_world,
+        format!("{:.2} ms", prof.mesh_peak_ms),
+        worker_ms_color(prof.mesh_peak_ms),
+    )
+}
+
+fn upload_queue_row(prof: &ChunkProfiling, in_world: bool) -> Item<'static> {
+    na_row_c(
+        "Upload queue",
+        in_world,
+        format!("{}", prof.queue_depth),
+        count_color(prof.queue_depth as u64, 4, 16),
+    )
+}
+
 enum Item<'a> {
     Row(Row),
     Graph(&'a VecDeque<f32>),
@@ -738,18 +792,8 @@ fn performance_items<'a>(info: &'a HudInfo, d: &DebugInfo) -> Vec<Item<'a>> {
     let rt = &info.runtime;
     let (avg, p95, max) = frame_history_stats(&info.frame_history);
     vec![
-        row_c(
-            "FPS",
-            format!("{:.0}", info.fps),
-            frame_ms_color(d.frame_ms),
-        )
-        .into(),
-        row_c(
-            "Frame",
-            format!("{:.2} ms", d.frame_ms),
-            frame_ms_color(d.frame_ms),
-        )
-        .into(),
+        fps_row(info, d).into(),
+        frame_row(d).into(),
         row(
             "CPU",
             if cfg!(target_arch = "wasm32") {
@@ -813,11 +857,7 @@ fn world_items(info: &HudInfo, d: &DebugInfo) -> Vec<Item<'static>> {
             format!("{} columns", pipe[Stat::MeshRequeued]),
             count_color(pipe[Stat::MeshRequeued], 1, 50),
         ),
-        na_row(
-            "World",
-            in_world,
-            format!("{} in {} chunks", Bytes(mem.world_bytes), mem.world_chunks),
-        ),
+        world_row(mem, in_world),
         na_row(
             "Terrain mesh",
             in_world,
@@ -835,15 +875,7 @@ fn world_items(info: &HudInfo, d: &DebugInfo) -> Vec<Item<'static>> {
                     ))
             ),
         ),
-        na_row(
-            "Light",
-            in_world,
-            format!(
-                "{} in {} sections",
-                Bytes(mem.light_bytes),
-                mem.light_sections
-            ),
-        ),
+        light_row(mem, in_world),
     ]
 }
 
@@ -885,18 +917,8 @@ fn workers_items(info: &HudInfo, d: &DebugInfo) -> Vec<Item<'static>> {
             format!("{:.2} ms", prof.mesh_avg_ms),
             worker_ms_color(prof.mesh_avg_ms),
         ),
-        na_row_c(
-            "Mesh peak",
-            in_world,
-            format!("{:.2} ms", prof.mesh_peak_ms),
-            worker_ms_color(prof.mesh_peak_ms),
-        ),
-        na_row_c(
-            "Upload queue",
-            in_world,
-            format!("{}", prof.queue_depth),
-            count_color(prof.queue_depth as u64, 4, 16),
-        ),
+        mesh_peak_row(prof, in_world),
+        upload_queue_row(prof, in_world),
         na_row("Poll avg", in_world, format!("{:.2} ms", prof.poll_avg_ms)),
         na_row(
             "Poll peak",
@@ -928,11 +950,7 @@ fn memory_items(info: &HudInfo, d: &DebugInfo) -> Vec<Item<'static>> {
         items.push(row("RSS", Bytes(rt.rss_bytes).to_string()).into());
     }
     items.extend([
-        na_row(
-            "World",
-            in_world,
-            format!("{} in {} chunks", Bytes(mem.world_bytes), mem.world_chunks),
-        ),
+        world_row(mem, in_world),
         na_row(
             "Terrain mesh",
             in_world,
@@ -968,15 +986,7 @@ fn memory_items(info: &HudInfo, d: &DebugInfo) -> Vec<Item<'static>> {
                     )
                 }),
         ),
-        na_row(
-            "Light",
-            in_world,
-            format!(
-                "{} in {} sections",
-                Bytes(mem.light_bytes),
-                mem.light_sections
-            ),
-        ),
+        light_row(mem, in_world),
         na_row(
             "Light engine",
             in_world,
@@ -1073,18 +1083,8 @@ fn overview_sections(info: &HudInfo, d: &DebugInfo) -> Vec<(&'static str, Vec<It
         + pipe[Stat::MeshPanics]
         + pipe[Stat::MeshGaveUp];
     let mut perf: Vec<Item<'static>> = vec![
-        row_c(
-            "FPS",
-            format!("{:.0}", info.fps),
-            frame_ms_color(d.frame_ms),
-        )
-        .into(),
-        row_c(
-            "Frame",
-            format!("{:.2} ms", d.frame_ms),
-            frame_ms_color(d.frame_ms),
-        )
-        .into(),
+        fps_row(info, d).into(),
+        frame_row(d).into(),
         row(
             "CPU",
             if cfg!(target_arch = "wasm32") || !crate::diag::CPU_METRICS {
@@ -1123,24 +1123,14 @@ fn overview_sections(info: &HudInfo, d: &DebugInfo) -> Vec<(&'static str, Vec<It
         (
             "WORKERS",
             vec![
-                na_row_c(
-                    "Upload queue",
-                    in_world,
-                    format!("{}", prof.queue_depth),
-                    count_color(prof.queue_depth as u64, 4, 16),
-                ),
-                na_row_c(
-                    "Mesh peak",
-                    in_world,
-                    format!("{:.2} ms", prof.mesh_peak_ms),
-                    worker_ms_color(prof.mesh_peak_ms),
-                ),
+                upload_queue_row(prof, in_world),
+                mesh_peak_row(prof, in_world),
             ],
         ),
     ]
 }
 
-pub fn draw_nametags(p: &mut Painter, _ctx: &ScreenCtx, tags: &[NameTag]) {
+pub fn draw_nametags(p: &mut Painter, tags: &[NameTag]) {
     let mut scratch = String::new();
     let mut armor_scratch = ArmorScratch::default();
     let empty_slot = crate::session::SlotStack::default();
@@ -1451,13 +1441,13 @@ fn draw_tag_armor(
 }
 
 fn white_run_width(p: &Painter, spans: &[crate::text::Span]) -> f32 {
-    spans.iter().map(|s| p.atlas.font.width_str(&s.text)).sum()
+    spans.iter().map(|s| p.atlas.font.width_plain(s)).sum()
 }
 
 fn white_run(p: &mut Painter, spans: &[crate::text::Span], x: f32, y: f32, shadow: bool) -> f32 {
     let mut pen = x;
     for span in spans {
-        pen = p.text_plain(&span.text, pen, y, 0xFF_FFFF, shadow);
+        pen = p.span_plain(span, pen, y, 0xFF_FFFF, shadow);
     }
     pen
 }

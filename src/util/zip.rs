@@ -1,5 +1,5 @@
 use std::io::Read;
-#[cfg(any(test, singleplayer, feature = "replay"))]
+#[cfg(any(test, feature = "replay", all(singleplayer, target_os = "android")))]
 use std::io::{Seek, SeekFrom};
 
 const EOCD_SIG: u32 = 0x0605_4b50;
@@ -173,7 +173,7 @@ pub fn data_start_in(file: &mut (impl Read + Seek), entry: &Entry) -> Result<u64
     Ok(start)
 }
 
-#[cfg(any(test, singleplayer, feature = "replay"))]
+#[cfg(any(test, feature = "replay", all(singleplayer, target_os = "android")))]
 pub fn entries_in(file: &mut (impl Read + Seek)) -> Result<Vec<Entry>, String> {
     let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     let mut tail = vec![0u8; tail_len(len)];
@@ -191,7 +191,7 @@ pub fn entries_in(file: &mut (impl Read + Seek)) -> Result<Vec<Entry>, String> {
     parse_central(&cd, end.count)
 }
 
-#[cfg(any(test, singleplayer, feature = "replay"))]
+#[cfg(any(test, feature = "replay", all(singleplayer, target_os = "android")))]
 pub fn read_in(file: &mut (impl Read + Seek), entry: &Entry) -> Result<Vec<u8>, String> {
     let mut head = [0u8; LOCAL_FIXED];
     file.seek(SeekFrom::Start(entry.offset))
@@ -292,8 +292,6 @@ impl<W: std::io::Write> Writer<W> {
         raw_len: u64,
         crc: u32,
     ) -> Result<(), String> {
-        use std::io::Write;
-
         let too_large = || "too large for a zip archive (over 4 GiB or 65,534 files)".to_owned();
         if self.count == 0xFFFE
             || raw_len > Self::MAX_32

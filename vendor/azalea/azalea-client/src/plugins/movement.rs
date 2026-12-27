@@ -17,11 +17,11 @@ use azalea_physics::{
     client_movement::{ClientMovementState, SprintDirection, WalkDirection},
     collision::{
         BorderSource, MovingBlocks,
-        entity_collisions::{AabbQuery, CollidableEntityQuery, update_last_bounding_box},
+        entity_collisions::{AabbQuery, CollidableEntityQuery, SameVehicle, update_last_bounding_box},
         world_collisions::PowderSnowCollision,
     },
     fluids::{is_eye_in_fluid, player_eye_height},
-    travel::{no_collision_with, travel},
+    travel::{no_collision_matching, travel},
 };
 use azalea_protocol::{
     common::movements::MoveFlags,
@@ -202,7 +202,7 @@ pub fn player_input(state: &ClientMovementState, jumping: Jumping) -> Serverboun
         right: dir.right(),
         jump: *jumping,
         shift: state.trying_to_crouch,
-        sprint: state.trying_to_sprint,
+        sprint: state.trying_to_sprint || state.sprint_key_down,
     }
 }
 
@@ -313,6 +313,7 @@ pub fn local_player_ai_step(
                 Option<&Passenger>,
                 Has<NotControlledCamera>,
                 Option<&MovingBlocks>,
+                Option<&SameVehicle>,
             ),
             &mut Physics,
             &mut Sprinting,
@@ -335,7 +336,16 @@ pub fn local_player_ai_step(
         hunger,
         last_sent_input,
         item_in_use,
-        (fall_flying, border, pose, active_effects, passenger, not_controlled_camera, moving),
+        (
+            fall_flying,
+            border,
+            pose,
+            active_effects,
+            passenger,
+            not_controlled_camera,
+            moving,
+            same_vehicle,
+        ),
         mut physics,
         mut sprinting,
         mut crouching,
@@ -356,6 +366,7 @@ pub fn local_player_ai_step(
             collidable_entity_query: &collidable_entity_query,
             border: BorderSource::at(border, position.x, position.z),
             moving,
+            same_vehicle,
         };
 
         let new_crouching = !abilities.flying
@@ -458,13 +469,53 @@ fn is_moving_slowly(crouching: &Crouching, pose: Option<Pose>, is_in_water: bool
     **crouching || (pose == Some(Pose::Swimming) && !is_in_water)
 }
 
-#[derive(Clone, Component, Copy, Debug, Default)]
-pub struct ServerSetLook;
+#[derive(Clone, Component, Copy, Debug, PartialEq)]
+pub struct ServerSetLook {
+    pub yaw: LookTurn,
+    pub pitch: LookTurn,
+}
+
+impl ServerSetLook {
+    pub fn then(self, next: Self) -> Self {
+        Self {
+            yaw: self.yaw.then(next.yaw),
+            pitch: self.pitch.then(next.pitch),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LookTurn {
+    To(f32),
+    By(f32),
+}
+
+impl LookTurn {
+    pub fn of(relative: bool, delta: f32, angle: f32) -> Self {
+        if relative { Self::By(delta) } else { Self::To(angle) }
+    }
+
+    pub fn apply(self, angle: f32) -> f32 {
+        match self {
+            Self::To(to) => to,
+            Self::By(by) => angle + by,
+        }
+    }
+
+    pub fn then(self, next: Self) -> Self {
+        match (self, next) {
+            (_, Self::To(_)) => next,
+            (Self::To(to), Self::By(by)) => Self::To(to + by),
+            (Self::By(first), Self::By(by)) => Self::By(first + by),
+        }
+    }
+}
 
 #[derive(Clone, Component, Copy, Debug, PartialEq)]
 pub struct ItemInUse {
     pub speed_multiplier: f32,
     pub can_sprint: bool,
+    pub offhand: bool,
 }
 
 #[derive(Clone, Component, Copy, Debug, Default)]
@@ -630,6 +681,7 @@ pub fn update_pose(
             Option<&metadata::FallFlying>,
             Option<&metadata::AutoSpinAttack>,
             Option<&MovingBlocks>,
+            Option<&SameVehicle>,
         ),
         With<HasClientLoaded>,
     >,
@@ -648,6 +700,7 @@ pub fn update_pose(
         fall_flying,
         auto_spin_attack,
         moving,
+        same_vehicle,
     ) in query.iter_mut()
     {
         let world = world_holder.shared.read();
@@ -660,13 +713,16 @@ pub fn update_pose(
             collidable_entity_query: &collidable_entity_query,
             border: BorderSource::at(border, position.x, position.z),
             moving,
+            same_vehicle,
         };
 
         if !can_player_fit_within_blocks_and_entities_when(&ctx, Pose::Swimming) {
             continue;
         }
 
-        let desired_pose = if **swimming {
+        let is_passenger = same_vehicle.is_some();
+
+        let desired_pose = if **swimming && !is_passenger {
             Pose::Swimming
         } else if fall_flying.is_some_and(|f| **f) {
             Pose::FallFlying
@@ -677,8 +733,6 @@ pub fn update_pose(
         } else {
             Pose::Standing
         };
-
-        let is_passenger = false;
 
         let new_pose = if game_mode == GameMode::Spectator
             || is_passenger
@@ -705,13 +759,17 @@ struct CanPlayerFitCtx<'world, 'state, 'a, 'b> {
     collidable_entity_query: &'a CollidableEntityQuery<'world, 'state>,
     border: Option<BorderSource<'a>>,
     moving: Option<&'a MovingBlocks>,
+    same_vehicle: Option<&'a SameVehicle>,
 }
 fn can_player_fit_within_blocks_and_entities_when(ctx: &CanPlayerFitCtx, pose: Pose) -> bool {
-    no_collision_with(
+    no_collision_matching(
         ctx.world,
         Some(ctx.entity),
         ctx.aabb_query,
-        ctx.collidable_entity_query,
+        &|entity| {
+            ctx.collidable_entity_query.get(entity).is_ok()
+                && !ctx.same_vehicle.is_some_and(|on| on.0.contains(&entity))
+        },
         ctx.border,
         &calculate_dimensions(EntityKind::Player, pose)
             .make_bounding_box(*ctx.position)

@@ -33,6 +33,7 @@ mod usage;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::image::Image;
@@ -41,7 +42,15 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 
+use crate::platform::time::Instant;
+
 pub(crate) const GPU_LABEL: &str = "shaderpack";
+
+static HAND_TAKEN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn hand_taken() -> bool {
+    HAND_TAKEN.load(Ordering::Acquire)
+}
 
 static CURRENT_GENERATION: AtomicU32 = AtomicU32::new(0);
 
@@ -68,6 +77,25 @@ fn labelled_generation(message: &str) -> Option<u32> {
 static GPU_FAILED: AtomicBool = AtomicBool::new(false);
 
 static GPU_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+static ERROR_RUN: Mutex<Option<(Instant, Instant)>> = Mutex::new(None);
+
+const ERROR_RUN_GAP: Duration = Duration::from_millis(250);
+
+const ERROR_RUN_MAX: Duration = Duration::from_secs(1);
+
+fn errors_persist() -> bool {
+    let now = Instant::now();
+    let Ok(mut run) = ERROR_RUN.lock() else {
+        return true;
+    };
+    let start = match *run {
+        Some((start, last)) if now.duration_since(last) <= ERROR_RUN_GAP => start,
+        _ => now,
+    };
+    *run = Some((start, now));
+    now.duration_since(start) > ERROR_RUN_MAX
+}
 
 fn install_error_handler(device: &RenderDevice) {
     device
@@ -98,6 +126,12 @@ fn install_error_handler(device: &RenderDevice) {
                     "OpenGL: skipped what the driver refused: {message}"
                 );
                 return;
+            }
+            if matches!(error, wgpu::Error::Validation { .. }) {
+                crate::log_warn_once!("render", "validation error: {message}");
+                if !errors_persist() {
+                    return;
+                }
             }
             crate::log_error!("render", "Handling wgpu errors as fatal by default");
             panic!("wgpu error: {message}\n");
@@ -251,7 +285,6 @@ impl Plugin for ShaderPackPlugin {
                 .after(bevy::pbr::prepare_lights),
         );
         render_app
-            .init_resource::<frame::HandTaken>()
             .add_systems(
                 ExtractSchedule,
                 (
@@ -272,9 +305,6 @@ impl Plugin for ShaderPackPlugin {
                     )
                         .chain()
                         .in_set(RenderSystems::PrepareAssets),
-                    frame::empty_hand_phases
-                        .after(RenderSystems::Queue)
-                        .before(RenderSystems::PhaseSort),
                     frame::prepare_uniforms
                         .in_set(RenderSystems::PrepareResources)
                         .before(crate::renderer::terrain_pool::cull::prepare_cull),

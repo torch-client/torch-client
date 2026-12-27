@@ -2,13 +2,13 @@ use std::sync::Mutex;
 
 use azalea::Client;
 use azalea::block::BlockTrait;
-use azalea::mining::MineBlockPos;
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::BlockPos;
 
-use self::shared::{STALL_TICKS, exposes_fluid, is_fluid, present, state_at};
+use self::shared::{STALL_TICKS, exposes_fluid, is_fluid, present, progressing, state_at};
+use super::chat_math::tell;
 use super::registry::{Id, auto_mine as setting, options};
-use super::{ButtonAction, Edge, Phase, Store, delay_ticks, roll, store};
+use super::{ButtonAction, Edge, Phase, Store, delay_ticks, roll, roll_range, store};
 use crate::session::{MineIntent, SharedMutex, SharedState};
 
 mod area;
@@ -19,6 +19,8 @@ mod pick;
 pub(in crate::modules) mod shared;
 
 pub use area::block_changed;
+#[cfg(feature = "mobile_ui")]
+pub use pick::active as picking_corners;
 pub use pick::gate as pick_gate;
 
 options! {
@@ -125,17 +127,12 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
+            if super::stop_if_incompatible(shared, Id::AutoMine, &super::ATTACK_HOLDERS) {
+                return false;
+            }
             *RUN.lock().unwrap() = None;
             area::stop_run(bot);
             one_block::release();
-            if s.enabled(Id::OreMiner) {
-                s.set_enabled(Id::OreMiner, false);
-                let mut st = shared.lock().unwrap();
-                super::chat_math::show_local(
-                    &mut st.session,
-                    crate::lang::tr!("auto_mine.switched_ore_miner_off"),
-                );
-            }
         }
         Phase::Running => {}
     }
@@ -171,7 +168,7 @@ fn low_health(bot: &Client, shared: &SharedMutex, s: &Store) -> bool {
         return false;
     }
     let label = super::registry::module(Id::AutoMine).label();
-    if !shared::low_health(shared, true, s.num(setting::HEALTH), label) {
+    if !shared::low_health(shared, s.num(setting::HEALTH), label) {
         return false;
     }
     *RUN.lock().unwrap() = None;
@@ -236,9 +233,7 @@ fn corridor(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>, s:
                 intent.turn = turn;
                 let on_target = hit.is_some_and(|h| h.block_pos == target);
                 attack = on_target && now >= arm_at;
-                let progressing =
-                    bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(target);
-                if progressing {
+                if progressing(bot, target) || crate::play::interaction::is_using_item() {
                     run.stage = Stage::Mine {
                         pos: target,
                         up,
@@ -356,13 +351,12 @@ fn choose(bot: &Client, run: &Run, now: i64, s: &Store) -> Result<Stage, Halt> {
         if exposes_fluid(bot, pos) {
             return Err(Halt::Hazard);
         }
-        let (lo, hi) = s.range(setting::TURN);
         return Ok(Stage::Mine {
             pos,
             up: jitter(JITTER_PITCH),
             arm_at: now + delay_ticks(s.range(setting::DELAY)),
             stall_at: now + STALL_TICKS,
-            turn: roll(lo, hi),
+            turn: roll_range(s.range(setting::TURN)),
         });
     }
     Ok(Stage::Walk)
@@ -408,10 +402,9 @@ fn clear(shared: &SharedMutex) {
 fn stop(shared: &SharedMutex, why: Halt) -> bool {
     *RUN.lock().unwrap() = None;
     store().set_enabled(Id::AutoMine, false);
-    let mut st = shared.lock().unwrap();
-    st.session.auto_mine = None;
-    super::chat_math::show_local(
-        &mut st.session,
+    clear(shared);
+    tell(
+        shared,
         match why {
             Halt::Done => crate::lang::tr!("auto_mine.end.done"),
             Halt::Unbreakable => crate::lang::tr!("auto_mine.end.unbreakable"),
@@ -429,7 +422,16 @@ pub fn look_step(s: &SharedState, yaw: f32, pitch: f32, dt: f32, d: (f32, f32)) 
     let Some(aim) = intent.aim else {
         return d;
     };
-    super::turn::look_toward(s, yaw, pitch, dt, d, aim, intent.turn)
+    super::turn::look_toward(
+        s,
+        yaw,
+        pitch,
+        dt,
+        d,
+        aim,
+        intent.turn,
+        super::turn::Shape::Eased,
+    )
 }
 
 #[cfg(test)]

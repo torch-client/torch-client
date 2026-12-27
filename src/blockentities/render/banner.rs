@@ -14,17 +14,17 @@ use crate::util::dye::linear_diffuse;
 pub fn register(registry: &mut BeRegistry) {
     registry.add(
         BlockEntityKind::Banner,
-        BeSpec::model("banner_body", body_key, body_layer, base_texture, no_anim)
+        BeSpec::model("banner_body", form_key, body_layer, base_texture, no_anim)
             .with_transform(transform),
     );
     registry.add(
         BlockEntityKind::Banner,
-        BeSpec::model("banner_cloth", flag_key, flag_layer, base_texture, wave)
+        BeSpec::model("banner_cloth", form_key, flag_layer, base_texture, wave)
             .with_transform(transform),
     );
     registry.add(
         BlockEntityKind::Banner,
-        BeSpec::model("banner_base", flag_key, flag_layer, mask_texture, wave)
+        BeSpec::model("banner_base", form_key, flag_layer, mask_texture, wave)
             .with_transform(transform)
             .with_tint(base_tint)
             .with_depth_bias(1),
@@ -51,11 +51,7 @@ fn form(st: &BeState) -> GeomKey {
     GeomKey::new().str(if standing(st) { "standing" } else { "wall" })
 }
 
-fn body_key(st: &BeState) -> Option<u64> {
-    Some(form(st).finish())
-}
-
-fn flag_key(st: &BeState) -> Option<u64> {
+fn form_key(st: &BeState) -> Option<u64> {
     Some(form(st).finish())
 }
 
@@ -184,15 +180,13 @@ mod tests {
         let wall = test_state("white_wall_banner", &[("facing", "north")]);
         assert!(standing(&ground));
         assert!(!standing(&wall));
-        assert_ne!(body_key(&ground), body_key(&wall));
-        assert_ne!(flag_key(&ground), flag_key(&wall));
+        assert_ne!(form_key(&ground), form_key(&wall));
     }
 
     #[test]
     fn an_unpatterned_banner_keys_no_pattern_layer() {
         let st = test_state("red_banner", &[("rotation", "8")]);
-        assert!(body_key(&st).is_some());
-        assert!(flag_key(&st).is_some());
+        assert!(form_key(&st).is_some());
         assert!(pattern_key::<0>(&st).is_none());
         assert!(pattern_key::<15>(&st).is_none());
         assert_eq!(base_tint(&st), linear_diffuse(14));

@@ -1,5 +1,5 @@
 use crate::entities::geom::{BakedModel, PartState};
-pub use crate::util::mth::DEG_TO_RAD;
+use crate::util::mth::DEG_TO_RAD;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
@@ -17,19 +17,18 @@ pub enum Interpolation {
 #[derive(Clone, Copy, Debug)]
 pub struct Keyframe {
     pub timestamp: f32,
-    pub pre: [f32; 3],
-    pub post: [f32; 3],
+    pub target: [f32; 3],
     pub interpolation: Interpolation,
 }
 
-impl Keyframe {
-    pub const fn new(timestamp: f32, target: [f32; 3], interpolation: Interpolation) -> Keyframe {
-        Keyframe {
-            timestamp,
-            pre: target,
-            post: target,
-            interpolation,
-        }
+pub const LINEAR: Interpolation = Interpolation::Linear;
+pub const CATMULL: Interpolation = Interpolation::CatmullRom;
+
+pub const fn k(timestamp: f32, target: [f32; 3], interpolation: Interpolation) -> Keyframe {
+    Keyframe {
+        timestamp,
+        target,
+        interpolation,
     }
 }
 
@@ -49,6 +48,30 @@ pub struct Channel {
     pub bone: &'static str,
     pub target: Target,
     pub keyframes: &'static [Keyframe],
+}
+
+pub const fn rot(bone: &'static str, keyframes: &'static [Keyframe]) -> Channel {
+    Channel {
+        bone,
+        target: Target::Rotation,
+        keyframes,
+    }
+}
+
+pub const fn pos(bone: &'static str, keyframes: &'static [Keyframe]) -> Channel {
+    Channel {
+        bone,
+        target: Target::Position,
+        keyframes,
+    }
+}
+
+pub const fn scale(bone: &'static str, keyframes: &'static [Keyframe]) -> Channel {
+    Channel {
+        bone,
+        target: Target::Scale,
+        keyframes,
+    }
 }
 
 pub struct AnimationDefinition {
@@ -103,8 +126,8 @@ fn sample_channel(channel: &Channel, seconds: f32, target_scale: f32) -> [f32; 3
 
     match frames[next].interpolation {
         Interpolation::Linear => {
-            let a = frames[prev].post;
-            let b = frames[next].pre;
+            let a = frames[prev].target;
+            let b = frames[next].target;
             [
                 (a[0] + (b[0] - a[0]) * alpha) * target_scale,
                 (a[1] + (b[1] - a[1]) * alpha) * target_scale,
@@ -112,10 +135,10 @@ fn sample_channel(channel: &Channel, seconds: f32, target_scale: f32) -> [f32; 3
             ]
         }
         Interpolation::CatmullRom => {
-            let p0 = frames[prev.saturating_sub(1)].post;
-            let p1 = frames[prev].post;
-            let p2 = frames[next].post;
-            let p3 = frames[(next + 1).min(frames.len() - 1)].post;
+            let p0 = frames[prev.saturating_sub(1)].target;
+            let p1 = frames[prev].target;
+            let p2 = frames[next].target;
+            let p3 = frames[(next + 1).min(frames.len() - 1)].target;
             [
                 catmullrom(alpha, p0[0], p1[0], p2[0], p3[0]) * target_scale,
                 catmullrom(alpha, p0[1], p1[1], p2[1], p3[1]) * target_scale,
@@ -227,21 +250,16 @@ mod tests {
     use super::*;
     use crate::entities::geom::{CubeList, LayerDef, MeshDef, PartPose, bake};
 
-    static FRAMES: &[Keyframe] = &[
-        Keyframe::new(0.0, [0.0, 0.0, 0.0], Interpolation::Linear),
-        Keyframe::new(1.0, [1.0, 2.0, 3.0], Interpolation::Linear),
-    ];
-
-    static CHANNELS: &[Channel] = &[Channel {
-        bone: "head",
-        target: Target::Rotation,
-        keyframes: FRAMES,
-    }];
-
     static ANIMATION: AnimationDefinition = AnimationDefinition {
         length_seconds: 1.0,
         looping: true,
-        channels: CHANNELS,
+        channels: &[rot(
+            "head",
+            &[
+                k(0.0, [0.0, 0.0, 0.0], LINEAR),
+                k(1.0, [1.0, 2.0, 3.0], LINEAR),
+            ],
+        )],
     };
 
     fn one_part_model() -> crate::entities::geom::BakedModel {

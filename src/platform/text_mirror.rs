@@ -4,6 +4,7 @@
 )]
 
 use super::keyboard::{Field, Kind, Nav, Typed};
+use crate::util::utf16::{char_to_units, units_to_char};
 
 const UNCLAIMED_PUMPS: u8 = 3;
 
@@ -423,21 +424,6 @@ fn parse_epoch(s: &str) -> Option<u32> {
 
 fn parse_units(s: &str) -> Option<usize> {
     s.parse::<i64>().ok().map(|u| u.max(0) as usize)
-}
-
-pub(crate) fn char_to_units(text: &str, chars: usize) -> usize {
-    text.chars().take(chars).map(char::len_utf16).sum()
-}
-
-pub(crate) fn units_to_char(text: &str, units: usize) -> usize {
-    let mut seen = 0;
-    for (i, c) in text.chars().enumerate() {
-        if seen >= units {
-            return i;
-        }
-        seen += c.len_utf16();
-    }
-    text.chars().count()
 }
 
 #[cfg(test)]

@@ -290,6 +290,7 @@ impl Runtime {
         {
             let mut g = self.ctx.game.lock().unwrap_or_else(PoisonError::into_inner);
             g.placed = false;
+            g.signed = false;
             g.clicks = 0;
             g.block_entities = None;
         }
@@ -488,6 +489,26 @@ impl Runtime {
     pub fn use_item(&mut self, bot: &Client) -> bool {
         self.refresh();
         self.with_bot(bot, |rt| rt.dispatch(api::USE, |_, _| Ok(()), |_, _| true))
+    }
+
+    pub fn sign_open(&mut self, r: &crate::session::SignEditRequest, bot: &Client) -> bool {
+        self.refresh();
+        self.with_bot(bot, |rt| {
+            rt.dispatch(
+                api::SIGNOPEN,
+                |lua, e| {
+                    let lines = lua.create_table()?;
+                    for (i, line) in r.face.replies.iter().enumerate() {
+                        lines.raw_set(i + 1, line.as_str())?;
+                    }
+                    lines.set_readonly(true);
+                    super::game::set_xyz(e, [r.pos.x, r.pos.y, r.pos.z])?;
+                    e.raw_set("front", r.front)?;
+                    e.raw_set("lines", lines)
+                },
+                |_, _| true,
+            )
+        })
     }
 
     fn dispatch(

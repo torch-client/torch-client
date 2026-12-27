@@ -9,10 +9,8 @@ use azalea_registry::{
     tags::blocks::{BUTTONS, PRESSURE_PLATES, TRAPDOORS},
 };
 
-use super::{PlaceContext, bool_str};
-use crate::blocks::facing::{
-    clockwise, counter_clockwise, from_name as direction_from_name, name as direction_name,
-};
+use super::{PlaceContext, bool_str, facing_of};
+use crate::blocks::facing::{clockwise, counter_clockwise, name as direction_name};
 
 const HORIZONTAL: [Direction; 4] = [
     Direction::North,
@@ -67,12 +65,6 @@ fn signal_source(state: BlockState) -> bool {
                 | BlockKind::Target
                 | BlockKind::TripwireHook
         )
-}
-
-fn facing_of(state: BlockState) -> Option<Direction> {
-    Box::<dyn BlockTrait>::from(state)
-        .get_property("facing")
-        .and_then(direction_from_name)
 }
 
 fn wire_connects_to(state: BlockState, direction: Option<Direction>) -> bool {

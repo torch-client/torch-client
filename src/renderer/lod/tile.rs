@@ -1,12 +1,15 @@
-use crate::singleplayer::locate::{Surface, TwSurfacePoint, TwSurfaceTile};
-use crate::util::biome_color;
+use std::collections::HashSet;
 
-const CELLS: i32 = 64;
-const SIDE: i32 = CELLS + 2;
-pub const POINTS: usize = (SIDE * SIDE) as usize;
-const BASE_STEP: i32 = 4;
-const MAX_LEVEL: u8 = 3;
-const SEA_LEVEL: i32 = 63;
+use crate::client::lod_cache::{self, Columns, Square};
+
+pub const SEED_CELLS: i32 = 32;
+pub const SEED_SIDE: i32 = SEED_CELLS + 2;
+const SEEN_CELLS: i32 = 64;
+const BASE_WIDTH: i32 = SEEN_CELLS * lod_cache::BASE_STEP;
+const MAX_LEVEL: u8 = lod_cache::LEVELS - 1;
+
+pub const PICKED_FOR: f64 = 64.0;
+const BUFFER: f64 = PICKED_FOR;
 
 const UP: usize = 1;
 const SIDES: [(usize, i32, i32); 4] = [(2, 0, -1), (3, 0, 1), (4, -1, 0), (5, 1, 0)];
@@ -19,28 +22,12 @@ pub struct TilePos {
 }
 
 impl TilePos {
-    fn step(self) -> i32 {
-        BASE_STEP << self.level
-    }
-
-    fn width(self) -> i32 {
-        CELLS * self.step()
+    pub fn width(self) -> i32 {
+        BASE_WIDTH << self.level
     }
 
     pub fn corner(self) -> (i32, i32) {
         (self.x * self.width(), self.z * self.width())
-    }
-
-    pub fn samples(self) -> TwSurfaceTile {
-        let step = self.step();
-        let (x, z) = self.corner();
-        let start = step / 2 / 4 * 4 - step;
-        TwSurfaceTile {
-            x: x + start,
-            z: z + start,
-            step: step as u32,
-            size: SIDE as u32,
-        }
     }
 
     pub fn distance(self, eye: (f64, f64)) -> f64 {
@@ -62,30 +49,88 @@ impl TilePos {
         let shift = coarse.level - fine.level;
         fine.x >> shift == coarse.x && fine.z >> shift == coarse.z
     }
+
+    fn chunks(self) -> i32 {
+        self.width() / 16
+    }
+
+    pub fn holds(self, cx: i32, cz: i32) -> bool {
+        let chunks = self.chunks();
+        cx.div_euclid(chunks) == self.x && cz.div_euclid(chunks) == self.z
+    }
+
+    pub fn any_seen(self, columns: &Columns) -> bool {
+        let chunks = self.chunks();
+        columns.any_in(self.x * chunks, self.z * chunks, chunks)
+    }
+
+    pub fn showing(cx: i32, cz: i32) -> impl Iterator<Item = TilePos> {
+        (0..=MAX_LEVEL).flat_map(move |level| {
+            let chunks = (BASE_WIDTH / 16) << level;
+            let span = move |c: i32| (c - 1).div_euclid(chunks)..=(c + 1).div_euclid(chunks);
+            span(cz).flat_map(move |z| span(cx).map(move |x| TilePos { level, x, z }))
+        })
+    }
 }
 
-pub fn select(eye: (f64, f64), radius: f64) -> Vec<TilePos> {
-    fn visit(pos: TilePos, eye: (f64, f64), radius: f64, out: &mut Vec<TilePos>) {
-        let distance = pos.distance(eye);
-        if distance > radius {
+pub fn select(
+    eye: (f64, f64),
+    radius: f64,
+    bands: [f64; MAX_LEVEL as usize],
+    before: &[TilePos],
+) -> Vec<TilePos> {
+    struct Visit<'a> {
+        eye: (f64, f64),
+        radius: f64,
+        bands: [f64; MAX_LEVEL as usize],
+        split: HashSet<TilePos>,
+        out: &'a mut Vec<TilePos>,
+    }
+    fn visit(pos: TilePos, v: &mut Visit) {
+        let distance = pos.distance(v.eye);
+        if distance > v.radius {
             return;
         }
-        if pos.level == 0 || distance >= f64::from(pos.width()) {
-            out.push(pos);
+        let buffer = if v.split.contains(&pos) { BUFFER } else { 0.0 };
+        if pos.level == 0 || distance >= v.bands[usize::from(pos.level) - 1] + buffer {
+            v.out.push(pos);
             return;
         }
         for i in 0..4 {
-            let child = TilePos {
-                level: pos.level - 1,
-                x: pos.x * 2 + (i & 1),
-                z: pos.z * 2 + (i >> 1),
-            };
-            visit(child, eye, radius, out);
+            visit(
+                TilePos {
+                    level: pos.level - 1,
+                    x: pos.x * 2 + (i & 1),
+                    z: pos.z * 2 + (i >> 1),
+                },
+                v,
+            );
         }
     }
-    let width = f64::from(CELLS * (BASE_STEP << MAX_LEVEL));
+    let mut split = HashSet::new();
+    for &tile in before {
+        let mut pos = tile;
+        while pos.level < MAX_LEVEL {
+            pos = TilePos {
+                level: pos.level + 1,
+                x: pos.x >> 1,
+                z: pos.z >> 1,
+            };
+            if !split.insert(pos) {
+                break;
+            }
+        }
+    }
+    let width = f64::from(BASE_WIDTH << MAX_LEVEL);
     let cell = |v: f64| (v / width).floor() as i32;
     let mut out = Vec::new();
+    let mut v = Visit {
+        eye,
+        radius,
+        bands,
+        split,
+        out: &mut out,
+    };
     for x in cell(eye.0 - radius)..=cell(eye.0 + radius) {
         for z in cell(eye.1 - radius)..=cell(eye.1 + radius) {
             visit(
@@ -94,134 +139,106 @@ pub fn select(eye: (f64, f64), radius: f64) -> Vec<TilePos> {
                     x,
                     z,
                 },
-                eye,
-                radius,
-                &mut out,
+                &mut v,
             );
         }
     }
     out
 }
 
-struct Look {
-    ground: [u8; 3],
-    water: [u8; 3],
-    leaves: [u8; 3],
-    trees: f32,
-    tree_height: i32,
-    snow_from: i32,
-}
-
-const GRASS: [u8; 3] = [149, 149, 149];
-const LEAVES: [u8; 3] = [148, 149, 148];
-const WATER: [u8; 3] = [178, 178, 178];
-const SAND: [u8; 3] = [219, 208, 164];
-const STONE: [u8; 3] = [126, 126, 126];
-const SNOW: [u8; 3] = [249, 254, 254];
-const ICE: [u8; 3] = [146, 184, 254];
-const GRAVEL: [u8; 3] = [133, 129, 128];
-const PODZOL: [u8; 3] = [95, 65, 24];
-const MYCELIUM: [u8; 3] = [112, 99, 102];
-const MUD: [u8; 3] = [61, 58, 61];
-const CALCITE: [u8; 3] = [225, 226, 222];
-const ORANGE_TERRACOTTA: [u8; 3] = [162, 84, 38];
-const CHERRY_LEAVES: [u8; 3] = [233, 177, 204];
-const PALE_LEAVES: [u8; 3] = [122, 127, 119];
-const EVERGREEN: [u8; 3] = [0x61, 0x99, 0x61];
-const BIRCH: [u8; 3] = [0x80, 0xA7, 0x55];
-
-fn tint(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
-    std::array::from_fn(|i| (u16::from(a[i]) * u16::from(b[i]) / 255) as u8)
-}
-
-fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t) as u8)
-}
-
-fn shade(c: [u8; 3], by: f32) -> [u8; 3] {
+#[cfg(seed_lod)]
+pub fn shade(c: [u8; 3], by: f32) -> [u8; 3] {
     c.map(|v| (f32::from(v) * by).min(255.0) as u8)
 }
 
-impl Look {
-    fn of(name: &str) -> Look {
-        let index = biome_color::biome_index(name).unwrap_or(u8::MAX);
-        let env = biome_color::env(index);
-        let tints = biome_color::absolute(index);
-        let grass = tint(GRASS, tints.grass);
-        let ground = match name {
-            "desert" | "beach" | "snowy_beach" => SAND,
-            "badlands" | "eroded_badlands" | "wooded_badlands" => ORANGE_TERRACOTTA,
-            "stony_shore" => STONE,
-            "stony_peaks" => CALCITE,
-            "windswept_gravelly_hills" => GRAVEL,
-            "old_growth_pine_taiga" | "old_growth_spruce_taiga" => PODZOL,
-            "mushroom_fields" => MYCELIUM,
-            "mangrove_swamp" => MUD,
-            _ => grass,
-        };
-        let leaves = match name {
-            "cherry_grove" => CHERRY_LEAVES,
-            "pale_garden" => PALE_LEAVES,
-            "birch_forest" | "old_growth_birch_forest" => tint(LEAVES, BIRCH),
-            "taiga"
-            | "snowy_taiga"
-            | "old_growth_pine_taiga"
-            | "old_growth_spruce_taiga"
-            | "grove"
-            | "windswept_hills"
-            | "windswept_forest" => tint(LEAVES, EVERGREEN),
-            _ => tint(LEAVES, tints.foliage),
-        };
-        let (trees, tree_height) = match name {
-            "dark_forest" => (0.85, 8),
-            "pale_garden" => (0.8, 8),
-            "mangrove_swamp" => (0.75, 8),
-            "jungle" | "bamboo_jungle" => (0.75, 13),
-            "old_growth_pine_taiga" | "old_growth_spruce_taiga" => (0.55, 15),
-            "old_growth_birch_forest" => (0.5, 10),
-            "forest" | "birch_forest" | "dappled_forest" => (0.5, 6),
-            "taiga" | "snowy_taiga" => (0.5, 8),
-            "grove" | "flower_forest" | "windswept_forest" => (0.3, 7),
-            "cherry_grove" | "swamp" | "wooded_badlands" => (0.25, 7),
-            "sparse_jungle" => (0.12, 8),
-            "savanna" | "savanna_plateau" | "windswept_savanna" => (0.06, 6),
-            "windswept_hills" => (0.04, 7),
-            "plains" | "sunflower_plains" | "snowy_plains" | "meadow" => (0.005, 6),
-            _ => (0.0, 0),
-        };
-        let snow_from = if !env.has_precipitation {
-            i32::MAX
-        } else if env.temperature < 0.15 {
-            i32::MIN
-        } else {
-            80 + ((env.temperature - 0.15) * 800.0) as i32
-        };
-        let water = if snow_from == i32::MIN {
-            ICE
-        } else {
-            tint(WATER, tints.water)
-        };
-        Look {
-            ground,
-            water,
-            leaves,
-            trees,
-            tree_height,
-            snow_from,
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    top: i32,
+    bottom: i32,
+    color: [u8; 3],
+    wall: [u8; 3],
+    light: u8,
+}
+
+impl Cell {
+    pub const NONE: Cell = Cell {
+        top: i32::MIN,
+        bottom: i32::MIN,
+        color: [0; 3],
+        wall: [0; 3],
+        light: 0,
+    };
+
+    #[cfg(seed_lod)]
+    pub fn seeded(top: i32, color: [u8; 3], wall: [u8; 3]) -> Cell {
+        Cell {
+            top,
+            bottom: top - 32,
+            color,
+            wall,
+            light: 0xF0,
         }
+    }
+
+    fn seen(square: Square) -> Cell {
+        if square.is_none() {
+            return Cell::NONE;
+        }
+        let (top, bottom) = (i32::from(square.top), i32::from(square.bottom));
+        Cell {
+            top,
+            bottom,
+            color: square.color,
+            wall: square.color,
+            light: square.light,
+        }
+    }
+
+    fn is_none(self) -> bool {
+        self.top == i32::MIN
+    }
+
+    fn level_with(self, other: Cell) -> bool {
+        (self.top, self.color, self.light) == (other.top, other.color, other.light)
     }
 }
 
-pub struct Looks(Vec<Look>);
+pub struct Ground {
+    cells: Vec<Cell>,
+    side: i32,
+}
 
-impl Looks {
-    pub fn read(surface: &Surface) -> Looks {
-        let names = (0..).map_while(|id| surface.biome(id));
-        Looks(
-            names
-                .map(|name| Look::of(name.strip_prefix("minecraft:").unwrap_or(&name)))
-                .collect(),
-        )
+impl Ground {
+    pub fn gather(pos: TilePos, columns: &Columns, seeded: Option<&[Cell]>) -> Ground {
+        if !pos.any_seen(columns) {
+            return Ground {
+                side: SEED_CELLS,
+                cells: seeded.map_or(Vec::new(), <[Cell]>::to_vec),
+            };
+        }
+        let mut cells = Vec::with_capacity(((SEEN_CELLS + 2) * (SEEN_CELLS + 2)) as usize);
+        for z in -1..=SEEN_CELLS {
+            for x in -1..=SEEN_CELLS {
+                let square =
+                    columns.square(pos.level, pos.x * SEEN_CELLS + x, pos.z * SEEN_CELLS + z);
+                cells.push(match (square, seeded) {
+                    (Some(square), _) => Cell::seen(square),
+                    (None, Some(seeded)) => {
+                        let (x, z) = (x.div_euclid(2) + 1, z.div_euclid(2) + 1);
+                        seeded[(z * SEED_SIDE + x) as usize]
+                    }
+                    (None, None) => Cell::NONE,
+                });
+            }
+        }
+        Ground {
+            cells,
+            side: SEEN_CELLS,
+        }
+    }
+
+    fn at(&self, x: i32, z: i32) -> Cell {
+        self.cells[((z + 1) * (self.side + 2) + x + 1) as usize]
     }
 }
 
@@ -234,131 +251,73 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    fn quad(&mut self, corners: [[f32; 3]; 4], color: [u8; 3], face: usize, shades: &[f32; 6]) {
+    fn quad(
+        &mut self,
+        corners: [[f32; 3]; 4],
+        color: [u8; 3],
+        light: u8,
+        face: usize,
+        shades: &[f32; 6],
+    ) {
         let base = self.positions.len() as u32;
-        let [r, g, b] = shade(color, shades[face]);
+        let [r, g, b] = color;
+        let shade = (shades[face] * 255.0).round() as u32;
         self.positions.extend(corners);
-        self.colors.extend([[r, g, b, 255]; 4]);
-        self.faces.extend([face as u32; 4]);
+        self.colors.extend([[r, g, b, light]; 4]);
+        self.faces.extend([face as u32 | shade << 8; 4]);
         self.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Default)]
-struct Cell {
-    top: i32,
-    color: [u8; 3],
-    wall: [u8; 3],
-}
-
-fn hash(seed: i64, x: i32, z: i32) -> u64 {
-    let mut h = seed as u64 ^ (u64::from(x as u32) << 32 | u64::from(z as u32));
-    h = h.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    h ^ (h >> 31)
-}
-
-fn cell(look: &Look, point: TwSurfacePoint, level: u8, roll: u64) -> Cell {
-    let height = i32::from(point.height);
-    if height < SEA_LEVEL {
-        return Cell {
-            top: SEA_LEVEL,
-            color: look.water,
-            wall: look.water,
-        };
-    }
-    let ground = if height >= look.snow_from {
-        SNOW
-    } else {
-        look.ground
-    };
-    let chance = (roll & 0xFFFF) as f32 / 65536.0;
-    let vary = (roll >> 16 & 0xFF) as f32 / 255.0;
-    if level < 2 {
-        if chance >= look.trees {
-            let wall = if ground == look.ground {
-                mix(ground, STONE, 0.35)
-            } else {
-                ground
-            };
-            return Cell {
-                top: height,
-                color: ground,
-                wall,
-            };
-        }
-        let leaves = shade(look.leaves, 0.85 + 0.25 * vary);
-        return Cell {
-            top: height + look.tree_height + (vary * 3.0) as i32,
-            color: leaves,
-            wall: leaves,
-        };
-    }
-    let cover = (look.trees * 1.3).min(1.0);
-    let color = shade(mix(ground, look.leaves, cover), 0.94 + 0.12 * vary * cover);
-    Cell {
-        top: height + (look.tree_height as f32 * cover * (0.6 + 0.4 * vary)) as i32,
-        color,
-        wall: color,
-    }
-}
-
-pub fn build(
-    points: &[TwSurfacePoint],
-    looks: &Looks,
-    seed: i64,
-    pos: TilePos,
-    shades: &[f32; 6],
-) -> Geometry {
-    let step = pos.step();
-    let cells: Vec<Cell> = points
-        .iter()
-        .enumerate()
-        .map(|(i, &point)| {
-            let (cx, cz) = (i as i32 % SIDE - 1, i as i32 / SIDE - 1);
-            let roll = hash(seed, pos.x * CELLS + cx, pos.z * CELLS + cz);
-            looks
-                .0
-                .get(usize::from(point.biome))
-                .map_or(Cell::default(), |look| cell(look, point, pos.level, roll))
-        })
-        .collect();
-    let at = |x: i32, z: i32| cells[((z + 1) * SIDE + x + 1) as usize];
-
+pub fn build(pos: TilePos, ground: &Ground, shades: &[f32; 6]) -> Geometry {
     let mut out = Geometry::default();
+    if ground.cells.is_empty() {
+        return out;
+    }
+    let side = ground.side;
+    let step = pos.width() / side;
     let block = |v: i32| (v * step) as f32;
-    for z in 0..CELLS {
+    for z in 0..side {
         let mut x = 0;
-        while x < CELLS {
-            let here = at(x, z);
+        while x < side {
+            let here = ground.at(x, z);
             let mut end = x + 1;
-            while end < CELLS && at(end, z) == here {
+            while end < side && ground.at(end, z).level_with(here) {
                 end += 1;
             }
-            let (west, east, north, south, y) = (
-                block(x),
-                block(end),
-                block(z),
-                block(z + 1),
-                here.top as f32,
-            );
-            let top = [
-                [west, y, north],
-                [west, y, south],
-                [east, y, south],
-                [east, y, north],
-            ];
-            out.quad(top, here.color, UP, shades);
+            if !here.is_none() {
+                let (west, east, north, south, y) = (
+                    block(x),
+                    block(end),
+                    block(z),
+                    block(z + 1),
+                    here.top as f32,
+                );
+                let top = [
+                    [west, y, north],
+                    [west, y, south],
+                    [east, y, south],
+                    [east, y, north],
+                ];
+                out.quad(top, here.color, here.light, UP, shades);
+            }
             x = end;
         }
-        for x in 0..CELLS {
-            let here = at(x, z);
+        for x in 0..side {
+            let here = ground.at(x, z);
+            if here.is_none() {
+                continue;
+            }
             for (face, dx, dz) in SIDES {
                 let (nx, nz) = (x + dx, z + dz);
-                let mut bottom = at(nx, nz).top;
-                if !(0..CELLS).contains(&nx) || !(0..CELLS).contains(&nz) {
-                    bottom = bottom.min(here.top) - step * 2;
+                let next = ground.at(nx, nz);
+                let mut bottom = if next.is_none() {
+                    here.bottom
+                } else {
+                    next.top
+                };
+                if !(0..side).contains(&nx) || !(0..side).contains(&nz) {
+                    bottom = bottom.min(here.top) - step * 2 - 8;
                 }
                 if bottom >= here.top {
                     continue;
@@ -372,7 +331,7 @@ pub fn build(
                     _ => ((east, south), (east, north)),
                 };
                 let corners = [[ax, high, az], [ax, low, az], [bx, low, bz], [bx, high, bz]];
-                out.quad(corners, here.wall, face, shades);
+                out.quad(corners, here.wall, here.light, face, shades);
             }
         }
     }
@@ -385,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_selection_covers_the_radius_once() {
-        let tiles = select((100.0, -37.0), 3072.0);
+        let tiles = select((100.0, -37.0), 3072.0, [384.0, 640.0, 1152.0], &[]);
         for (i, a) in tiles.iter().enumerate() {
             assert!(tiles[i + 1..].iter().all(|b| !a.overlaps(*b)), "{a:?}");
         }
@@ -399,6 +358,53 @@ mod tests {
     }
 
     #[test]
+    fn a_band_holds_nothing_coarser_than_its_level() {
+        let (eye, bands) = ((100.0, -37.0), [384.0, 640.0, 1152.0]);
+        for tile in select(eye, 3072.0, bands, &[]) {
+            if tile.level > 0 {
+                assert!(
+                    tile.distance(eye) >= bands[usize::from(tile.level) - 1],
+                    "{tile:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_tile_stays_split_inside_the_buffer() {
+        let pick =
+            |x: f64, before: &[TilePos]| select((x, 0.0), 3072.0, [384.0, 640.0, 1152.0], before);
+        let tile = TilePos {
+            level: 1,
+            x: 2,
+            z: 0,
+        };
+        assert!(pick(127.0, &[]).contains(&tile));
+        let near = pick(129.0, &[]);
+        assert!(!near.contains(&tile));
+        assert!(!pick(127.0, &near).contains(&tile));
+        assert!(pick(129.0 - BUFFER - 2.0, &near).contains(&tile));
+    }
+
+    #[test]
+    fn a_chunk_shows_in_its_own_tile_and_the_one_it_borders() {
+        let shown: Vec<TilePos> = TilePos::showing(8, 3).collect();
+        for x in [0, 1] {
+            assert!(shown.contains(&TilePos { level: 0, x, z: 0 }));
+        }
+        assert!(!shown.contains(&TilePos {
+            level: 0,
+            x: 2,
+            z: 0
+        }));
+        assert!(shown.contains(&TilePos {
+            level: 3,
+            x: 0,
+            z: 0
+        }));
+    }
+
+    #[test]
     fn quads_face_outwards() {
         let mut g = Geometry::default();
         g.quad(
@@ -409,6 +415,7 @@ mod tests {
                 [1.0, 1.0, 0.0],
             ],
             [9; 3],
+            0xF0,
             UP,
             &[1.0; 6],
         );

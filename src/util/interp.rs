@@ -1,17 +1,13 @@
 use azalea_core::position::Vec3;
 use azalea_protocol::packets::game::c_entity_position_sync::PositionPath;
 
-use crate::util::mth::{lerp, lerp_f64, rot_lerp, rot_lerp_f64};
+use crate::util::mth::{lerp, lerp_d, lerp_f64, rot_lerp, rot_lerp_f64};
 
 pub const DEFAULT_INTERPOLATION_STEPS: i32 = 3;
 
 const MIN_DELTA_SQR: f64 = 9.999999747378752E-6;
 
 const STEP_CAPACITY: usize = 8;
-
-fn lerp_d(t: f64, a: f64, b: f64) -> f64 {
-    a + t * (b - a)
-}
 
 fn same_position(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter().zip(b.iter()).all(|(x, y)| x.total_cmp(y).is_eq())
@@ -217,10 +213,6 @@ pub struct Interpolation {
 
 impl Interpolation {
     pub fn linear(steps: i32) -> Interpolation {
-        debug_assert!(
-            steps > 0,
-            "a zero-length handler is a snap; give the entity none"
-        );
         Interpolation {
             steps,
             data: PosRot::default(),
@@ -239,6 +231,12 @@ impl Interpolation {
             data: PosRot::default(),
             last: PosRot::default(),
             kind: Kind::Stepped(Stepped::new()),
+        }
+    }
+
+    pub fn set_interpolation_length(&mut self, steps: i32) {
+        if matches!(self.kind, Kind::Linear { .. }) {
+            self.steps = steps;
         }
     }
 
@@ -270,7 +268,7 @@ impl Interpolation {
         entity: Target<'_>,
         position: Option<&PositionPath>,
         rotation: Option<(f32, f32)>,
-    ) {
+    ) -> bool {
         let current = if self.has_active_interpolation() {
             self.data
         } else {
@@ -288,10 +286,23 @@ impl Interpolation {
         let (y_rot, x_rot) = rotation.unwrap_or((current.y_rot, current.x_rot));
         let end = path.end_position();
         let end = [end.x, end.y, end.z];
+        if self.steps == 0 {
+            let Target {
+                pos,
+                y_rot: y_field,
+                x_rot: x_field,
+            } = entity;
+            *pos = end;
+            set_y_rot(y_field, y_rot);
+            set_x_rot(x_field, x_rot);
+            self.cancel();
+            return true;
+        }
         if !self.has_active_interpolation() || !self.data.is(end, y_rot, x_rot) {
             self.start_interpolating(&entity, path, end, y_rot, x_rot);
             self.last = entity.stored();
         }
+        false
     }
 
     fn start_interpolating(
@@ -486,6 +497,28 @@ mod tests {
             tick(&mut interp, &mut entity);
             assert!((entity.pos[0] - expected).abs() < 1e-9, "{}", entity.pos[0]);
         }
+        assert!(!interp.has_active_interpolation());
+    }
+
+    #[test]
+    fn a_length_of_zero_snaps() {
+        let mut entity = Entity::new();
+        let mut interp = Interpolation::linear(0);
+        assert!(interp.interpolate_to(entity.target(), Some(&to(3.0)), Some((40.0, 10.0))));
+        assert_eq!(
+            (entity.pos[0], entity.y_rot, entity.x_rot),
+            (3.0, 40.0, 10.0)
+        );
+        assert!(!interp.has_active_interpolation());
+
+        interp.set_interpolation_length(2);
+        assert!(!interp.interpolate_to(entity.target(), Some(&to(5.0)), None));
+        tick(&mut interp, &mut entity);
+        assert_eq!(entity.pos[0], 4.0);
+
+        interp.set_interpolation_length(0);
+        assert!(interp.interpolate_to(entity.target(), None, Some((0.0, 0.0))));
+        assert_eq!((entity.pos[0], entity.y_rot), (5.0, 0.0));
         assert!(!interp.has_active_interpolation());
     }
 

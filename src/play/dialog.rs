@@ -9,6 +9,7 @@ use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 
 use crate::session::SlotStack;
 use crate::text::Span;
+use crate::util::snbt::push_control_escape;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum AfterAction {
@@ -33,7 +34,6 @@ pub struct Dialog {
     pub title: Vec<Span>,
     pub external_title: Vec<Span>,
     pub can_close_with_escape: bool,
-    pub pause: bool,
     pub after_action: AfterAction,
     pub body: Vec<Body>,
     pub inputs: Vec<Input>,
@@ -291,12 +291,10 @@ pub fn escape_without_quotes(input: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            c if c < ' ' => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if c < ' ' => {
+                out.push('\\');
+                push_control_escape(&mut out, c);
+            }
             c => out.push(c),
         }
     }
@@ -475,7 +473,7 @@ fn parse(tag: &NbtCompound, ctx: &mut Ctx) -> Option<Arc<Dialog>> {
         crate::log_warn_once!("dialog", "dialog nesting deeper than {MAX_DEPTH}; stopping");
         return None;
     }
-    let kind_id = tag.string("type").map(|s| s.to_string())?;
+    let kind_id = string(tag, "type")?;
     let title = component(tag.get("title")).unwrap_or_default();
     let external_title = component(tag.get("external_title")).unwrap_or_else(|| title.clone());
     let kind = match strip_namespace(&kind_id) {
@@ -538,10 +536,8 @@ fn parse(tag: &NbtCompound, ctx: &mut Ctx) -> Option<Arc<Dialog>> {
         title,
         external_title,
         can_close_with_escape: boolean(tag, "can_close_with_escape", true),
-        pause: boolean(tag, "pause", true),
-        after_action: tag
-            .string("after_action")
-            .map(|s| AfterAction::parse(&s.to_string()))
+        after_action: string(tag, "after_action")
+            .map(|s| AfterAction::parse(&s))
             .unwrap_or_default(),
         body: bodies(tag.get("body")),
         inputs: inputs(tag.get("inputs")),
@@ -563,6 +559,10 @@ fn exit_action(tag: &NbtCompound, ctx: &mut Ctx) -> Option<ActionButton> {
 
 fn width(tag: &NbtCompound, name: &str, default: f32) -> f32 {
     tag.int(name).unwrap_or(default as i32).clamp(1, 1024) as f32
+}
+
+fn string(tag: &NbtCompound, name: &str) -> Option<String> {
+    tag.string(name).map(|s| s.to_string())
 }
 
 fn boolean(tag: &NbtCompound, name: &str, default: bool) -> bool {
@@ -592,13 +592,13 @@ fn action_button(tag: &NbtCompound, ctx: &mut Ctx) -> Option<ActionButton> {
 }
 
 fn action(tag: &NbtCompound, ctx: &mut Ctx) -> Option<Action> {
-    let id = tag.string("type").map(|s| s.to_string())?;
+    let id = string(tag, "type")?;
     Some(match strip_namespace(&id) {
         "dynamic/run_command" => {
-            Action::CommandTemplate(Template::parse(&tag.string("template")?.to_string())?)
+            Action::CommandTemplate(Template::parse(&string(tag, "template")?)?)
         }
         "dynamic/custom" => Action::Custom {
-            id: tag.string("id")?.to_string(),
+            id: string(tag, "id")?,
             additions: tag.compound("additions").cloned().unwrap_or_default(),
         },
         _ => Action::Static(click(&id, tag, ctx)?),
@@ -607,11 +607,11 @@ fn action(tag: &NbtCompound, ctx: &mut Ctx) -> Option<Action> {
 
 fn click(id: &str, tag: &NbtCompound, ctx: &mut Ctx) -> Option<Click> {
     Some(match strip_namespace(id) {
-        "open_url" => Click::OpenUrl(tag.string("url")?.to_string()),
-        "run_command" => Click::RunCommand(tag.string("command")?.to_string()),
-        "suggest_command" => Click::SuggestCommand(tag.string("command")?.to_string()),
+        "open_url" => Click::OpenUrl(string(tag, "url")?),
+        "run_command" => Click::RunCommand(string(tag, "command")?),
+        "suggest_command" => Click::SuggestCommand(string(tag, "command")?),
         "change_page" => Click::ChangePage(tag.int("page")?),
-        "copy_to_clipboard" => Click::CopyToClipboard(tag.string("value")?.to_string()),
+        "copy_to_clipboard" => Click::CopyToClipboard(string(tag, "value")?),
         "show_dialog" => {
             ctx.depth += 1;
             let dialog = sub_dialog(tag.get("dialog")?, ctx);
@@ -619,7 +619,7 @@ fn click(id: &str, tag: &NbtCompound, ctx: &mut Ctx) -> Option<Click> {
             Click::ShowDialog(dialog?)
         }
         "custom" => Click::Custom {
-            id: tag.string("id")?.to_string(),
+            id: string(tag, "id")?,
             payload: tag.get("payload").cloned(),
         },
         other => {
@@ -695,7 +695,7 @@ fn bodies(tag: Option<&NbtTag>) -> Vec<Body> {
 }
 
 fn body(tag: &NbtCompound) -> Option<Body> {
-    let id = tag.string("type").map(|s| s.to_string())?;
+    let id = string(tag, "type")?;
     Some(match strip_namespace(&id) {
         "plain_message" => Body::Plain {
             contents: component(tag.get("contents"))?,
@@ -734,7 +734,7 @@ fn inputs(tag: Option<&NbtTag>) -> Vec<Input> {
 }
 
 fn input(tag: &NbtCompound) -> Option<Input> {
-    let key = tag.string("key")?.to_string();
+    let key = string(tag, "key")?;
     if !is_valid_variable_name(&key) {
         crate::log_warn_once!("dialog", "input key {key} is not a valid macro variable");
         return None;
@@ -746,17 +746,14 @@ fn input(tag: &NbtCompound) -> Option<Input> {
 }
 
 fn control(tag: &NbtCompound) -> Option<Control> {
-    let id = tag.string("type").map(|s| s.to_string())?;
+    let id = string(tag, "type")?;
     let label = || component(tag.get("label")).unwrap_or_default();
     Some(match strip_namespace(&id) {
         "text" => Control::Text {
             width: width(tag, "width", DEFAULT_CONTENT_WIDTH),
             label: label(),
             label_visible: boolean(tag, "label_visible", true),
-            initial: tag
-                .string("initial")
-                .map(|s| s.to_string())
-                .unwrap_or_default(),
+            initial: string(tag, "initial").unwrap_or_default(),
             max_length: tag.int("max_length").filter(|n| *n > 0).unwrap_or(32) as usize,
             multiline: tag.compound("multiline").map(|m| {
                 let max_lines = m.int("max_lines").filter(|n| *n > 0).map(|n| n as usize);
@@ -792,21 +789,13 @@ fn control(tag: &NbtCompound) -> Option<Control> {
         "boolean" => Control::Boolean {
             label: label(),
             initial: boolean(tag, "initial", false),
-            on_true: tag
-                .string("on_true")
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "true".to_string()),
-            on_false: tag
-                .string("on_false")
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "false".to_string()),
+            on_true: string(tag, "on_true").unwrap_or_else(|| "true".to_string()),
+            on_false: string(tag, "on_false").unwrap_or_else(|| "false".to_string()),
         },
         "number_range" => Control::NumberRange {
             width: width(tag, "width", DEFAULT_CONTENT_WIDTH),
             label: label(),
-            label_format: tag
-                .string("label_format")
-                .map(|s| s.to_string())
+            label_format: string(tag, "label_format")
                 .unwrap_or_else(|| "options.generic_value".to_string()),
             range: RangeInfo {
                 start: tag.float("start")?,
@@ -842,7 +831,7 @@ fn choices(tag: Option<&NbtTag>) -> Vec<(Choice, bool)> {
                 ))
             }
             NbtTag::Compound(c) => {
-                let id = c.string("id")?.to_string();
+                let id = string(&c, "id")?;
                 Some((
                     Choice {
                         display: component(c.get("display")).unwrap_or_else(|| literal(&id)),
@@ -970,9 +959,6 @@ mod tests {
         assert_eq!(id, "test:submit");
         assert_eq!(payload.int("kept"), Some(7));
         assert_eq!(payload.float("overwritten"), Some(2.5));
-        assert_eq!(
-            payload.string("name").map(|s| s.to_string()).as_deref(),
-            Some("steve")
-        );
+        assert_eq!(string(&payload, "name").as_deref(), Some("steve"));
     }
 }

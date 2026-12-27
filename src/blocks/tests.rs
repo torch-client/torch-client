@@ -3,11 +3,12 @@ use std::collections::HashMap;
 use std::sync::Once;
 
 use super::bake::{bake_resolved, shape_flags};
+use super::direction::Direction;
 use super::rand::position_seed;
 use super::rotation;
 use super::state::{Rot, StateDef};
 use crate::items::json::Json;
-use crate::items::model::{Assets, Resolved};
+use crate::items::model::{Assets, ElemRot, Resolved, face_positions, parse_elements};
 use crate::util::javarandom::JavaRandom;
 
 pub(crate) fn atlas_once() {
@@ -527,6 +528,124 @@ fn element_rotation_rescale_stretches_the_plane_out_to_the_cell() {
     }
 }
 
+fn element_rotation(rotation: &str) -> Option<ElemRot> {
+    let json = format!(
+        r#"[{{"from": [0, 0, 0], "to": [16, 16, 16], "rotation": {rotation}, "faces": {{}}}}]"#
+    );
+    parse_elements(&Json::parse(&json).expect("parse"))[0].rotation
+}
+
+fn turned_axes(rotation: &str) -> [[f32; 3]; 4] {
+    let mut points = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]];
+    element_rotation(rotation)
+        .expect("a rotation")
+        .apply(&mut points);
+    points
+}
+
+fn assert_close(got: [[f32; 3]; 4], want: [[f32; 3]; 4]) {
+    for (got, want) in got.iter().flatten().zip(want.iter().flatten()) {
+        assert!((got - want).abs() < 1e-4, "{got} is not {want}");
+    }
+}
+
+#[test]
+fn a_rotation_on_three_axes_turns_x_then_y_then_z() {
+    assert_close(
+        turned_axes(r#"{"origin": [0, 0, 0], "x": 10, "y": 20, "z": 30}"#),
+        [
+            [0.81380, 0.46985, -0.34202],
+            [-0.44097, 0.88256, 0.16318],
+            [0.37852, 0.01803, 0.92542],
+            [0.0; 3],
+        ],
+    );
+}
+
+#[test]
+fn a_rotation_on_three_axes_matches_the_single_axis_form() {
+    for rest in [
+        r#""origin": [8, 8, 8]"#,
+        r#""origin": [8, 8, 8], "rescale": true"#,
+    ] {
+        assert_close(
+            turned_axes(&format!(r#"{{{rest}, "y": 45}}"#)),
+            turned_axes(&format!(r#"{{{rest}, "axis": "y", "angle": 45}}"#)),
+        );
+    }
+}
+
+#[test]
+fn rescale_stretches_each_axis_of_a_three_axis_rotation() {
+    let points =
+        turned_axes(r#"{"origin": [0, 0, 0], "x": 30, "y": 40, "z": 50, "rescale": true}"#);
+    for axis in &points[..3] {
+        let largest = axis.iter().fold(0.0f32, |m, c| m.max(c.abs()));
+        assert!((largest - 1.0).abs() < 1e-5, "{axis:?}");
+    }
+}
+
+#[test]
+fn a_rotation_missing_its_angles_is_no_rotation() {
+    assert!(element_rotation(r#"{"origin": [8, 8, 8]}"#).is_none());
+    assert!(element_rotation(r#"{"origin": [8, 8, 8], "angle": 45, "y": 45}"#).is_none());
+}
+
+#[test]
+fn a_turned_face_takes_the_closest_direction() {
+    let rotation = element_rotation(r#"{"origin": [8, 0, 8], "x": 180, "y": -67.5, "z": -180}"#)
+        .expect("a rotation");
+    for (dir, want) in [
+        (Direction::North, Direction::East),
+        (Direction::South, Direction::West),
+        (Direction::Up, Direction::Up),
+    ] {
+        let mut pos = face_positions([0.0; 3], [1.0; 3], dir.index());
+        rotation.apply(&mut pos);
+        assert_eq!(
+            rotation.face_dir(&pos, dir.index()),
+            want.index(),
+            "{dir:?}"
+        );
+    }
+}
+
+#[test]
+fn a_blockstate_keeps_a_foreign_namespace() {
+    let model = |id: &str| {
+        let json = format!(r#"{{"variants": {{"": {{"model": "{id}"}}}}}}"#);
+        let def = StateDef::parse(&Json::parse(&json).expect("parse")).expect("definition");
+        def.slots().next().expect("a slot").choices[0].model.clone()
+    };
+    assert_eq!(model("minecraft:block/stone"), "block/stone");
+    assert_eq!(model("block/stone"), "block/stone");
+    assert_eq!(model("mypack:block/stone"), "mypack:block/stone");
+}
+
+#[test]
+fn a_tinted_block_tints_the_foreign_sprites_it_colours() {
+    let sprites = |particle: &str, particles: bool| {
+        let model = resolve_inline(&format!(
+            r##"{{
+              "textures": {{"top": "mypack:block/top", "side": "mypack:block/side", "own": "block/stone",
+                "particle": "{particle}"}},
+              "elements": [{{"from": [0, 0, 0], "to": [16, 16, 16], "faces": {{
+                "up": {{"texture": "#top", "tintindex": 0}},
+                "north": {{"texture": "#side"}},
+                "south": {{"texture": "#own", "tintindex": 0}}
+              }}}}]
+            }}"##
+        ));
+        super::tinted_foreign_sprites(&model, particles)
+    };
+    assert_eq!(sprites("mypack:block/side", true), ["mypack:block/top"]);
+    assert_eq!(
+        sprites("mypack:block/crumb", true),
+        ["mypack:block/top", "mypack:block/crumb"]
+    );
+    assert_eq!(sprites("mypack:block/crumb", false), ["mypack:block/top"]);
+}
+
 #[test]
 fn a_full_opaque_cube_occludes_and_glass_does_not() {
     use azalea::block::BlockState;
@@ -681,7 +800,7 @@ fn the_mesher_culls_a_face_against_a_solid_neighbour() {
             occ.set_solid(*x, *y, *z);
         }
         let tiles = super::registry().sprites().mesh_tiles();
-        let (opaque, water) = build_section_mesh([(0, 0, 0, &stone)], 0, 0, 0, tiles, &occ);
+        let (opaque, water) = build_section_mesh([(0, 0, 0, &stone)], 0, 0, 0, tiles, &occ, None);
         assert!(water.is_empty());
         assert_eq!(opaque.verts.len() % 4, 0);
         assert_eq!(opaque.solid_quads as usize, opaque.verts.len() / 4);

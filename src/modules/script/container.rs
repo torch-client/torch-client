@@ -258,7 +258,7 @@ pub(super) fn table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             |lua, ctx, (n, opts): (f64, Option<Table>)| {
                 let what = "torch.container.components";
                 let raw = match &opts {
-                    Some(o) => o.raw_get::<Option<bool>>("raw")?.unwrap_or(false),
+                    Some(o) => super::capture::flag(o, "raw", false)?,
                     None => false,
                 };
                 let bot = ctx.bot(what)?;

@@ -1,14 +1,17 @@
 #![allow(dead_code)]
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use image::RgbaImage;
 
 use crate::util::zip;
 
 pub mod events;
+pub mod font_id;
 pub mod texts;
 
 pub const LINE_HEIGHT: f32 = 9.0;
@@ -26,25 +29,96 @@ pub struct Glyph {
     pub advance: f32,
 }
 
+impl Glyph {
+    pub fn slant(&self) -> [f32; 2] {
+        [
+            1.0 - 0.25 * self.y_off,
+            1.0 - 0.25 * (self.y_off + self.draw_h),
+        ]
+    }
+}
+
 pub struct FontPixels {
     pub pages: RgbaImage,
+    pub extra: Vec<(u32, RgbaImage)>,
     pub unihex: Vec<u8>,
 }
 
-pub struct Font {
+#[derive(Clone, Copy, Debug)]
+pub struct PlacedPage {
+    pub base: u32,
+    pub x: u32,
+    pub y: u32,
+    pub shift: u32,
+}
+
+struct Face {
     glyphs: HashMap<char, Glyph>,
     ascii: [Option<Glyph>; 128],
+    by_advance: HashMap<i32, Vec<char>>,
+    unihex: bool,
+    partial: bool,
+}
+
+impl Face {
+    fn new(glyphs: HashMap<char, Glyph>, unihex: bool) -> Face {
+        Face {
+            ascii: ascii_table(&glyphs),
+            by_advance: by_advance(&glyphs),
+            glyphs,
+            unihex,
+            partial: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct FaceRef<'a> {
+    font: &'a Font,
+    face: &'a Face,
+}
+
+const FACE_NOT_ASKED: u16 = 0;
+const FACE_MISSING: u16 = 1;
+const FACE_FIRST: u16 = 2;
+
+pub struct Font {
+    main: Face,
+    faces: Vec<Face>,
+    missing_face: Face,
+    by_id: HashMap<String, u16>,
+    looked_up: [AtomicU16; 256],
     unihex_glyphs: HashMap<char, Glyph>,
     pub unihex_dims: (u32, u32),
-    by_advance: HashMap<i32, Vec<char>>,
     missing: Glyph,
-    empty_chars: Vec<char>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct Shadow(u32);
+
+impl Shadow {
+    pub const UNSET: Shadow = Shadow(1);
+    pub const NONE: Shadow = Shadow(0);
+
+    pub fn argb(argb: u32) -> Shadow {
+        if argb >> 24 == 0 {
+            Shadow::NONE
+        } else {
+            Shadow(argb)
+        }
+    }
+
+    pub fn get(self) -> Option<u32> {
+        (self != Shadow::UNSET).then_some(self.0)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Style {
     pub color: u32,
+    pub shadow: Shadow,
     pub event: u16,
+    pub font: u8,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
@@ -56,7 +130,9 @@ impl Default for Style {
     fn default() -> Style {
         Style {
             color: 0xFFFFFF,
+            shadow: Shadow::UNSET,
             event: 0,
+            font: font_id::DEFAULT,
             bold: false,
             italic: false,
             underline: false,
@@ -75,12 +151,35 @@ impl Style {
     }
 
     pub fn is_default(&self) -> bool {
-        *self == Style::default()
+        Style {
+            font: font_id::DEFAULT,
+            shadow: Shadow::UNSET,
+            ..*self
+        } == Style::default()
     }
 
     pub fn shadow_color(rgb: u32) -> u32 {
         (rgb & 0xFC_FC_FC) >> 2
     }
+
+    pub fn shadow_argb(&self, drop_shadow: bool, alpha: u32) -> u32 {
+        match self.shadow.get() {
+            Some(argb) if alpha == 255 => argb,
+            Some(argb) => {
+                let faded = alpha as f32 / 255.0 * ((argb >> 24) as f32 / 255.0);
+                (crate::util::mth::as_8bit_channel(faded) << 24) | (argb & 0xFF_FFFF)
+            }
+            None if drop_shadow => (alpha << 24) | Style::shadow_color(self.color),
+            None => 0,
+        }
+    }
+}
+
+pub fn has_shadow(spans: &[Span], drop_shadow: bool) -> bool {
+    drop_shadow
+        || spans
+            .iter()
+            .any(|s| s.style.shadow.get().is_some_and(|argb| argb != 0))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -199,6 +298,8 @@ pub fn parse_formatted_from(s: &str, style: Style) -> Vec<Span> {
                 let idx = code.to_digit(16).unwrap() as usize;
                 next = Style {
                     event: style.event,
+                    font: style.font,
+                    shadow: style.shadow,
                     ..Style::colored(FORMAT_COLORS[idx])
                 };
             }
@@ -240,27 +341,125 @@ pub fn styled(s: &str, style: Style) -> Vec<Span> {
 enum Provider {
     Space(Vec<(char, f32)>),
     Bitmap {
-        file: PathBuf,
+        file: File,
         height: i32,
         ascent: i32,
         chars: Vec<Vec<char>>,
     },
-    Unihex(PathBuf, Vec<(u32, u32, u32, u32)>),
+    Unihex(File, Vec<(u32, u32, u32, u32)>),
+    Unread,
 }
 
-fn font_json_path(assets: &Path, id: &str) -> PathBuf {
-    let name = id.split_once(':').map(|(_, p)| p).unwrap_or(id);
-    assets.join("font").join(format!("{name}.json"))
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum File {
+    Minecraft(PathBuf),
+    Pack { namespace: String, path: String },
 }
 
-fn texture_path(assets: &Path, id: &str) -> PathBuf {
-    let name = id.split_once(':').map(|(_, p)| p).unwrap_or(id);
-    assets.join("textures").join(name)
+impl File {
+    fn of(assets: &Path, folder: &str, id: &str, suffix: &str) -> Option<File> {
+        use crate::util::identifier::{
+            DEFAULT_NAMESPACE, plain_parts, split, valid_namespace, valid_path,
+        };
+        let (namespace, path) = split(id);
+        if !(valid_namespace(namespace) && valid_path(path) && plain_parts(path)) {
+            return None;
+        }
+        let path = format!("{folder}{path}{suffix}");
+        Some(if namespace == DEFAULT_NAMESPACE {
+            File::Minecraft(assets.join(path))
+        } else {
+            File::Pack {
+                namespace: namespace.to_owned(),
+                path,
+            }
+        })
+    }
+
+    fn read(&self) -> Option<Cow<'static, [u8]>> {
+        match self {
+            File::Minecraft(path) => crate::platform::assets::read(path),
+            File::Pack { namespace, path } => {
+                crate::platform::assets::read_namespaced(namespace, path).map(Cow::Owned)
+            }
+        }
+    }
+
+    fn read_stack(&self) -> Vec<Cow<'static, str>> {
+        match self {
+            File::Minecraft(path) => crate::platform::assets::read_stack(path),
+            File::Pack { namespace, path } => {
+                crate::platform::assets::read_namespaced_stack(namespace, path)
+            }
+        }
+    }
+
+    fn in_game(&self) -> bool {
+        matches!(self, File::Minecraft(path) if crate::platform::assets::read_base(path).is_some())
+    }
+
+    fn open_page(&self) -> Result<RgbaImage, image::ImageError> {
+        match self {
+            #[cfg(target_arch = "wasm32")]
+            File::Minecraft(path) => crate::platform::assets::open_gui_image(path),
+            #[cfg(not(target_arch = "wasm32"))]
+            File::Minecraft(path) => {
+                crate::platform::assets::open_image(path).map(|img| img.to_rgba8())
+            }
+            File::Pack { .. } => {
+                let bytes = self.read().ok_or_else(|| {
+                    image::ImageError::IoError(std::io::ErrorKind::NotFound.into())
+                })?;
+                image::load_from_memory(&bytes).map(|img| img.to_rgba8())
+            }
+        }
+    }
 }
 
-fn hex_zip_path(assets: &Path, id: &str) -> PathBuf {
-    let name = id.split_once(':').map(|(_, p)| p).unwrap_or(id);
-    assets.join(name)
+impl std::fmt::Display for File {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            File::Minecraft(path) => write!(f, "{}", path.display()),
+            File::Pack { namespace, path } => write!(f, "{namespace}:{path}"),
+        }
+    }
+}
+
+fn font_json(assets: &Path, id: &str) -> Option<File> {
+    File::of(assets, "font/", id, ".json")
+}
+
+fn texture(assets: &Path, id: &str) -> Option<File> {
+    File::of(assets, "textures/", id, "")
+}
+
+fn hex_zip(assets: &Path, id: &str) -> Option<File> {
+    File::of(assets, "", id, "")
+}
+
+fn font_ids(assets: &Path) -> std::collections::BTreeSet<String> {
+    let dir = assets.join("font");
+    let own = crate::platform::assets::walk(&dir)
+        .into_iter()
+        .filter_map(|path| {
+            let name = path
+                .strip_prefix(&dir)
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
+            Some(format!("minecraft:{}", name.strip_suffix(".json")?))
+        });
+    let packs = crate::platform::assets::walk_namespaced("font")
+        .into_iter()
+        .filter_map(|(namespace, path)| {
+            Some(format!(
+                "{namespace}:{}",
+                path.strip_prefix("font/")?.strip_suffix(".json")?
+            ))
+        });
+    own.chain(packs)
+        .filter(|id| font_json(assets, id).is_some())
+        .collect()
 }
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
@@ -278,21 +477,24 @@ fn resolve(assets: &Path, id: &str, out: &mut Vec<Provider>, visiting: &mut Vec<
         crate::log_warn!("font", "font {id} is part of a reference cycle, skipped");
         return;
     }
-    let path = font_json_path(assets, id);
+    let Some(file) = font_json(assets, id) else {
+        crate::log_warn!("font", "font {id:?} is not a valid id, skipped");
+        return;
+    };
     let mut parsed = false;
     visiting.push(id.to_owned());
-    for text in crate::platform::assets::read_stack(&path) {
+    for text in file.read_stack() {
         match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(json) => {
                 parsed = true;
                 resolve_file(assets, &json, out, visiting);
             }
-            Err(e) => crate::log_warn!("font", "font definition {}: {e}", path.display()),
+            Err(e) => crate::log_warn!("font", "font definition {file}: {e}"),
         }
     }
     visiting.pop();
     if !parsed {
-        crate::log_warn!("font", "font definition {} is missing", path.display());
+        crate::log_warn!("font", "font definition {file} is missing");
     }
 }
 
@@ -307,7 +509,14 @@ fn resolve_file(
         match p["type"].as_str().unwrap_or("") {
             "reference" => {
                 if let Some(id) = p["id"].as_str() {
+                    let before = out.len();
                     resolve(assets, id, out, visiting);
+                    if out.len() == before
+                        && crate::util::identifier::parse(id).as_deref()
+                            == Some("minecraft:include/unifont")
+                    {
+                        out.push(Provider::Unread);
+                    }
                 }
             }
             "space" => {
@@ -342,8 +551,12 @@ fn resolve_file(
                     );
                     continue;
                 }
+                let Some(file) = texture(assets, file) else {
+                    crate::log_warn!("font", "bitmap provider {file:?}: not a valid id, skipped");
+                    continue;
+                };
                 out.push(Provider::Bitmap {
-                    file: texture_path(assets, file),
+                    file,
                     height,
                     ascent,
                     chars,
@@ -351,6 +564,10 @@ fn resolve_file(
             }
             "unihex" if cfg!(feature = "full_font") => {
                 if let Some(id) = p["hex_file"].as_str() {
+                    let Some(file) = hex_zip(assets, id) else {
+                        crate::log_warn!("font", "unihex provider {id:?}: not a valid id, skipped");
+                        continue;
+                    };
                     let codepoint =
                         |v: &serde_json::Value| v.as_str()?.chars().next().map(u32::from);
                     let overrides = p["size_overrides"]
@@ -367,47 +584,153 @@ fn resolve_file(
                                 .collect()
                         })
                         .unwrap_or_default();
-                    out.push(Provider::Unihex(hex_zip_path(assets, id), overrides));
+                    out.push(Provider::Unihex(file, overrides));
                 }
             }
+            "unihex" | "ttf" => out.push(Provider::Unread),
             _ => {}
         }
     }
 }
 
-impl Font {
-    pub fn load(assets: &Path) -> (Font, FontPixels) {
-        let mut providers = Vec::new();
-        resolve(assets, "minecraft:default", &mut providers, &mut Vec::new());
-        providers.reverse();
+struct Page {
+    image: RgbaImage,
+    base: u32,
+    column: bool,
+}
 
-        let mut pages: Vec<(PathBuf, RgbaImage)> = Vec::new();
-        let mut page_y: HashMap<PathBuf, u32> = HashMap::new();
-        let mut unreadable: Vec<PathBuf> = Vec::new();
-        for p in &providers {
-            if let Provider::Bitmap { file, .. } = p {
-                if page_y.contains_key(file) || unreadable.contains(file) {
+fn page_glyphs(
+    providers: &[Provider],
+    pages: &[Page],
+    page_of: &HashMap<File, Option<usize>>,
+) -> HashMap<char, Glyph> {
+    let mut glyphs: HashMap<char, Glyph> = HashMap::new();
+    for p in providers {
+        match p {
+            Provider::Space(advances) => {
+                for (c, adv) in advances {
+                    glyphs.entry(*c).or_insert(Glyph {
+                        rect: [0, 0, 0, 0],
+                        draw_w: 0.0,
+                        draw_h: 0.0,
+                        y_off: 0.0,
+                        advance: *adv,
+                    });
+                }
+            }
+            Provider::Bitmap {
+                file,
+                height,
+                ascent,
+                chars,
+            } => {
+                let Some(page) = page_of.get(file).copied().flatten().map(|at| &pages[at]) else {
+                    continue;
+                };
+                let image = &page.image;
+                let cols = chars[0].len() as u32;
+                let rows = chars.len() as u32;
+                let cell_w = image.width() / cols;
+                let cell_h = image.height() / rows;
+                if cell_w == 0 || cell_h == 0 {
+                    crate::log_warn!("font", "font page {file} is smaller than its grid");
                     continue;
                 }
-                #[cfg(target_arch = "wasm32")]
-                let img = crate::platform::assets::open_gui_image(file);
-                #[cfg(not(target_arch = "wasm32"))]
-                let img = crate::platform::assets::open_image(file).map(|img| img.to_rgba8());
-                let img = match img {
-                    Ok(img) => img,
+                let scale = *height as f32 / cell_h as f32;
+                let mut own: HashMap<char, Glyph> = HashMap::new();
+                for (ry, row) in chars.iter().enumerate() {
+                    for (cx, c) in row.iter().enumerate() {
+                        if *c == '\0' {
+                            continue;
+                        }
+                        if glyphs.contains_key(c) {
+                            continue;
+                        }
+                        let x0 = cx as u32 * cell_w;
+                        let y0 = ry as u32 * cell_h;
+                        let trimmed = trimmed_width(image, x0, y0, cell_w, cell_h);
+                        let advance = (0.5 + trimmed as f64 * scale as f64) as i32 + 1;
+                        own.insert(
+                            *c,
+                            Glyph {
+                                rect: [x0, page.base + y0, cell_w, cell_h],
+                                draw_w: cell_w as f32 * scale,
+                                draw_h: cell_h as f32 * scale,
+                                y_off: 7.0 - *ascent as f32,
+                                advance: advance as f32,
+                            },
+                        );
+                    }
+                }
+                glyphs.extend(own);
+            }
+            Provider::Unihex(..) | Provider::Unread => {}
+        }
+    }
+    glyphs
+}
+
+impl Font {
+    pub fn load(assets: &Path) -> (Font, FontPixels) {
+        let providers_of = |id: &str| {
+            let mut providers = Vec::new();
+            resolve(assets, id, &mut providers, &mut Vec::new());
+            providers.reverse();
+            providers
+        };
+        let providers = providers_of(font_id::DEFAULT_ID);
+        let others: Vec<(String, Vec<Provider>)> = font_ids(assets)
+            .into_iter()
+            .filter(|id| id != font_id::DEFAULT_ID)
+            .map(|id| {
+                let providers = providers_of(&id);
+                (id, providers)
+            })
+            .collect();
+
+        let mut pages: Vec<Page> = Vec::new();
+        let mut page_of: HashMap<File, Option<usize>> = HashMap::new();
+        let named = others.iter().flat_map(|(_, providers)| providers);
+        for (p, default) in providers
+            .iter()
+            .map(|p| (p, true))
+            .chain(named.map(|p| (p, false)))
+        {
+            if let Provider::Bitmap { file, .. } = p {
+                if page_of.contains_key(file) {
+                    continue;
+                }
+                let at = match file.open_page() {
+                    Ok(image) => {
+                        let column = default && file.in_game();
+                        pages.push(Page {
+                            image,
+                            base: 0,
+                            column,
+                        });
+                        Some(pages.len() - 1)
+                    }
                     Err(e) => {
-                        crate::log_warn!("font", "font page {}: {e}", file.display());
-                        unreadable.push(file.clone());
-                        continue;
+                        crate::log_warn!("font", "font page {file}: {e}");
+                        None
                     }
                 };
-                page_y.insert(file.clone(), pages.iter().map(|(_, i)| i.height()).sum());
-                pages.push((file.clone(), img));
+                page_of.insert(file.clone(), at);
             }
         }
-        providers
-            .retain(|p| !matches!(p, Provider::Bitmap { file, .. } if unreadable.contains(file)));
-        let mut unihex_paths: Vec<(PathBuf, &[(u32, u32, u32, u32)])> = Vec::new();
+        let mut row = 0;
+        for page in pages.iter_mut().filter(|page| page.column) {
+            page.base = row;
+            row += page.image.height();
+        }
+        let column_h = row;
+        row += 8;
+        for page in pages.iter_mut().filter(|page| !page.column) {
+            page.base = row;
+            row += page.image.height();
+        }
+
+        let mut unihex_paths: Vec<(File, &[(u32, u32, u32, u32)])> = Vec::new();
         for p in &providers {
             if let Provider::Unihex(path, overrides) = p {
                 if !unihex_paths.iter().any(|(seen, _)| seen == path) {
@@ -418,7 +741,7 @@ impl Font {
         let mut unihex_glyphs: Vec<(char, u32, Vec<u8>, Option<(u32, u32)>)> = Vec::new();
         let mut unihex_seen: std::collections::HashSet<char> = std::collections::HashSet::new();
         for (path, overrides) in &unihex_paths {
-            let Some(zip_bytes) = crate::platform::assets::read(path) else {
+            let Some(zip_bytes) = path.read() else {
                 continue;
             };
             let Ok(entries) = zip::entries(&zip_bytes) else {
@@ -456,36 +779,19 @@ impl Font {
             }
         }
 
-        let total_w = pages
-            .iter()
-            .map(|(_, i)| i.width())
+        let column = || pages.iter().filter(|page| page.column);
+        let total_w = column()
+            .map(|page| page.image.width())
             .max()
             .unwrap_or(8)
             .max(5);
-        let pages_h: u32 = pages.iter().map(|(_, i)| i.height()).sum();
-        let mut image = RgbaImage::new(total_w, pages_h + 8);
-        for (file, page) in &pages {
-            let oy = page_y[file];
-            for y in 0..page.height() {
-                for x in 0..page.width() {
-                    image.put_pixel(x, oy + y, *page.get_pixel(x, y));
-                }
+        let mut image = RgbaImage::new(total_w, column_h + 8);
+        for page in column() {
+            for (x, y, pixel) in page.image.enumerate_pixels() {
+                image.put_pixel(x, page.base + y, *pixel);
             }
         }
-        for y in 0..8u32 {
-            for x in 0..5u32 {
-                if x == 0 || x == 4 || y == 0 || y == 7 {
-                    image.put_pixel(x, pages_h + y, image::Rgba([255, 255, 255, 255]));
-                }
-            }
-        }
-        let missing = Glyph {
-            rect: [0, pages_h, 5, 8],
-            draw_w: 5.0,
-            draw_h: 8.0,
-            y_off: 0.0,
-            advance: 6.0,
-        };
+        let missing = missing_glyph(&mut image, column_h);
 
         const UNIHEX_COLS: u32 = UNIHEX_LAYER_SIDE / 16;
         let (unihex_w, unihex_h) = if unihex_glyphs.is_empty() {
@@ -499,7 +805,7 @@ impl Font {
             (UNIHEX_LAYER_SIDE, layers * UNIHEX_LAYER_SIDE)
         };
         let mut unihex_image = vec![0u8; unihex_w as usize * unihex_h as usize];
-        let mut unihex_rects: HashMap<char, ([u32; 4], f32)> = HashMap::new();
+        let mut unihex_glyphs_out: HashMap<char, Glyph> = HashMap::new();
         for (i, (c, width, raw, size)) in unihex_glyphs.iter().enumerate() {
             let cx = (i as u32 % UNIHEX_COLS) * 16;
             let cy = (i as u32 / UNIHEX_COLS) * 16;
@@ -526,171 +832,150 @@ impl Font {
             let advance = (glyph_w / 2 + 1) as f32;
             let x0 = cx + left.min(16);
             let drawn_w = glyph_w.min(16 - left.min(16));
-            unihex_rects.insert(*c, ([x0, cy, drawn_w, 16], advance));
-        }
-
-        let mut glyphs: HashMap<char, Glyph> = HashMap::new();
-        for p in &providers {
-            match p {
-                Provider::Space(advances) => {
-                    for (c, adv) in advances {
-                        glyphs.entry(*c).or_insert(Glyph {
-                            rect: [0, 0, 0, 0],
-                            draw_w: 0.0,
-                            draw_h: 0.0,
-                            y_off: 0.0,
-                            advance: *adv,
-                        });
-                    }
-                }
-                Provider::Bitmap {
-                    file,
-                    height,
-                    ascent,
-                    chars,
-                } => {
-                    let page = &pages.iter().find(|(f, _)| f == file).unwrap().1;
-                    let oy = page_y[file];
-                    let cols = chars[0].len() as u32;
-                    let rows = chars.len() as u32;
-                    let cell_w = page.width() / cols;
-                    let cell_h = page.height() / rows;
-                    if cell_w == 0 || cell_h == 0 {
-                        crate::log_warn!(
-                            "font",
-                            "font page {} is smaller than its grid",
-                            file.display()
-                        );
-                        continue;
-                    }
-                    let scale = *height as f32 / cell_h as f32;
-                    for (ry, row) in chars.iter().enumerate() {
-                        for (cx, c) in row.iter().enumerate() {
-                            if *c == '\0' {
-                                continue;
-                            }
-                            if glyphs.contains_key(c) {
-                                continue;
-                            }
-                            let x0 = cx as u32 * cell_w;
-                            let y0 = ry as u32 * cell_h;
-                            let trimmed = trimmed_width(page, x0, y0, cell_w, cell_h);
-                            let advance = (0.5 + trimmed as f64 * scale as f64) as i32 + 1;
-                            glyphs.insert(
-                                *c,
-                                Glyph {
-                                    rect: [x0, oy + y0, cell_w, cell_h],
-                                    draw_w: cell_w as f32 * scale,
-                                    draw_h: cell_h as f32 * scale,
-                                    y_off: 7.0 - *ascent as f32,
-                                    advance: advance as f32,
-                                },
-                            );
-                        }
-                    }
-                }
-                Provider::Unihex(..) => {}
-            }
-        }
-
-        let mut unihex_glyphs_out: HashMap<char, Glyph> = HashMap::new();
-        for (c, (rect, advance)) in &unihex_rects {
-            let [x0, y0, w, h] = *rect;
             let scale = 0.5;
             unihex_glyphs_out.insert(
                 *c,
                 Glyph {
-                    rect: [x0, y0, w, h],
-                    draw_w: w as f32 * scale,
-                    draw_h: h as f32 * scale,
+                    rect: [x0, cy, drawn_w, 16],
+                    draw_w: drawn_w as f32 * scale,
+                    draw_h: 16.0 * scale,
                     y_off: 0.0,
-                    advance: *advance,
+                    advance,
                 },
             );
         }
 
-        let mut by_advance: HashMap<i32, Vec<char>> = HashMap::new();
-        for (c, g) in &glyphs {
-            if g.rect[2] == 0 || g.rect[3] == 0 {
-                continue;
+        let mut faces = Vec::with_capacity(others.len());
+        let mut by_id = HashMap::with_capacity(others.len());
+        for (id, providers) in &others {
+            let (mut unihex, mut partial) = (false, false);
+            for p in providers {
+                match p {
+                    Provider::Unihex(file, _)
+                        if unihex_paths.iter().any(|(read, _)| read == file) =>
+                    {
+                        unihex = true;
+                        partial |= unihex_glyphs_out.is_empty();
+                    }
+                    Provider::Unihex(file, _) => {
+                        crate::log_warn!(
+                            "font",
+                            "font {id}: only the default font's unihex table is read, not {file}"
+                        );
+                        partial = true;
+                    }
+                    Provider::Unread => partial = true,
+                    Provider::Space(_) | Provider::Bitmap { .. } => {}
+                }
             }
-            by_advance
-                .entry(g.advance.ceil() as i32)
-                .or_default()
-                .push(*c);
+            let Ok(at) = u16::try_from(faces.len() + usize::from(FACE_FIRST)) else {
+                break;
+            };
+            by_id.insert(id.clone(), at);
+            faces.push(Face {
+                partial,
+                ..Face::new(page_glyphs(providers, &pages, &page_of), unihex)
+            });
         }
-        for v in by_advance.values_mut() {
-            v.sort_unstable();
-        }
+        let main = Face::new(page_glyphs(&providers, &pages, &page_of), true);
+        font_id::set_loaded(by_id.keys().cloned());
 
         let font = Font {
-            ascii: ascii_table(&glyphs),
-            glyphs,
+            main,
+            faces,
+            missing_face: Face::new(HashMap::new(), false),
+            by_id,
+            looked_up: [const { AtomicU16::new(FACE_NOT_ASKED) }; 256],
             unihex_glyphs: unihex_glyphs_out,
             unihex_dims: (unihex_w, unihex_h),
-            by_advance,
             missing,
-            empty_chars: Vec::new(),
         };
         let pixels = FontPixels {
             pages: image,
+            extra: pages
+                .into_iter()
+                .filter(|page| !page.column)
+                .map(|page| (page.base, page.image))
+                .collect(),
             unihex: unihex_image,
         };
         (font, pixels)
     }
 
-    pub fn glyph(&self, c: char) -> Option<&Glyph> {
-        if let Some(Some(g)) = self.ascii.get(c as usize) {
-            return Some(g);
+    pub fn place(&mut self, column: (u32, u32), extra: &[PlacedPage]) {
+        for face in std::iter::once(&mut self.main).chain(&mut self.faces) {
+            for glyph in face.glyphs.values_mut() {
+                glyph.rect = placed(glyph.rect, column, extra);
+            }
+            face.ascii = ascii_table(&face.glyphs);
         }
-        match self.glyphs.get(&c).or_else(|| self.unihex_glyphs.get(&c)) {
-            Some(g) => Some(g),
-            None if (c as u32) < 0x20 || (0x7f..0xa0).contains(&(c as u32)) => None,
-            None => Some(&self.missing),
+        self.missing.rect = placed(self.missing.rect, column, extra);
+    }
+
+    #[inline]
+    pub fn face(&self, font: u8) -> FaceRef<'_> {
+        let face = if font == font_id::DEFAULT {
+            &self.main
+        } else {
+            self.named_face(font)
+        };
+        FaceRef { font: self, face }
+    }
+
+    fn named_face(&self, font: u8) -> &Face {
+        let slot = &self.looked_up[usize::from(font)];
+        let mut at = slot.load(Ordering::Relaxed);
+        if at == FACE_NOT_ASKED {
+            at = font_id::with_name(font, |id| self.by_id.get(id).copied())
+                .flatten()
+                .unwrap_or(FACE_MISSING);
+            slot.store(at, Ordering::Relaxed);
+        }
+        match at {
+            FACE_MISSING => &self.missing_face,
+            at => &self.faces[usize::from(at - FACE_FIRST)],
         }
     }
 
-    pub fn is_unihex(&self, c: char) -> bool {
-        if let Some(Some(_)) = self.ascii.get(c as usize) {
-            return false;
-        }
-        !self.glyphs.contains_key(&c) && self.unihex_glyphs.contains_key(&c)
+    #[inline]
+    pub fn glyph(&self, c: char) -> Option<&Glyph> {
+        self.face(font_id::DEFAULT).glyph(c)
     }
 
     pub fn missing_glyph(&self) -> Glyph {
         self.missing
     }
 
+    #[inline]
     pub fn advance(&self, c: char, bold: bool) -> f32 {
-        let base = self.glyph(c).map(|g| g.advance).unwrap_or(0.0);
-        if bold && base > 0.0 { base + 1.0 } else { base }
+        self.face(font_id::DEFAULT).advance(c, bold)
+    }
+
+    #[inline]
+    pub fn advance_in(&self, c: char, style: Style) -> f32 {
+        self.face(style.font).advance(c, style.bold)
     }
 
     pub fn width(&self, spans: &[Span]) -> f32 {
         spans
             .iter()
             .map(|s| {
+                let face = self.face(s.style.font);
                 s.text
                     .chars()
-                    .map(|c| self.advance(c, s.style.bold))
+                    .map(|c| face.advance(c, s.style.bold))
                     .sum::<f32>()
             })
             .sum()
     }
 
-    pub fn width_str(&self, s: &str) -> f32 {
-        s.chars().map(|c| self.advance(c, false)).sum()
+    pub fn width_plain(&self, span: &Span) -> f32 {
+        let face = self.face(span.style.font);
+        span.text.chars().map(|c| face.advance(c, false)).sum()
     }
 
-    pub fn same_width_chars(&self, c: char) -> &[char] {
-        match self.glyphs.get(&c) {
-            Some(g) => self
-                .by_advance
-                .get(&(g.advance.ceil() as i32))
-                .map(|v| v.as_slice())
-                .unwrap_or(&self.empty_chars),
-            None => &self.empty_chars,
-        }
+    pub fn width_str(&self, s: &str) -> f32 {
+        s.chars().map(|c| self.advance(c, false)).sum()
     }
 
     pub fn wrap_nonempty(&self, spans: &[Span], max_width: f32) -> Vec<Vec<Span>> {
@@ -724,7 +1009,7 @@ impl Font {
                 i += 1;
                 continue;
             }
-            let adv = self.advance(c, style.bold);
+            let adv = self.advance_in(c, style);
             if !line.is_empty() && width + adv > max_width {
                 if c == ' ' {
                     lines.push(std::mem::take(&mut line));
@@ -741,7 +1026,7 @@ impl Font {
                         }
                         lines.push(std::mem::take(&mut line));
                         line = rest;
-                        width = line.iter().map(|(c, s)| self.advance(*c, s.bold)).sum();
+                        width = line.iter().map(|(c, s)| self.advance_in(*c, *s)).sum();
                     }
                     None => {
                         lines.push(std::mem::take(&mut line));
@@ -809,12 +1094,18 @@ impl Font {
         out.push(start..i);
     }
 
+    pub fn clip_text(&self, spans: &[Span], max_width: f32) -> Vec<Span> {
+        let mut clipped = self.trim_to_width(spans, max_width - self.width_str("..."));
+        clipped.push(Span::new("..."));
+        clipped
+    }
+
     pub fn trim_to_width(&self, spans: &[Span], max_width: f32) -> Vec<Span> {
         let mut out: Vec<(char, Style)> = Vec::new();
         let mut width = 0.0f32;
         'outer: for s in spans {
             for c in s.text.chars() {
-                let adv = self.advance(c, s.style.bold);
+                let adv = self.advance_in(c, s.style);
                 if width + adv > max_width {
                     break 'outer;
                 }
@@ -826,8 +1117,118 @@ impl Font {
     }
 }
 
+impl<'a> FaceRef<'a> {
+    pub fn glyph(self, c: char) -> Option<&'a Glyph> {
+        if let Some(Some(g)) = self.face.ascii.get(c as usize) {
+            return Some(g);
+        }
+        let own = self.own(c);
+        let glyph = if own.is_none() && self.face.partial {
+            self.font.face(font_id::DEFAULT).own(c)
+        } else {
+            own
+        };
+        match glyph {
+            Some(g) => Some(g),
+            None if (c as u32) < 0x20 || (0x7f..0xa0).contains(&(c as u32)) => None,
+            None => Some(&self.font.missing),
+        }
+    }
+
+    fn own(self, c: char) -> Option<&'a Glyph> {
+        self.face.glyphs.get(&c).or_else(|| self.unihex(c))
+    }
+
+    fn holder(self, c: char) -> FaceRef<'a> {
+        if self.face.partial && self.own(c).is_none() {
+            self.font.face(font_id::DEFAULT)
+        } else {
+            self
+        }
+    }
+
+    fn unihex(self, c: char) -> Option<&'a Glyph> {
+        if self.face.unihex {
+            self.font.unihex_glyphs.get(&c)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_unihex(self, c: char) -> bool {
+        if let Some(Some(_)) = self.face.ascii.get(c as usize) {
+            return false;
+        }
+        let holder = self.holder(c);
+        !holder.face.glyphs.contains_key(&c) && holder.unihex(c).is_some()
+    }
+
+    #[inline]
+    pub fn advance(self, c: char, bold: bool) -> f32 {
+        self.glyph(c)
+            .map_or(0.0, |g| g.advance + if bold { 1.0 } else { 0.0 })
+    }
+
+    pub fn same_width_chars(self, c: char) -> &'a [char] {
+        let face = self.holder(c).face;
+        face.glyphs
+            .get(&c)
+            .and_then(|g| face.by_advance.get(&(g.advance.ceil() as i32)))
+            .map_or(&[] as &[char], Vec::as_slice)
+    }
+}
+
+fn placed(rect: [u32; 4], column: (u32, u32), extra: &[PlacedPage]) -> [u32; 4] {
+    let [x, y, w, h] = rect;
+    if w == 0 || h == 0 {
+        return rect;
+    }
+    let Some(at) = extra.partition_point(|page| page.base <= y).checked_sub(1) else {
+        return [column.0 + x, column.1 + y, w, h];
+    };
+    let page = extra[at];
+    let y = y - page.base;
+    let (x0, y0) = (x >> page.shift, y >> page.shift);
+    let (x1, y1) = ((x + w) >> page.shift, (y + h) >> page.shift);
+    [page.x + x0, page.y + y0, (x1 - x0).max(1), (y1 - y0).max(1)]
+}
+
 fn ascii_table(glyphs: &HashMap<char, Glyph>) -> [Option<Glyph>; 128] {
     std::array::from_fn(|i| glyphs.get(&(i as u8 as char)).copied())
+}
+
+fn by_advance(glyphs: &HashMap<char, Glyph>) -> HashMap<i32, Vec<char>> {
+    let mut by_advance: HashMap<i32, Vec<char>> = HashMap::new();
+    for (c, g) in glyphs {
+        if g.rect[2] == 0 || g.rect[3] == 0 {
+            continue;
+        }
+        by_advance
+            .entry(g.advance.ceil() as i32)
+            .or_default()
+            .push(*c);
+    }
+    for v in by_advance.values_mut() {
+        v.sort_unstable();
+    }
+    by_advance
+}
+
+fn missing_glyph(image: &mut RgbaImage, top: u32) -> Glyph {
+    for y in 0..8u32 {
+        for x in 0..5u32 {
+            if x == 0 || x == 4 || y == 0 || y == 7 {
+                image.put_pixel(x, top + y, image::Rgba([255, 255, 255, 255]));
+            }
+        }
+    }
+    Glyph {
+        rect: [0, top, 5, 8],
+        draw_w: 5.0,
+        draw_h: 8.0,
+        y_off: 0.0,
+        advance: 6.0,
+    }
 }
 
 fn merge_spans(chars: &[(char, Style)]) -> Vec<Span> {
@@ -1009,20 +1410,7 @@ impl Font {
                 }
             }
         }
-        for y in 0..8u32 {
-            for x in 0..5u32 {
-                if x == 0 || x == 4 || y == 0 || y == 7 {
-                    image.put_pixel(x, 8 + y, white);
-                }
-            }
-        }
-        let missing = Glyph {
-            rect: [0, 8, 5, 8],
-            draw_w: 5.0,
-            draw_h: 8.0,
-            y_off: 0.0,
-            advance: 6.0,
-        };
+        let missing = missing_glyph(&mut image, 8);
 
         let mut glyphs: HashMap<char, Glyph> = HashMap::new();
         for (i, (c, _)) in BUILTIN.iter().enumerate() {
@@ -1055,31 +1443,19 @@ impl Font {
             }
         }
 
-        let mut by_advance: HashMap<i32, Vec<char>> = HashMap::new();
-        for (c, g) in &glyphs {
-            if g.rect[2] == 0 || g.rect[3] == 0 {
-                continue;
-            }
-            by_advance
-                .entry(g.advance.ceil() as i32)
-                .or_default()
-                .push(*c);
-        }
-        for v in by_advance.values_mut() {
-            v.sort_unstable();
-        }
-
         let font = Font {
-            ascii: ascii_table(&glyphs),
-            glyphs,
+            main: Face::new(glyphs, false),
+            faces: Vec::new(),
+            missing_face: Face::new(HashMap::new(), false),
+            by_id: HashMap::new(),
+            looked_up: [const { AtomicU16::new(FACE_NOT_ASKED) }; 256],
             unihex_glyphs: HashMap::new(),
             unihex_dims: (0, 0),
-            by_advance,
             missing,
-            empty_chars: Vec::new(),
         };
         let pixels = FontPixels {
             pages: image,
+            extra: Vec::new(),
             unihex: Vec::new(),
         };
         (font, pixels)
@@ -1091,14 +1467,239 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_style_still_fits_in_twelve_bytes() {
-        assert_eq!(std::mem::size_of::<Style>(), 12);
+    fn a_style_still_fits_in_sixteen_bytes() {
+        assert_eq!(std::mem::size_of::<Style>(), 16);
+    }
+
+    #[test]
+    fn a_shadow_colour_of_none_is_not_unset() {
+        let with = |shadow| Style {
+            shadow,
+            ..Style::colored(0xFF5555)
+        };
+        assert_ne!(Shadow::argb(0), Shadow::UNSET);
+        assert_eq!(Shadow::argb(1), Shadow::NONE);
+        assert_eq!(with(Shadow::NONE).shadow_argb(true, 255), 0);
+        assert_eq!(with(Shadow::UNSET).shadow_argb(true, 255), 0xFF3F_1515);
+        assert_eq!(with(Shadow::UNSET).shadow_argb(true, 128), 0x803F_1515);
+        assert_eq!(with(Shadow::UNSET).shadow_argb(false, 255), 0);
+        let red = with(Shadow::argb(0x80FF_0000));
+        assert_eq!(red.shadow_argb(false, 255), 0x80FF_0000);
+        assert_eq!(red.shadow_argb(false, 128) >> 24, 0x40);
+
+        let spans = |shadow| {
+            [Span {
+                text: "a".to_owned(),
+                style: with(shadow),
+            }]
+        };
+        assert!(!has_shadow(&spans(Shadow::NONE), false));
+        assert!(!has_shadow(&spans(Shadow::UNSET), false));
+        assert!(has_shadow(&spans(Shadow::argb(0x80FF_0000)), false));
+    }
+
+    #[test]
+    fn a_huge_glyph_and_a_negative_space_keep_their_metrics() {
+        let file = |name: &str| File::Pack {
+            namespace: "pack".to_owned(),
+            path: name.to_owned(),
+        };
+        let page = |w, h, base| Page {
+            image: RgbaImage::from_pixel(w, h, image::Rgba([255; 4])),
+            base,
+            column: false,
+        };
+        let pages = [page(8, 8, 100), page(512, 128, 108)];
+        let page_of = HashMap::from([(file("white"), Some(0)), (file("marks"), Some(1))]);
+        let providers = [
+            Provider::Bitmap {
+                file: file("white"),
+                height: 2048,
+                ascent: 1021,
+                chars: vec![vec!['\u{e000}']],
+            },
+            Provider::Bitmap {
+                file: file("marks"),
+                height: 32,
+                ascent: 28,
+                chars: vec![
+                    "\u{e001}\0\0\0\0\0\0\0".chars().collect(),
+                    "\0\0\0\0\0\0\0\u{e017}".chars().collect(),
+                ],
+            },
+            Provider::Space(vec![('\u{e020}', -33.0)]),
+        ];
+        let glyphs = page_glyphs(&providers, &pages, &page_of);
+        let flash = glyphs[&'\u{e000}'];
+        assert_eq!(
+            (flash.draw_w, flash.draw_h, flash.y_off, flash.advance),
+            (2048.0, 2048.0, -1014.0, 2049.0)
+        );
+        assert_eq!(glyphs[&'\u{e017}'].rect, [448, 172, 64, 64]);
+        assert!(!glyphs.contains_key(&'\0'));
+
+        let (mut font, _) = Font::builtin();
+        let number = font_id::intern("text_test:marks").unwrap();
+        font.faces.push(Face::new(glyphs, false));
+        font.by_id.insert("text_test:marks".to_owned(), FACE_FIRST);
+        let style = Style {
+            font: number,
+            ..Style::default()
+        };
+        let text = |s: &str| styled(s, style);
+        assert_eq!(font.width(&text("\u{e001}\u{e020}\u{e017}")), 33.0);
+        assert_eq!(font.wrap(&text("\u{e001}\u{e020}\u{e017}"), 40.0).len(), 1);
+        assert_eq!(font.width(&text("\u{e000}")), 2049.0);
+        assert_eq!(font.wrap(&text("\u{e000}"), 200.0), vec![text("\u{e000}")]);
+        assert_eq!(
+            font.advance_in(
+                '\u{e020}',
+                Style {
+                    bold: true,
+                    ..style
+                }
+            ),
+            -32.0
+        );
+        assert_eq!(font.advance_in('A', style), font.missing.advance);
+        assert_eq!(font.advance_in(' ', style), font.missing.advance);
+        let unknown = Style {
+            font: font_id::UNKNOWN,
+            ..Style::default()
+        };
+        assert_eq!(font.advance_in('A', unknown), font.missing.advance);
+    }
+
+    #[test]
+    fn a_character_named_twice_takes_the_last_cell() {
+        let file = |name: &str| File::Pack {
+            namespace: "pack".to_owned(),
+            path: name.to_owned(),
+        };
+        let page = |base| Page {
+            image: RgbaImage::from_pixel(24, 8, image::Rgba([255; 4])),
+            base,
+            column: false,
+        };
+        let pages = [page(100), page(108)];
+        let page_of = HashMap::from([
+            (file("a"), Some(0)),
+            (file("b"), Some(1)),
+            (file("bad"), None),
+        ]);
+        let bitmap = |name: &str, row: &str| Provider::Bitmap {
+            file: file(name),
+            height: 8,
+            ascent: 7,
+            chars: vec![row.chars().collect()],
+        };
+        let glyphs = page_glyphs(
+            &[bitmap("bad", "xyz"), bitmap("a", "xyx"), bitmap("b", "zxy")],
+            &pages,
+            &page_of,
+        );
+        assert_eq!(glyphs[&'x'].rect, [16, 100, 8, 8]);
+        assert_eq!(glyphs[&'y'].rect, [8, 100, 8, 8]);
+        assert_eq!(glyphs[&'z'].rect, [0, 108, 8, 8]);
+    }
+
+    #[test]
+    fn a_partly_read_font_borrows_from_the_default_one() {
+        let (mut font, _) = Font::builtin();
+        let own = Glyph {
+            rect: [0, 0, 4, 4],
+            draw_w: 4.0,
+            draw_h: 4.0,
+            y_off: 0.0,
+            advance: 40.0,
+        };
+        let whole = font_id::intern("text_test:whole").unwrap();
+        let partial = font_id::intern("text_test:partial").unwrap();
+        font.faces
+            .push(Face::new(HashMap::from([('B', own)]), false));
+        font.faces.push(Face {
+            partial: true,
+            ..Face::new(HashMap::from([('B', own)]), false)
+        });
+        font.by_id.insert("text_test:whole".to_owned(), FACE_FIRST);
+        font.by_id
+            .insert("text_test:partial".to_owned(), FACE_FIRST + 1);
+
+        assert_eq!(font.face(whole).glyph('A'), Some(&font.missing));
+        assert_eq!(font.face(partial).glyph('A'), font.glyph('A'));
+        assert_eq!(font.face(partial).glyph('B'), Some(&own));
+        assert_eq!(font.face(partial).glyph('\u{4e00}'), Some(&font.missing));
+        assert_eq!(
+            font.face(partial).same_width_chars('A'),
+            font.face(font_id::DEFAULT).same_width_chars('A')
+        );
+    }
+
+    #[test]
+    fn italic_leans_by_the_height_above_the_line() {
+        let glyph = |y_off, draw_h| Glyph {
+            rect: [0; 4],
+            draw_w: 8.0,
+            draw_h,
+            y_off,
+            advance: 8.0,
+        };
+        assert_eq!(glyph(0.0, 8.0).slant(), [1.0, -1.0]);
+        assert_eq!(glyph(-3.0, 12.0).slant(), [1.75, -1.25]);
+        assert_eq!(glyph(-1014.0, 2048.0).slant(), [254.5, -257.5]);
+    }
+
+    #[test]
+    fn rects_follow_their_page_into_the_atlas() {
+        let extra = [
+            PlacedPage {
+                base: 108,
+                x: 1000,
+                y: 50,
+                shift: 0,
+            },
+            PlacedPage {
+                base: 236,
+                x: 10,
+                y: 700,
+                shift: 2,
+            },
+        ];
+        assert_eq!(placed([16, 8, 8, 8], (300, 40), &extra), [316, 48, 8, 8]);
+        assert_eq!(
+            placed([64, 108, 64, 64], (300, 40), &extra),
+            [1064, 50, 64, 64]
+        );
+        assert_eq!(
+            placed([64, 300, 64, 64], (300, 40), &extra),
+            [26, 716, 16, 16]
+        );
+        assert_eq!(placed([0; 4], (300, 40), &extra), [0; 4]);
+    }
+
+    #[test]
+    fn a_font_is_not_a_look() {
+        assert!(
+            Style {
+                font: 3,
+                shadow: Shadow::NONE,
+                ..Style::default()
+            }
+            .is_default()
+        );
+        assert!(
+            !Style {
+                bold: true,
+                ..Style::default()
+            }
+            .is_default()
+        );
     }
 
     #[test]
     fn install_strings_are_drawable() {
         let (font, _) = Font::builtin();
-        let drawable = |s: &str| s.chars().all(|c| font.glyphs.contains_key(&c));
+        let drawable = |s: &str| s.chars().all(|c| font.main.glyphs.contains_key(&c));
         let check = |code: &str, table: &[&str]| {
             for (i, key) in crate::lang::KEYS.iter().enumerate() {
                 if key.starts_with("install.") {
@@ -1127,13 +1728,13 @@ mod tests {
                 "{russian} is drawn and aliased"
             );
             assert_eq!(
-                font.glyphs[&russian].rect, font.glyphs[&latin].rect,
+                font.main.glyphs[&russian].rect, font.main.glyphs[&latin].rect,
                 "{russian}"
             );
         }
         let alphabet = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
         for c in alphabet.chars().chain(alphabet.to_uppercase().chars()) {
-            assert!(font.glyphs.contains_key(&c), "{c} has no glyph");
+            assert!(font.main.glyphs.contains_key(&c), "{c} has no glyph");
         }
     }
 
@@ -1141,11 +1742,18 @@ mod tests {
     fn a_legacy_code_keeps_the_components_event() {
         let style = Style {
             event: 3,
+            font: 7,
+            shadow: Shadow::NONE,
             ..Style::default()
         };
         let spans = parse_formatted_from("a\u{a7}cb\u{a7}rc", style);
         assert_eq!(spans.len(), 3);
         assert!(spans.iter().all(|s| s.style.event == 3));
+        assert!(
+            spans
+                .iter()
+                .all(|s| s.style.font == 7 && s.style.shadow == Shadow::NONE)
+        );
         assert_eq!(spans[1].style.color, 0xFF5555);
         assert_eq!(spans[2].style.color, Style::default().color);
     }
@@ -1158,7 +1766,51 @@ mod tests {
     }
 
     fn assets() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("reference/minecraft-26.3/assets/minecraft")
+        crate::assets_root().to_path_buf()
+    }
+
+    #[test]
+    fn a_font_id_cannot_leave_the_assets() {
+        let root = Path::new("/a");
+        let game = |path: &str| Some(File::Minecraft(PathBuf::from(path)));
+        assert_eq!(
+            texture(root, "minecraft:font/ascii.png"),
+            game("/a/textures/font/ascii.png")
+        );
+        assert_eq!(
+            texture(root, "font/ascii.png"),
+            game("/a/textures/font/ascii.png")
+        );
+        assert_eq!(
+            font_json(root, "minecraft:include/space"),
+            game("/a/font/include/space.json")
+        );
+        assert_eq!(
+            hex_zip(root, "minecraft:font/unifont.zip"),
+            game("/a/font/unifont.zip")
+        );
+        assert_eq!(
+            texture(root, "pack:font/white.png"),
+            Some(File::Pack {
+                namespace: "pack".to_owned(),
+                path: "textures/font/white.png".to_owned()
+            })
+        );
+        for id in [
+            "minecraft:/dev/zero",
+            "minecraft://host/share/a.png",
+            "minecraft:\\\\host\\share\\a.png",
+            "minecraft:c:/a.png",
+            "minecraft:font/../../../a.png",
+            "minecraft:",
+            "pack:/dev/zero",
+            "pack:../a.png",
+            "..:a.png",
+        ] {
+            assert_eq!(texture(root, id), None, "{id}");
+            assert_eq!(font_json(root, id), None, "{id}");
+            assert_eq!(hex_zip(root, id), None, "{id}");
+        }
     }
 
     fn font() -> Font {
@@ -1170,7 +1822,7 @@ mod tests {
         let f = font();
         for c in 0x20u8..=0x7e {
             let c = c as char;
-            assert!(f.glyphs.contains_key(&c), "missing glyph for {c:?}");
+            assert!(f.main.glyphs.contains_key(&c), "missing glyph for {c:?}");
         }
         for c in "AZaz09".chars() {
             let g = f.glyph(c).unwrap();
@@ -1283,15 +1935,23 @@ mod tests {
     #[test]
     fn obfuscation_groups() {
         let f = font();
-        let group = f.same_width_chars('a');
+        let group = f.face(font_id::DEFAULT).same_width_chars('a');
         assert!(group.contains(&'a'));
         assert!(
             group
                 .iter()
                 .all(|c| f.advance(*c, false) == f.advance('a', false))
         );
-        assert!(!f.same_width_chars('i').contains(&'a'));
-        assert!(f.same_width_chars('\u{fffff}').is_empty());
+        assert!(
+            !f.face(font_id::DEFAULT)
+                .same_width_chars('i')
+                .contains(&'a')
+        );
+        assert!(
+            f.face(font_id::DEFAULT)
+                .same_width_chars('\u{fffff}')
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1334,8 +1994,8 @@ mod tests {
             "font image {}x{}, {} glyphs, {} advance groups",
             pixels.pages.width(),
             pixels.pages.height(),
-            f.glyphs.len(),
-            f.by_advance.len()
+            f.main.glyphs.len(),
+            f.main.by_advance.len()
         );
         assert!(pixels.pages.width() > 0 && pixels.pages.height() > 0);
     }

@@ -16,7 +16,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "creaking_eyes",
             creaking::eyes_layer,
-            eyes_texture,
+            |_| "entity/creaking/creaking_eyes".into(),
             creaking::setup_anim,
         )
         .with_visible(eyes_glowing)
@@ -29,10 +29,6 @@ fn texture(_st: &EntityState) -> TexturePath {
     "entity/creaking/creaking".into()
 }
 
-fn eyes_texture(_st: &EntityState) -> TexturePath {
-    "entity/creaking/creaking_eyes".into()
-}
-
 fn eyes_glowing(st: &EntityState) -> bool {
-    st.extras.active
+    st.extras.eyes_glowing
 }

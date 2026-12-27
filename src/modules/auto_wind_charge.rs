@@ -9,11 +9,13 @@ use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseButton;
 
 use super::feedback::Feedback;
+use super::hands::{self, Owner};
 use super::hotbar::Restore;
 use super::registry::options;
 use super::registry::{Id, auto_wind_charge as setting};
 use super::sent::{Look, outline_trace};
 use super::throws::{self, Aimer, Armed};
+use super::turn::put_look;
 use super::{Edge, Phase, Store, delay_ticks, store};
 use crate::gui::keybinds::Bound;
 use crate::play::interaction::is_using_item;
@@ -140,9 +142,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             BUSY.store(false, Relaxed);
             LOOK_OUT.store(false, Relaxed);
             shared.lock().unwrap().session.auto_wind_charge = None;
@@ -166,13 +166,11 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
 
     let camera = throws::camera_look(shared);
-    if tapped
-        && run.job.is_none()
-        && !super::pearl_catch::busy()
-        && !super::escape_web::busy()
-        && !super::elytra_swap::busy()
-        && wanted(bot, s, now)
-    {
+    let free = matches!(
+        hands::waits_for(Owner::WindCharge, now, hands::ANY),
+        None | Some(Owner::Mace)
+    );
+    if tapped && run.job.is_none() && free && wanted(bot, s, now) {
         run.aimer.start(s.range(setting::TURN));
         run.job = Some(Job {
             starts: now + delay_ticks(s.range(setting::DELAY)),
@@ -190,16 +188,18 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Restore::release(&mut run.restore, bot, now, s.flag(setting::SWAP_BACK));
     }
     let armed = run.job.is_some_and(|j| j.armed.is_some());
-    BUSY.store(armed || run.restore.is_some(), Relaxed);
+    throws::hold_hand(
+        &BUSY,
+        Owner::WindCharge,
+        armed || run.restore.is_some(),
+        now,
+    );
 
     let want = armed.then_some(PITCH);
     let aim = run
         .aimer
         .camera(bot, camera, s.choice(setting::ROTATE), want, now);
-    if aim.is_some() || LOOK_OUT.load(Relaxed) {
-        LOOK_OUT.store(aim.is_some(), Relaxed);
-        shared.lock().unwrap().session.auto_wind_charge = aim;
-    }
+    put_look(shared, &LOOK_OUT, aim, |s| &mut s.auto_wind_charge);
 }
 
 fn step(

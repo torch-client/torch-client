@@ -2,7 +2,6 @@ use crate::entities::geom::{BakedModel, CubeList, Grow, LayerDef, MeshDef, PartP
 use crate::entities::keyframe;
 use crate::entities::models::monsters::copper_golem_anim;
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
 
 const MAX_WALK_ANIMATION_SPEED: f32 = 2.0;
 const WALK_ANIMATION_SCALE_FACTOR: f32 = 2.5;
@@ -11,11 +10,10 @@ const Z_FIGHT_MITIGATION: f32 = 0.015;
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new().transformed(|pose| pose.translated(0.0, 24.0, 0.0));
     let root = mesh.root();
-    let body = root.part_grow(
+    let body = root.part(
         "body",
         (0, 15),
         [-4.0, -6.0, -3.0, 8.0, 6.0, 6.0],
-        Grow::NONE,
         PartPose::offset(0.0, -5.0, 0.0),
     );
     body.child(
@@ -55,32 +53,28 @@ pub fn layer() -> LayerDef {
             ),
         PartPose::offset(0.0, -6.0, 0.0),
     );
-    body.part_grow(
+    body.part(
         "right_arm",
         (36, 16),
         [-3.0, -1.0, -2.0, 3.0, 10.0, 4.0],
-        Grow::NONE,
         PartPose::offset(-4.0, -6.0, 0.0),
     );
-    body.part_grow(
+    body.part(
         "left_arm",
         (50, 16),
         [0.0, -1.0, -2.0, 3.0, 10.0, 4.0],
-        Grow::NONE,
         PartPose::offset(4.0, -6.0, 0.0),
     );
-    root.part_grow(
+    root.part(
         "right_leg",
         (0, 27),
         [-4.0, 0.0, -2.0, 4.0, 5.0, 4.0],
-        Grow::NONE,
         PartPose::offset(0.0, -5.0, 0.0),
     );
-    root.part_grow(
+    root.part(
         "left_leg",
         (16, 27),
         [0.0, 0.0, -2.0, 4.0, 5.0, 4.0],
-        Grow::NONE,
         PartPose::offset(0.0, -5.0, 0.0),
     );
     LayerDef::create(mesh, 64, 64)
@@ -96,9 +90,7 @@ fn pose_held_item_arms_if_still(parts: &mut [PartState], right_arm: usize, left_
 }
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+    parts[model.id("head")].look(st);
 
     let holding = !st.extras.main_hand.is_empty() || !st.extras.off_hand.is_empty();
     if holding {

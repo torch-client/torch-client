@@ -101,6 +101,7 @@ pub fn track_input(
     let now = Instant::now();
     if input {
         tracker.latest_input = now;
+        crate::modules::anti_afk::note_input();
     }
     if (input && tracker.iconified) || now.duration_since(tracker.latest_poll) >= ICONIFY_POLL {
         tracker.latest_poll = now;

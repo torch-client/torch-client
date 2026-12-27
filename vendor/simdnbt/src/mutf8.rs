@@ -87,7 +87,7 @@ impl Mutf8Str {
         if is_plain_ascii(&self.slice) {
             unsafe { Cow::Borrowed(std::str::from_utf8_unchecked(&self.slice)) }
         } else {
-            mutf8::decode(&self.slice).unwrap_or_default()
+            mutf8::decode(&self.slice).unwrap_or_else(|_| mutf8::decode_lossy(&self.slice))
         }
     }
 
@@ -168,7 +168,9 @@ impl Mutf8String {
         if is_plain_ascii(&self.vec) {
             unsafe { String::from_utf8_unchecked(self.vec) }
         } else {
-            mutf8::decode(&self.vec).unwrap_or_default().to_string()
+            mutf8::decode(&self.vec)
+                .unwrap_or_else(|_| mutf8::decode_lossy(&self.vec))
+                .into_owned()
         }
     }
 
@@ -258,6 +260,12 @@ mod tests {
             Mutf8Str::from_slice(mutf8_data).to_str(),
             Cow::Borrowed(str)
         );
+    }
+
+    #[test]
+    fn half_a_surrogate_pair_keeps_the_rest() {
+        let str = Mutf8Str::from_slice(b"Hello \xED\xA0\xBD").to_str();
+        assert!(str.starts_with("Hello \u{FFFD}"));
     }
 
     #[test]

@@ -57,7 +57,7 @@ pub(crate) fn draw(p: &mut Painter, ctx: &ScreenCtx) -> Option<Screen> {
     );
     match chosen {
         Some(0) => crate::platform::url::open(SUSPENSION_HELP),
-        Some(1) => crate::gui::render::clipboard_set(SUSPENSION_HELP),
+        Some(1) => crate::platform::clipboard::set(SUSPENSION_HELP),
         Some(_) => {}
         None if ctx.input.escape => {}
         None => return None,

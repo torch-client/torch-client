@@ -49,6 +49,14 @@ fn raw() -> Vec<String> {
         ) -> i32;
     }
 
+    let failed = || {
+        crate::log_warn!(
+            "locale",
+            "GetUserPreferredUILanguages: {}",
+            std::io::Error::last_os_error()
+        );
+        Vec::new()
+    };
     let mut count = 0u32;
     let mut len = 0u32;
     let ok = unsafe {
@@ -60,24 +68,14 @@ fn raw() -> Vec<String> {
         )
     };
     if ok == 0 {
-        crate::log_warn!(
-            "locale",
-            "GetUserPreferredUILanguages: {}",
-            std::io::Error::last_os_error()
-        );
-        return Vec::new();
+        return failed();
     }
     let mut buffer = vec![0u16; len as usize];
     let ok = unsafe {
         GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer.as_mut_ptr(), &mut len)
     };
     if ok == 0 {
-        crate::log_warn!(
-            "locale",
-            "GetUserPreferredUILanguages: {}",
-            std::io::Error::last_os_error()
-        );
-        return Vec::new();
+        return failed();
     }
     let names: Vec<String> = buffer
         .split(|&unit| unit == 0)

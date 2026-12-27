@@ -4,8 +4,10 @@ use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
 use super::models::monsters::guardian;
-use super::{Blend, EntityImages, bake, geom};
-use crate::renderer::entity_material::{EntityMaterial, LightMode, Lit, diffuse_lights};
+use super::{Blend, EntityImages, bake, geom, lit_by};
+use crate::renderer::entity_material::{
+    EntityLook, EntityMaterial, EntityMesh, LightMode, Lit, diffuse_lights,
+};
 use crate::renderer::lightmap::cell_light;
 
 const LIFETIME: u64 = 30;
@@ -108,10 +110,7 @@ pub(crate) fn sync_elder_guardian(
                     1.0,
                     0.05 + 0.5 * (age_scale * std::f32::consts::PI).sin(),
                 ],
-                light,
-                dirs,
-                overlay_alpha: 1.0,
-                overlay_white: false,
+                ..lit_by(light, dirs)
             };
             let pose = camera
                 .mul_transform(Transform::from_rotation(Quat::from_rotation_x(
@@ -139,8 +138,8 @@ pub(crate) fn sync_elder_guardian(
                     ));
                     #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
                     let mut node = commands.spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
+                        EntityMesh(mesh.clone()),
+                        EntityLook(material.clone()),
                         pose,
                         Visibility::Inherited,
                         NoFrustumCulling,

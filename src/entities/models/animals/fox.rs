@@ -3,7 +3,6 @@ use crate::entities::keyframe;
 use crate::entities::state::EntityState;
 
 use super::animations::fox_baby;
-use crate::util::mth::DEG_TO_RAD;
 
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new();
@@ -51,26 +50,7 @@ pub fn layer() -> LayerDef {
     let right_leg = CubeList::new()
         .tex_offs(13, 24)
         .add_box_grow(2.0, 0.5, -1.0, 2.0, 6.0, 2.0, fudge);
-    root.child(
-        "right_hind_leg",
-        right_leg.clone(),
-        PartPose::offset(-5.0, 17.5, 7.0),
-    );
-    root.child(
-        "left_hind_leg",
-        left_leg.clone(),
-        PartPose::offset(-1.0, 17.5, 7.0),
-    );
-    root.child(
-        "right_front_leg",
-        right_leg,
-        PartPose::offset(-5.0, 17.5, 0.0),
-    );
-    root.child(
-        "left_front_leg",
-        left_leg,
-        PartPose::offset(-1.0, 17.5, 0.0),
-    );
+    root.legs(right_leg, left_leg, [-5.0, -1.0], 17.5, [7.0, 0.0]);
     LayerDef::create(mesh, 48, 32)
 }
 
@@ -156,12 +136,11 @@ impl Ids {
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
     let id = Ids::new(model);
     walking_pose(parts, &id, st);
-    let pos = st.walk_pos;
-    let speed = st.walk_speed;
-    parts[id.right_hind].x_rot = (pos * 0.6662).cos() * 1.4 * speed;
-    parts[id.left_hind].x_rot = (pos * 0.6662 + std::f32::consts::PI).cos() * 1.4 * speed;
-    parts[id.right_front].x_rot = (pos * 0.6662 + std::f32::consts::PI).cos() * 1.4 * speed;
-    parts[id.left_front].x_rot = (pos * 0.6662).cos() * 1.4 * speed;
+    super::quadruped::walk(
+        parts,
+        [id.right_hind, id.left_hind, id.right_front, id.left_front],
+        st,
+    );
 
     if st.extras.crouching {
         crouching_pose(parts, &id, st);
@@ -294,8 +273,7 @@ fn crouching_pose(parts: &mut [PartState], id: &Ids, st: &EntityState) {
 fn finish(parts: &mut [PartState], id: &Ids, st: &EntityState) {
     let e = &st.extras;
     if !e.sleeping && !e.faceplanted && !e.crouching {
-        parts[id.head].x_rot = st.x_rot * DEG_TO_RAD;
-        parts[id.head].y_rot = st.y_rot * DEG_TO_RAD;
+        parts[id.head].look(st);
     }
     if e.sleeping {
         parts[id.head].x_rot = 0.0;

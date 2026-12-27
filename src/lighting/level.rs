@@ -174,6 +174,12 @@ impl LightMap {
 static ENGINE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ENGINE_SECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn store_engine_bytes((bytes, sections): (u64, usize)) {
+    use std::sync::atomic::Ordering::Relaxed;
+    ENGINE_BYTES.store(bytes, Relaxed);
+    ENGINE_SECTIONS.store(sections as u64, Relaxed);
+}
+
 pub fn engine_bytes() -> (u64, usize) {
     use std::sync::atomic::Ordering::Relaxed;
     (
@@ -694,10 +700,7 @@ impl LightWorker {
         }
 
         if stats && (level.is_none() || view.is_none()) {
-            use std::sync::atomic::Ordering::Relaxed;
-            let (bytes, sections) = level.as_ref().map(LevelLight::bytes).unwrap_or((0, 0));
-            ENGINE_BYTES.store(bytes, Relaxed);
-            ENGINE_SECTIONS.store(sections as u64, Relaxed);
+            store_engine_bytes(level.as_ref().map(LevelLight::bytes).unwrap_or((0, 0)));
         }
 
         let (Some(lv), Some(v)) = (level.as_mut(), view.as_ref()) else {
@@ -713,10 +716,7 @@ impl LightWorker {
             publish(lv, map, &columns_added, &columns_removed, changed.as_mut())
         };
         if stats {
-            use std::sync::atomic::Ordering::Relaxed;
-            let (bytes, sections) = lv.bytes();
-            ENGINE_BYTES.store(bytes, Relaxed);
-            ENGINE_SECTIONS.store(sections as u64, Relaxed);
+            store_engine_bytes(lv.bytes());
         }
         crate::diag::add(crate::diag::Stat::ColumnsLit, columns_added.len() as u64);
         crate::log_debug!(
@@ -755,9 +755,7 @@ impl LightWorker {
                 changed.clear();
             }
             if stats {
-                use std::sync::atomic::Ordering::Relaxed;
-                ENGINE_BYTES.store(0, Relaxed);
-                ENGINE_SECTIONS.store(0, Relaxed);
+                store_engine_bytes((0, 0));
             }
         }
 

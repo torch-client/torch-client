@@ -6,7 +6,7 @@ use crate::gui::ScreenCtx;
 use crate::gui::clickevent::{self, Followup};
 use crate::gui::confirmlink;
 use crate::gui::painter::{Painter, argb};
-use crate::gui::render::{GuiInput, clipboard_set};
+use crate::gui::render::GuiInput;
 use crate::gui::suggestions::{self, GHOST_COLOR};
 use crate::gui::widgets::{TextBox, blink_on, byte_at, char_slice, draw_caret};
 use crate::modules::better_chat;
@@ -46,6 +46,7 @@ const INPUT_TAP_SCALE_KEYBOARD_UP: f32 = 2.0;
 const MAX_HISTORY: usize = 100;
 const SCROLL_LINES: i32 = 7;
 const MAX_MESSAGE_LEN: usize = 256;
+const MAX_CLIENT_COMMAND_LEN: usize = 4096;
 const TAG_ICON_SIZE: f32 = 9.0;
 const TAG_ICON_RESERVE: f32 = TAG_ICON_SIZE + 4.0 + 2.0;
 
@@ -167,7 +168,10 @@ impl Default for ChatState {
             history_buffer: String::new(),
             scroll: 0,
             new_message_since_scroll: false,
-            field: suggestions::Field::new(TextBox::new(MAX_MESSAGE_LEN, "")),
+            field: suggestions::Field::new(TextBox::new(MAX_MESSAGE_LEN, "").longer_for(
+                MAX_CLIENT_COMMAND_LEN,
+                crate::modules::commands::is_builtin_line,
+            )),
             selection: None,
             dragging: false,
             wrapped_at: 0.0,
@@ -405,17 +409,13 @@ impl ChatState {
             italic: true,
             ..Style::colored(0xFF5555)
         };
-        let entry = ChatEntry {
-            spans: vec![Span {
+        let entry = ChatEntry::client(
+            ChatTag::Error,
+            vec![Span {
                 text: text.to_string(),
                 style,
             }],
-            events: None,
-            tag: ChatTag::Error,
-            original: None,
-            from: ChatFrom::Client,
-            mention: false,
-        };
+        );
         self.push_message(entry, font, tick);
     }
 
@@ -599,7 +599,7 @@ impl ChatState {
         let mut x = MESSAGE_INDENT;
         for span in &line.spans {
             for c in span.text.chars() {
-                x += font.advance(c, span.style.bold);
+                x += font.advance_in(c, span.style);
                 if mx < x {
                     return events::get(&line.events, span.style);
                 }
@@ -639,12 +639,14 @@ impl ChatState {
 }
 
 fn normalize(s: &str) -> String {
-    s.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(MAX_MESSAGE_LEN)
-        .collect()
+    let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let builtin = crate::modules::commands::is_builtin_line(&line);
+    let max = if builtin {
+        MAX_CLIENT_COMMAND_LEN
+    } else {
+        MAX_MESSAGE_LEN
+    };
+    line.chars().take(max).collect()
 }
 
 pub(in crate::gui) fn plain_text(spans: &[Span]) -> String {
@@ -656,7 +658,7 @@ fn char_offsets(font: &Font, spans: &[Span]) -> Vec<f32> {
     let mut x = 0.0;
     for span in spans {
         for c in span.text.chars() {
-            x += font.advance(c, span.style.bold);
+            x += font.advance_in(c, span.style);
             out.push(x);
         }
     }
@@ -1038,7 +1040,7 @@ fn handle_input(p: &mut Painter, chat: &mut ChatState, ctx: &ScreenCtx, shared: 
                 });
                 if doubled && let Some(caret) = hit {
                     if let Some(line) = chat.lines.iter().find(|l| l.id == caret.line) {
-                        clipboard_set(&plain_text(&line.spans));
+                        crate::platform::clipboard::set(&plain_text(&line.spans));
                     }
                     chat.mobile_flash = Some((caret.line, p.frame + MOBILE_FLASH_FRAMES));
                     chat.mobile_last_tap = None;
@@ -1130,7 +1132,7 @@ fn handle_input(p: &mut Painter, chat: &mut ChatState, ctx: &ScreenCtx, shared: 
     }
 
     if input.copy && chat.has_selection() {
-        clipboard_set(&chat.selected_text());
+        crate::platform::clipboard::set(&chat.selected_text());
     }
     let selection = chat.ordered_selection().filter(|(a, b)| a != b);
     if selection != chat.offered {
@@ -1299,6 +1301,7 @@ fn draw_line_text(
             text: s.text,
             style: Style {
                 color: 0x000000,
+                shadow: crate::text::Shadow::NONE,
                 ..s.style
             },
         })

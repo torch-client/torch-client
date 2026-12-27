@@ -76,7 +76,7 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
     let holding_item_factor = st.extras.holding_progress;
 
     if st.extras.dancing {
-        let dance_speed = st.age_ticks * 8.0 * DEG_TO_RAD;
+        let dance_speed = st.age_ticks * 8.0 * DEG_TO_RAD + animation_speed;
         let root_tilt_z = dance_speed.cos() * 16.0 * DEG_TO_RAD;
         let spinning_progress = st.extras.spinning_progress;
         let head_tilt_z = dance_speed.cos() * 14.0 * DEG_TO_RAD;
@@ -88,8 +88,7 @@ pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState)
         parts[head].y_rot = head_tilt_y * (1.0 - spinning_progress);
         parts[head].z_rot = head_tilt_z * (1.0 - spinning_progress);
     } else {
-        parts[head].x_rot = st.x_rot * DEG_TO_RAD;
-        parts[head].y_rot = st.y_rot * DEG_TO_RAD;
+        parts[head].look(st);
     }
 
     parts[right_wing].x_rot = 0.436_332_32 * (1.0 - flying_factor);

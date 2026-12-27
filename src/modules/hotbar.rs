@@ -2,6 +2,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI32, AtomicI64};
 
 use azalea::Client;
+use azalea_inventory::{ItemStack, Menu};
 
 use super::delay_ticks;
 use super::registry::options;
@@ -66,6 +67,12 @@ impl Restore {
         give_back(bot, self.home, self.taken);
     }
 
+    pub(super) fn end(restore: Option<Restore>, bot: &Client) {
+        if let Some(r) = restore {
+            r.put_back(bot);
+        }
+    }
+
     pub(super) fn release(restore: &mut Option<Restore>, bot: &Client, now: i64, swap_back: bool) {
         if let Some(r) = *restore
             && r.at < now
@@ -127,6 +134,12 @@ impl Pace {
     pub(super) fn pace(&self, now: i64, delay: (f32, f32)) {
         self.0.store(now + delay_ticks(delay), Relaxed);
     }
+}
+
+pub(super) fn main_stacks(menu: &Menu) -> impl Iterator<Item = &ItemStack> {
+    menu.player_slots_without_hotbar_range()
+        .chain(menu.hotbar_slots_range())
+        .filter_map(move |i| menu.slot(i))
 }
 
 pub(super) fn held_or_first(selected: u8, fits: impl Fn(u8) -> bool) -> Option<u8> {

@@ -124,16 +124,7 @@ async fn ask(
     name: &str,
     want_icon: bool,
 ) -> eyre::Result<(serde_json::Value, Option<Vec<u8>>)> {
-    let mut socket =
-        match crate::platform::time::timeout(CONNECT_TIMEOUT, Socket::connect(url)).await {
-            Ok(socket) => socket?,
-            Err(()) => {
-                return Err(eyre::eyre!(
-                    "no websocket handshake from {url} within {} seconds",
-                    CONNECT_TIMEOUT.as_secs()
-                ));
-            }
-        };
+    let mut socket = Socket::connect_within(url, CONNECT_TIMEOUT).await?;
     socket
         .send_text(format!("Accept: {}", name.to_uppercase()))
         .await?;

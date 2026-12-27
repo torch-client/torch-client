@@ -1,11 +1,14 @@
+pub(crate) fn payload_text(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
+        .unwrap_or("<non-string panic payload>")
+}
+
 pub(crate) fn install_panic_hook() {
     std::panic::set_hook(Box::new(move |info| {
-        let payload = info.payload();
-        let msg = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
-            .unwrap_or("<non-string panic payload>");
+        let msg = payload_text(info.payload());
         let thread = std::thread::current();
         let name = thread.name().unwrap_or("<unnamed>").to_string();
         let location = match info.location() {
@@ -87,7 +90,7 @@ pub(crate) fn record_adapter(info: bevy::prelude::Res<bevy::render::renderer::Re
     crate::log_info!("render", "gpu: {line}");
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let dir = crate::platform::storage::dir().join("logs");
+        let dir = crate::platform::storage::logs_dir();
         if std::fs::create_dir_all(&dir).is_ok() {
             let _ = std::fs::write(dir.join("gpu.txt"), format!("{line}\n"));
         }
@@ -98,7 +101,7 @@ pub(crate) fn record_adapter(info: bevy::prelude::Res<bevy::render::renderer::Re
 #[cfg(not(target_arch = "wasm32"))]
 fn write_crash_log(report: &str) {
     use std::io::Write as _;
-    let dir = crate::platform::storage::dir().join("logs");
+    let dir = crate::platform::storage::logs_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }

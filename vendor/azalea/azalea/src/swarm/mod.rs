@@ -15,7 +15,7 @@ use azalea_world::Worlds;
 use bevy_app::{AppExit, PluginGroup, PluginGroupBuilder};
 use bevy_ecs::prelude::*;
 pub use builder::SwarmBuilder;
-use futures::future::BoxFuture;
+use futures_util::future::BoxFuture;
 use parking_lot::RwLock;
 use tokio::{sync::mpsc, task};
 use tracing::{debug, error, warn};
@@ -72,7 +72,6 @@ impl Swarm {
         if let Some(custom_socket_addr) = join_opts.custom_socket_addr {
             address.socket = custom_socket_addr;
         }
-        let server_proxy = join_opts.server_proxy.clone();
         let sessionserver_proxy = join_opts.sessionserver_proxy.clone();
 
         let (tx, rx) = mpsc::unbounded_channel();
@@ -82,7 +81,6 @@ impl Swarm {
             account: account.clone(),
             connect_opts: ConnectOpts {
                 address,
-                server_proxy,
                 sessionserver_proxy,
             },
             event_sender: Some(tx),
@@ -99,7 +97,12 @@ impl Swarm {
 
         let join_opts = join_opts.clone();
         task::spawn_local(Self::event_copying_task(
-            rx, swarm_tx, bots_tx, cloned_bot, join_opts,
+            rx,
+            swarm_tx,
+            bots_tx,
+            cloned_bot,
+            account.clone(),
+            join_opts,
         ));
 
         client
@@ -110,6 +113,7 @@ impl Swarm {
         swarm_tx: mpsc::UnboundedSender<SwarmEvent>,
         bots_tx: mpsc::UnboundedSender<(Option<crate::Event>, Client)>,
         bot: Client,
+        account: Account,
         join_opts: JoinOpts,
     ) {
         while let Some(event) = rx.recv().await {
@@ -150,10 +154,9 @@ impl Swarm {
                     "Sending SwarmEvent::Disconnect due to receiving an Event::Disconnect from client {}",
                     bot.entity
                 );
-                let account = bot.account();
                 swarm_tx
                     .send(SwarmEvent::Disconnect(
-                        Box::new(account),
+                        Box::new(account.clone()),
                         Box::new(join_opts.clone()),
                     ))
                     .unwrap();

@@ -137,6 +137,23 @@ pub fn no_sneak() -> bool {
         && s.flag(setting::NO_SNEAK)
 }
 
+pub fn top_speed() -> (f64, f64) {
+    let s = store();
+    let speed = f64::from(s.num(setting::SPEED));
+    match s.choice(setting::MODE) {
+        FlyMode::Abilities => (speed * 2.0 * 0.98 / (1.0 - 0.91), speed * 3.0 / (1.0 - 0.6)),
+        FlyMode::Velocity => (
+            speed * 15.0 * 0.98,
+            speed
+                * if s.flag(setting::VERTICAL_SPEED_MATCH) {
+                    10.0
+                } else {
+                    5.0
+                },
+        ),
+    }
+}
+
 pub fn scroll_boost() -> bool {
     let s = store();
     s.enabled(Id::Flight) && s.flag(setting::SCROLL_BOOST)

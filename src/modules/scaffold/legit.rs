@@ -2,7 +2,7 @@ use azalea::physics::collision::world_collisions::get_block_collisions;
 use azalea_core::aabb::Aabb;
 use azalea_core::position::Vec3;
 
-use crate::modules::{MS_PER_TICK, roll};
+use crate::modules::{MS_PER_TICK, roll_range};
 
 pub(super) fn falls(world: &azalea_world::World, bb: &Aabb, vel: [f64; 3], shrink: f64) -> bool {
     let b = bb
@@ -36,7 +36,7 @@ impl Eagle {
             return false;
         }
         if !self.holding {
-            self.hold_ms = roll(delay.0, delay.1);
+            self.hold_ms = roll_range(delay);
             self.start = now;
             self.holding = true;
         }

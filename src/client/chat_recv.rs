@@ -69,10 +69,12 @@ fn quiet(bot: &Client, m: &ChatPacket) -> bool {
 }
 
 pub(crate) fn handle_chat(bot: &Client, shared: &SharedMutex, m: ChatPacket) {
-    if let (Some(sender), msg) = m.split_sender_and_content() {
-        log_info!("chat", "<{sender}> {msg}");
-    } else {
-        log_info!("chat", "{}", m.content());
+    if !matches!(&m, ChatPacket::System(p) if p.overlay) {
+        if let (Some(sender), msg) = m.split_sender_and_content() {
+            log_info!("chat", "<{sender}> {msg}");
+        } else {
+            log_info!("chat", "{}", m.content());
+        }
     }
 
     if let ChatPacket::Player(p) = &m {
@@ -117,6 +119,12 @@ pub(crate) fn handle_chat(bot: &Client, shared: &SharedMutex, m: ChatPacket) {
     #[cfg(feature = "click_gui")]
     if !matches!(&m, ChatPacket::Player(_)) {
         crate::modules::login_manager::received(shared, &decorated.to_string());
+    }
+    if let FormattedText::Translatable(t) = &decorated
+        && t.key == "commands.message.display.incoming"
+        && let Some(name) = t.args.first()
+    {
+        crate::modules::anti_afk::whispered(&name.to_string());
     }
 
     let mut send_error: Option<String> = None;

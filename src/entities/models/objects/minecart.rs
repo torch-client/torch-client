@@ -1,5 +1,4 @@
-use crate::entities::geom::{BakedModel, LayerDef, MeshDef, PartPose, PartState};
-use crate::entities::state::EntityState;
+use crate::entities::geom::{LayerDef, MeshDef, PartPose};
 
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new();
@@ -36,5 +35,3 @@ pub fn layer() -> LayerDef {
     );
     LayerDef::create(mesh, 64, 32)
 }
-
-pub fn setup_anim(_model: &BakedModel, _parts: &mut [PartState], _st: &EntityState) {}

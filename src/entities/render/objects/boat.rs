@@ -3,8 +3,8 @@ use bevy::math::{Mat4, Quat, Vec3};
 
 use crate::entities::TexturePath;
 use crate::entities::models::objects::boat;
-use crate::entities::models::objects::misc::no_anim;
 use crate::entities::registry::Registry;
+use crate::entities::render::no_anim;
 use crate::entities::render::objects::{hook_for, hurt_wobble, mirror};
 use crate::entities::state::EntityState;
 use crate::entities::{Blend, RenderSpec, RootPose};
@@ -71,7 +71,7 @@ pub fn register(registry: &mut Registry) {
         RenderSpec::new(
             "chest_raft",
             boat::chest_raft_layer,
-            chest_raft_texture,
+            |_| "entity/chest_boat/bamboo".into(),
             boat::setup_anim,
         )
         .with_root(root),
@@ -89,7 +89,6 @@ fn wood(kind: EntityKind) -> &'static str {
         EntityKind::PaleOakBoat | EntityKind::PaleOakChestBoat => "pale_oak",
         EntityKind::MangroveBoat | EntityKind::MangroveChestBoat => "mangrove",
         EntityKind::PoplarBoat | EntityKind::PoplarChestBoat => "poplar",
-        EntityKind::BambooRaft | EntityKind::BambooChestRaft => "bamboo",
         _ => "oak",
     }
 }
@@ -104,10 +103,6 @@ fn chest_boat_texture(st: &EntityState) -> TexturePath {
 
 fn raft_texture(_st: &EntityState) -> TexturePath {
     "entity/boat/bamboo".into()
-}
-
-fn chest_raft_texture(_st: &EntityState) -> TexturePath {
-    "entity/chest_boat/bamboo".into()
 }
 
 fn root(st: &EntityState) -> RootPose {

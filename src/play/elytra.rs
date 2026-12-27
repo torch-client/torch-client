@@ -14,14 +14,13 @@ use azalea_inventory::ItemStack;
 use azalea_inventory::components::{
     Damage, EquipmentSlot, Equippable, Glider, MaxDamage, Unbreakable,
 };
-use azalea_protocol::common::movements::MoveFlags;
 use azalea_protocol::packets::game::s_move_player_status_only::ServerboundMovePlayerStatusOnly;
 use azalea_protocol::packets::game::s_player_command::{Action, ServerboundPlayerCommand};
 use azalea_registry::builtin::MobEffect;
 
 use crate::play::flight::{JustToggledFlight, flight_pre_travel};
 
-const SLOTS: [EquipmentSlot; 6] = [
+pub(crate) const SLOTS: [EquipmentSlot; 6] = [
     EquipmentSlot::Mainhand,
     EquipmentSlot::Offhand,
     EquipmentSlot::Feet,
@@ -82,6 +81,20 @@ pub(crate) fn wearing_glider(inventory: &Inventory) -> bool {
     })
 }
 
+pub(crate) fn may_glide(
+    abilities: &PlayerAbilities,
+    climbing: bool,
+    physics: &Physics,
+    effects: Option<&ActiveEffects>,
+) -> bool {
+    !abilities.flying
+        && crate::client::tracking::local_vehicle_id().is_none()
+        && !climbing
+        && !physics.is_in_water()
+        && (!physics.is_in_lava() || crate::util::wire_before_26_3())
+        && !effects.is_some_and(|e| e.has(MobEffect::Levitation))
+}
+
 #[allow(clippy::type_complexity)]
 pub(crate) fn start_fall_flying(
     mut query: Query<
@@ -105,20 +118,15 @@ pub(crate) fn start_fall_flying(
         &mut query
     {
         let jump = just_toggled.jump;
-        let pressed = jump && !was_jumping.0;
+        let pressed = (jump && !was_jumping.0) || crate::modules::fast_elytra::asks();
         was_jumping.0 = jump;
         if !pressed || just_toggled.toggled || **on_climbable {
             continue;
         }
 
-        let levitating = effects.is_some_and(|e| e.has(MobEffect::Levitation));
         if **fall_flying
-            || abilities.flying
-            || physics.is_in_water()
-            || (physics.is_in_lava() && !crate::util::wire_before_26_3())
             || physics.on_ground()
-            || crate::client::tracking::local_vehicle_id().is_some()
-            || levitating
+            || !may_glide(abilities, **on_climbable, physics, effects)
             || !wearing_glider(inventory)
         {
             continue;
@@ -129,10 +137,7 @@ pub(crate) fn start_fall_flying(
             commands.trigger(SendGamePacketEvent::new(
                 entity,
                 ServerboundMovePlayerStatusOnly {
-                    flags: MoveFlags {
-                        on_ground: false,
-                        horizontal_collision: physics.horizontal_collision,
-                    },
+                    flags: crate::play::move_flags(physics, false),
                 },
             ));
         }

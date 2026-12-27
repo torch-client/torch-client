@@ -9,15 +9,14 @@ use crate::gui::options::{draw_scrollbar, row_visible, scroll_masked};
 use crate::gui::painter::Painter;
 use crate::gui::ping::{self, IconPixels};
 use crate::gui::tooltip::{self, label};
-use crate::gui::widgets::{Button, HeaderFooter, TextBox, WIDGET_HEIGHT, centered_row_x};
+use crate::gui::widgets::{HeaderFooter, TextBox, WIDGET_HEIGHT, centered_row_x};
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::singleplayer::backed::{Control, is_backed};
 use crate::singleplayer::store::{self, GameMode, WorldSummary};
 use crate::text::{LINE_HEIGHT, Span, contains_ci};
 
 const HEADER_H: f32 = 8.0 + 9.0 + 8.0 + 20.0 + 4.0;
-const FOOTER_H: f32 = 60.0;
-const LAYOUT: HeaderFooter = HeaderFooter::new(HEADER_H, FOOTER_H);
+const LAYOUT: HeaderFooter = HeaderFooter::new(HEADER_H, menu::GRID_FOOTER_H);
 const HEADER_GAP: f32 = 4.0;
 const TITLE_Y: f32 = (HEADER_H - (LINE_HEIGHT + HEADER_GAP + WIDGET_HEIGHT)) / 2.0;
 const SEARCH_Y: f32 = TITLE_Y + LINE_HEIGHT + HEADER_GAP;
@@ -34,13 +33,7 @@ const HARDCORE_RED: u32 = 0xFF_0000;
 const HOVER_FILL: u32 = 0xA090_9090;
 const TOOLTIP_W: f32 = 170.0;
 const LOCKED_TOOLTIP_W: f32 = 175.0;
-const ELLIPSIS: &str = "...";
 
-const COL_W: f32 = 71.0;
-const COL_GAP: f32 = 8.0;
-const ROW_GAP: f32 = 4.0;
-const WIDE_W: f32 = 2.0 * COL_W + COL_GAP;
-const GRID_W: f32 = 4.0 * COL_W + 3.0 * COL_GAP;
 const DIALOG_BUTTON_W: f32 = 150.0;
 
 type Tooltip = Vec<Vec<Span>>;
@@ -135,7 +128,7 @@ impl Row {
             .and_then(|path| read_icon(path, &summary.folder));
         let mut id = summary.folder.clone();
         if summary.last_played != 0 {
-            id = format!("{id} ({})", format_date(summary.last_played));
+            id = format!("{id} ({})", menu::format_date(summary.last_played));
         }
         Row {
             name: vec![Span::new(summary.settings.name.clone())],
@@ -172,17 +165,6 @@ fn read_icon(path: &Path, folder: &str) -> Option<IconPixels> {
 
 fn icon_key(folder: &str) -> String {
     format!("\u{0}world/{folder}")
-}
-
-fn format_date(millis: u64) -> String {
-    let secs = (millis / 1000) as i64;
-    let (year, month, day) = crate::util::calendar::civil_from_days(secs.div_euclid(86_400));
-    let minutes = secs.rem_euclid(86_400) / 60;
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-        minutes / 60,
-        minutes % 60
-    )
 }
 
 fn info_line(w: &WorldSummary) -> Vec<Span> {
@@ -426,13 +408,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         }
         let row = &st.rows[i];
         if sel == Some(n) {
-            let border = if list_focused {
-                0xFFFF_FFFF
-            } else {
-                0xFF80_8080
-            };
-            p.fill(left, y, ROW_W, ROW_H, border);
-            p.fill(left + 1.0, y + 1.0, ROW_W - 2.0, ROW_H - 2.0, 0xFF00_0000);
+            menu::selection(p, left, y, ROW_W, ROW_H, list_focused);
         }
         let (cx, cy) = (left + CONTENT_PAD, y + CONTENT_PAD);
         if let Some(t) = draw_row(p, row, cx, cy, cursor) {
@@ -486,42 +462,25 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let selected_row = sel.map(|n| shown[n]);
     let unlocked = selected_row.is_some_and(|i| !st.rows[i].summary.locked);
-    let row1 = ctx.vh - FOOTER_H + ((FOOTER_H - 2.0 * WIDGET_HEIGHT - ROW_GAP) / 2.0).floor();
-    let row2 = row1 + WIDGET_HEIGHT + ROW_GAP;
-    let x0 = centered_row_x(ctx.vw, GRID_W);
-    let col = |c: f32| x0 + c * (COL_W + COL_GAP);
-    let button = |x: f32, y: f32, w: f32, label: &'static str, active: bool| Button {
-        active,
-        ..Button::new(x, y, w, WIDGET_HEIGHT, label)
-    };
-    let play = button(
-        col(0.0),
-        row1,
-        WIDE_W,
-        label!("selectWorld.select"),
-        unlocked,
-    )
-    .draw(p, ctx);
-    let create = button(col(2.0), row1, WIDE_W, label!("selectWorld.create"), true).draw(p, ctx);
-    let edit = button(col(0.0), row2, COL_W, label!("selectWorld.edit"), unlocked).draw(p, ctx);
-    let delete = button(
-        col(1.0),
-        row2,
-        COL_W,
+    let play = menu::grid_button(p, ctx, (0, 0, 2), label!("selectWorld.select"), unlocked);
+    let create = menu::grid_button(p, ctx, (2, 0, 2), label!("selectWorld.create"), true);
+    let edit = menu::grid_button(p, ctx, (0, 1, 1), label!("selectWorld.edit"), unlocked);
+    let delete = menu::grid_button(
+        p,
+        ctx,
+        (1, 1, 1),
         label!("selectWorld.delete"),
         selected_row.is_some(),
-    )
-    .draw(p, ctx);
+    );
     let recreate_active = unlocked && is_backed(Control::Recreate);
-    let recreate = button(
-        col(2.0),
-        row2,
-        COL_W,
+    let recreate = menu::grid_button(
+        p,
+        ctx,
+        (2, 1, 1),
         label!("selectWorld.recreate"),
         recreate_active,
-    )
-    .draw(p, ctx);
-    let back = button(col(3.0), row2, COL_W, label!("gui.back"), true).draw(p, ctx);
+    );
+    let back = menu::grid_button(p, ctx, (3, 1, 1), label!("gui.back"), true);
 
     if let Some(lines) = tip
         && let Some(m) = ctx.mouse()
@@ -609,10 +568,7 @@ fn draw_row(
         .icon
         .as_ref()
         .and_then(|pixels| ping::ensure_icon(&icon_key(&row.summary.folder), pixels));
-    match slot.and_then(|slot| p.atlas.server_icon(slot)) {
-        Some(region) => p.region(region, cx, cy, ICON_SIZE, ICON_SIZE),
-        None => p.sprite("unknown_server", cx, cy, ICON_SIZE, ICON_SIZE),
-    }
+    ping::draw_icon(p, slot, "unknown_server", cx, cy);
     tip
 }
 
@@ -628,8 +584,7 @@ fn draw_clipped(
         p.text(spans, x, y, true);
         return None;
     }
-    let mut clipped = font.trim_to_width(spans, MAX_TEXT_W - font.width_str(ELLIPSIS));
-    clipped.push(Span::new(ELLIPSIS));
+    let clipped = font.clip_text(spans, MAX_TEXT_W);
     p.text(&clipped, x, y, true);
     let (mx, my) = cursor?;
     (mx >= x && mx < x + MAX_TEXT_W && my >= y && my < y + LINE_HEIGHT)

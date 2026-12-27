@@ -213,18 +213,12 @@ mod test_support {
         }
         super::beam::test_states(&mut out);
         super::bell::test_states(&mut out);
-        super::brushable::test_states(&mut out);
-        super::campfire::test_states(&mut out);
         super::conduit::test_states(&mut out);
         super::enchant::test_states(&mut out);
         super::end_portal::test_states(&mut out);
         super::golem_statue::test_states(&mut out);
-        super::piston::test_states(&mut out);
         super::pot::test_states(&mut out);
-        super::shelf::test_states(&mut out);
         super::shulker::test_states(&mut out);
-        super::spawner::test_states(&mut out);
-        super::vault::test_states(&mut out);
         out
     }
 

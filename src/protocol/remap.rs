@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use crate::protocol::version::{NATIVE, ProtocolVersion};
 
@@ -197,12 +197,12 @@ impl Remap {
         static FROM_777_TO_774: OnceLock<Remap> = OnceLock::new();
         let adjacent = |from, to| Remap::between(from, to).expect("an embedded pair");
         match (from, to) {
-            (774, 775) => Some(&pair_774_775().0),
-            (775, 774) => Some(&pair_774_775().1),
-            (775, 776) => Some(&pair_775_776().0),
-            (776, 775) => Some(&pair_775_776().1),
-            (776, 777) => Some(&pair_776_777().0),
-            (777, 776) => Some(&pair_776_777().1),
+            (774, 775) => Some(&PAIR_774_775.0),
+            (775, 774) => Some(&PAIR_774_775.1),
+            (775, 776) => Some(&PAIR_775_776.0),
+            (776, 775) => Some(&PAIR_775_776.1),
+            (776, 777) => Some(&PAIR_776_777.0),
+            (777, 776) => Some(&PAIR_776_777.1),
             (774, 776) => Some(
                 FROM_774.get_or_init(|| Remap::compose(adjacent(774, 775), adjacent(775, 776))),
             ),
@@ -322,28 +322,15 @@ impl Remap {
     }
 }
 
-fn pair_774_775() -> &'static (Remap, Remap) {
-    static PAIR: OnceLock<(Remap, Remap)> = OnceLock::new();
-    PAIR.get_or_init(|| {
-        Remap::parse(include_str!("data/remap-774-775.json"))
-            .unwrap_or_else(|e| panic!("embedded 774 -> 775 remap: {e}"))
-    })
-}
+static PAIR_774_775: LazyLock<(Remap, Remap)> =
+    LazyLock::new(|| load("774 -> 775", include_str!("data/remap-774-775.json")));
+static PAIR_775_776: LazyLock<(Remap, Remap)> =
+    LazyLock::new(|| load("775 -> 776", include_str!("data/remap-775-776.json")));
+static PAIR_776_777: LazyLock<(Remap, Remap)> =
+    LazyLock::new(|| load("776 -> 777", include_str!("data/remap-776-777.json")));
 
-fn pair_776_777() -> &'static (Remap, Remap) {
-    static PAIR: OnceLock<(Remap, Remap)> = OnceLock::new();
-    PAIR.get_or_init(|| {
-        Remap::parse(include_str!("data/remap-776-777.json"))
-            .unwrap_or_else(|e| panic!("embedded 776 -> 777 remap: {e}"))
-    })
-}
-
-fn pair_775_776() -> &'static (Remap, Remap) {
-    static PAIR: OnceLock<(Remap, Remap)> = OnceLock::new();
-    PAIR.get_or_init(|| {
-        Remap::parse(include_str!("data/remap-775-776.json"))
-            .unwrap_or_else(|e| panic!("embedded 775 -> 776 remap: {e}"))
-    })
+fn load(pair: &str, json: &str) -> (Remap, Remap) {
+    Remap::parse(json).unwrap_or_else(|e| panic!("embedded {pair} remap: {e}"))
 }
 
 #[cfg(test)]

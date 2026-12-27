@@ -35,6 +35,7 @@ pub fn register(registry: &mut Registry) {
             equine::setup_anim,
         )
         .with_visible(|st| !st.extras.is_baby && super::horse::wears_armor(st))
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add_many(

@@ -42,6 +42,8 @@ pub struct FrameView {
     pub eye_height: f32,
     pub camera_eye_height: f32,
     pub spectate: Option<crate::session::SpectateFrame>,
+    #[cfg(feature = "post_effects")]
+    pub spectated_effect: Option<(i32, &'static str)>,
     pub cart_ride: Option<crate::util::minecart_lerp::CartRide>,
     pub cart_camera: bool,
     pub sleeping: bool,
@@ -131,6 +133,15 @@ impl FrameView {
         self.eye_height = super::systems::session_eye_height(session);
         self.camera_eye_height = session.camera_eye.sample(self.camera_partial);
         self.spectate = session.spectate.as_ref().map(|v| v.frame(partial));
+        #[cfg(feature = "post_effects")]
+        {
+            self.spectated_effect = session.spectate.as_ref().and_then(|v| match &v.target {
+                crate::session::SpectateTarget::Entity(anim) => {
+                    super::post_effect::mob_effect(anim.kind).map(|effect| (v.id, effect))
+                }
+                crate::session::SpectateTarget::Player(_) => None,
+            });
+        }
         self.cart_ride = session.cart_ride.as_ref().map(|c| c.ride.clone());
         self.cart_camera = session.cart_ride.as_ref().is_some_and(|c| c.plain);
         self.sleeping = session.sleeping;

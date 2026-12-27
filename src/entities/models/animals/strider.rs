@@ -1,6 +1,5 @@
-use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
 
 const SPEED: f32 = 1.5;
 
@@ -25,25 +24,25 @@ pub fn layer() -> LayerDef {
         [-8.0, -6.0, -8.0, 16.0, 14.0, 16.0],
         PartPose::offset(0.0, 1.0, 0.0),
     );
-    body.child(
+    body.part_mirror(
         "right_bottom_bristle",
-        CubeList::new()
-            .tex_offs(16, 65)
-            .add_box_mirror(-12.0, 0.0, 0.0, 12.0, 0.0, 16.0, true),
+        (16, 65),
+        [-12.0, 0.0, 0.0, 12.0, 0.0, 16.0],
+        Grow::NONE,
         PartPose::offset_rotation(-8.0, 4.0, -8.0, 0.0, 0.0, -1.2217305),
     );
-    body.child(
+    body.part_mirror(
         "right_middle_bristle",
-        CubeList::new()
-            .tex_offs(16, 49)
-            .add_box_mirror(-12.0, 0.0, 0.0, 12.0, 0.0, 16.0, true),
+        (16, 49),
+        [-12.0, 0.0, 0.0, 12.0, 0.0, 16.0],
+        Grow::NONE,
         PartPose::offset_rotation(-8.0, -1.0, -8.0, 0.0, 0.0, -1.134464),
     );
-    body.child(
+    body.part_mirror(
         "right_top_bristle",
-        CubeList::new()
-            .tex_offs(16, 33)
-            .add_box_mirror(-12.0, 0.0, 0.0, 12.0, 0.0, 16.0, true),
+        (16, 33),
+        [-12.0, 0.0, 0.0, 12.0, 0.0, 16.0],
+        Grow::NONE,
         PartPose::offset_rotation(-8.0, -5.0, -8.0, 0.0, 0.0, -0.87266463),
     );
     body.part(
@@ -197,8 +196,7 @@ fn common(model: &BakedModel, parts: &mut [PartState], st: &EntityState) -> (f32
     let right_leg = model.id("right_leg");
 
     if !st.extras.ridden {
-        parts[body].x_rot = st.x_rot * DEG_TO_RAD;
-        parts[body].y_rot = st.y_rot * DEG_TO_RAD;
+        parts[body].look(st);
     } else {
         parts[body].x_rot = 0.0;
         parts[body].y_rot = 0.0;

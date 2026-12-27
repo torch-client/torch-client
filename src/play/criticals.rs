@@ -10,7 +10,7 @@ use azalea::entity::metadata::{
 };
 use azalea::entity::{
     ActiveEffects, Attributes, EntityKindComponent, EntityUuid, FluidOnEyes, HasClientLoaded,
-    LocalEntity, LookDirection, OnClimbable, Physics, Position,
+    LastSentPosition, LocalEntity, LookDirection, OnClimbable, Physics, Position,
 };
 use azalea::movement::LastSentLookDirection;
 use azalea::packet::game::SendGamePacketEvent;
@@ -20,25 +20,31 @@ use azalea::world::{WorldName, Worlds};
 use azalea_core::entity_id::MinecraftEntityId;
 use azalea_core::position::{BlockPos, Vec3};
 use azalea_core::tick::GameTick;
-use azalea_inventory::ItemStack;
-use azalea_inventory::components::{Enchantments, EquipmentSlotGroup};
-use azalea_protocol::common::movements::MoveFlags;
+use azalea_inventory::components::Enchantments;
 use azalea_protocol::packets::game::s_move_player_pos::ServerboundMovePlayerPos;
 use azalea_protocol::packets::game::s_move_player_pos_rot::ServerboundMovePlayerPosRot;
 use azalea_protocol::packets::game::s_move_player_rot::ServerboundMovePlayerRot;
+use azalea_protocol::packets::game::s_move_player_status_only::ServerboundMovePlayerStatusOnly;
 use azalea_protocol::packets::game::s_punch::ServerboundPunch;
 use azalea_protocol::packets::game::{ServerboundAttack, ServerboundClientTickEnd};
-use azalea_registry::builtin::{Attribute, BlockKind, ItemKind, MobEffect};
+use azalea_registry::builtin::{BlockKind, ItemKind};
 
 use crate::modules::criticals::{
     self as module, Attack, CritMode, Hops, MINI_JUMP_SPEED, MINI_JUMP_WAIT, Plan,
 };
-use crate::modules::mace_kill::{OneHit, Swing};
+use crate::modules::mace_kill::{Batch, OneHit, Swing};
 use crate::session::Gamemode;
 use crate::util::combat::Defense;
 
 #[derive(Resource, Default)]
 struct Held(Option<Pending>);
+
+pub(crate) fn holding(bot: &azalea::Client) -> bool {
+    bot.ecs
+        .read()
+        .get_resource::<Held>()
+        .is_some_and(|h| h.0.is_some())
+}
 
 #[derive(Clone, Copy)]
 struct Pending {
@@ -83,6 +89,7 @@ struct Player {
     since_attack: &'static mut TicksSinceLastAttack,
     attributes: &'static Attributes,
     sent_look: &'static LastSentLookDirection,
+    sent_position: &'static LastSentPosition,
     fall_flying: Option<&'static FallFlying>,
     queued: Option<&'static AttackQueued>,
 }
@@ -121,6 +128,7 @@ fn criticals(
         mut since_attack,
         attributes,
         sent_look,
+        sent_position,
         fall_flying,
         queued,
     } in &mut query
@@ -161,7 +169,7 @@ fn criticals(
             continue;
         };
         let target = ids.get_by_ecs_entity(queued.target);
-        let mace = matches!(inventory.held_item(), ItemStack::Present(data) if data.kind == ItemKind::Mace);
+        let mace = inventory.held_item().kind() == ItemKind::Mace;
         let kind = kinds.get(queued.target).ok().map(|k| **k);
         let state = targets.get(queued.target).ok();
         let alive = state.and_then(|t| t.0).is_none_or(|h| **h > 0.0);
@@ -211,8 +219,18 @@ fn criticals(
                     &world,
                 );
                 let (totems, defense) = guard(target.0);
-                let falls = plan.falls(totems, &swing, &defense);
-                if !column_clear(&world, &physics, falls.top()) {
+                let at = **position;
+                let sent = **sent_position;
+                let settled = sent.distance_squared_to(at) <= 1.0;
+                let feet = if settled { sent } else { at };
+                let mut falls = plan.falls(if settled { totems } else { 0 }, &swing, &defense);
+                while falls.heights().len() > 1
+                    && !column_clear(&world, &physics, feet - at, falls.top())
+                {
+                    falls.truncate(falls.heights().len() - 1);
+                }
+                let batch = plan.batch(falls);
+                if !column_clear(&world, &physics, feet - at, batch.falls.top()) {
                     send_hops(
                         &mut commands,
                         entity,
@@ -229,11 +247,12 @@ fn criticals(
                     &mut commands,
                     entity,
                     &physics,
-                    **position,
+                    at,
+                    feet,
                     look,
                     target,
                     plan,
-                    falls,
+                    batch,
                     &world,
                 ) {
                     **position = landing;
@@ -286,10 +305,7 @@ pub(super) fn end_move(commands: &mut Commands, entity: Entity) {
 }
 
 fn send_hops(commands: &mut Commands, entity: Entity, physics: &Physics, at: Vec3, hops: Hops) {
-    let flags = MoveFlags {
-        on_ground: false,
-        horizontal_collision: physics.horizontal_collision,
-    };
+    let flags = super::move_flags(physics, false);
     for &dy in hops.heights() {
         commands.trigger(SendGamePacketEvent::new(
             entity,
@@ -308,16 +324,14 @@ fn one_hit(
     entity: Entity,
     physics: &Physics,
     at: Vec3,
+    feet: Vec3,
     look: LookDirection,
     target: MinecraftEntityId,
     plan: OneHit,
-    falls: Hops,
+    batch: Batch,
     world: &azalea::world::World,
 ) -> Option<Vec3> {
-    let flags = MoveFlags {
-        on_ground: false,
-        horizontal_collision: physics.horizontal_collision,
-    };
+    let flags = super::move_flags(physics, false);
     let send_move = |commands: &mut Commands, pos: Vec3| {
         commands.trigger(SendGamePacketEvent::new(
             entity,
@@ -329,25 +343,32 @@ fn one_hit(
         ));
         end_move(commands, entity);
     };
-    for _ in 0..plan.spare {
-        commands.trigger(SendGamePacketEvent::new(
-            entity,
-            ServerboundMovePlayerRot {
-                look_direction: look,
-                flags,
-            },
-        ));
-    }
-    for &fall in falls.heights() {
-        send_move(commands, Vec3::new(at.x, at.y + fall, at.z));
-        send_move(commands, at);
-        if plan.swing {
-            commands.trigger(SendGamePacketEvent::new(entity, ServerboundPunch));
+    for (fillers, fall) in batch.hits() {
+        for _ in 0..fillers {
+            if batch.refill {
+                commands.trigger(SendGamePacketEvent::new(
+                    entity,
+                    ServerboundMovePlayerStatusOnly { flags },
+                ));
+            } else {
+                commands.trigger(SendGamePacketEvent::new(
+                    entity,
+                    ServerboundMovePlayerRot {
+                        look_direction: look,
+                        flags,
+                    },
+                ));
+            }
         }
+        send_move(commands, Vec3::new(feet.x, feet.y + fall, feet.z));
+        send_move(commands, feet);
         commands.trigger(SendGamePacketEvent::new(
             entity,
             ServerboundAttack { entity_id: target },
         ));
+        if plan.swing {
+            commands.trigger(SendGamePacketEvent::new(entity, ServerboundPunch));
+        }
     }
     let (side, up) = plan.offset?;
     let mut sides = OneHit::sides(side);
@@ -365,11 +386,12 @@ fn one_hit(
     (landing != at).then_some(landing)
 }
 
-fn column_clear(world: &azalea::world::World, physics: &Physics, height: f64) -> bool {
+fn column_clear(world: &azalea::world::World, physics: &Physics, delta: Vec3, height: f64) -> bool {
     let b = &physics.bounding_box;
+    let max = b.max + delta;
     let column = azalea_core::aabb::Aabb {
-        min: b.min,
-        max: Vec3::new(b.max.x, b.max.y + height, b.max.z),
+        min: b.min + delta,
+        max: Vec3::new(max.x, max.y + height, max.z),
     };
     get_block_collisions(world, &column)
         .iter()
@@ -433,6 +455,8 @@ pub(crate) fn shield_raised(id: i32, using: bool, off_hand: bool) -> bool {
             .is_some_and(|e| (if off_hand { &e.off_hand } else { &e.main_hand }).id == "shield")
 }
 
+const CHARGE_SLACK: u32 = 2;
+
 fn swing(
     inventory: &Inventory,
     effects: &ActiveEffects,
@@ -442,15 +466,7 @@ fn swing(
     world: &azalea::world::World,
 ) -> Swing {
     let held = inventory.held_item();
-    let level = |e: MobEffect| effects.get_level(e).map_or(0.0, |amp| (amp + 1) as f32);
-    let base = 1.0
-        + crate::util::combat::modifier_total(
-            &held,
-            EquipmentSlotGroup::Mainhand,
-            Attribute::AttackDamage,
-        ) as f32
-        + 3.0 * level(MobEffect::Strength)
-        - 4.0 * level(MobEffect::Weakness);
+    let base = crate::util::combat::attack_damage(&held, effects);
     let (mut density, mut breach) = (0, 0);
     if let Some(enchants) = held.get_component::<Enchantments>() {
         for (e, lvl) in &enchants.levels {
@@ -465,7 +481,11 @@ fn swing(
     }
     Swing {
         base: base.max(0.0),
-        charge: get_attack_strength_scale(since_attack, attributes, 0.5),
+        charge: get_attack_strength_scale(
+            since_attack.saturating_add(CHARGE_SLACK),
+            attributes,
+            0.5,
+        ),
         recharge: get_attack_strength_scale(0, attributes, 0.5),
         crit: !**sprinting,
         density,

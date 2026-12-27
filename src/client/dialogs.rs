@@ -105,6 +105,10 @@ fn relay_config_packets(
                     has_minecart_improvements(&p.features),
                     std::sync::atomic::Ordering::Relaxed,
                 );
+                crate::client::tracking::VANILLA_FEATURES.store(
+                    has_feature(&p.features, "minecraft:vanilla"),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
             }
             _ => {}
         }
@@ -127,7 +131,11 @@ pub(crate) fn brand(
 }
 
 fn has_minecart_improvements(features: &[azalea_registry::identifier::Identifier]) -> bool {
-    let flag = azalea_registry::identifier::Identifier::new("minecraft:minecart_improvements");
+    has_feature(features, "minecraft:minecart_improvements")
+}
+
+fn has_feature(features: &[azalea_registry::identifier::Identifier], flag: &str) -> bool {
+    let flag = azalea_registry::identifier::Identifier::new(flag);
     features.iter().any(|f| *f == flag)
 }
 
@@ -165,7 +173,6 @@ fn send_dialog_submits(
             }
             dialog::Submit::Custom { id, payload } => {
                 let id = azalea_registry::identifier::Identifier::new(id);
-                let payload = nbt(payload);
                 if in_config {
                     use azalea_protocol::packets::config::s_custom_click_action::ServerboundCustomClickAction;
                     commands.trigger(azalea::packet::config::SendConfigPacketEvent::new(
@@ -184,20 +191,11 @@ fn send_dialog_submits(
     }
 }
 
-fn nbt(payload: Option<simdnbt::owned::NbtTag>) -> simdnbt::owned::Nbt {
-    match payload {
-        Some(simdnbt::owned::NbtTag::Compound(compound)) => {
-            simdnbt::owned::Nbt::new(simdnbt::Mutf8String::from(""), compound)
-        }
-        _ => simdnbt::owned::Nbt::None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use azalea_registry::identifier::Identifier;
 
-    use super::has_minecart_improvements;
+    use super::{has_feature, has_minecart_improvements};
 
     #[test]
     fn minecart_flag_is_found_with_or_without_namespace() {
@@ -213,5 +211,10 @@ mod tests {
         assert!(!has_minecart_improvements(&[Identifier::new(
             "other:minecart_improvements"
         )]));
+        assert!(has_feature(&[vanilla], "minecraft:vanilla"));
+        assert!(!has_feature(
+            &[Identifier::new("minecart_improvements")],
+            "minecraft:vanilla"
+        ));
     }
 }

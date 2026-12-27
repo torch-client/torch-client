@@ -1,9 +1,9 @@
 use crate::client::assets::transfer::{self, Offer, Part};
+use crate::gui::op_blocks::on_off;
 use crate::gui::options::{
     COLUMN_STEP, COLUMN_W, GRID_LEFT_OFFSET, LAYOUT, draw_done, draw_title, generic_value,
 };
 use crate::gui::painter::Painter;
-use crate::gui::tooltip::label;
 use crate::gui::widgets::{Button, WIDGET_HEIGHT};
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::lang::Key;
@@ -64,14 +64,6 @@ fn language_caption(state: &State) -> String {
         &format!("{}: {name}", Part::Language.caption()),
         on_off(state.chosen(Part::Language)),
     )
-}
-
-fn on_off(on: bool) -> &'static str {
-    if on {
-        label!("options.on")
-    } else {
-        label!("options.off")
-    }
 }
 
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {

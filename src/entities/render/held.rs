@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use azalea_registry::builtin::EntityKind::{self, *};
 use bevy::math::{Mat4, Quat, Vec3};
 
-use super::humanoid::armor;
+use super::humanoid::armor::Look;
 use super::objects::thrown::item_key;
 use crate::blockentities::models;
 use crate::blockentities::render::skull;
@@ -27,6 +27,12 @@ const PIGLIN_HEAD: HeadTransforms = HeadTransforms {
     horizontal_scale: 1.001_953_1,
 };
 
+const SULFUR_CUBE_HEAD: HeadTransforms = HeadTransforms {
+    y_offset: 0.0,
+    skull_y_offset: 0.625,
+    horizontal_scale: 1.0,
+};
+
 const BODIES: &[(&str, AnchorHook)] = &[
     ("zombie", humanoid),
     ("zombie_baby", humanoid),
@@ -48,6 +54,10 @@ const BODIES: &[(&str, AnchorHook)] = &[
     ("zombified_piglin_baby", humanoid),
     ("armor_stand", humanoid),
     ("armor_stand_small", humanoid),
+    ("mannequin", humanoid),
+    ("mannequin_slim", slim_player),
+    ("sulfur_cube", sulfur_cube),
+    ("sulfur_cube_small", sulfur_cube),
     ("pillager", humanoid),
     ("vindicator", humanoid),
     ("evoker", humanoid),
@@ -93,6 +103,7 @@ pub fn register(registry: &mut Registry) {
             PiglinBrute,
             ZombifiedPiglin,
             ArmorStand,
+            Mannequin,
             Pillager,
             Vex,
             Allay,
@@ -132,6 +143,7 @@ pub fn register(registry: &mut Registry) {
             Bogged,
             Parched,
             ArmorStand,
+            Mannequin,
             Pillager,
             Vindicator,
             Evoker,
@@ -161,6 +173,16 @@ pub fn register(registry: &mut Registry) {
             "head_piglin_piglin",
         ],
         PIGLIN_HEAD,
+    );
+    head(
+        registry,
+        &[SulfurCube],
+        [
+            "head_item_sulfur_cube",
+            "head_dragon_sulfur_cube",
+            "head_piglin_sulfur_cube",
+        ],
+        SULFUR_CUBE_HEAD,
     );
 
     registry.add_many(
@@ -215,10 +237,17 @@ fn head(
     let [item, dragon, piglin] = names;
     let spec = anchored(
         item,
-        |st| item_key(&st.extras.head),
+        |st| {
+            let head = &st.extras.head;
+            if is_skull(head.id) {
+                TexturePath::Borrowed(head.id)
+            } else {
+                item_key(head)
+            }
+        },
         "head",
         Anchor::Head(t),
-        |st| head_item_drawn(st.extras.head.id),
+        |st| head_item_drawn(st.extras.head.id, st.extras.armor_look[0]),
     );
     registry.add_many(kinds, spec);
 
@@ -260,10 +289,8 @@ fn worn_skull(
         .ignoring_invisibility()
 }
 
-pub(crate) fn head_item_drawn(id: &str) -> bool {
-    !id.is_empty()
-        && !animated_skull(id)
-        && (is_skull(id) || !armor::has_layer(Some(id), armor::LAYER_HUMANOID))
+pub(crate) fn head_item_drawn(id: &str, look: Look) -> bool {
+    !id.is_empty() && !animated_skull(id) && (is_skull(id) || !look.fits())
 }
 
 pub(crate) fn animated_skull(id: &str) -> bool {
@@ -308,7 +335,22 @@ fn humanoid(model: &BakedModel, s: &[PartState], _st: &EntityState) -> Anchors {
     }
 }
 
+fn sulfur_cube(_model: &BakedModel, _s: &[PartState], _st: &EntityState) -> Anchors {
+    Anchors {
+        head: Mat4::from_scale(Vec3::splat(0.842_105_27)),
+        ..Anchors::default()
+    }
+}
+
 fn skeleton(model: &BakedModel, s: &[PartState], st: &EntityState) -> Anchors {
+    pushed_arms(model, s, st, 1.0)
+}
+
+fn slim_player(model: &BakedModel, s: &[PartState], st: &EntityState) -> Anchors {
+    pushed_arms(model, s, st, 0.5)
+}
+
+fn pushed_arms(model: &BakedModel, s: &[PartState], st: &EntityState, by: f32) -> Anchors {
     let arm = |name: &str, offset: f32| {
         let id = model.id(name);
         let mut part = s[id];
@@ -316,7 +358,7 @@ fn skeleton(model: &BakedModel, s: &[PartState], st: &EntityState) -> Anchors {
         model.chain_with(s, id, part.transform().to_matrix())
     };
     Anchors {
-        hands: [arm("right_arm", 1.0), arm("left_arm", -1.0)],
+        hands: [arm("right_arm", by), arm("left_arm", -by)],
         ..humanoid(model, s, st)
     }
 }
@@ -517,10 +559,18 @@ mod tests {
             (geom.setup)(&model, &mut parts, &st);
             seen += 1;
         }
-        assert_eq!(seen, 6);
-        assert!(!super::head_item_drawn("dragon_head"));
-        assert!(!super::head_item_drawn("piglin_head"));
-        assert!(super::head_item_drawn("zombie_head"));
-        assert!(super::head_item_drawn("carved_pumpkin"));
+        assert_eq!(seen, 8);
+        use azalea_inventory::components::EquipmentSlot;
+        use azalea_registry::builtin::ItemKind;
+        let drawn = |item: ItemKind| {
+            let id = crate::util::identifier::item_path(item);
+            super::head_item_drawn(id, super::Look::of_item(item, EquipmentSlot::Head))
+        };
+        assert!(!drawn(ItemKind::DragonHead));
+        assert!(!drawn(ItemKind::PiglinHead));
+        assert!(drawn(ItemKind::ZombieHead));
+        assert!(drawn(ItemKind::CarvedPumpkin));
+        assert!(!drawn(ItemKind::IronHelmet));
+        assert!(drawn(ItemKind::Elytra));
     }
 }

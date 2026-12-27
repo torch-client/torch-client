@@ -3,15 +3,7 @@ use crate::gui::widgets::{Button, WIDGET_HEIGHT};
 use crate::gui::{GuiState, Screen, ScreenCtx};
 
 mod tr {
-    use crate::gui::tooltip::label;
-
-    macro_rules! keys {
-        ($($name:ident = $key:literal),* $(,)?) => {
-            $(pub fn $name() -> &'static str { label!($key) })*
-        };
-    }
-
-    keys! {
+    crate::gui::tooltip::keys! {
         title = "menu.game",
         return_to_game = "menu.returnToGame",
         advancements = "gui.advancements",
@@ -114,8 +106,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         state.nav = Some(Screen::Multiplayer);
         #[cfg(feature = "replay")]
         if replay {
-            state.replays.open();
-            state.nav = Some(Screen::Replays);
+            crate::gui::replays::exit(state);
         }
         #[cfg(all(target_arch = "wasm32", feature = "screen_record"))]
         crate::platform::record::stop();

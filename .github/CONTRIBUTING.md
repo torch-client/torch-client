@@ -66,11 +66,12 @@ tools/build_web.sh --features webgpu
 | `screen_record` | off | A Record button on the pause menu. Browser only. |
 | `small_audio` | off | Browser and Android only. A 236 file sound set. The Android build turns this on itself. |
 | `native_shaders` | off | The client's own shader pack format. Turns on `shader_support`. |
-| `animated_textures` | off | Animated block textures (water, lava, fire, portals). In the desktop presets. |
+| `animated_textures` | on | Animated block textures (water, lava, fire, portals), with a Video Settings toggle that starts off in the browser and on Android. A second toggle, off everywhere, animates item models. |
 | `lan_discovery` | off | Lists worlds opened to LAN on the multiplayer screen. Desktop only, in the desktop presets. |
 | `singleplayer` | off | Singleplayer worlds, run by the torch-world library in the same process. Android packs the library into the APK. Turns on `asset_download`. |
 | `seed_cracker` | off | Recovers a world's seed. Turns on `click_gui`. |
 | `ui_utils` | off | UI Utils' container buttons. Turns on `click_gui`. |
+| `replay` | off | Records sessions as `.mcpr` or `.torchreplay` files and plays them back. Turns on `click_gui`. |
 | `module_panel` | off | The module list as one window sized for touch. Turns on `click_gui`. |
 | `profiling` | off | Span profiler. Press F9 in game to save a flamegraph. |
 | `deadlock-detection` | off | Names the threads involved when the client freezes on a lock. |

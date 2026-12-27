@@ -39,7 +39,7 @@ struct SsaaTarget {
     scale: f32,
     camera_count: usize,
     nearest: bool,
-    blur: bool,
+    offscreen: bool,
 }
 
 impl Default for SsaaTarget {
@@ -49,7 +49,7 @@ impl Default for SsaaTarget {
             scale: f32::NAN,
             camera_count: 0,
             nearest: false,
-            blur: false,
+            offscreen: false,
         }
     }
 }
@@ -74,7 +74,15 @@ impl Plugin for SsaaPlugin {
             .add_plugins(ExtractResourcePlugin::<SceneImage>::default())
             .add_plugins(ExtractResourcePlugin::<MenuBlur>::default())
             .add_plugins(ExtractResourcePlugin::<FsrUpscale>::default())
-            .add_systems(Update, apply_ssaa);
+            .add_systems(
+                Update,
+                (
+                    #[cfg(feature = "post_effects")]
+                    apply_ssaa.after(super::post_effect::ChoosePostEffects),
+                    #[cfg(not(feature = "post_effects"))]
+                    apply_ssaa,
+                ),
+            );
     }
 }
 
@@ -89,8 +97,9 @@ fn apply_ssaa(
     mut target: ResMut<SsaaTarget>,
     windows: Query<&Window, With<PrimaryWindow>>,
     state: Res<crate::gui::GuiState>,
-    scene_cameras: Query<
-        Entity,
+    #[cfg(feature = "post_effects")] post: Res<super::post_effect::PostChain>,
+    mut scene_cameras: Query<
+        (Entity, &mut Projection),
         Or<(
             With<PanoramaCamera>,
             With<WorldCamera>,
@@ -122,19 +131,23 @@ fn apply_ssaa(
     if fsr_upscale.0 != fsr {
         fsr_upscale.0 = fsr;
     }
-    let enabled = scale != 1.0 || blur;
+    #[cfg(feature = "post_effects")]
+    let offscreen = blur || post.active();
+    #[cfg(not(feature = "post_effects"))]
+    let offscreen = blur;
+    let enabled = scale != 1.0 || offscreen;
     let camera_count = scene_cameras.iter().count();
     let nearest = scale < 1.0 && state.options.upscaling == Upscaling::Pixelated;
     if window_size == target.window_size
         && scale == target.scale
         && camera_count == target.camera_count
         && nearest == target.nearest
-        && blur == target.blur
+        && offscreen == target.offscreen
     {
         return;
     }
     target.nearest = nearest;
-    target.blur = blur;
+    target.offscreen = offscreen;
     target.window_size = window_size;
     target.scale = scale;
     target.camera_count = camera_count;
@@ -155,7 +168,8 @@ fn apply_ssaa(
         if terrain_params.mip_bias != 0.0 {
             terrain_params.mip_bias = 0.0;
         }
-        for entity in &scene_cameras {
+        for (entity, mut projection) in &mut scene_cameras {
+            projection.set_changed();
             commands
                 .entity(entity)
                 .insert(RenderTarget::Window(WindowRef::Primary));
@@ -184,7 +198,8 @@ fn apply_ssaa(
     };
     let image_handle = images.add(image);
 
-    for entity in &scene_cameras {
+    for (entity, mut projection) in &mut scene_cameras {
+        projection.set_changed();
         commands
             .entity(entity)
             .insert(RenderTarget::Image(image_handle.clone().into()));

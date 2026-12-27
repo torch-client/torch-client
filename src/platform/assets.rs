@@ -19,7 +19,12 @@ pub(crate) fn read_base(path: &Path) -> Option<Cow<'static, [u8]>> {
         None
     }
     #[cfg(not(packed_assets))]
-    std::fs::read(path).ok().map(Cow::Owned)
+    {
+        if !inside_assets(path) {
+            return None;
+        }
+        std::fs::read(path).ok().map(Cow::Owned)
+    }
 }
 
 pub(crate) fn read_to_string(path: impl AsRef<Path>) -> Option<Cow<'static, str>> {
@@ -28,6 +33,68 @@ pub(crate) fn read_to_string(path: impl AsRef<Path>) -> Option<Cow<'static, str>
 
 pub(crate) fn read_to_string_base(path: impl AsRef<Path>) -> Option<Cow<'static, str>> {
     utf8(read_base(path.as_ref())?)
+}
+
+#[cfg_attr(not(resource_packs), allow(unused_variables))]
+pub(crate) fn read_namespaced(namespace: &str, relative: &str) -> Option<Vec<u8>> {
+    #[cfg(resource_packs)]
+    {
+        archive::packs_active()
+            .then(|| archive::pack_get(&format!("assets/{namespace}/{relative}")))?
+    }
+    #[cfg(not(resource_packs))]
+    None
+}
+
+pub(crate) fn read_namespaced_to_string(
+    namespace: &str,
+    relative: &str,
+) -> Option<Cow<'static, str>> {
+    utf8(Cow::Owned(read_namespaced(namespace, relative)?))
+}
+
+#[cfg_attr(not(resource_packs), allow(unused_variables))]
+pub(crate) fn read_namespaced_stack(namespace: &str, relative: &str) -> Vec<Cow<'static, str>> {
+    #[cfg(resource_packs)]
+    {
+        let copies = archive::pack_stack(&format!("assets/{namespace}/{relative}"));
+        copies
+            .into_iter()
+            .filter_map(|b| utf8(Cow::Owned(b)))
+            .collect()
+    }
+    #[cfg(not(resource_packs))]
+    Vec::new()
+}
+
+#[cfg_attr(not(resource_packs), allow(unused_variables))]
+pub(crate) fn walk_namespaced(folder: &str) -> Vec<(String, String)> {
+    #[cfg(resource_packs)]
+    {
+        archive::pack_foreign_files(folder).into_iter().collect()
+    }
+    #[cfg(not(resource_packs))]
+    Vec::new()
+}
+
+#[cfg_attr(not(resource_packs), allow(unused_variables))]
+pub(crate) fn read_namespaced_metadata(namespace: &str, png: &str) -> Option<Vec<u8>> {
+    #[cfg(resource_packs)]
+    {
+        let key = format!("assets/{namespace}/{png}");
+        archive::pack_metadata(&key, &format!("{key}.mcmeta")).flatten()
+    }
+    #[cfg(not(resource_packs))]
+    None
+}
+
+pub(crate) fn pack_item_ids() -> Vec<String> {
+    #[cfg(resource_packs)]
+    {
+        archive::pack_item_ids().into_iter().collect()
+    }
+    #[cfg(not(resource_packs))]
+    Vec::new()
 }
 
 fn utf8(bytes: Cow<'static, [u8]>) -> Option<Cow<'static, str>> {
@@ -84,7 +151,9 @@ pub(crate) fn exists(path: impl AsRef<Path>) -> bool {
         false
     }
     #[cfg(not(packed_assets))]
-    path.is_file()
+    {
+        inside_assets(path) && path.is_file()
+    }
 }
 
 #[cfg(cem)]
@@ -113,6 +182,9 @@ fn read_dir_base(dir: &Path) -> Vec<PathBuf> {
     }
     #[cfg(not(packed_assets))]
     {
+        if !inside_assets(dir) {
+            return Vec::new();
+        }
         let Ok(entries) = std::fs::read_dir(dir) else {
             return Vec::new();
         };
@@ -177,6 +249,9 @@ fn walk_base(dir: &Path) -> Vec<PathBuf> {
     #[cfg(not(packed_assets))]
     {
         let mut out = Vec::new();
+        if !inside_assets(dir) {
+            return out;
+        }
         let mut stack = vec![dir.to_path_buf()];
         while let Some(next) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&next) else {
@@ -211,10 +286,27 @@ fn add_pack_files(dir: &Path, out: &mut Vec<PathBuf>, deep: bool) {
         .into_iter()
         .map(|name| dir.join(name))
     {
-        if listed.insert(path.clone()) {
+        if inside_assets(&path) && listed.insert(path.clone()) {
             out.push(path);
         }
     }
+}
+
+#[cfg(any(not(packed_assets), resource_packs))]
+fn inside_assets(path: &Path) -> bool {
+    let under = |root: &Path| {
+        path.strip_prefix(root).is_ok_and(|rest| {
+            rest.components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+    };
+    let inside = under(crate::assets_root())
+        || under(crate::datapack_root())
+        || under(&crate::textures_dir());
+    if !inside {
+        crate::log_warn_once!("assets", "refused a path outside the assets folders");
+    }
+    inside
 }
 
 fn archive_key(path: &Path) -> Option<String> {
@@ -244,62 +336,7 @@ pub(crate) mod archive {
 
     pub(crate) type Layer = HashMap<String, &'static [u8]>;
 
-    pub(crate) struct Stack(OnceLock<Vec<Layer>>);
-
-    impl Stack {
-        const fn new() -> Stack {
-            Stack(OnceLock::new())
-        }
-
-        fn install(&self, layers: Vec<Layer>) -> Result<(), String> {
-            self.0
-                .set(layers)
-                .map_err(|_| "assets already loaded".to_owned())
-        }
-
-        fn active(&self) -> bool {
-            self.0.get().is_some_and(|l| !l.is_empty())
-        }
-
-        fn get(&self, key: &str) -> Option<&'static [u8]> {
-            self.0
-                .get()?
-                .iter()
-                .find_map(|layer| layer.get(key))
-                .copied()
-        }
-
-        fn children(&'static self, prefix: &str) -> impl Iterator<Item = &'static str> {
-            self.descendants(prefix).filter(|rest| !rest.contains('/'))
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        fn entries(&'static self) -> Vec<(&'static str, &'static [u8])> {
-            let mut seen = std::collections::HashSet::new();
-            self.0
-                .get()
-                .into_iter()
-                .flatten()
-                .flat_map(|layer| layer.iter())
-                .filter(|(key, _)| seen.insert(key.as_str()))
-                .map(|(key, bytes)| (key.as_str(), *bytes))
-                .collect()
-        }
-
-        fn descendants(&'static self, prefix: &str) -> impl Iterator<Item = &'static str> {
-            let prefix = format!("{}/", prefix.trim_end_matches('/'));
-            self.0
-                .get()
-                .into_iter()
-                .flatten()
-                .flat_map(|files| files.keys())
-                .filter_map(|k| k.strip_prefix(&prefix))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-        }
-    }
-
-    static BASE: Stack = Stack::new();
+    static BASE: OnceLock<Vec<Layer>> = OnceLock::new();
 
     #[cfg(resource_packs)]
     pub(crate) struct OwnedLayer {
@@ -419,6 +456,45 @@ pub(crate) mod archive {
     }
 
     #[cfg(resource_packs)]
+    pub(crate) fn pack_item_ids() -> BTreeSet<String> {
+        MOUNTED
+            .read()
+            .layers()
+            .flat_map(|layer| layer.files.keys())
+            .filter_map(|key| item_id(key))
+            .collect()
+    }
+
+    #[cfg(resource_packs)]
+    fn item_id(key: &str) -> Option<String> {
+        let (namespace, rest) = key.strip_prefix("assets/")?.split_once('/')?;
+        let path = rest.strip_prefix("items/")?.strip_suffix(".json")?;
+        Some(if namespace == "minecraft" {
+            path.to_owned()
+        } else {
+            format!("{namespace}:{path}")
+        })
+    }
+
+    #[cfg(resource_packs)]
+    pub(crate) fn pack_foreign_files(folder: &str) -> BTreeSet<(String, String)> {
+        MOUNTED
+            .read()
+            .layers()
+            .flat_map(|layer| layer.files.keys())
+            .filter_map(|key| foreign_file(key, folder))
+            .map(|(namespace, path)| (namespace.to_owned(), path.to_owned()))
+            .collect()
+    }
+
+    #[cfg(resource_packs)]
+    pub(crate) fn foreign_file<'a>(key: &'a str, folder: &str) -> Option<(&'a str, &'a str)> {
+        let (namespace, path) = key.strip_prefix("assets/")?.split_once('/')?;
+        (namespace != "minecraft" && path.strip_prefix(folder)?.starts_with('/'))
+            .then_some((namespace, path))
+    }
+
+    #[cfg(resource_packs)]
     pub(crate) fn pack_stack(key: &str) -> Vec<Vec<u8>> {
         MOUNTED
             .read()
@@ -474,28 +550,43 @@ pub(crate) mod archive {
         allow(dead_code)
     )]
     pub(crate) fn install(layers: Vec<Layer>) -> Result<(), String> {
-        BASE.install(layers)
+        BASE.set(layers)
+            .map_err(|_| "assets already loaded".to_owned())
     }
 
     pub(crate) fn active() -> bool {
-        BASE.active()
+        BASE.get().is_some_and(|l| !l.is_empty())
     }
 
     pub(crate) fn get(key: &str) -> Option<&'static [u8]> {
-        BASE.get(key)
+        BASE.get()?.iter().find_map(|layer| layer.get(key)).copied()
     }
 
     pub(crate) fn children(prefix: &str) -> impl Iterator<Item = &'static str> {
-        BASE.children(prefix)
+        descendants(prefix).filter(|rest| !rest.contains('/'))
     }
 
     pub(crate) fn descendants(prefix: &str) -> impl Iterator<Item = &'static str> {
-        BASE.descendants(prefix)
+        let prefix = format!("{}/", prefix.trim_end_matches('/'));
+        BASE.get()
+            .into_iter()
+            .flatten()
+            .flat_map(|files| files.keys())
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
     }
 
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn entries() -> Vec<(&'static str, &'static [u8])> {
-        BASE.entries()
+        let mut seen = std::collections::HashSet::new();
+        BASE.get()
+            .into_iter()
+            .flatten()
+            .flat_map(|layer| layer.iter())
+            .filter(|(key, _)| seen.insert(key.as_str()))
+            .map(|(key, bytes)| (key.as_str(), *bytes))
+            .collect()
     }
 
     #[cfg(all(test, resource_packs))]
@@ -521,6 +612,32 @@ pub(crate) mod archive {
                 .filter_map(|l| l.get("assets/minecraft/a"))
                 .collect();
             assert_eq!(order, [&b"s1"[..], b"s2", b"p1"]);
+        }
+
+        #[test]
+        fn item_ids_keep_a_foreign_namespace() {
+            assert_eq!(
+                item_id("assets/minecraft/items/apple.json").as_deref(),
+                Some("apple")
+            );
+            assert_eq!(
+                item_id("assets/carsim/items/a/b.json").as_deref(),
+                Some("carsim:a/b")
+            );
+            assert_eq!(item_id("assets/carsim/models/item/b.json"), None);
+            assert_eq!(item_id("assets/carsim/items/b.png"), None);
+        }
+
+        #[test]
+        fn foreign_files_are_listed_by_folder() {
+            let listed = |key| foreign_file(key, "textures/block");
+            assert_eq!(
+                listed("assets/mypack/textures/block/a/b.png"),
+                Some(("mypack", "textures/block/a/b.png"))
+            );
+            assert_eq!(listed("assets/minecraft/textures/block/b.png"), None);
+            assert_eq!(listed("assets/mypack/textures/blocks/b.png"), None);
+            assert_eq!(listed("assets/mypack/textures/item/b.png"), None);
         }
 
         fn files(names: &[&str]) -> OwnedLayer {
@@ -694,5 +811,42 @@ pub(crate) mod android {
             crate::step(&format!("{source}: {key} set"));
             unsafe { std::env::set_var(key, value) };
         }
+    }
+}
+
+#[cfg(all(test, not(packed_assets)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_path_under_a_root_is_inside_the_assets() {
+        let root = crate::assets_root();
+        assert!(inside_assets(root));
+        assert!(inside_assets(&root.join("textures/block/dirt.png")));
+        assert!(inside_assets(
+            &crate::datapack_root().join("worldgen/biome")
+        ));
+
+        assert!(!inside_assets(&root.join("textures/../../secret.png")));
+        assert!(!inside_assets(&root.join("..")));
+        assert!(!inside_assets(&root.join("/dev/zero")));
+        #[cfg(windows)]
+        for name in [
+            r"\\host\share\a.png",
+            "//host/share/a.png",
+            r"C:\a.png",
+            "C:a.png",
+        ] {
+            assert!(!inside_assets(&root.join(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_path_outside_the_assets_reads_as_missing() {
+        let outside = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(outside.is_file());
+        assert!(read_base(&outside).is_none());
+        assert!(read_dir_base(&outside.with_file_name("src")).is_empty());
+        assert!(walk_base(&outside.with_file_name("src")).is_empty());
     }
 }

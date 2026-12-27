@@ -79,13 +79,12 @@ mod imp {
         })
     }
 
+    fn get(url: &str) -> reqwest::Result<reqwest::blocking::Response> {
+        client().get(url).send().and_then(|r| r.error_for_status())
+    }
+
     pub(super) async fn get_string(url: &str) -> Result<String, HttpError> {
-        client()
-            .get(url)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.text())
-            .map_err(classify)
+        get(url).and_then(|r| r.text()).map_err(classify)
     }
 
     pub(super) async fn get_bytes(
@@ -93,11 +92,7 @@ mod imp {
         expected: u64,
         progress: &mut dyn FnMut(u64, u64) -> bool,
     ) -> Result<Fetched, HttpError> {
-        let mut resp = client()
-            .get(url)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .map_err(classify)?;
+        let mut resp = get(url).map_err(classify)?;
         let total = if expected > 0 {
             expected
         } else {
@@ -123,20 +118,12 @@ mod imp {
 
     #[cfg(resource_packs)]
     pub(super) async fn content_length(url: &str) -> Result<Option<u64>, HttpError> {
-        client()
-            .get(url)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .map(|r| r.content_length())
-            .map_err(classify)
+        get(url).map(|r| r.content_length()).map_err(classify)
     }
 
     #[cfg(feature = "audio")]
     pub(super) fn get_bytes_blocking(url: &str) -> Result<Vec<u8>, HttpError> {
-        client()
-            .get(url)
-            .send()
-            .and_then(|r| r.error_for_status())
+        get(url)
             .and_then(|r| r.bytes())
             .map(|b| b.to_vec())
             .map_err(classify)
@@ -230,12 +217,7 @@ mod imp {
         let total = if expected > 0 {
             expected
         } else {
-            resp.headers()
-                .get("content-length")
-                .ok()
-                .flatten()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0)
+            content_length_of(&resp).unwrap_or(0)
         };
 
         let body = resp
@@ -277,12 +259,15 @@ mod imp {
         if let Some(body) = resp.body() {
             let _ = body.cancel();
         }
-        Ok(resp
-            .headers()
+        Ok(content_length_of(&resp))
+    }
+
+    fn content_length_of(resp: &web_sys::Response) -> Option<u64> {
+        resp.headers()
             .get("content-length")
             .ok()
             .flatten()
-            .and_then(|v| v.parse().ok()))
+            .and_then(|v| v.parse().ok())
     }
 
     #[cfg(lua_mods)]

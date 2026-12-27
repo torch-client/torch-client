@@ -4,7 +4,7 @@ mod rules;
 mod sight;
 mod spot;
 
-pub use plan::{Cells, Region};
+pub use plan::{Cells, Region, SignText};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
@@ -15,10 +15,9 @@ use azalea::Client;
 use azalea::block::BlockState;
 use azalea::entity::inventory::Inventory;
 use azalea::entity::{Physics, PlayerAbilities};
-use azalea::mining::MineBlockPos;
 use azalea::pathfinder::world::{is_block_state_passable, is_block_state_standable};
 use azalea::pathfinder::{PlaceRules, player_pos_to_block_pos};
-use azalea_core::hit_result::{BlockHitResult, HitResult};
+use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::BlockPos;
 use azalea_inventory::ItemStack;
 use azalea_registry::builtin::ItemKind;
@@ -26,18 +25,21 @@ use azalea_world::World;
 
 use super::auto_mine::shared::{
     EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, breakable, creative_tool, eye_d2, gate,
-    present, select_tool, solid, state_at,
+    held_up, present, progressing, select_tool, solid, state_at, world_name,
 };
+use super::chat_math::tell;
+use super::esp::blocks::id_of;
 use super::outline::{Outline, block_box};
-use super::pathfinder::{self, QuietGoal, QuietOpts, Travel};
+use super::pathfinder::{self, QuietGoal, QuietOpts, TRAVEL_IDLE, Travel};
 use super::place::stock::{self, Held};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, builder as setting, options};
 use super::sent::{self, Look};
-use super::{Edge, Phase, Store, roll, store};
+use super::sign_writer::{self, How};
+use super::{Edge, Phase, Store, roll_range, store};
 use crate::blocks::state_is_air;
 use crate::platform::time::Instant;
-use crate::session::{CameraAim, SharedMutex};
+use crate::session::{CameraAim, SessionState, SharedMutex};
 use fly::{Fly, Grid};
 use plan::{
     EXPOSED_PHASE, Job, Plan, Scan, Verdict, Wrong, contained, dist2, holds, job, job_item, judge,
@@ -76,7 +78,7 @@ const NOTES_CAP: usize = 4096;
 const SOLVES_PER_TICK: usize = 6;
 
 const SETTLE_TICKS: i64 = 10;
-const SIGN_TICKS: u32 = 100;
+const SIGN_TIME: Duration = Duration::from_secs(5);
 
 const PLACE_TRIES: u8 = 3;
 
@@ -127,8 +129,6 @@ const UNSEEN_RANGE: f64 = 32.0;
 
 const UNREACHABLE_TICKS: i64 = 600;
 
-const TRAVEL_IDLE: i64 = 300;
-
 const WAIT_TICKS: i64 = 20;
 
 const TURN_MARGIN: i64 = 20;
@@ -169,6 +169,14 @@ const PLACE_COLOR: u32 = 0x3055_FF55;
 static EDGE: Edge = Edge::new(Id::AutoBuild);
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
+
+static PLACED_SIGNS: Mutex<Vec<PlacedSign>> = Mutex::new(Vec::new());
+
+struct PlacedSign {
+    pos: BlockPos,
+    at: Instant,
+    text: Option<Arc<SignText>>,
+}
 
 static NEXT: Mutex<Option<Arc<Plan>>> = Mutex::new(None);
 
@@ -234,8 +242,11 @@ pub fn fly_keys() -> u8 {
     FLY_KEYS.load(Relaxed)
 }
 
-pub fn start(regions: Vec<Region>) -> Result<(), String> {
-    let plan = Arc::new(Plan::new(regions)?);
+pub fn start(regions: Vec<Region>, signs: HashMap<BlockPos, SignText>) -> Result<(), String> {
+    if let Some(why) = super::incompatible_reason(Id::AutoBuild, &super::ATTACK_HOLDERS) {
+        return Err(why);
+    }
+    let plan = Arc::new(Plan::new(regions)?.with_signs(signs));
     *STATUS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Status {
         state: State::Scanning,
         note: String::new(),
@@ -279,6 +290,33 @@ pub fn status() -> Option<Status> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
+}
+
+pub fn answer_sign(session: &mut SessionState, pos: BlockPos) -> bool {
+    let placed = {
+        let mut placed = PLACED_SIGNS.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(i) = placed
+            .iter()
+            .position(|p| p.pos == pos && p.at.elapsed() < SIGN_TIME)
+        else {
+            return false;
+        };
+        placed.swap_remove(i)
+    };
+    sign_writer::forget(pos);
+    let Some(text) = placed.text else {
+        return true;
+    };
+    let how = How {
+        delay: Duration::ZERO,
+        aimed: store().choice(setting::MODE) == BuildMode::Legit,
+    };
+    match (text.front.clone(), text.back.clone()) {
+        (Some(front), back) => sign_writer::write(session, pos, true, front, back, how),
+        (None, Some(back)) => sign_writer::write(session, pos, false, back, None, how),
+        (None, None) => {}
+    }
+    true
 }
 
 pub fn route_want(cell: BlockPos) -> Option<BlockState> {
@@ -326,6 +364,10 @@ pub fn reset() {
     FLY_KEYS.store(0, Relaxed);
     take_changed();
     NOTES.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    PLACED_SIGNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
     draw(None);
 }
 
@@ -664,7 +706,6 @@ struct Run {
     fast_at: i64,
     sight: Sight,
     own: HashMap<BlockPos, i64>,
-    signs: Vec<(BlockPos, u32)>,
     spot: Option<SpotSearch>,
     expect: Option<BlockPos>,
     idle: Idle,
@@ -789,7 +830,6 @@ impl Run {
             fast_at: i64::MIN,
             sight: Sight::new(BlockPos::new(0, i32::MIN, 0)),
             own: HashMap::new(),
-            signs: Vec::new(),
             spot: None,
             expect: None,
             idle: Idle::Checking,
@@ -893,7 +933,17 @@ impl Run {
         if let Expect::Block(want) = expect
             && crate::session::SignEditKind::from_block(crate::blocks::block_name(want)).is_some()
         {
-            self.signs.push((cell, SIGN_TICKS));
+            let text = self
+                .plan
+                .sign_text(cell)
+                .filter(|_| store().flag(setting::SIGNS));
+            let mut placed = PLACED_SIGNS.lock().unwrap_or_else(PoisonError::into_inner);
+            placed.retain(|p| p.pos != cell && p.at.elapsed() < SIGN_TIME);
+            placed.push(PlacedSign {
+                pos: cell,
+                at: Instant::now(),
+                text,
+            });
         }
         self.settling.push((cell, expect, now + SETTLE_TICKS));
         self.loops.clear();
@@ -964,15 +1014,9 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
-            for id in [Id::AutoMine, Id::OreMiner] {
-                if s.enabled(id) {
-                    s.set_enabled(id, false);
-                    let name = super::registry::module(id).label();
-                    say(
-                        shared,
-                        &crate::lang::trf!("builder.switched_other_off", name),
-                    );
-                }
+            if super::stop_if_incompatible(shared, Id::AutoBuild, &super::ATTACK_HOLDERS) {
+                stop();
+                return false;
             }
         }
         Phase::Running => {}
@@ -980,10 +1024,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
     let next = NEXT.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(plan) = next {
         end_run(bot);
-        let world = bot
-            .component::<azalea_world::WorldName>()
-            .ok()
-            .map(|n| n.clone());
+        let world = world_name(bot);
         *RUN.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(Run::new(plan, world, s.choice(setting::BREAK)));
         take_changed();
@@ -991,48 +1032,17 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         ACTIVE.store(true, Relaxed);
     }
 
-    let signs: Vec<BlockPos> = match RUN.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
-        Some(run) => {
-            run.signs.retain_mut(|(_, left)| {
-                *left = left.saturating_sub(1);
-                *left > 0
-            });
-            run.signs.iter().map(|&(pos, _)| pos).collect()
-        }
-        None => Vec::new(),
-    };
-    if !signs.is_empty() {
-        let mut st = shared.lock().unwrap();
-        let asked = st
-            .session
-            .sign_editor_open
-            .take_if(|r| signs.contains(&r.pos));
-        let open = st
-            .session
-            .sign_edit_open_pos
-            .take_if(|pos| signs.contains(pos));
-        drop(st);
-        let closed = [asked.as_ref().map(|r| r.pos), open];
-        if closed.iter().any(Option::is_some)
-            && let Some(run) = RUN.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
-        {
-            run.signs.retain(|(pos, _)| !closed.contains(&Some(*pos)));
-        }
-    }
     let hand = shared.lock().unwrap().hand_move_keys != 0;
     let gated = gate(shared, s.flag(setting::IN_GUI)).is_none();
     let pos = bot.position().ok();
-    let world = bot
-        .component::<azalea_world::WorldName>()
-        .ok()
-        .map(|n| n.clone());
+    let world = world_name(bot);
 
     let out = {
         let mut guard = RUN.lock().unwrap_or_else(PoisonError::into_inner);
         if guard.is_none() {
             drop(guard);
             s.set_enabled(Id::AutoBuild, false);
-            say(shared, crate::lang::tr!("builder.no_schematic"));
+            tell(shared, crate::lang::tr!("builder.no_schematic"));
             return false;
         }
         let Some(run) = guard.as_mut() else {
@@ -1054,7 +1064,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
     };
     FLY_KEYS.store(out.keys, Relaxed);
     for line in &out.lines {
-        say(shared, line);
+        tell(shared, line);
     }
     if out.toggle_fly {
         shared.lock().unwrap().session.fly_toggle = true;
@@ -1347,20 +1357,16 @@ fn watchdog(bot: &Client, run: &mut Run, here: &Here, out: &mut Out) {
     run.watchdog.trips += 1;
     if run.watchdog.trips >= WATCHDOG_TRIPS && target.is_none() {
         use crate::lang::Key;
-        let mut args = vec![
+        let args = [
             (WATCHDOG_TICKS / 20).to_string(),
             WATCHDOG_TRIPS.to_string(),
         ];
-        let key = match target {
-            Some(t) => {
-                args.extend([t.x.to_string(), t.y.to_string(), t.z.to_string()]);
-                const { Key::of("builder.watchdog.at") }
-            }
-            None => const { Key::of("builder.watchdog") },
-        };
-        let shown = crate::util::placeholders::substitute(key.get(), &args);
-        out.lines.push(crate::lang::trf!("builder.stopped", shown));
-        run.hold(&crate::util::placeholders::substitute(key.english(), &args));
+        let key = const { Key::of("builder.watchdog") };
+        out.lines.push(crate::lang::trf!(
+            "builder.stopped",
+            render(key, &args, false)
+        ));
+        run.hold(&render(key, &args, true));
     }
 }
 
@@ -1523,7 +1529,7 @@ fn settle(bot: &Client, run: &mut Run, here: &Here, out: &mut Out) {
         }
         if let Some(trip) = trip {
             let (key, args) = trip_parts(trip, cell, here.air);
-            let shown = crate::util::placeholders::substitute(key.get(), &args);
+            let shown = render(key, &args, false);
             out.lines.push(crate::lang::trf!("builder.stopped", shown));
             pause_run(bot, run);
             run.hold(&trip_note(trip, cell, here.air));
@@ -1534,7 +1540,7 @@ fn settle(bot: &Client, run: &mut Run, here: &Here, out: &mut Out) {
 
 fn trip_note(trip: Trip, at: BlockPos, air: bool) -> String {
     let (key, args) = trip_parts(trip, at, air);
-    crate::util::placeholders::substitute(key.english(), &args)
+    render(key, &args, true)
 }
 
 fn trip_parts(trip: Trip, at: BlockPos, air: bool) -> (crate::lang::Key, Vec<String>) {
@@ -1634,8 +1640,7 @@ fn choose(
         if run.expect == Some(cell) {
             run.expect = None;
         }
-        let (lo, hi) = s.range(setting::TURN);
-        let turn = roll(lo, hi);
+        let turn = roll_range(s.range(setting::TURN));
         let need = state_at(bot, cell)
             .and_then(|w| place::use_clicks(w, want))
             .unwrap_or(1);
@@ -1907,11 +1912,7 @@ fn look_around(
 ) -> Found {
     let mut all = survey(w, run, mode, plug);
     stand_holes(w, run, &mut all, stock, here.air, mode);
-    let floats = |c: &Cand| match c.job {
-        Job::Place => !gravity_ok(w, c) || (!here.air && !has_support(w, c.pos)),
-        Job::Pour => source(c.want) && !has_support(w, c.pos),
-        _ => false,
-    };
+    let floats = |c: &Cand| floats(w, c, here.air);
     let fluids = run.plan.fluids();
     let wrong = &run.wrong;
     let phase_of = |c: &Cand| -> Option<u8> {
@@ -2016,20 +2017,24 @@ fn look_around(
     }
 }
 
+fn near_cands(run: &Run, cands: &[Cand], here: &Here, job: Job) -> Vec<(f64, Cand)> {
+    let mut near: Vec<(f64, Cand)> = cands
+        .iter()
+        .filter(|c| c.job == job && !run.away(c.pos, here.now) && !run.sight.tried(c.pos))
+        .filter(|c| in_reach(c.pos, here.eye))
+        .map(|c| (eye_d2(c.pos, here.eye), *c))
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near
+}
+
 fn use_from_here(
     w: &World,
     run: &mut Run,
     cands: &[Cand],
     here: &Here,
 ) -> Option<(BlockPos, BlockState, [f64; 3])> {
-    let mut near: Vec<(f64, Cand)> = cands
-        .iter()
-        .filter(|c| c.job == Job::Use && !run.away(c.pos, here.now) && !run.sight.tried(c.pos))
-        .filter(|c| in_reach(c.pos, here.eye))
-        .map(|c| (eye_d2(c.pos, here.eye), *c))
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, c) in near {
+    for (_, c) in near_cands(run, cands, here, Job::Use) {
         match aim_at(&w.chunks, here.eye, c.pos, c.world) {
             Some(aim) => return Some((c.pos, c.want, aim)),
             None => run.sight.fail(c.pos),
@@ -2357,10 +2362,7 @@ fn support_for(
 fn hangs(want: BlockState) -> bool {
     use azalea::block::BlockTrait;
     use azalea::physics::collision::BlockWithShape;
-    let id = want
-        .as_block_kind()
-        .to_str()
-        .trim_start_matches("minecraft:");
+    let id = id_of(want);
     let block = Box::<dyn BlockTrait>::from(want);
     want.is_collision_shape_empty()
         || id.contains("wall_")
@@ -2371,18 +2373,18 @@ fn hangs(want: BlockState) -> bool {
 
 fn support_block(bot: &Client, creative: bool) -> Option<BlockState> {
     use std::str::FromStr;
-    let item = pathfinder::throwaway(bot).or_else(|| {
-        if !creative {
-            return None;
-        }
-        let list = &pathfinder::THROWAWAY;
-        (0..list.count())
-            .filter(|&i| list.enabled(i))
-            .find_map(|i| ItemKind::from_str(list.label(i)).ok())
-    })?;
+    let item =
+        pathfinder::throwaway(bot).or_else(|| if creative { listed_throwaway() } else { None })?;
     azalea_registry::builtin::BlockKind::from_str(item.to_str())
         .ok()
         .map(BlockState::from)
+}
+
+fn listed_throwaway() -> Option<ItemKind> {
+    let list = &pathfinder::THROWAWAY;
+    (0..list.count())
+        .filter(|&i| list.enabled(i))
+        .find_map(|i| <ItemKind as std::str::FromStr>::from_str(list.label(i)).ok())
 }
 
 fn add_support(bot: &Client, run: &mut Run, here: &Here, t: &Target) -> bool {
@@ -2457,14 +2459,7 @@ fn break_from_here(
     cands: &[Cand],
     here: &Here,
 ) -> Option<(BlockPos, BlockState, [f64; 3])> {
-    let mut near: Vec<(f64, Cand)> = cands
-        .iter()
-        .filter(|c| c.job == Job::Break && !run.away(c.pos, here.now) && !run.sight.tried(c.pos))
-        .filter(|c| in_reach(c.pos, here.eye))
-        .map(|c| (eye_d2(c.pos, here.eye), *c))
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, c) in near {
+    for (_, c) in near_cands(run, cands, here, Job::Break) {
         if !breakable(&mut run.breakable, c.world)
             || run
                 .marks
@@ -2504,15 +2499,10 @@ fn clicks_from_here(
         else {
             continue;
         };
-        let unheld = match c.job {
-            Job::Place => !gravity_ok(w, c) || (!here.air && !has_support(w, c.pos)),
-            Job::Pour => source(c.want) && !has_support(w, c.pos),
-            _ => false,
-        };
         if run.away(c.pos, here.now)
             || !in_reach(c.pos, here.eye)
             || run.sight.tried(c.pos)
-            || unheld
+            || floats(w, c, here.air)
         {
             continue;
         }
@@ -2582,8 +2572,7 @@ const LAVA_RUN: i32 = 3;
 const LAVA_DROP: i32 = 4;
 
 fn lava_safe(cell: BlockPos, feet: [f64; 3]) -> bool {
-    let lo = [feet[0] - 0.3, feet[1], feet[2] - 0.3];
-    let hi = [feet[0] + 0.3, feet[1] + 1.8, feet[2] + 0.3];
+    let (lo, hi) = player_box(feet);
     let zone_lo = [
         f64::from(cell.x - LAVA_RUN),
         f64::from(cell.y - LAVA_DROP),
@@ -2597,7 +2586,7 @@ fn lava_safe(cell: BlockPos, feet: [f64; 3]) -> bool {
     !(0..3).all(|i| lo[i] < zone_hi[i] && hi[i] > zone_lo[i])
 }
 
-pub(super) fn clicks_at(w: &World, t: &Target, eye: [f64; 3], visible: bool) -> Reach {
+fn clicks_at(w: &World, t: &Target, eye: [f64; 3], visible: bool) -> Reach {
     let Some(item) = t.item else {
         return Reach::NoItem;
     };
@@ -2735,6 +2724,14 @@ fn gravity_ok(w: &World, c: &Cand) -> bool {
             .is_some_and(holds)
 }
 
+fn floats(w: &World, c: &Cand, air: bool) -> bool {
+    match c.job {
+        Job::Place => !gravity_ok(w, c) || (!air && !has_support(w, c.pos)),
+        Job::Pour => source(c.want) && !has_support(w, c.pos),
+        _ => false,
+    }
+}
+
 fn has_support(w: &World, cell: BlockPos) -> bool {
     [
         (1, 0, 0),
@@ -2751,9 +2748,16 @@ fn has_support(w: &World, cell: BlockPos) -> bool {
     })
 }
 
+#[inline]
+fn player_box(feet: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    (
+        [feet[0] - 0.3, feet[1], feet[2] - 0.3],
+        [feet[0] + 0.3, feet[1] + 1.8, feet[2] + 0.3],
+    )
+}
+
 fn in_player_box(cell: BlockPos, pos: [f64; 3]) -> bool {
-    let lo = [pos[0] - 0.3, pos[1], pos[2] - 0.3];
-    let hi = [pos[0] + 0.3, pos[1] + 1.8, pos[2] + 0.3];
+    let (lo, hi) = player_box(pos);
     let c = [f64::from(cell.x), f64::from(cell.y), f64::from(cell.z)];
     (0..3).all(|i| lo[i] < c[i] + 1.0 && hi[i] > c[i])
 }
@@ -2813,11 +2817,7 @@ fn throwaway_ready(bot: &Client, run: &mut Run, here: &Here) -> bool {
     if !here.creative.on || pathfinder::throwaway(bot).is_some() {
         return true;
     }
-    let list = &pathfinder::THROWAWAY;
-    let Some(item) = (0..list.count())
-        .filter(|&i| list.enabled(i))
-        .find_map(|i| <ItemKind as std::str::FromStr>::from_str(list.label(i)).ok())
-    else {
+    let Some(item) = listed_throwaway() else {
         return true;
     };
     let slot = run.spares.pick(item, here.slot);
@@ -3173,7 +3173,7 @@ fn travel_step(bot: &Client, run: &mut Run, here: &Here, idle_at: i64, at: Block
             false
         }
         Travel::Going | Travel::Idle => {
-            match route_watch(bot, here, idle_at, at) {
+            match pathfinder::route_watch(bot, here.now, idle_at, at, here.feet) {
                 Some((idle_at, at)) => run.stage = Stage::Travel { idle_at, at },
                 None => {
                     let nearest = run
@@ -3278,12 +3278,7 @@ fn fly_step(bot: &Client, run: &mut Run, here: &Here, watch: fly::Watch, out: &m
             let w = world.read();
             let passable = |p: BlockPos| w.get_block_state(p).is_some_and(is_block_state_passable);
             let room = |p: BlockPos| passable(p) && passable(BlockPos::new(p.x, p.y + 1, p.z));
-            let crowded = |p: BlockPos| {
-                [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
-                    !passable(BlockPos::new(p.x + dx, p.y, p.z + dz))
-                        || !passable(BlockPos::new(p.x + dx, p.y + 1, p.z + dz))
-                })
-            };
+            let crowded = |p: BlockPos| fly::crowded(p, &passable);
             search.step(fly::NODES_PER_TICK, &room, &crowded)
         };
         match grid {
@@ -3470,17 +3465,6 @@ fn fly_toward_unseen(bot: &Client, run: &mut Run, here: &Here, u: BlockPos) {
     }
 }
 
-fn route_watch(bot: &Client, here: &Here, idle_at: i64, at: BlockPos) -> Option<(i64, BlockPos)> {
-    if here.feet != at || pathfinder::mining() || pathfinder::placing() {
-        return Some((here.now + TRAVEL_IDLE, here.feet));
-    }
-    if here.now < idle_at {
-        return Some((idle_at, at));
-    }
-    pathfinder::cancel_quiet(bot);
-    None
-}
-
 fn break_stage(
     bot: &Client,
     s: &Store,
@@ -3489,7 +3473,6 @@ fn break_stage(
     aim: [f64; 3],
     here: &Here,
 ) -> Stage {
-    let (lo, hi) = s.range(setting::TURN);
     let tool = if here.creative.on {
         creative_tool(bot, here.slot)
     } else {
@@ -3500,12 +3483,11 @@ fn break_stage(
         aim,
         arm_at: here.now + delay_ticks(s),
         stall_at: here.now + STALL_TICKS,
-        turn: roll(lo, hi),
+        turn: roll_range(s.range(setting::TURN)),
         tool,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn click_aim(click: &Click, eye: [f64; 3]) -> [f64; 3] {
     let point = sight::point(click);
     if angle(sent::look_at(eye, point), click.look) <= 1.0 {
@@ -3519,6 +3501,7 @@ fn click_aim(click: &Click, eye: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn place_stage(
     s: &Store,
     cell: BlockPos,
@@ -3529,8 +3512,7 @@ fn place_stage(
     fragile: bool,
     here: &Here,
 ) -> Stage {
-    let (lo, hi) = s.range(setting::TURN);
-    let turn = roll(lo, hi);
+    let turn = roll_range(s.range(setting::TURN));
     Stage::Place {
         cell,
         want,
@@ -3665,10 +3647,7 @@ fn break_step(
     let ready = select_tool(bot, tool);
     out.look = Some(CameraAim { aim, turn });
     out.attack = ready && hit.is_some_and(|h| h.block_pos == t) && here.now >= arm_at;
-    let progressing =
-        bot.is_mining() && bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(t);
-    let blocked = hit.is_none() && matches!(bot.hit_result(), Ok(HitResult::Entity(_)));
-    if progressing || blocked {
+    if progressing(bot, t) || held_up(bot, hit) {
         run.stage = Stage::Break {
             pos: t,
             aim,
@@ -3860,16 +3839,7 @@ fn use_step(bot: &Client, shared: &SharedMutex, run: &mut Run, here: &Here, out:
         run.stage = Stage::Choose;
         return true;
     }
-    let on_block = sent::sent_view(bot).is_some_and(|(eye, look)| {
-        let lo = [f64::from(cell.x), f64::from(cell.y), f64::from(cell.z)];
-        sent::ray_hits(
-            eye,
-            sent::view_vector(look),
-            REACH,
-            lo,
-            [lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0],
-        )
-    });
+    let on_block = sent::sent_view(bot).is_some_and(|(eye, look)| looks_into(eye, look, cell));
     if !on_block {
         if here.now >= give_up_at {
             run.sight.fail(cell);
@@ -3891,7 +3861,12 @@ fn use_step(bot: &Client, shared: &SharedMutex, run: &mut Run, here: &Here, out:
         inside: false,
         world_border: false,
     };
-    place::use_block(bot, shared, &hit);
+    crate::play::interaction::module_use_on(
+        bot,
+        shared,
+        &hit,
+        crate::session::InteractionHand::Main,
+    );
     run.worked(here.now);
     run.stage = Stage::Use {
         cell,
@@ -3940,16 +3915,22 @@ fn empty_hand(bot: &Client) {
     }
 }
 
+fn looks_into(eye: [f64; 3], look: Look, cell: BlockPos) -> bool {
+    let lo = [f64::from(cell.x), f64::from(cell.y), f64::from(cell.z)];
+    sent::ray_hits(
+        eye,
+        sent::view_vector(look),
+        REACH,
+        lo,
+        [lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0],
+    )
+}
+
 fn fire_air(bot: &Client, shared: &SharedMutex, want: &Want, click: &Click) -> Fired {
     let Some((eye, look)) = sent::sent_view(bot) else {
         return Fired::NotAimed;
     };
-    let c = want.cell;
-    let lo = [f64::from(c.x), f64::from(c.y), f64::from(c.z)];
-    let hi = [lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0];
-    if !sent::ray_hits(eye, sent::view_vector(look), REACH, lo, hi)
-        && angle(look, click.look) > FIRE_ANGLE
-    {
+    if !looks_into(eye, look, want.cell) && angle(look, click.look) > FIRE_ANGLE {
         return Fired::NotAimed;
     }
     let fired = place::fire_at(bot, shared, want, &click.hit);
@@ -4214,11 +4195,7 @@ fn idle_status(idle: Idle) -> (State, String) {
 }
 
 fn block_name(state: BlockState) -> String {
-    state
-        .as_block_kind()
-        .to_str()
-        .trim_start_matches("minecraft:")
-        .replace('_', " ")
+    id_of(state).replace('_', " ")
 }
 
 fn mark_stopped() {
@@ -4300,24 +4277,14 @@ fn finish(bot: &Client, shared: &SharedMutex, done: Option<&Ended>) {
                 st.target = None;
             }
             store().set_enabled(Id::AutoBuild, false);
-            say(shared, &ended.chat);
+            tell(shared, &ended.chat);
         }
         None => mark_stopped(),
     }
 }
 
 fn publish(shared: &SharedMutex, look: Option<CameraAim>) {
-    if look.is_none() && !LOOK_OUT.load(Relaxed) {
-        return;
-    }
-    LOOK_OUT.store(look.is_some(), Relaxed);
-    let mut st = shared.lock().unwrap();
-    if let Some(a) = look
-        && super::freecam::active()
-    {
-        super::turn::body_step(&mut st, a.aim, a.turn);
-    }
-    st.session.builder_look = look;
+    super::turn::publish_look(shared, &LOOK_OUT, look, |s| &mut s.builder_look);
 }
 
 fn draw(target: Option<(BlockPos, u32)>) {
@@ -4326,11 +4293,6 @@ fn draw(target: Option<(BlockPos, u32)>) {
         Some((t, color)) => drawn.show(Some(block_box(t)), color),
         None => drawn.clear(),
     }
-}
-
-fn say(shared: &SharedMutex, text: &str) {
-    let mut st = shared.lock().unwrap();
-    super::chat_math::show_local(&mut st.session, text);
 }
 
 #[cfg(test)]

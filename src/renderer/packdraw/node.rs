@@ -1,6 +1,5 @@
 pub(super) mod record;
 
-use bevy::pbr::DistanceFog;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_resource::{LoadOp, RenderPassColorAttachment, RenderPassDescriptor};
@@ -30,7 +29,7 @@ pub(crate) fn pack_frame(
         &ExtractedView,
         &ViewTarget,
         Has<TerrainView>,
-        Option<&DistanceFog>,
+        Option<&crate::renderer::fog::WorldFog>,
     )>,
     mut frames: Local<usize>,
     mut ctx: RenderContext,
@@ -145,9 +144,7 @@ pub(crate) fn pack_frame(
             label: Some(gpu_label!("pass")),
             color_attachments: &attachments,
             depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            ..Default::default()
         });
         if let Some([x, y, width, height]) = pass.viewport {
             encoder.set_viewport(x, y, width, height, 0.0, 1.0);
@@ -191,9 +188,7 @@ pub(crate) fn pack_frame(
                 label: Some(gpu_label!("clear")),
                 color_attachments: &attachments,
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+                ..Default::default()
             }),
         );
     }
@@ -273,9 +268,7 @@ pub(crate) fn pack_frame(
                     &shadow_targets.depth.view,
                     depth_load,
                 )),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+                ..Default::default()
             });
             encoder.set_render_pipeline(pipeline);
             encoder.set_bind_group(PACK_SET as usize, &shadow.bind_group, &[]);
@@ -324,9 +317,7 @@ pub(crate) fn pack_frame(
             label: Some(gpu_label!("geometry")),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(depth_attachment(&targets.depth.view, depth_load)),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            ..Default::default()
         });
         encoder.set_render_pipeline(&pass.pipeline);
         encoder.set_bind_group(PACK_SET as usize, &pass.bind_group, &[]);
@@ -354,9 +345,7 @@ pub(crate) fn pack_frame(
                     &targets.depth.view,
                     LoadOp::Clear(1.0),
                 )),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+                ..Default::default()
             }),
         );
     }
@@ -407,9 +396,7 @@ pub(crate) fn pack_frame(
         label: Some(label),
         color_attachments: &attachment,
         depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
+        ..Default::default()
     });
     encoder.set_render_pipeline(last);
     encoder.set_bind_group(PACK_SET as usize, group, &[]);

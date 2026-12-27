@@ -18,7 +18,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }
 tracing.workspace = true
-uuid = { workspace = true, features = ["serde", "v3"] }
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 env_logger.workspace = true

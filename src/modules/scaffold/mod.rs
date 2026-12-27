@@ -22,7 +22,7 @@ use self::aim::{Aimer, WorldCells, turn_toward};
 use self::target::{Cells, Me};
 use super::registry::{Id, options, scaffold as setting};
 use super::sent::{self, Look, WALK_KEYS};
-use super::{Edge, Phase, roll, store, turn};
+use super::{Edge, Phase, roll, roll_range, store, turn};
 use crate::session::{
     MOVE_BACK, MOVE_FORWARD, MOVE_JUMP, MOVE_LEFT, MOVE_RIGHT, MOVE_SNEAK, SharedMutex,
 };
@@ -264,12 +264,8 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
     let s = store();
     let held = bot.component::<Inventory>().ok().map(|inv| {
-        let menu = &inv.inventory_menu;
         let held = inv.held_item().clone();
-        let total: i32 = menu
-            .player_slots_without_hotbar_range()
-            .chain(menu.hotbar_slots_range())
-            .filter_map(|i| menu.slot(i))
+        let total: i32 = super::hotbar::main_stacks(&inv.inventory_menu)
             .filter(|st| st.is_present() && st.kind() == held.kind())
             .map(|st| st.count())
             .sum();
@@ -1004,7 +1000,6 @@ fn release(bot: &Client, run: &mut Run, camera: Look, flags: u8) -> (Option<Look
         run.steering = false;
         return (None, flags);
     }
-    let (lo, hi) = store().range(setting::TURN);
-    let next = turn_toward(from, camera, roll(lo, hi));
+    let next = turn_toward(from, camera, roll_range(store().range(setting::TURN)));
     (Some(next), sent::move_fix(flags, camera.yaw, next.yaw))
 }

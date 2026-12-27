@@ -23,7 +23,7 @@ use crate::{
         BorderSource, MoveCtx, MoverType, MovingBlocks, Shapes,
         auto_jump::update_auto_jump,
         block_state_with,
-        entity_collisions::{AabbQuery, CollidableEntityQuery, get_entity_collisions},
+        entity_collisions::{AabbQuery, CollidableEntityQuery, get_entity_collisions_matching},
         move_colliding,
         world_collisions::{
             PowderSnowCollision, get_block_and_liquid_collisions, get_block_collisions_with,
@@ -457,6 +457,31 @@ pub fn no_collision_with(
     powder_snow: PowderSnowCollision,
     moving: Option<&MovingBlocks>,
 ) -> bool {
+    no_collision_matching(
+        world,
+        source_entity,
+        aabb_query,
+        &|entity| collidable_entity_query.get(entity).is_ok(),
+        border,
+        aabb,
+        include_liquid_collisions,
+        powder_snow,
+        moving,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn no_collision_matching(
+    world: &World,
+    source_entity: Option<Entity>,
+    aabb_query: &AabbQuery,
+    can_collide_with: &dyn Fn(Entity) -> bool,
+    border: Option<BorderSource>,
+    aabb: &Aabb,
+    include_liquid_collisions: bool,
+    powder_snow: PowderSnowCollision,
+    moving: Option<&MovingBlocks>,
+) -> bool {
     let collisions = if include_liquid_collisions {
         get_block_and_liquid_collisions(world, aabb)
     } else {
@@ -469,12 +494,12 @@ pub fn no_collision_with(
         }
     }
 
-    if !get_entity_collisions(
+    if !get_entity_collisions_matching(
         world,
         aabb,
         source_entity,
         aabb_query,
-        collidable_entity_query,
+        can_collide_with,
     )
     .is_empty()
     {

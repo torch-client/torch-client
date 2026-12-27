@@ -127,11 +127,7 @@ pub(crate) fn save(row: usize, stacks: &[ItemStack], registries: &RegistryHolder
             let ItemStack::Present(data) = stack else {
                 continue;
             };
-            let id = data
-                .kind
-                .to_str()
-                .trim_start_matches("minecraft:")
-                .to_owned();
+            let id = crate::util::identifier::item_path(data.kind).to_owned();
             let count = data.count;
             let mut stack = stack.clone();
             let names = &mut doc.names;

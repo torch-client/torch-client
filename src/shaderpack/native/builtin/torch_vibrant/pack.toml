@@ -121,6 +121,12 @@ default = true
 name = "Bloom"
 
 [[option]]
+id = "antialiasing"
+type = "bool"
+default = true
+name = "Antialiasing"
+
+[[option]]
 id = "specular"
 type = "bool"
 default = true
@@ -147,17 +153,17 @@ name = "Ground Fog"
 [[preset]]
 id = "fast"
 name = "Fast"
-set = { shadows = true, shadow_resolution = 512, shadow_distance = 64.0, shadow_interval = 2, shadow_filter = "hard", bloom = false, specular = true, wind = true, waves = true, height_fog = true }
+set = { shadows = true, shadow_resolution = 512, shadow_distance = 64.0, shadow_interval = 2, shadow_filter = "hard", bloom = false, antialiasing = true, specular = true, wind = true, waves = true, height_fog = true }
 default_on = ["webgl2", "android"]
 
 [[preset]]
 id = "fancy"
 name = "Fancy"
-set = { shadows = true, shadow_resolution = 1024, shadow_distance = 96.0, shadow_interval = 1, shadow_filter = "soft", bloom = true, specular = true, wind = true, waves = true, height_fog = true }
+set = { shadows = true, shadow_resolution = 1024, shadow_distance = 96.0, shadow_interval = 1, shadow_filter = "soft", bloom = true, antialiasing = true, specular = true, wind = true, waves = true, height_fog = true }
 
 [[screen]]
 id = "main"
-items = ["shadows", "shadow_resolution", "shadow_distance", "shadow_interval", "shadow_filter", "bloom", "specular", "wind", "waves", "height_fog"]
+items = ["shadows", "shadow_resolution", "shadow_distance", "shadow_interval", "shadow_filter", "bloom", "antialiasing", "specular", "wind", "waves", "height_fog"]
 
 [[material]]
 id = "water"

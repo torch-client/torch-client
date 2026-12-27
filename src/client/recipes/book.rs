@@ -219,9 +219,9 @@ impl RecipeBook {
         self.touch();
     }
 
-    pub(crate) fn remove_highlight(&mut self, id: u32) -> bool {
+    pub(crate) fn remove_highlight(&mut self, id: u32) {
         self.touch();
-        self.highlight.remove(&id)
+        self.highlight.remove(&id);
     }
 
     pub(crate) fn add_highlight(&mut self, id: u32) {

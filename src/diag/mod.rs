@@ -32,9 +32,10 @@ pub use stats::{Counts, Stat, add, bump, counts, get};
 pub use watchdog::light_thread_died;
 pub use watchdog::{
     Phase, TickGuard, force_disconnect_pending, note_bot_stopped, note_bot_update,
-    note_cache_center, note_chunk_packet, note_event, note_frame, note_packet, note_packet_detail,
-    note_sent_packet, note_view, on_chunk_received, on_connected, on_disconnected, on_spawned,
-    set_watching, start_watchdog, timed, trace_enabled, tracing_packets,
+    note_cache_center, note_chunk_packet, note_event, note_frame, note_leaving, note_packet,
+    note_packet_detail, note_sent_packet, note_view, on_chunk_received, on_connected,
+    on_disconnected, on_spawned, set_watching, start_watchdog, timed, trace_enabled,
+    tracing_packets,
 };
 
 #[cfg_attr(not(feature = "profiling"), allow(unused_imports))]

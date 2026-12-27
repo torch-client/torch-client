@@ -1,6 +1,6 @@
 [package]
 name = "torch-client"
-version = "0.1.17"
+version = "0.1.18"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 
@@ -20,6 +20,7 @@ default = [
     "online_mode",
     "microsoft_web",
     "render_scale",
+    "animated_textures",
 ]
 
 desktop = [
@@ -30,13 +31,14 @@ desktop = [
     "audio",
     "shader_support",
     "native_shaders",
-    "animated_textures",
+    "post_effects",
     "lan_discovery",
 ]
 desktop_clickgui = [
     "world_download",
     "desktop",
     "click_gui",
+    "replay",
     "lua_mods",
     "seed_cracker",
     "ui_utils",
@@ -49,10 +51,12 @@ web = [
     "screen_record",
     "small_audio",
     "click_gui",
+    "replay",
     "lua_mods",
     "seed_cracker",
     "ui_utils",
     "native_shaders",
+    "post_effects",
 ]
 web_legit = [
     "singleplayer",
@@ -68,6 +72,7 @@ web_mobile = [
     "benchmark_feature",
     "small_audio",
     "click_gui",
+    "replay",
     "lua_mods",
     "seed_cracker",
     "ui_utils",
@@ -78,11 +83,13 @@ web_mobile = [
 android = [
     "world_download",
     "click_gui",
+    "replay",
     "gamepad",
     "lua_mods",
     "mobile_ui",
     "module_panel",
     "native_shaders",
+    "post_effects",
     "singleplayer",
     "update_checker",
 ]
@@ -137,9 +144,19 @@ benchmark_feature = []
 
 render_lod = []
 
-builtin_shaders = ["bevy/bevy_anti_alias", "bevy/bevy_post_process"]
+builtin_shaders = [
+    "bevy/bevy_anti_alias",
+    "bevy/bevy_post_process",
+    "bevy/bevy_pbr",
+    "bevy/bevy_light",
+    "bevy/tonemapping_luts",
+    "bevy/ktx2",
+    "bevy/zstd_rust",
+]
 
 shader_support = ["dep:naga", "dep:wgpu"]
+
+post_effects = ["shader_support"]
 
 opengl = ["wgpu/gles"]
 
@@ -245,7 +262,6 @@ bevy = { version = "0.19", default-features = false, features = [
     "bevy_color",
     "bevy_window",
     "bevy_winit",
-    "custom_cursor",
     "bevy_input_focus",
     "keyboard",
     "mouse",
@@ -255,11 +271,7 @@ bevy = { version = "0.19", default-features = false, features = [
     "bevy_mesh",
     "bevy_image",
     "bevy_core_pipeline",
-    "bevy_pbr",
-    "bevy_light",
-    "tonemapping_luts",
-    "ktx2",
-    "zstd_rust",
+    "bevy_material",
     "reflect_auto_register",
 ] }
 serde_json = "1"
@@ -390,6 +402,7 @@ rustls-pki-types = { version = "1", features = ["web"], optional = true }
 
 [patch.crates-io]
 bevy_camera = { path = "vendor/bevy_camera" }
+idna_adapter = { path = "vendor/idna_adapter" }
 simdnbt = { path = "vendor/simdnbt" }
 mlua-sys = { path = "vendor/mlua-sys" }
 mlua = { path = "vendor/mlua" }
@@ -427,7 +440,7 @@ features = ["webgl2"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.tokio]
 version = "1"
-features = ["full"]
+features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.tokio]
 version = "1"

@@ -73,6 +73,19 @@ impl Box16 {
     }
 }
 
+fn faces_of(boxes: &[Box16]) -> [FaceMask; 6] {
+    let mut out = [EMPTY_FACE; 6];
+    for dir in super::Direction::ALL {
+        for bx in boxes {
+            let f = bx.face(dir);
+            for (m, v) in out[dir.index()].iter_mut().zip(f.iter()) {
+                *m |= v;
+            }
+        }
+    }
+    out
+}
+
 #[inline]
 fn covers(a: &FaceMask, b: &FaceMask) -> bool {
     a.iter().zip(b.iter()).all(|(p, q)| p | q == 0xFFFF)
@@ -177,19 +190,7 @@ fn build(state: BlockState) -> (LightProps, bool) {
 
     let emission = emission(name, &p);
     let shape = occlusion_shape(name, &p);
-    let mut faces = [EMPTY_FACE; 6];
-    if let Some(boxes) = &shape {
-        for dir in super::Direction::ALL {
-            let mut mask = EMPTY_FACE;
-            for bx in boxes {
-                let f = bx.face(dir);
-                for (m, v) in mask.iter_mut().zip(f.iter()) {
-                    *m |= v;
-                }
-            }
-            faces[dir.index()] = mask;
-        }
-    }
+    let faces = shape.as_deref().map_or([EMPTY_FACE; 6], faces_of);
 
     let (dampening, known) = match dampening(state, name, &p) {
         Some(d) => (d, true),
@@ -233,8 +234,7 @@ fn propagates_skylight_down(name: &str, p: &HashMap<&str, &str>, full_cube: bool
     if name == "chorus_plant" {
         return false;
     }
-    let waterlogged = p.get("waterlogged").is_some_and(|v| *v == "true");
-    !full_cube && !waterlogged
+    !full_cube && !bool_prop(p, "waterlogged")
 }
 
 fn int_prop(p: &HashMap<&str, &str>, key: &str) -> i32 {
@@ -245,17 +245,17 @@ fn bool_prop(p: &HashMap<&str, &str>, key: &str) -> bool {
     p.get(key).is_some_and(|v| *v == "true")
 }
 
+fn when(p: &HashMap<&str, &str>, key: &str, level: u8) -> u8 {
+    if bool_prop(p, key) { level } else { 0 }
+}
+
 fn lit(p: &HashMap<&str, &str>, level: u8) -> u8 {
-    if bool_prop(p, "lit") { level } else { 0 }
+    when(p, "lit", level)
 }
 
 fn emission(name: &str, p: &HashMap<&str, &str>) -> u8 {
     if name == "candle" || name.ends_with("_candle") {
-        return if bool_prop(p, "lit") {
-            3 * int_prop(p, "candles").max(1) as u8
-        } else {
-            0
-        };
+        return lit(p, 3 * int_prop(p, "candles").max(1) as u8);
     }
     if name == "candle_cake" || name.ends_with("_candle_cake") {
         return lit(p, 3);
@@ -318,20 +318,12 @@ fn emission(name: &str, p: &HashMap<&str, &str>) -> u8 {
                 .any(|f| bool_prop(p, f));
             if attached { 7 } else { 0 }
         }
-        "cave_vines" | "cave_vines_plant" => {
-            if bool_prop(p, "berries") {
-                14
-            } else {
-                0
-            }
-        }
-        "sea_pickle" => {
-            if bool_prop(p, "waterlogged") {
-                (3 + 3 * int_prop(p, "pickles").max(1)) as u8
-            } else {
-                0
-            }
-        }
+        "cave_vines" | "cave_vines_plant" => when(p, "berries", 14),
+        "sea_pickle" => when(
+            p,
+            "waterlogged",
+            (3 + 3 * int_prop(p, "pickles").max(1)) as u8,
+        ),
         "respawn_anchor" => (int_prop(p, "charge") * 15 / 4) as u8,
         "trial_spawner" => match p.get("trial_spawner_state").copied().unwrap_or("inactive") {
             "waiting_for_players" => 4,
@@ -503,19 +495,6 @@ mod tests {
             &top.face(Direction::Down),
             &bottom.face(Direction::Up)
         ));
-    }
-
-    fn faces_of(boxes: &[Box16]) -> [FaceMask; 6] {
-        let mut out = [EMPTY_FACE; 6];
-        for dir in super::super::Direction::ALL {
-            for bx in boxes {
-                let f = bx.face(dir);
-                for (m, v) in out[dir.index()].iter_mut().zip(f.iter()) {
-                    *m |= v;
-                }
-            }
-        }
-        out
     }
 
     #[test]

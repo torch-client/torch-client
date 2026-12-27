@@ -41,8 +41,9 @@ pub fn should_attack(target: Option<EntityKind>, strength: f32, weapon: bool) ->
     true
 }
 
-pub fn enabled() -> bool {
-    store().enabled(Id::TriggerBot)
+pub fn ready(using: bool) -> bool {
+    let s = store();
+    s.enabled(Id::TriggerBot) && !(using && s.flag(setting::PAUSE_USE))
 }
 
 pub fn is_weapon(item: &str) -> bool {

@@ -30,11 +30,10 @@ bevy_platform.workspace = true
 bevy_ecs.workspace = true
 bevy_tasks = { workspace = true, features = ["multi_threaded"] }
 derive_more = { workspace = true, features = ["deref", "deref_mut"] }
-futures.workspace = true
 futures-lite.workspace = true
+futures-util.workspace = true
 indexmap.workspace = true
 nohash-hasher.workspace = true
-num-format.workspace = true
 num-traits.workspace = true
 parking_lot.workspace = true
 radix-heap.workspace = true

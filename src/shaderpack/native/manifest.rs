@@ -1051,11 +1051,8 @@ fn read(cx: &mut Ctx<'_>, root: &dyn TableLike) -> Manifest {
 
     let decls: Vec<Decl> = top
         .get("option")
-        .map(|e| e.tables(cx))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(table, at)| read_option(cx, table, at))
-        .collect();
+        .map(|e| read_tables(cx, e, read_option))
+        .unwrap_or_default();
     let options = Options::new(decls.clone());
     check_unique(cx, decls.iter().map(|d| (d.id.as_str(), d.at)), "option");
 
@@ -1072,32 +1069,20 @@ fn read(cx: &mut Ctx<'_>, root: &dyn TableLike) -> Manifest {
         .unwrap_or_default();
     let textures: Vec<Texture> = top
         .get("texture")
-        .map(|e| e.tables(cx))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(table, at)| read_texture(cx, table, at))
-        .collect();
+        .map(|e| read_tables(cx, e, read_texture))
+        .unwrap_or_default();
     let presets: Vec<Preset> = top
         .get("preset")
-        .map(|e| e.tables(cx))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(table, at)| read_preset(cx, table, at, &options))
-        .collect();
+        .map(|e| read_tables(cx, e, |cx, table, at| read_preset(cx, table, at, &options)))
+        .unwrap_or_default();
     let screens: Vec<Screen> = top
         .get("screen")
-        .map(|e| e.tables(cx))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(table, at)| read_screen(cx, table, at))
-        .collect();
+        .map(|e| read_tables(cx, e, read_screen))
+        .unwrap_or_default();
     let materials: Vec<Material> = top
         .get("material")
-        .map(|e| e.tables(cx))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(table, at)| read_material(cx, table, at))
-        .collect();
+        .map(|e| read_tables(cx, e, read_material))
+        .unwrap_or_default();
     top.finish(cx);
 
     Manifest {
@@ -1119,6 +1104,18 @@ fn read(cx: &mut Ctx<'_>, root: &dyn TableLike) -> Manifest {
     }
 }
 
+fn read_tables<T>(
+    cx: &mut Ctx<'_>,
+    entry: Entry<'_>,
+    mut read: impl FnMut(&mut Ctx<'_>, &dyn TableLike, usize) -> Option<T>,
+) -> Vec<T> {
+    entry
+        .tables(cx)
+        .into_iter()
+        .filter_map(|(table, at)| read(cx, table, at))
+        .collect()
+}
+
 struct Parts {
     targets: Option<Vec<Target>>,
     geometry: Option<Geometry>,
@@ -1132,12 +1129,9 @@ fn read_layout(
     options: &Options,
     dimension: bool,
 ) -> Parts {
-    let targets = fields.get("target").map(|e| {
-        e.tables(cx)
-            .into_iter()
-            .filter_map(|(table, at)| read_target(cx, table, at, options))
-            .collect::<Vec<Target>>()
-    });
+    let targets = fields
+        .get("target")
+        .map(|e| read_tables(cx, e, |cx, table, at| read_target(cx, table, at, options)));
     let geometry = fields.get("geometry").and_then(|e| read_geometry(cx, e));
     let shadow = fields.get("shadow").and_then(|e| match e.item.as_bool() {
         Some(false) if dimension => Some(None),
@@ -1151,12 +1145,9 @@ fn read_layout(
         }
         None => read_shadow(cx, e, options).map(Some),
     });
-    let passes = fields.get("pass").map(|e| {
-        e.tables(cx)
-            .into_iter()
-            .filter_map(|(table, at)| read_pass(cx, table, at, options))
-            .collect::<Vec<Pass>>()
-    });
+    let passes = fields
+        .get("pass")
+        .map(|e| read_tables(cx, e, |cx, table, at| read_pass(cx, table, at, options)));
     Parts {
         targets,
         geometry,
@@ -2089,8 +2080,12 @@ fn check_unique<'a>(cx: &mut Ctx<'_>, ids: impl Iterator<Item = (&'a str, Positi
     }
 }
 
+pub(crate) fn screen_writer(passes: &[Pass]) -> Option<usize> {
+    passes.iter().rposition(|p| p.anchor == Anchor::Final)
+}
+
 fn check_pass_list(cx: &mut Ctx<'_>, passes: &[Pass]) {
-    let last_final = passes.iter().rposition(|p| p.anchor == Anchor::Final);
+    let last_final = screen_writer(passes);
     for (i, pass) in passes.iter().enumerate() {
         let writes_screen = Some(i) == last_final;
         match (&pass.kind, writes_screen) {
@@ -2184,7 +2179,7 @@ fn check_refs(
         group.writes.iter().for_each(&mut check);
     }
     let passes = passes.unwrap_or_default();
-    let last_final = passes.iter().rposition(|p| p.anchor == Anchor::Final);
+    let last_final = screen_writer(passes);
     for (i, pass) in passes.iter().enumerate() {
         if Some(i) != last_final {
             pass.writes.iter().for_each(&mut check);
@@ -2348,31 +2343,36 @@ impl Strings {
             f.finish(&mut cx);
             out.options.insert(id.to_owned(), strings);
         }
-        for (id, key_at, table, at) in sub_tables(&mut cx, top.get("screen")) {
-            if !manifest.screens.iter().any(|s| s.id == id) {
-                cx.report(key_at, format!("`{id}` is not a [[screen]]"));
-                continue;
-            }
-            let mut f = Fields::new(table, at, format!("[screen.{id}]"));
-            if let Some(name) = f.get("name").and_then(|e| e.string(&mut cx)) {
-                out.screens.insert(id.to_owned(), name.value);
-            }
-            f.finish(&mut cx);
-        }
-        for (id, key_at, table, at) in sub_tables(&mut cx, top.get("preset")) {
-            if !manifest.presets.iter().any(|p| p.id == id) {
-                cx.report(key_at, format!("`{id}` is not a [[preset]]"));
-                continue;
-            }
-            let mut f = Fields::new(table, at, format!("[preset.{id}]"));
-            if let Some(name) = f.get("name").and_then(|e| e.string(&mut cx)) {
-                out.presets.insert(id.to_owned(), name.value);
-            }
-            f.finish(&mut cx);
-        }
+        out.screens = read_names(&mut cx, &mut top, "screen", |id| {
+            manifest.screens.iter().any(|s| s.id == id)
+        });
+        out.presets = read_names(&mut cx, &mut top, "preset", |id| {
+            manifest.presets.iter().any(|p| p.id == id)
+        });
         top.finish(&mut cx);
         (out, cx.problems)
     }
+}
+
+fn read_names(
+    cx: &mut Ctx<'_>,
+    top: &mut Fields<'_>,
+    kind: &str,
+    known: impl Fn(&str) -> bool,
+) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    for (id, key_at, table, at) in sub_tables(cx, top.get(kind)) {
+        if !known(id) {
+            cx.report(key_at, format!("`{id}` is not a [[{kind}]]"));
+            continue;
+        }
+        let mut f = Fields::new(table, at, format!("[{kind}.{id}]"));
+        if let Some(name) = f.get("name").and_then(|e| e.string(cx)) {
+            names.insert(id.to_owned(), name.value);
+        }
+        f.finish(cx);
+    }
+    names
 }
 
 fn sub_tables<'a>(

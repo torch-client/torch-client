@@ -3,13 +3,45 @@ use super::{
     listed, search_field, text_y, theme,
 };
 use crate::gui::painter::Painter;
-use crate::modules::registry::{Category, ModuleDef, ModuleIx, module};
+use crate::modules::registry::{Category, ModuleDef, ModuleIx, module, module_count};
 use crate::modules::store;
 
-#[derive(Clone, Copy)]
-enum Tail {
-    Dots,
-    Category,
+const STRIP_W: f32 = 2.0;
+const STRIP_SECS: f32 = 0.17;
+
+#[derive(Default)]
+pub(super) struct Strips {
+    at: Vec<f32>,
+    seen: f32,
+}
+
+impl Strips {
+    pub(super) fn forget(&mut self, first: usize) {
+        self.at.truncate(first);
+    }
+
+    fn step(&mut self, now: f32, animate: bool) {
+        let dt = if animate {
+            (now - self.seen).max(0.0) / STRIP_SECS
+        } else {
+            1.0
+        };
+        self.seen = now;
+        let count = module_count();
+        self.at.truncate(count);
+        for i in 0..count {
+            let on = store().armed(ModuleIx(i as u16));
+            match self.at.get_mut(i) {
+                Some(at) => *at = (*at + if on { dt } else { -dt }).clamp(0.0, 1.0),
+                None => self.at.push(if on { 1.0 } else { 0.0 }),
+            }
+        }
+    }
+
+    fn grown(&self, id: ModuleIx) -> f32 {
+        let at = self.at.get(id.0 as usize).copied().unwrap_or(0.0);
+        1.0 - (1.0 - at).powi(3)
+    }
 }
 
 fn cat_tag(cat: &'static str) -> &'static str {
@@ -29,6 +61,11 @@ impl ClickGuiState {
     }
 
     pub(super) fn columns(&mut self, p: &mut Painter, ui: &Ui) {
+        if self.look.strip {
+            self.strips.step(ui.input.time, self.look.animate);
+        } else {
+            self.strips.forget(0);
+        }
         for i in 0..self.order.len() {
             let pi = self.order[i] as usize;
             let active = self.focus == Focus::On(Window::Column(pi as u8)) && self.drag.is_none();
@@ -64,17 +101,8 @@ impl ClickGuiState {
             if !listed(m.id) {
                 continue;
             }
-            let hovered = self.module_row(
-                p,
-                ui,
-                x,
-                cy,
-                w,
-                m,
-                outlined == Some(m.id),
-                Tail::Dots,
-                active,
-            );
+            let hovered =
+                self.module_row(p, ui, x, cy, w, m, outlined == Some(m.id), false, active);
             if hovered {
                 if ui.input.left_click {
                     store().toggle(m.id);
@@ -102,7 +130,7 @@ impl ClickGuiState {
         w: f32,
         m: &'static ModuleDef,
         outlined: bool,
-        tail: Tail,
+        tagged: bool,
         active: bool,
     ) -> bool {
         let look = self.look;
@@ -113,6 +141,8 @@ impl ClickGuiState {
             self.hover_row = Some(m.id);
         }
         let bg = match (on, hovered) {
+            (true, true) if look.strip => look.nest_hi(),
+            (true, false) if look.strip => look.header(),
             (true, true) => look.accent_hi(),
             (true, false) => look.accent(),
             (false, true) => look.row_hover(),
@@ -121,23 +151,26 @@ impl ClickGuiState {
         if bg >> 24 != 0 {
             p.fill(x, y, w, look.row_h, bg);
         }
+        if look.strip {
+            let h = look.row_h * self.strips.grown(m.id);
+            p.fill(x, y + look.row_h - h, STRIP_W, h, look.accent());
+        }
         if outlined {
             p.outline(x, y, w, look.row_h, look.accent_hi());
         }
         let ty = text_y(y, look.row_h);
-        let name = if on { theme::TEXT_ON } else { look.text() };
-        let dim = if on { theme::TEXT_ON } else { look.text_dim() };
-        match tail {
-            Tail::Dots => {
-                self.label(p, m.label(), x + 8.0, ty, w - 21.0, name);
-                theme::dots(p, x + w - 10.0, (y + look.row_h * 0.5).floor() - 2.0, dim);
-            }
-            Tail::Category => {
-                let cat = cat_tag(m.category.label());
-                let cw = cat_w(p, cat);
-                self.label(p, m.label(), x + 8.0, ty, w - 22.0 - cw, name);
-                p.text_plain(cat, x + w - 8.0 - cw, ty, dim, look.shadow);
-            }
+        let (name, dim) = match (on, look.strip) {
+            (true, false) => (look.text_on(), look.text_on()),
+            (true, true) => (look.text_title(), look.text_dim()),
+            (false, _) => (look.text(), look.text_dim()),
+        };
+        if tagged {
+            let cat = cat_tag(m.category.label());
+            let cw = cat_w(p, cat);
+            self.label(p, m.label(), x + 8.0, ty, w - 22.0 - cw, name);
+            p.text_plain(cat, x + w - 8.0 - cw, ty, dim, look.shadow);
+        } else {
+            self.label(p, m.label(), x + 8.0, ty, w - 16.0, name);
         }
         if hovered && let Some(cursor) = ui.mouse() {
             self.tip = Some((m.about().into(), cursor.x, cursor.y));
@@ -209,8 +242,7 @@ impl ClickGuiState {
                 break;
             };
             let picked = self.match_top + i == self.selected;
-            let hovered =
-                self.module_row(p, ui, x, ry, w, module(id), picked, Tail::Category, active);
+            let hovered = self.module_row(p, ui, x, ry, w, module(id), picked, true, active);
             if hovered {
                 if ui.input.left_click {
                     store().toggle(id);

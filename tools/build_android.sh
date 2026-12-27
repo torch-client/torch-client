@@ -20,7 +20,7 @@ pin_mismatch() {
 TARGET=aarch64-linux-android
 ABI=arm64-v8a
 PROFILE=android
-MIN_SDK=28
+MIN_SDK="${MIN_SDK:-28}"
 TARGET_SDK=36
 LIB=libtorch_client.so
 APK="dist/$(python3 tools/artifact_name.py name android "$@")"

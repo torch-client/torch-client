@@ -126,14 +126,17 @@ const LINE_HEIGHT: f32 = 9.0;
 pub struct PageView {
     page: Option<usize>,
     source: Vec<Span>,
+    fonts: u32,
     lines: Vec<Vec<Span>>,
 }
 
 impl PageView {
     fn sync(&mut self, font: &Font, page: usize, spans: &[Span]) {
-        if self.page == Some(page) && self.source == spans {
+        let fonts = crate::renderer::reload::generation();
+        if self.page == Some(page) && self.fonts == fonts && self.source == spans {
             return;
         }
+        self.fonts = fonts;
         self.lines = font.wrap(spans, TEXT_WIDTH);
         self.source.clear();
         self.source.extend_from_slice(spans);
@@ -167,7 +170,7 @@ impl PageView {
         }
         for span in line {
             for c in span.text.chars() {
-                x += font.advance(c, span.style.bold);
+                x += font.advance_in(c, span.style);
                 if mx < x {
                     return events::get(events, span.style);
                 }

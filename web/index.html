@@ -172,16 +172,36 @@
 
   const CONSOLE_LINES = 1000;
   const tail = [];
+  let undrawn = 0;
+  let drawQueued = false;
+  const drawLog = () => {
+    drawQueued = false;
+    if (status.classList.contains("quiet")) return;
+    const pinned =
+      consoleEl.scrollHeight - consoleEl.scrollTop - consoleEl.clientHeight < 24;
+    if (undrawn >= tail.length) consoleEl.replaceChildren();
+    const fresh = document.createDocumentFragment();
+    for (const line of tail.slice(tail.length - undrawn)) {
+      const row = document.createElement("div");
+      row.textContent = line;
+      fresh.append(row);
+    }
+    undrawn = 0;
+    consoleEl.append(fresh);
+    while (consoleEl.childElementCount > CONSOLE_LINES) consoleEl.firstElementChild.remove();
+    countEl.textContent = `${tail.length} line${tail.length === 1 ? "" : "s"}`;
+    if (pinned) consoleEl.scrollTop = consoleEl.scrollHeight;
+  };
   const logTail = (line, problem) => {
     tail.push(line);
     if (tail.length > CONSOLE_LINES) tail.shift();
-    const pinned =
-      consoleEl.scrollHeight - consoleEl.scrollTop - consoleEl.clientHeight < 24;
-    consoleEl.textContent = tail.join("\n");
-    countEl.textContent = `${tail.length} line${tail.length === 1 ? "" : "s"}`;
-    if (pinned) consoleEl.scrollTop = consoleEl.scrollHeight;
+    undrawn = Math.min(undrawn + 1, tail.length);
     if (line.includes("= PANIC =")) dismissed = false;
     if (problem && !dismissed) status.classList.remove("quiet");
+    if (!drawQueued && !status.classList.contains("quiet")) {
+      drawQueued = true;
+      requestAnimationFrame(drawLog);
+    }
   };
   const format = (args) => args.map((a) => (a instanceof Error ? a.message : String(a))).join(" ");
   for (const [method, prefix] of [["log", ""], ["warn", "warn: "], ["error", "error: "]]) {
@@ -305,18 +325,50 @@
 
   window.clearStoredAssets = async () => {
     try {
+      await window.torchSounds.clear();
+    } catch (e) {
+      console.warn("could not clear the stored sounds:", e);
+    }
+    await dropArchive();
+  };
+
+  async function dropArchive() {
+    try {
       await idb("readwrite", (store) => store.clear());
       console.info("cleared the stored assets");
     } catch (e) {
       console.warn("could not clear the stored assets:", e);
     }
     location.reload();
-  };
+  }
 
   window.keepStoredAssets = () => keepAssets();
 
   window.keepStoredAssetsAndReload = async () => {
     if (await keepAssets()) location.reload();
+  };
+
+  const SOUNDS_DB = "torch-client-sounds";
+  const SOUNDS_STORE = "files";
+
+  function sounds(mode, run) {
+    return idb(mode, run, SOUNDS_DB, SOUNDS_STORE);
+  }
+
+  window.torchSounds = {
+    get: (key) => sounds("readonly", (store) => store.get(key)),
+    keys: () => sounds("readonly", (store) => store.getAllKeys()),
+    clear: () => sounds("readwrite", (store) => store.clear()),
+    put: async (key, value) => {
+      const db = await openDb(SOUNDS_DB, SOUNDS_STORE);
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction(SOUNDS_STORE, "readwrite");
+        transaction.objectStore(SOUNDS_STORE).put(value, key);
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error);
+      });
+    },
+    remove: (keys) => sounds("readwrite", (store) => keys.map((key) => store.delete(key)).pop()),
   };
 
   const MODS_DB = "torch-client-mods";
@@ -462,7 +514,7 @@
       try { rejected = !stored_assets_loaded(); } catch {}
       if (fromStore && rejected && mayRetry()) {
         console.warn("the stored assets did not start the client; clearing them", e);
-        await window.clearStoredAssets();
+        await dropArchive();
         await new Promise(() => {});
       }
       throw e;

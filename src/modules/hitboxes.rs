@@ -16,8 +16,7 @@ fn reroll() {
     let s = store();
     let chance = s.num(setting::CHANCE);
     let expand = if chance >= 100.0 || super::roll(0.0, 100.0) < chance {
-        let (lo, hi) = s.range(setting::EXPAND);
-        super::roll(lo, hi)
+        super::roll_range(s.range(setting::EXPAND))
     } else {
         0.0
     };

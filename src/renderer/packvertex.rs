@@ -164,6 +164,17 @@ pub fn set_player_shadow(on: bool) {
     PLAYER_SHADOW.store(on, Ordering::Relaxed);
 }
 
+static DRAWS_DISTANT: AtomicBool = AtomicBool::new(false);
+
+#[cfg_attr(not(feature = "render_lod"), allow(dead_code))]
+pub fn draws_distant() -> bool {
+    DRAWS_DISTANT.load(Ordering::Relaxed)
+}
+
+pub fn set_draws_distant(on: bool) {
+    DRAWS_DISTANT.store(on, Ordering::Relaxed);
+}
+
 pub fn current() -> Option<Arc<BlockIds>> {
     if !active() {
         return None;

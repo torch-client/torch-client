@@ -1,9 +1,9 @@
 #define_import_path client::terrain_common
 
-@group(2) @binding(0) var atlas_texture: texture_2d<f32>;
-@group(2) @binding(1) var atlas_sampler: sampler;
-@group(2) @binding(2) var lightmap_texture: texture_2d<f32>;
-@group(2) @binding(3) var lightmap_sampler: sampler;
+@group(#{TERRAIN_GROUP}) @binding(0) var atlas_texture: texture_2d<f32>;
+@group(#{TERRAIN_GROUP}) @binding(1) var atlas_sampler: sampler;
+@group(#{TERRAIN_GROUP}) @binding(2) var lightmap_texture: texture_2d<f32>;
+@group(#{TERRAIN_GROUP}) @binding(3) var lightmap_sampler: sampler;
 struct TerrainParams {
     misc: vec4<f32>,
     fog_color: vec4<f32>,
@@ -13,14 +13,14 @@ struct TerrainParams {
     wind_plant_phase: vec4<f32>,
     wind_leaf_phase: vec4<f32>,
 }
-@group(2) @binding(4) var<uniform> params: TerrainParams;
+@group(#{TERRAIN_GROUP}) @binding(4) var<uniform> params: TerrainParams;
 
 struct SlotMeta { min: vec3<f32>, first_index: u32, max: vec3<f32>, index_count: u32, origin: vec3<i32>, base_vertex: u32, solid_count: u32, flags: u32, pool: u32, cutout_first: u32, faces: array<vec4<u32>, 2>, }
 #ifdef META_TEXTURE
 const ORIGIN_ROW: i32 = 256;
-@group(2) @binding(5) var origins: texture_2d<i32>;
+@group(#{TERRAIN_GROUP}) @binding(5) var origins: texture_2d<i32>;
 #else
-@group(2) @binding(5) var<storage, read> metas: array<SlotMeta>;
+@group(#{TERRAIN_GROUP}) @binding(5) var<storage, read> metas: array<SlotMeta>;
 #endif
 fn section_origin(instance_index: u32, slot_lane: i32) -> vec3<f32> {
 #ifdef META_TEXTURE

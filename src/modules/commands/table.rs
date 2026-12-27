@@ -217,7 +217,6 @@ pub fn generation() -> u32 {
     GENERATION.load(Relaxed).wrapping_add(crate::lang::epoch())
 }
 
-#[cfg_attr(not(lua_mods), allow(dead_code))]
 pub fn install_scripts(scripts: Vec<ScriptCommand>) -> Vec<String> {
     let (table, clashes) = Table::with_scripts(scripts);
     let current = Current::new(table);
@@ -226,7 +225,12 @@ pub fn install_scripts(scripts: Vec<ScriptCommand>) -> Vec<String> {
     clashes
 }
 
-#[cfg_attr(not(lua_mods), allow(dead_code))]
+pub fn profiles_changed() {
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    current.trees = Trees::build(&current.table);
+    GENERATION.fetch_add(1, Relaxed);
+}
+
 pub fn resolve_script(name: &str) -> Option<ScriptCommand> {
     match &table().find(name)?.owner {
         Owner::Script(s) => Some(s.clone()),

@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use super::entity_material::{ALPHA_CUTOUT, EntityMaterial, LightMode, Lit};
+use super::entity_material::{
+    ALPHA_CUTOUT, EntityLook, EntityMaterial, EntityMesh, LightMode, Lit,
+};
 use super::origin::RenderOrigin;
 use super::systems::BlockAtlasHandle;
 use crate::modules::script::ghost::{Change, Key, take_changes};
@@ -128,8 +130,8 @@ fn spawn(
 ) -> Entity {
     #[allow(unused_mut, reason = "the shadow opt-out is builtin_shaders only")]
     let mut e = commands.spawn((
-        Mesh3d(mesh),
-        MeshMaterial3d(m),
+        EntityMesh(mesh),
+        EntityLook(m),
         at,
         Visibility::Visible,
         GhostSection(sec),

@@ -3,7 +3,6 @@ use crate::entities::keyframe::{self, AnimationDefinition};
 use crate::entities::state::EntityState;
 
 use super::animations::{rabbit as adult_anim, rabbit_baby as baby_anim};
-use crate::util::mth::DEG_TO_RAD;
 
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new();
@@ -207,9 +206,7 @@ fn setup(
     use crate::entities::state::anim_slot::rabbit as slot;
     let states = &st.extras.anim;
     if !states[slot::IDLE_HEAD_TILT].is_started() {
-        let head = model.id("head");
-        parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-        parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+        parts[model.id("head")].look(st);
     }
     keyframe::apply_state(hop, model, parts, states[slot::HOP], st.age_ticks);
     keyframe::apply_state(

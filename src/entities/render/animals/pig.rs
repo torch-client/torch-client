@@ -6,6 +6,7 @@ use crate::entities::models::animals::quadruped;
 use crate::entities::registry::Registry;
 use crate::entities::render::saddle_spec;
 use crate::entities::state::EntityState;
+use crate::items::model::path_or;
 
 pub fn register(registry: &mut Registry) {
     registry.add(
@@ -102,8 +103,5 @@ fn baby_texture(st: &EntityState) -> TexturePath {
 }
 
 fn variant(st: &EntityState) -> &str {
-    match &st.extras.variant {
-        Some(id) => id.rsplit(':').next().unwrap_or("temperate"),
-        None => "temperate",
-    }
+    path_or(st.extras.variant.as_deref(), "temperate")
 }

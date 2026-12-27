@@ -11,6 +11,8 @@ pub enum Slot {
 }
 
 impl Slot {
+    const ALL: [Slot; 4] = [Slot::Head, Slot::Chest, Slot::Legs, Slot::Feet];
+
     fn cleared(self) -> &'static [&'static str] {
         match self {
             Slot::Head => &["body", "right_arm", "left_arm", "right_leg", "left_leg"],
@@ -45,12 +47,11 @@ fn base_armor_mesh(g: Grow) -> MeshDef {
         leg,
         PartPose::offset(-1.9, 12.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(0, 16)
-            .mirror()
-            .add_box_grow(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0, leg),
+        (0, 16),
+        [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+        leg,
         PartPose::offset(1.9, 12.0, 0.0),
     );
     mesh
@@ -88,17 +89,11 @@ pub fn zombie_villager_armor_layer(slot: Slot, inner: Grow, outer: Grow) -> Laye
             g.extend(0.1),
             PartPose::offset(-2.0, 12.0, 0.0),
         );
-        root.child(
+        root.part_mirror(
             "left_leg",
-            CubeList::new().tex_offs(0, 16).mirror().add_box_grow(
-                -2.0,
-                0.0,
-                -2.0,
-                4.0,
-                12.0,
-                4.0,
-                g.extend(0.1),
-            ),
+            (0, 16),
+            [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+            g.extend(0.1),
             PartPose::offset(2.0, 12.0, 0.0),
         );
         root.get("head/hat")
@@ -135,12 +130,11 @@ pub fn armor_stand_armor_layer(slot: Slot, inner: Grow, outer: Grow) -> LayerDef
             leg,
             PartPose::offset(-1.9, 11.0, 0.0),
         );
-        root.child(
+        root.part_mirror(
             "left_leg",
-            CubeList::new()
-                .tex_offs(0, 16)
-                .mirror()
-                .add_box_grow(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0, leg),
+            (0, 16),
+            [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+            leg,
             PartPose::offset(1.9, 11.0, 0.0),
         );
     }
@@ -150,7 +144,7 @@ pub fn armor_stand_armor_layer(slot: Slot, inner: Grow, outer: Grow) -> LayerDef
 
 fn scaled(layer: LayerDef, factor: f32) -> LayerDef {
     LayerDef {
-        mesh: humanoid::scaling(layer.mesh, factor),
+        mesh: layer.mesh.scaling(factor),
         ..layer
     }
 }
@@ -189,96 +183,42 @@ pub fn humanoid_boots() -> LayerDef {
     humanoid_set(Slot::Feet)
 }
 
-pub fn husk_helmet() -> LayerDef {
-    scaled(humanoid_set(Slot::Head), 1.0625)
-}
-pub fn husk_chestplate() -> LayerDef {
-    scaled(humanoid_set(Slot::Chest), 1.0625)
-}
-pub fn husk_leggings() -> LayerDef {
-    scaled(humanoid_set(Slot::Legs), 1.0625)
-}
-pub fn husk_boots() -> LayerDef {
-    scaled(humanoid_set(Slot::Feet), 1.0625)
+pub fn husk<const SLOT: usize>() -> LayerDef {
+    scaled(humanoid_set(Slot::ALL[SLOT]), 1.0625)
 }
 
-pub fn giant_helmet() -> LayerDef {
-    scaled(humanoid_set(Slot::Head), 6.0)
-}
-pub fn giant_chestplate() -> LayerDef {
-    scaled(humanoid_set(Slot::Chest), 6.0)
-}
-pub fn giant_leggings() -> LayerDef {
-    scaled(humanoid_set(Slot::Legs), 6.0)
-}
-pub fn giant_boots() -> LayerDef {
-    scaled(humanoid_set(Slot::Feet), 6.0)
+pub fn wither_skeleton<const SLOT: usize>() -> LayerDef {
+    scaled(humanoid_set(Slot::ALL[SLOT]), 1.2)
 }
 
-fn piglin_set(slot: Slot) -> LayerDef {
+pub fn giant<const SLOT: usize>() -> LayerDef {
+    scaled(humanoid_set(Slot::ALL[SLOT]), 6.0)
+}
+
+pub fn piglin<const SLOT: usize>() -> LayerDef {
     humanoid_armor_layer(
-        slot,
+        Slot::ALL[SLOT],
         INNER_ARMOR_DEFORMATION,
         PIGLIN_OUTER_ARMOR_DEFORMATION,
     )
 }
 
-pub fn piglin_helmet() -> LayerDef {
-    piglin_set(Slot::Head)
-}
-pub fn piglin_chestplate() -> LayerDef {
-    piglin_set(Slot::Chest)
-}
-pub fn piglin_leggings() -> LayerDef {
-    piglin_set(Slot::Legs)
-}
-pub fn piglin_boots() -> LayerDef {
-    piglin_set(Slot::Feet)
+pub fn zombie_villager<const SLOT: usize>() -> LayerDef {
+    zombie_villager_armor_layer(
+        Slot::ALL[SLOT],
+        INNER_ARMOR_DEFORMATION,
+        OUTER_ARMOR_DEFORMATION,
+    )
 }
 
-fn zombie_villager_set(slot: Slot) -> LayerDef {
-    zombie_villager_armor_layer(slot, INNER_ARMOR_DEFORMATION, OUTER_ARMOR_DEFORMATION)
+pub fn armor_stand<const SLOT: usize>() -> LayerDef {
+    armor_stand_armor_layer(
+        Slot::ALL[SLOT],
+        INNER_ARMOR_DEFORMATION,
+        OUTER_ARMOR_DEFORMATION,
+    )
 }
 
-pub fn zombie_villager_helmet() -> LayerDef {
-    zombie_villager_set(Slot::Head)
-}
-pub fn zombie_villager_chestplate() -> LayerDef {
-    zombie_villager_set(Slot::Chest)
-}
-pub fn zombie_villager_leggings() -> LayerDef {
-    zombie_villager_set(Slot::Legs)
-}
-pub fn zombie_villager_boots() -> LayerDef {
-    zombie_villager_set(Slot::Feet)
-}
-
-fn armor_stand_set(slot: Slot) -> LayerDef {
-    armor_stand_armor_layer(slot, INNER_ARMOR_DEFORMATION, OUTER_ARMOR_DEFORMATION)
-}
-
-pub fn armor_stand_helmet() -> LayerDef {
-    armor_stand_set(Slot::Head)
-}
-pub fn armor_stand_chestplate() -> LayerDef {
-    armor_stand_set(Slot::Chest)
-}
-pub fn armor_stand_leggings() -> LayerDef {
-    armor_stand_set(Slot::Legs)
-}
-pub fn armor_stand_boots() -> LayerDef {
-    armor_stand_set(Slot::Feet)
-}
-
-pub fn armor_stand_small_helmet() -> LayerDef {
-    baby(armor_stand_set(Slot::Head))
-}
-pub fn armor_stand_small_chestplate() -> LayerDef {
-    baby(armor_stand_set(Slot::Chest))
-}
-pub fn armor_stand_small_leggings() -> LayerDef {
-    baby(armor_stand_set(Slot::Legs))
-}
-pub fn armor_stand_small_boots() -> LayerDef {
-    baby(armor_stand_set(Slot::Feet))
+pub fn armor_stand_small<const SLOT: usize>() -> LayerDef {
+    baby(armor_stand::<SLOT>())
 }

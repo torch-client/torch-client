@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use parking_lot::RwLock;
 
 use crate::items::json::Json;
-use crate::items::model::Assets;
+use crate::items::model::{Assets, Resolved};
 use crate::renderer::Sprites;
 
 pub mod ambient;
@@ -68,6 +68,68 @@ pub fn block_name(state: azalea::block::BlockState) -> &'static str {
     Box::<dyn azalea::block::BlockTrait>::from(state).id()
 }
 
+fn read_layers(name: &str) -> Vec<StateDef> {
+    let mut layers = Vec::new();
+    let path = crate::assets_root().join(format!("blockstates/{name}.json"));
+    for text in crate::platform::assets::read_stack(path).iter().rev() {
+        let Some(json) = Json::parse(text) else {
+            crate::log_warn!("blocks", "{name}.json did not parse");
+            continue;
+        };
+        match StateDef::parse(&json) {
+            Some(def) => layers.push(def),
+            None => crate::log_warn!("blocks", "{name}.json has no variants/multipart"),
+        }
+    }
+    layers
+}
+
+pub(crate) fn foreign_tints<T: Copy>(tint_of: impl Fn(&str) -> Option<T>) -> HashMap<String, T> {
+    let root = crate::assets_root();
+    let assets = Assets::new(root);
+    let mut names: Vec<String> = crate::platform::assets::read_dir(root.join("blockstates"))
+        .iter()
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        .collect();
+    names.sort_unstable();
+    let mut out = HashMap::new();
+    for name in names {
+        let Some(tint) = tint_of(&name) else { continue };
+        let particles = !matches!(name.as_str(), "grass_block" | "pink_petals" | "wildflowers");
+        for def in read_layers(&name) {
+            for reference in def.slots().flat_map(|slot| &slot.choices) {
+                for sprite in tinted_foreign_sprites(&assets.model(&reference.model), particles) {
+                    out.entry(sprite).or_insert(tint);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn tinted_foreign_sprites(model: &Resolved, particles: bool) -> Vec<String> {
+    let (mut tinted, mut plain) = (Vec::new(), Vec::new());
+    for face in model.elements.iter().flat_map(|elem| &elem.faces) {
+        if let Some(sprite) = model.texture_path(&face.texture) {
+            let used = if face.tint >= 0 {
+                &mut tinted
+            } else {
+                &mut plain
+            };
+            used.push(sprite);
+        }
+    }
+    if particles {
+        tinted.extend(
+            model
+                .texture_path("particle")
+                .filter(|sprite| !plain.contains(sprite)),
+        );
+    }
+    tinted.retain(|sprite| crate::renderer::is_foreign_sprite(sprite));
+    tinted
+}
+
 pub fn install(blocks: Blocks) {
     *REGISTRY.write() = Some(Arc::new(blocks));
 }
@@ -97,19 +159,7 @@ impl Blocks {
             let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let mut layers = Vec::new();
-            let stack =
-                crate::platform::assets::read_stack(root.join(format!("blockstates/{name}.json")));
-            for text in stack.iter().rev() {
-                let Some(json) = Json::parse(text) else {
-                    crate::log_warn!("blocks", "{name}.json did not parse");
-                    continue;
-                };
-                match StateDef::parse(&json) {
-                    Some(def) => layers.push(def),
-                    None => crate::log_warn!("blocks", "{name}.json has no variants/multipart"),
-                }
-            }
+            let layers = read_layers(name);
             if !layers.is_empty() {
                 defs.insert(name.to_string(), layers);
             }

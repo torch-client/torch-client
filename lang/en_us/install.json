@@ -52,6 +52,7 @@
   "install.fail.no_sounds_json": "The asset index lists no sounds.json",
   "install.fail.sounds_not_text": "sounds.json is not text",
   "install.fail.sounds_parse": "sounds.json will not parse",
+  "install.fail.sounds_not_kept": "The browser could not keep the sounds",
   "install.fail.sound_fetch": "A sound could not be fetched",
   "install.fail.sound_damaged": "A sound arrived damaged",
   "install.fail.unmountable": "The assets could not be read",

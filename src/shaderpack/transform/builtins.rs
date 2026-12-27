@@ -29,21 +29,11 @@ pub(super) fn builtins(tokens: &mut Vec<Token>, stage: Stage) -> Used {
     missing_returns(tokens);
     component_out_arguments(tokens);
 
-    for token in tokens.iter_mut() {
-        match token.kind {
-            Kind::Word => {
-                if let Some(replacement) = builtin(&token.text, stage, &mut used) {
-                    token.text = replacement.to_owned();
-                }
-            }
-            Kind::Directive => lexer::in_define(token, |word| {
-                if let Some(replacement) = builtin(&word.text, stage, &mut used) {
-                    word.text = replacement.to_owned();
-                }
-            }),
-            _ => {}
+    lexer::rename_words(tokens, |word| {
+        if let Some(replacement) = builtin(&word.text, stage, &mut used) {
+            word.text = replacement.to_owned();
         }
-    }
+    });
     used
 }
 
@@ -548,18 +538,11 @@ fn declared_outputs(tokens: &mut Vec<Token>, highest: &mut Option<u32>) {
     for (first, end, _, _) in found.into_iter().rev() {
         tokens.drain(first..=end);
     }
-    let rename = |word: &mut Token| {
+    lexer::rename_words(tokens, |word| {
         if let Some((_, to)) = renames.iter().find(|(from, _)| *from == word.text) {
             word.text = to.clone();
         }
-    };
-    for token in tokens.iter_mut() {
-        match token.kind {
-            Kind::Word => rename(token),
-            Kind::Directive => lexer::in_define(token, &rename),
-            _ => {}
-        }
-    }
+    });
 }
 
 pub(super) fn explicit_lod(tokens: &mut Vec<Token>) {

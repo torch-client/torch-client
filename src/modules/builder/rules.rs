@@ -7,7 +7,6 @@ use azalea::entity::inventory::Inventory;
 use azalea::pathfinder::PlaceRules;
 use azalea::pathfinder::mining::MiningCache;
 use azalea::physics::collision::BlockWithShape;
-use azalea_core::game_type::GameMode;
 use azalea_core::position::BlockPos;
 use azalea_inventory::ItemStack;
 use azalea_inventory::components::EquipmentSlot;
@@ -15,6 +14,7 @@ use azalea_registry::builtin::ItemKind;
 
 use super::plan::{Plan, dist2};
 use crate::blocks::state_is_air;
+use crate::modules::hotbar::main_stacks;
 use crate::modules::pathfinder::PLACE_COST;
 use crate::modules::place::stock;
 
@@ -34,18 +34,11 @@ pub(super) struct Stock {
 
 impl Stock {
     pub(super) fn read(bot: &Client) -> Stock {
-        let creative = bot
-            .component::<GameMode>()
-            .is_ok_and(|gm| *gm == GameMode::Creative);
+        let creative = crate::modules::creative(bot);
         let mut counts = HashMap::new();
         if let Ok(inv) = bot.component::<Inventory>() {
-            let menu = &inv.inventory_menu;
-            let slots = menu
-                .player_slots_without_hotbar_range()
-                .chain(menu.hotbar_slots_range());
-            let stacks = slots
-                .filter_map(|i| menu.slot(i))
-                .chain(inv.get_equipment(EquipmentSlot::Offhand));
+            let stacks =
+                main_stacks(&inv.inventory_menu).chain(inv.get_equipment(EquipmentSlot::Offhand));
             for stack in stacks {
                 add(&mut counts, stack);
             }

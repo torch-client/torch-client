@@ -109,8 +109,7 @@ fn gather(bot: &Client, f: &Filter) -> Vec<Target> {
         if !crate::modules::entities::kind_enabled(e.kind) {
             return;
         }
-        let b = &e.physics.bounding_box;
-        let (min, max) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+        let (min, max) = crate::modules::auto_web::corners(&e.physics.bounding_box);
         let dist = box_distance(f.eye, min, max);
         if dist > f.range {
             return;

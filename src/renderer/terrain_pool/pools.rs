@@ -584,6 +584,12 @@ impl TerrainPools {
         }
     }
 
+    fn clear_slot(&mut self, queue: &RenderQueue, slot: u32) {
+        self.meta_cpu[slot as usize] = SlotMeta::default();
+        self.write_meta_slot(queue, slot);
+        self.set_water(slot, false);
+    }
+
     fn allocate(
         &mut self,
         device: &RenderDevice,
@@ -720,9 +726,7 @@ pub fn apply_ops(
                 }
 
                 if mesh.is_empty() || unnameable {
-                    pools.meta_cpu[slot as usize] = SlotMeta::default();
-                    pools.write_meta_slot(&render_queue, slot);
-                    pools.set_water(slot, false);
+                    pools.clear_slot(&render_queue, slot);
                     continue;
                 }
 
@@ -746,9 +750,7 @@ pub fn apply_ops(
                         "terrain: section at slot {slot} has {vertex_count} verts, \
                          too large for a fresh pool; dropped"
                     );
-                    pools.meta_cpu[slot as usize] = SlotMeta::default();
-                    pools.write_meta_slot(&render_queue, slot);
-                    pools.set_water(slot, false);
+                    pools.clear_slot(&render_queue, slot);
                     continue;
                 };
 
@@ -833,9 +835,7 @@ pub fn apply_ops(
                     continue;
                 }
                 pools.retire_slot(slot);
-                pools.meta_cpu[slot as usize] = SlotMeta::default();
-                pools.write_meta_slot(&render_queue, slot);
-                pools.set_water(slot, false);
+                pools.clear_slot(&render_queue, slot);
             }
             TerrainOp::ClearAll => {
                 for slot in 0..pools.slot_cap {

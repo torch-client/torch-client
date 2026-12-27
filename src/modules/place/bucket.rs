@@ -1,17 +1,17 @@
 use azalea::Client;
-use azalea::entity::inventory::Inventory;
 use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
-use azalea_core::game_type::GameMode;
 use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::{BlockPos, Vec3};
 use azalea_inventory::ItemStack;
 use azalea_registry::builtin::{BlockKind, ItemKind};
 
 use super::{
-    Click, DIRECTIONS, Fired, Want, candidates_with, face_axis, face_plane, face_points, meets,
+    Click, DIRECTIONS, Fired, Want, candidates_with, face_axis, face_plane, face_points, held_item,
+    meets,
 };
 use crate::modules::scaffold::aim::WorldCells;
 use crate::modules::sent::{self, Look, look_at, view_vector};
+use crate::play::interaction::next_sequence;
 use crate::play::placement::{has_use_interaction, predict_bucket, predict_bucket_fill};
 
 const SOURCE_TOP: f64 = 0.85;
@@ -145,9 +145,7 @@ pub fn fire_drain(bot: &Client, cell: BlockPos, reach: f64) -> Fired {
     let Some(held) = held_item(bot) else {
         return Fired::Declined;
     };
-    let creative = bot
-        .component::<GameMode>()
-        .is_ok_and(|gm| *gm == GameMode::Creative);
+    let creative = crate::modules::creative(bot);
     let Ok(world) = bot.world() else {
         return Fired::NotAimed;
     };
@@ -214,18 +212,4 @@ fn send(bot: &Client, look: Look, crosshair: Option<&BlockHitResult>) -> Fired {
         },
     );
     Fired::Placed
-}
-
-fn next_sequence(bot: &Client) -> Option<u32> {
-    use azalea::interact::BlockStatePredictionHandler;
-
-    let mut ecs = bot.ecs.write();
-    let mut handler = ecs.get_mut::<BlockStatePredictionHandler>(bot.entity)?;
-    Some(handler.start_predicting())
-}
-
-fn held_item(bot: &Client) -> Option<ItemStack> {
-    bot.component::<Inventory>()
-        .ok()
-        .map(|inv| inv.held_item().clone())
 }

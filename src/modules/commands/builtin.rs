@@ -25,6 +25,7 @@ pub enum Shape {
     Set,
     Get,
     Bind,
+    Mode,
     Profile,
     Word,
     Rest,
@@ -123,6 +124,14 @@ impl Call<'_> {
         self.out.push(Line::error(s));
     }
 
+    fn module_on(&mut self, id: registry::Id) -> bool {
+        let on = store().enabled(id);
+        if !on {
+            self.err(trf!("commands.module_off", registry::module(id).label()));
+        }
+        on
+    }
+
     fn arg(&self, i: usize) -> Option<&str> {
         self.toks.get(i).map(|t| t.text.as_str())
     }
@@ -135,7 +144,7 @@ const DEV_BUILTINS: usize = {
 };
 
 pub static BUILTINS: [Builtin;
-    21 + cfg!(feature = "seed_cracker") as usize
+    23 + cfg!(feature = "seed_cracker") as usize
         + cfg!(feature = "world_download") as usize
         + DEV_BUILTINS] = [
     Builtin {
@@ -182,6 +191,15 @@ pub static BUILTINS: [Builtin;
         tip_names: no_names,
         shape: Shape::Bind,
         run: bind,
+    },
+    Builtin {
+        name: "mode",
+        aliases: &[],
+        usage: Key::of("commands.mode.usage"),
+        tip: Key::of("commands.mode.tip"),
+        tip_names: no_names,
+        shape: Shape::Mode,
+        run: mode,
     },
     Builtin {
         name: "profile",
@@ -284,6 +302,15 @@ pub static BUILTINS: [Builtin;
         run: follow,
     },
     Builtin {
+        name: "flyfollow",
+        aliases: &[],
+        usage: Key::of("commands.flyfollow.usage"),
+        tip: Key::of("commands.flyfollow.tip"),
+        tip_names: flight_name,
+        shape: Shape::Follow,
+        run: fly_follow,
+    },
+    Builtin {
         name: "friend",
         aliases: &[],
         usage: Key::of("commands.friend.usage"),
@@ -356,6 +383,10 @@ fn no_names() -> Vec<&'static str> {
 #[cfg(feature = "world_download")]
 fn world_download_name() -> Vec<&'static str> {
     vec![registry::module(registry::Id::WorldDownload).label()]
+}
+
+fn flight_name() -> Vec<&'static str> {
+    vec![registry::module(registry::Id::Flight).label()]
 }
 
 fn seed_xray_name() -> Vec<&'static str> {
@@ -678,15 +709,9 @@ fn set(c: &mut Call) {
                 Ok(())
             }
         }
-        Kind::Key { .. } => match word.to_lowercase().as_str() {
-            "none" | "unbound" => {
-                s.set_value(slot, Value::Key(Bound::Unbound));
-                Ok(())
-            }
-            _ => Bound::from_typed_name(&word)
-                .map(|b| s.set_value(slot, Value::Key(b)))
-                .ok_or_else(|| trf!("commands.set.not_key", word)),
-        },
+        Kind::Key { .. } => typed_key(&word)
+            .map(|b| s.set_value(slot, Value::Key(b)))
+            .ok_or_else(|| trf!("commands.set.not_key", word)),
         Kind::List { .. } => Err(trf!("commands.set.list", label)),
         Kind::Button { .. } => Err(trf!("commands.set.button", label)),
     };
@@ -696,6 +721,13 @@ fn set(c: &mut Call) {
             c.line(setting_line(m.label(), label, now));
         }
         Err(e) => c.err(e),
+    }
+}
+
+fn typed_key(word: &str) -> Option<Bound> {
+    match word.to_lowercase().as_str() {
+        "none" | "unbound" => Some(Bound::Unbound),
+        _ => Bound::from_typed_name(word),
     }
 }
 
@@ -752,34 +784,60 @@ fn bind(c: &mut Call) {
         Ok(m) => m,
         Err(e) => return c.err(e),
     };
-    let b = match key.to_lowercase().as_str() {
-        "none" | "unbound" => Bound::Unbound,
-        _ => match Bound::from_typed_name(key) {
-            Some(b) => b,
-            None => return c.err(trf!("commands.bind.not_key", key)),
-        },
+    let Some(b) = typed_key(key) else {
+        return c.err(trf!("commands.bind.not_key", key));
     };
     store().set_bind(m.id, b);
     let pieces = [(m.label(), AQUA), (b.display_name(), YELLOW)];
     c.line(Line::default().fill(tr!("commands.bind.done"), &pieces));
 }
 
-fn profile_line(name: &str) -> Line {
-    Line::default().fill(tr!("commands.profile.in_force"), &[(name, YELLOW)])
+fn profile(c: &mut Call) {
+    use crate::modules::profiles;
+    let typed = c.raw.trim();
+    if typed.is_empty() {
+        let active = profiles::active();
+        let names: Vec<String> = std::iter::once(profiles::DEFAULT.to_owned())
+            .chain(profiles::list())
+            .collect();
+        let (active, names) = (profiles::title(active.as_deref()), names.join(", "));
+        c.line(Line::default().fill(
+            tr!("commands.profile.list"),
+            &[(active, YELLOW), (names.as_str(), YELLOW)],
+        ));
+        return;
+    }
+    let Some(found) = profiles::find(typed) else {
+        return c.err(trf!("commands.profile.unknown", typed));
+    };
+    if let Err(e) = profiles::load(found.as_deref()) {
+        return c.err(e);
+    }
+    c.line(Line::default().fill(
+        tr!("commands.profile.loaded"),
+        &[(profiles::title(found.as_deref()), YELLOW)],
+    ));
+    if profiles::read_only() {
+        c.ok(tr!("clickgui.profiles.read_only"));
+    }
 }
 
-fn profile(c: &mut Call) {
+fn mode_line(name: &str) -> Line {
+    Line::default().fill(tr!("commands.mode.in_force"), &[(name, YELLOW)])
+}
+
+fn mode(c: &mut Call) {
     let s = store();
     let Some(name) = c.arg(0) else {
-        c.line(profile_line(s.profile().label()));
+        c.line(mode_line(s.profile().label()));
         return;
     };
     match find_mode(name) {
         Some(mode) => {
             s.set_profile(mode);
-            c.line(profile_line(mode.label()));
+            c.line(mode_line(mode.label()));
         }
-        None => c.err(trf!("commands.profile.unknown", name)),
+        None => c.err(trf!("commands.mode.unknown", name)),
     }
 }
 
@@ -797,13 +855,8 @@ fn prefix(c: &mut Call) {
 }
 
 fn seedcheck(c: &mut Call) {
-    if store().enabled(registry::Id::SeedXray) {
+    if c.module_on(registry::Id::SeedXray) {
         crate::modules::seed_xray::request_check();
-    } else {
-        c.err(trf!(
-            "commands.module_off",
-            registry::module(registry::Id::SeedXray).label()
-        ));
     }
 }
 
@@ -829,13 +882,8 @@ fn cracker(c: &mut Call) {
             return;
         }
     };
-    if store().enabled(registry::Id::SeedCracker) {
+    if c.module_on(registry::Id::SeedCracker) {
         crate::modules::seed_cracker::request(request);
-    } else {
-        c.err(trf!(
-            "commands.module_off",
-            registry::module(registry::Id::SeedCracker).label()
-        ));
     }
 }
 
@@ -888,9 +936,7 @@ fn locate(c: &mut Call) {
             };
             match (locate::seed(), locate::engine_available()) {
                 (Some((seed, _)), true) => {
-                    if locate::seed_mismatch(seed) {
-                        c.line(Line::default().put(tr!("commands.locate.mismatch"), YELLOW));
-                    }
+                    warn_seed_mismatch(c, seed);
                     locate::request(Request::Seeded { structure, seed });
                 }
                 _ => match target {
@@ -918,14 +964,16 @@ fn locate_seed_line(c: &mut Call) {
         SeedSource::Cracker => tr!("commands.locate.from.cracker"),
         SeedSource::SeedXray => tr!("commands.locate.from.seed_xray"),
     };
-    let seed = seed.to_string();
+    let shown = seed.to_string();
     c.line(Line::default().fill(
         tr!("commands.locate.seed_is"),
-        &[(seed.as_str(), YELLOW), (from, GRAY)],
+        &[(shown.as_str(), YELLOW), (from, GRAY)],
     ));
-    if let Ok(n) = seed.parse::<i64>()
-        && locate::seed_mismatch(n)
-    {
+    warn_seed_mismatch(c, seed);
+}
+
+fn warn_seed_mismatch(c: &mut Call, seed: i64) {
+    if crate::modules::locate::seed_mismatch(seed) {
         c.line(Line::default().put(tr!("commands.locate.mismatch"), YELLOW));
     }
 }
@@ -1049,6 +1097,14 @@ fn follow(c: &mut Call) {
         return c.err(usage);
     }
     request(Request::Follow(c.arg(0).map(str::to_string)));
+}
+
+fn fly_follow(c: &mut Call) {
+    if c.toks.len() > 1 {
+        let usage = trf!("commands.flyfollow.usage_line", c.prefix);
+        return c.err(usage);
+    }
+    crate::modules::fly_follower::request(c.arg(0).map(str::to_string));
 }
 
 fn fake_player(c: &mut Call) {

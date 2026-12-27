@@ -1,7 +1,7 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use crate::entities::geom::{
-    BakedModel, CubeList, Grow, LayerDef, MeshDef, PartDef, PartId, PartPose, PartState,
+    BakedModel, Grow, LayerDef, MeshDef, PartDef, PartId, PartPose, PartState,
 };
 use crate::entities::living::SwingKind;
 use crate::entities::state::EntityState;
@@ -35,61 +35,53 @@ const TOOT_HORN_YROT_BASE: f32 = 0.523_598_8;
 pub fn create_mesh(g: Grow, y_offset: f32) -> MeshDef {
     let mut mesh = MeshDef::new();
     let root = mesh.root();
-    let head = root.child(
+    let head = root.part_grow(
         "head",
-        CubeList::new()
-            .tex_offs(0, 0)
-            .add_box_grow(-4.0, -8.0, -4.0, 8.0, 8.0, 8.0, g),
+        (0, 0),
+        [-4.0, -8.0, -4.0, 8.0, 8.0, 8.0],
+        g,
         PartPose::offset(0.0, 0.0 + y_offset, 0.0),
     );
-    head.child(
+    head.part_grow(
         "hat",
-        CubeList::new().tex_offs(32, 0).add_box_grow(
-            -4.0,
-            -8.0,
-            -4.0,
-            8.0,
-            8.0,
-            8.0,
-            g.extend(HAT_OVERLAY_SCALE),
-        ),
+        (32, 0),
+        [-4.0, -8.0, -4.0, 8.0, 8.0, 8.0],
+        g.extend(HAT_OVERLAY_SCALE),
         PartPose::ZERO,
     );
-    root.child(
+    root.part_grow(
         "body",
-        CubeList::new()
-            .tex_offs(16, 16)
-            .add_box_grow(-4.0, 0.0, -2.0, 8.0, 12.0, 4.0, g),
+        (16, 16),
+        [-4.0, 0.0, -2.0, 8.0, 12.0, 4.0],
+        g,
         PartPose::offset(0.0, 0.0 + y_offset, 0.0),
     );
-    root.child(
+    root.part_grow(
         "right_arm",
-        CubeList::new()
-            .tex_offs(40, 16)
-            .add_box_grow(-3.0, -2.0, -2.0, 4.0, 12.0, 4.0, g),
+        (40, 16),
+        [-3.0, -2.0, -2.0, 4.0, 12.0, 4.0],
+        g,
         PartPose::offset(-5.0, 2.0 + y_offset, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_arm",
-        CubeList::new()
-            .tex_offs(40, 16)
-            .mirror()
-            .add_box_grow(-1.0, -2.0, -2.0, 4.0, 12.0, 4.0, g),
+        (40, 16),
+        [-1.0, -2.0, -2.0, 4.0, 12.0, 4.0],
+        g,
         PartPose::offset(5.0, 2.0 + y_offset, 0.0),
     );
-    root.child(
+    root.part_grow(
         "right_leg",
-        CubeList::new()
-            .tex_offs(0, 16)
-            .add_box_grow(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0, g),
+        (0, 16),
+        [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+        g,
         PartPose::offset(-1.9, 12.0 + y_offset, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(0, 16)
-            .mirror()
-            .add_box_grow(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0, g),
+        (0, 16),
+        [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+        g,
         PartPose::offset(1.9, 12.0 + y_offset, 0.0),
     );
     mesh
@@ -98,134 +90,56 @@ pub fn create_mesh(g: Grow, y_offset: f32) -> MeshDef {
 pub fn player_mesh(g: Grow, slim: bool) -> MeshDef {
     let mut mesh = create_mesh(g, 0.0);
     let root = mesh.root();
+    let overlay = g.extend(OVERLAY_SCALE);
+    let (left_box, right_box) = if slim {
+        (
+            [-1.0, -2.0, -2.0, 3.0, 12.0, 4.0],
+            [-2.0, -2.0, -2.0, 3.0, 12.0, 4.0],
+        )
+    } else {
+        (
+            [-1.0, -2.0, -2.0, 4.0, 12.0, 4.0],
+            [-3.0, -2.0, -2.0, 4.0, 12.0, 4.0],
+        )
+    };
+    root.part_grow(
+        "left_arm",
+        (32, 48),
+        left_box,
+        g,
+        PartPose::offset(5.0, 2.0, 0.0),
+    )
+    .part_grow("left_sleeve", (48, 48), left_box, overlay, PartPose::ZERO);
     if slim {
-        let left_arm = root.child(
-            "left_arm",
-            CubeList::new()
-                .tex_offs(32, 48)
-                .add_box_grow(-1.0, -2.0, -2.0, 3.0, 12.0, 4.0, g),
-            PartPose::offset(5.0, 2.0, 0.0),
-        );
-        left_arm.child(
-            "left_sleeve",
-            CubeList::new().tex_offs(48, 48).add_box_grow(
-                -1.0,
-                -2.0,
-                -2.0,
-                3.0,
-                12.0,
-                4.0,
-                g.extend(OVERLAY_SCALE),
-            ),
-            PartPose::ZERO,
-        );
-        let right_arm = root.child(
+        root.part_grow(
             "right_arm",
-            CubeList::new()
-                .tex_offs(40, 16)
-                .add_box_grow(-2.0, -2.0, -2.0, 3.0, 12.0, 4.0, g),
+            (40, 16),
+            right_box,
+            g,
             PartPose::offset(-5.0, 2.0, 0.0),
         );
-        right_arm.child(
-            "right_sleeve",
-            CubeList::new().tex_offs(40, 32).add_box_grow(
-                -2.0,
-                -2.0,
-                -2.0,
-                3.0,
-                12.0,
-                4.0,
-                g.extend(OVERLAY_SCALE),
-            ),
-            PartPose::ZERO,
-        );
-    } else {
-        let left_arm = root.child(
-            "left_arm",
-            CubeList::new()
-                .tex_offs(32, 48)
-                .add_box_grow(-1.0, -2.0, -2.0, 4.0, 12.0, 4.0, g),
-            PartPose::offset(5.0, 2.0, 0.0),
-        );
-        left_arm.child(
-            "left_sleeve",
-            CubeList::new().tex_offs(48, 48).add_box_grow(
-                -1.0,
-                -2.0,
-                -2.0,
-                4.0,
-                12.0,
-                4.0,
-                g.extend(OVERLAY_SCALE),
-            ),
-            PartPose::ZERO,
-        );
-        root.get("right_arm").child(
-            "right_sleeve",
-            CubeList::new().tex_offs(40, 32).add_box_grow(
-                -3.0,
-                -2.0,
-                -2.0,
-                4.0,
-                12.0,
-                4.0,
-                g.extend(OVERLAY_SCALE),
-            ),
-            PartPose::ZERO,
-        );
     }
-    let left_leg = root.child(
+    root.get("right_arm")
+        .part_grow("right_sleeve", (40, 32), right_box, overlay, PartPose::ZERO);
+    let leg_box = [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0];
+    root.part_grow(
         "left_leg",
-        CubeList::new()
-            .tex_offs(16, 48)
-            .add_box_grow(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0, g),
+        (16, 48),
+        leg_box,
+        g,
         PartPose::offset(1.9, 12.0, 0.0),
-    );
-    left_leg.child(
-        "left_pants",
-        CubeList::new().tex_offs(0, 48).add_box_grow(
-            -2.0,
-            0.0,
-            -2.0,
-            4.0,
-            12.0,
-            4.0,
-            g.extend(OVERLAY_SCALE),
-        ),
-        PartPose::ZERO,
-    );
-    root.get("right_leg").child(
-        "right_pants",
-        CubeList::new().tex_offs(0, 32).add_box_grow(
-            -2.0,
-            0.0,
-            -2.0,
-            4.0,
-            12.0,
-            4.0,
-            g.extend(OVERLAY_SCALE),
-        ),
-        PartPose::ZERO,
-    );
-    root.get("body").child(
+    )
+    .part_grow("left_pants", (0, 48), leg_box, overlay, PartPose::ZERO);
+    root.get("right_leg")
+        .part_grow("right_pants", (0, 32), leg_box, overlay, PartPose::ZERO);
+    root.get("body").part_grow(
         "jacket",
-        CubeList::new().tex_offs(16, 32).add_box_grow(
-            -4.0,
-            0.0,
-            -2.0,
-            8.0,
-            12.0,
-            4.0,
-            g.extend(OVERLAY_SCALE),
-        ),
+        (16, 32),
+        [-4.0, 0.0, -2.0, 8.0, 12.0, 4.0],
+        overlay,
         PartPose::ZERO,
     );
     mesh
-}
-
-pub fn scaling(mesh: MeshDef, factor: f32) -> MeshDef {
-    let y_offset = 24.016 * (1.0 - factor);
-    mesh.transformed(|pose| pose.scaled(factor).translated(0.0, y_offset, 0.0))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -996,7 +910,7 @@ mod tests {
     #[test]
     fn scaling_keeps_the_feet_on_the_ground() {
         let baked = bake(&LayerDef::create(
-            scaling(create_mesh(Grow::NONE, 0.0), 6.0),
+            create_mesh(Grow::NONE, 0.0).scaling(6.0),
             64,
             64,
         ));

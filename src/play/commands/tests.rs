@@ -97,6 +97,14 @@ fn chars(s: &str) -> Vec<char> {
     s.chars().collect()
 }
 
+#[test]
+fn an_empty_tree_has_a_bare_root() {
+    for root in [0, 7] {
+        let tree = CommandTree::from_stubs(&[], root);
+        assert!(tree.relevant_children(tree.root, &[], 0).is_empty());
+    }
+}
+
 fn texts(s: &Suggestions) -> Vec<String> {
     s.list.iter().map(|x| x.text.clone()).collect()
 }

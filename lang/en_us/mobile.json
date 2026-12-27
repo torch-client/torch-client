@@ -9,5 +9,11 @@
   "mobile.attack": "HIT",
   "mobile.chat": "CHAT",
   "mobile.mod": "MOD",
-  "mobile.swap": "SWAP"
+  "mobile.swap": "SWAP",
+  "mobile.choice.title": "Choose your touch controls",
+  "mobile.choice.crosshair": "Crosshair: taps act on what the crosshair points at.",
+  "mobile.choice.bedrock": "Bedrock: taps act where your finger is, with the Bedrock D-Pad. Its button art is downloaded from Mojang.",
+  "mobile.choice.warning": "On multiplayer servers an anticheat may flag Bedrock taps, because they click blocks the crosshair is not on.",
+  "mobile.choice.later": "Both can be changed in Options, Controls.",
+  "mobile.choice.pick_bedrock": "Bedrock"
 }

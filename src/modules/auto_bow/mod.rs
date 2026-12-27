@@ -8,10 +8,11 @@ use azalea::entity::{LastSentPosition, LookDirection, Physics};
 use azalea_registry::builtin::ItemKind;
 
 use self::solve::Shot;
+use super::auto_web::corners;
 use super::outline::{Box3, Outline};
 use super::registry::{Id, auto_bow as setting, options};
 use super::sent::{Look, box_distance, centre, cos_toward, ray_entry, sent_view, view_vector};
-use super::{Edge, Phase, delay_ticks, roll, store};
+use super::{Edge, Phase, delay_ticks, roll_range, store};
 use crate::session::{CameraAim, SharedMutex};
 use crate::util::projectile::{self, ARROW, ROCKET};
 
@@ -205,8 +206,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
     if run.target != Some(target.id) {
         run.target = Some(target.id);
         run.lock = delay_ticks(s.range(setting::LOCK_DELAY));
-        let (lo, hi) = s.range(setting::TURN);
-        run.turn = roll(lo, hi);
+        run.turn = roll_range(s.range(setting::TURN));
     }
     run.outline
         .show(s.flag(setting::RENDER).then_some(target.bounds), BOX_ARGB);
@@ -379,8 +379,7 @@ pub(super) fn pick(
         {
             return;
         }
-        let b = &e.physics.bounding_box;
-        let bounds = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+        let bounds = corners(&e.physics.bounding_box);
         if box_distance(eye, bounds.0, bounds.1) > range {
             return;
         }

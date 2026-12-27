@@ -36,6 +36,9 @@ impl VehicleCollisions<'_, '_, '_> {
     }
 }
 
+#[derive(Clone, Component, Debug, Eq, PartialEq)]
+pub struct SameVehicle(pub Vec<Entity>);
+
 #[derive(Component)]
 pub struct LastBoundingBox(pub Aabb);
 

@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use crate::util::mth::lerp;
 
 use azalea::entity::particle::PositionSource;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -293,10 +294,6 @@ fn mth_atan2(y: f64, x: f64) -> f64 {
     let y = if y == 0.0 { 0.0 } else { y };
     let x = if x == 0.0 { 0.0 } else { x };
     y.atan2(x)
-}
-
-fn lerp(delta: f32, a: f32, b: f32) -> f32 {
-    a + delta * (b - a)
 }
 
 fn back_side(front: Quat, centre: DVec3, eye: DVec3) -> f32 {

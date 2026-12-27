@@ -33,9 +33,6 @@ fn pose(slot: usize, facing: Option<Direction>) -> Transform {
 }
 
 #[cfg(test)]
-pub(super) fn test_states(_out: &mut Vec<BeState>) {}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

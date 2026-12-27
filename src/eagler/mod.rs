@@ -266,16 +266,7 @@ async fn login(
     skin: Option<&[u8]>,
 ) -> eyre::Result<(socket::Socket, azalea_auth::game_profile::GameProfile, u16)> {
     log_info!("net", "eagler: opening a websocket to {url}");
-    let opening = socket::Socket::connect(url);
-    let mut socket = match crate::platform::time::timeout(handshake::STEP_TIMEOUT, opening).await {
-        Ok(socket) => socket?,
-        Err(()) => {
-            return Err(eyre::eyre!(
-                "no websocket handshake from {url} within {} seconds",
-                handshake::STEP_TIMEOUT.as_secs()
-            ));
-        }
-    };
+    let mut socket = socket::Socket::connect_within(url, handshake::STEP_TIMEOUT).await?;
     let (profile, version) = handshake::run(&mut socket, username, skin).await?;
     Ok((socket, profile, version))
 }
@@ -285,7 +276,7 @@ pub(crate) async fn prepare(address: &str, username: &str) -> eyre::Result<Optio
     crate::gui::skinpick::wear(None, 0);
     #[cfg(eagler_skins)]
     skins::end();
-    stream::discard();
+    crate::client::parked::discard();
     let Some(target) = parse(address) else {
         return Ok(None);
     };

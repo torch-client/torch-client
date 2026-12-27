@@ -47,7 +47,7 @@ pub(super) fn candidates(
             if !(seed_on && crate::modules::seed_xray::predicted(mask, feet, range, &mut out)) {
                 if seed_on && !*said {
                     *said = true;
-                    super::say(shared, crate::lang::tr!("ore_miner.no_seed_fallback"));
+                    super::tell(shared, crate::lang::tr!("ore_miner.no_seed_fallback"));
                 }
                 from_frame(bot, shared, want, feet, range, &mut out)?;
             } else if out.is_empty() && (s.enabled(Id::Xray) || s.enabled(Id::OreEsp)) {

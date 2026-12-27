@@ -76,9 +76,14 @@ impl RelativeMovements {
             apply_change(new_delta.z, self.delta_z, change.delta.z),
         );
 
-        **position = new_position;
+        let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        if finite(new_position) {
+            **position = new_position;
+        }
         *direction = new_look_direction;
-        physics.velocity = new_delta;
+        if finite(new_delta) {
+            physics.velocity = new_delta;
+        }
     }
 }
 

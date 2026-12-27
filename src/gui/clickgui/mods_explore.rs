@@ -1,6 +1,6 @@
 use super::kit::Tone;
-use super::mods::{CARD_GAP, CARD_PAD, ERROR, MODS_W, OK, card};
-use super::{BIND_H, ClickGuiState, Focus, INDENT, TIP_LINE, Ui, Window};
+use super::mods::{CARD_GAP, CARD_PAD, MODS_W, OK, card};
+use super::{BIND_H, ClickGuiState, ERROR, Focus, INDENT, PENDING, TIP_LINE, Ui, Window};
 use crate::gui::painter::Painter;
 use crate::lang::{Key, tr, trf, trn};
 use crate::modules::script::{self, online};
@@ -242,7 +242,7 @@ impl ClickGuiState {
                 cy,
                 cw,
                 &script::permission_notice(perm, &m.id),
-                super::mods::PENDING,
+                PENDING,
             );
         }
         cy += 2.0;

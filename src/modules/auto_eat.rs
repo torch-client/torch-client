@@ -7,6 +7,7 @@ use azalea_inventory::ItemStack;
 use azalea_inventory::components::{Consumable, Food};
 use azalea_registry::builtin::ItemKind;
 
+use super::hands::{self, Hold, Owner};
 use super::hotbar::Restore;
 use super::registry::{Id, auto_eat as setting, options};
 use super::{Edge, Phase, store};
@@ -34,7 +35,6 @@ static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
 struct Run {
     restore: Option<Restore>,
-    clock: i64,
     eating: bool,
     started_at: i64,
     retry_at: i64,
@@ -43,7 +43,6 @@ struct Run {
 impl Run {
     const IDLE: Run = Run {
         restore: None,
-        clock: 0,
         eating: false,
         started_at: 0,
         retry_at: 0,
@@ -62,9 +61,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         Phase::Stopped => {
             let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
             EATING.store(false, Relaxed);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             return hand;
         }
         Phase::Started => {
@@ -74,8 +71,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         Phase::Running => {}
     }
     let mut run = RUN.lock().unwrap();
-    run.clock += 1;
-    let now = run.clock;
+    let now = crate::client::tracking::client_ticks();
 
     if run.eating {
         if is_using_item() {
@@ -87,6 +83,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
                 return (false, false);
             }
             hold_off_repeat();
+            hands::claim(Owner::Eat, now, Hold::Working, 0.0);
             return (true, false);
         }
         run.eating = false;
@@ -98,7 +95,8 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         !super::hands_off(&st)
     } && !is_using_item()
         && !crate::play::riding::hands_busy()
-        && !bot.is_mining();
+        && !bot.is_mining()
+        && !hands::taken(Owner::Eat, now, hands::ANY);
 
     let pick = wanted.then(|| choose(bot, s)).flatten();
     let Some((slot, hand_used)) = pick else {
@@ -119,6 +117,7 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         run.eating = true;
         run.started_at = now;
         EATING.store(true, Relaxed);
+        hands::claim(Owner::Eat, now, Hold::Working, 0.0);
         return (true, false);
     }
     run.retry_at = now + RETRY;

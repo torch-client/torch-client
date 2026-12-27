@@ -1,53 +1,14 @@
 use azalea_registry::builtin::BlockEntityKind;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
-use bevy::mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology};
-use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
+use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError, TextureFormat,
-};
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::TextureFormat;
 
 use crate::blockentities::feed::BlockEntityMap;
 use crate::entities::quads::quad_indices;
 use crate::items::model::face_positions;
 use crate::renderer::RenderOrigin;
-
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct EndPortalMaterial {
-    #[texture(0)]
-    #[sampler(1)]
-    sky: Handle<Image>,
-    #[texture(2)]
-    #[sampler(3)]
-    portal: Handle<Image>,
-    #[uniform(4)]
-    params: Vec4,
-}
-
-impl Material for EndPortalMaterial {
-    crate::renderer::material_shader_fns!();
-    crate::renderer::material_no_prepass_no_shadows!();
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.vertex.buffers = vec![
-            layout
-                .0
-                .get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?,
-        ];
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
-}
-
-fn shader() -> ShaderRef {
-    crate::renderer::embedded_shader("blockentities/render/end_portal.wgsl")
-}
+use crate::renderer::scene_layer::{LayerKind, SceneLayer};
 
 struct Cube {
     kind: BlockEntityKind,
@@ -107,27 +68,25 @@ struct Batch {
     blocks: Vec<[i32; 3]>,
     scratch: Vec<[i32; 3]>,
     node: Option<Entity>,
-    material: Option<Handle<EndPortalMaterial>>,
 }
+
+type Textures = (Handle<Image>, Handle<Image>);
 
 #[derive(Resource, Default)]
 struct Portals {
     version: u64,
-    textures: Option<Option<(Handle<Image>, Handle<Image>)>>,
+    textures: Option<Option<Textures>>,
     batches: [Batch; 2],
 }
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "end_portal.wgsl");
-    crate::renderer::reload::touch_on_reload::<EndPortalMaterial>(app);
-    app.add_plugins(MaterialPlugin::<EndPortalMaterial>::default())
-        .init_resource::<Portals>()
-        .add_systems(
-            Update,
-            sync_portals
-                .after(crate::renderer::FrameViewSystems)
-                .run_if(in_state(crate::renderer::AppState::InGame)),
-        );
+    app.init_resource::<Portals>().add_systems(
+        Update,
+        sync_portals
+            .after(crate::renderer::FrameViewSystems)
+            .run_if(in_state(crate::renderer::AppState::InGame)),
+    );
 }
 
 fn sync_portals(
@@ -136,9 +95,8 @@ fn sync_portals(
     mut portals: ResMut<Portals>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<EndPortalMaterial>>,
     origin: Res<RenderOrigin>,
-    mut nodes: Query<&mut Transform, With<EndPortalNode>>,
+    mut nodes: Query<(&mut SceneLayer, &mut Transform), With<EndPortalNode>>,
 ) {
     let origin = *origin;
     let snapshot =
@@ -150,34 +108,26 @@ fn sync_portals(
     } = &mut *portals;
 
     for (cube, batch) in CUBES.iter().zip(batches.iter_mut()) {
+        let params = Vec4::new(game_time, cube.layers, 0.0, 0.0);
         if let Some(snapshot) = &snapshot
             && batch.collect(cube, snapshot)
         {
-            batch.rebuild(cube, &mut commands, &mut meshes, origin, || {
-                let (sky, portal) = textures
+            batch.rebuild(cube, params, &mut commands, &mut meshes, origin, || {
+                textures
                     .get_or_insert_with(|| {
                         Some((
                             load_tiled("environment/end_sky", &mut images)?,
                             load_tiled("entity/end_portal/end_portal", &mut images)?,
                         ))
                     })
-                    .clone()?;
-                Some(materials.add(EndPortalMaterial {
-                    sky,
-                    portal,
-                    params: Vec4::new(game_time, cube.layers, 0.0, 0.0),
-                }))
+                    .clone()
             });
-        }
-        if let Some(handle) = &batch.material
-            && let Some(mut material) = materials.get_mut(handle)
-        {
-            material.params.x = game_time;
         }
         if let Some(node) = batch.node
             && let Some(&first) = batch.blocks.first()
-            && let Ok(mut transform) = nodes.get_mut(node)
+            && let Ok((mut layer, mut transform)) = nodes.get_mut(node)
         {
+            layer.params[0] = params;
             let want = origin.block_to_render(first);
             if transform.translation != want {
                 transform.translation = want;
@@ -206,10 +156,11 @@ impl Batch {
     fn rebuild(
         &mut self,
         cube: &Cube,
+        params: Vec4,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
         origin: RenderOrigin,
-        material: impl FnOnce() -> Option<Handle<EndPortalMaterial>>,
+        textures: impl FnOnce() -> Option<Textures>,
     ) {
         let Some(&first) = self.blocks.first() else {
             if let Some(node) = self.node.take() {
@@ -217,24 +168,25 @@ impl Batch {
             }
             return;
         };
-        if self.material.is_none() {
-            self.material = material();
-        }
-        let Some(material) = self.material.clone() else {
+        let Some((sky, portal)) = textures() else {
             return;
         };
-        let mesh = Mesh3d(meshes.add(cube.mesh(&self.blocks)));
+        let mut layer = SceneLayer::new(
+            LayerKind::EndPortal,
+            Some(meshes.add(cube.mesh(&self.blocks))),
+        );
+        layer.textures = [Some(sky), Some(portal), None];
+        layer.params[0] = params;
         let transform = Transform::from_translation(origin.block_to_render(first));
         match self.node {
             Some(node) => {
-                commands.entity(node).try_insert((mesh, transform));
+                commands.entity(node).try_insert((layer, transform));
             }
             None => {
                 self.node = Some(
                     commands
                         .spawn((
-                            mesh,
-                            MeshMaterial3d(material),
+                            layer,
                             transform,
                             EndPortalNode,
                             Visibility::default(),

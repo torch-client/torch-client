@@ -13,6 +13,7 @@ use azalea_registry::builtin::EntityKind;
 
 use super::auto_totem::{Landing, landing};
 use super::feedback::Feedback;
+use super::hands::{self, Hold, Owner};
 use super::hotbar::{HotbarSlot, Restore, held_or_first, pick_slot};
 use super::kill_aura::weapons::{Weapon, weapon_of};
 use super::registry::{Id, auto_mace as setting, options};
@@ -20,7 +21,7 @@ use super::sent::{
     Look, box_distance, centre, cos_toward, eye_next_tick, look_at, ray_hits, sent_ray, view_vector,
 };
 use super::turn::{Shape, SilentTurn};
-use super::{Edge, Phase, roll, store, turn};
+use super::{Edge, Phase, Store, roll_range, store, turn};
 use crate::session::{CameraAim, MOVE_FORWARD, MOVE_SPRINT, SharedMutex, SlotStack};
 use crate::util::fall::airborne_path;
 
@@ -68,15 +69,11 @@ pub(super) fn slamming() -> bool {
     SLAM_AT.load(Relaxed) == crate::client::tracking::client_ticks()
 }
 
-pub(super) fn swinging() -> bool {
+pub(super) fn engaged() -> bool {
     enabled() && {
         let run = RUN.lock().unwrap();
-        run.swung.is_some() || run.stun.is_some()
+        run.swung.is_some() || run.stun.is_some() || run.target.is_some()
     }
-}
-
-pub(super) fn engaged() -> bool {
-    swinging() || enabled() && RUN.lock().unwrap().target.is_some()
 }
 
 static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
@@ -231,9 +228,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             if let Some(sw) = run.swung {
                 settle(bot, sw, s.flag(setting::SWAP_BACK));
             }
-            if let Some(r) = run.home {
-                r.put_back(bot);
-            }
+            Restore::end(run.home, bot);
             shared.lock().unwrap().session.auto_mace = None;
             return;
         }
@@ -243,6 +238,15 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 
     let now = crate::client::tracking::client_ticks();
     let mut run = RUN.lock().unwrap();
+    pass(bot, shared, s, &mut run, now);
+    if run.swung.is_some() || run.stun.is_some() {
+        hands::claim(Owner::Mace, now, Hold::Locked, 0.0);
+    } else if run.target.is_some() {
+        hands::commit(Owner::Mace, now);
+    }
+}
+
+fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) {
     let fall = run.fall(bot);
     let feedback = s.flag(setting::FEEDBACK);
     if run.struck.is_some_and(|(_, at)| fall < at) {
@@ -274,7 +278,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
     run.stunned.retain(|&(_, at)| now - at < STUN_TICKS);
 
-    if super::throws::busy() {
+    if hands::taken(Owner::Mace, now, hands::ANY) {
         run.target = None;
         run.stop_sprint = false;
         shared.lock().unwrap().session.auto_mace = None;
@@ -309,7 +313,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             if run.stun.is_none() {
                 Restore::release(&mut run.home, bot, now, true);
             }
-            note(&mut run, why);
+            note(run, why);
             return;
         }
     };
@@ -326,7 +330,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         run.target = None;
         run.stop_sprint = false;
         shared.lock().unwrap().session.auto_mace = None;
-        note(&mut run, Reason::NoTarget);
+        note(run, Reason::NoTarget);
         return;
     };
     if s.flag(setting::ATTRIBUTE_SWAP)
@@ -334,7 +338,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         && run.stun.is_none()
         && run.struck.is_none()
     {
-        attribute_swap(bot, shared, &mut run, &ready, &found, now);
+        attribute_swap(bot, shared, run, &ready, &found, now);
     }
 
     let centre = centre(found.min, found.max);
@@ -353,8 +357,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             }
         }
         None => {
-            let (lo, hi) = s.range(setting::TURN);
-            run.turn = roll(lo, hi);
+            run.turn = roll_range(s.range(setting::TURN));
             [0.0; 3]
         }
     };
@@ -414,7 +417,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         && last.is_some_and(|l| l <= STOP_SPRINT_LEAD && charge.crit_within(l));
 
     if box_distance(ready.eye, found.min, found.max) > range {
-        note(&mut run, Reason::Approach);
+        note(run, Reason::Approach);
         return;
     }
     let last = last.unwrap_or(0);
@@ -436,11 +439,11 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let slam = run.stun.is_some_and(|(id, _)| id == found.id);
     if axe.is_none() {
         if ready.fall < min_fall {
-            note(&mut run, Reason::Approach);
+            note(run, Reason::Approach);
             return;
         }
         if !slam && !swing_now(&charge, last, s.flag(setting::WAIT_CHARGE)) {
-            note(&mut run, Reason::Strength);
+            note(run, Reason::Strength);
             return;
         }
     }
@@ -448,7 +451,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         return;
     };
     if !ray_hits(origin, dir, range, found.min, found.max) {
-        note(&mut run, Reason::RayMiss);
+        note(run, Reason::RayMiss);
         return;
     }
 
@@ -564,7 +567,7 @@ fn attribute_swap(
     }
 }
 
-fn queue_attack(bot: &Client, shared: &SharedMutex, target: AzEntity) {
+pub(super) fn queue_attack(bot: &Client, shared: &SharedMutex, target: AzEntity) {
     bot.ecs
         .write()
         .entity_mut(bot.entity)
@@ -812,8 +815,7 @@ fn candidates(
         {
             return;
         }
-        let b = &e.physics.bounding_box;
-        let (min, max) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+        let (min, max) = super::auto_web::corners(&e.physics.bounding_box);
         let dist = box_distance(eye, min, max);
         if dist > reach + travel
             || (dist > reach

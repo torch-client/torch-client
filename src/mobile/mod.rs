@@ -1,3 +1,4 @@
+pub mod aim;
 #[cfg(all(feature = "mobile_ui", feature = "asset_download"))]
 pub mod art;
 pub mod bedrock;
@@ -13,7 +14,7 @@ use bevy::math::Vec2;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::gui::hud_layout::{ElementId, Hud, Transforms};
+use crate::gui::hud_layout::{ElementId, Hud, Rect, Transforms};
 use crate::gui::painter::Painter;
 use crate::gui::render::effective_gui_scale;
 use crate::gui::{GuiState, Screen, ScreenCtx};
@@ -21,11 +22,11 @@ use crate::renderer::input::{CameraAngles, CameraView, FreecamTouch, apply_look}
 use crate::renderer::systems::Shared;
 use crate::session::{
     Gamemode, MOVE_BACK, MOVE_DESCEND, MOVE_FORWARD, MOVE_JUMP, MOVE_LEFT, MOVE_RIGHT, MOVE_SNEAK,
-    MOVE_SPRINT,
+    MOVE_SPRINT, TapHold,
 };
 use bedrock::Key;
 use look::{LastTap, LookTrack, MobileConfig, ZoomTaps};
-use pad::{Cell, Control, Layout, Movement, PadState, Rect, Stick};
+use pad::{Cell, Control, Layout, Movement, PadState, Stick};
 use pointer::{Pointer, PointerId};
 
 struct Owner {
@@ -89,40 +90,36 @@ pub struct MobileUi {
     pad: PadState,
     pointers: Vec<Pointer>,
     owners: Vec<Owner>,
-    pressed_cells: u16,
-    use_pressed: bool,
-    attack_pressed: bool,
-    stick_at: Option<Vec2>,
-    dpad_held: Option<(i8, i8)>,
-    dpad_sprint: bool,
-    keys_held: u16,
-    #[cfg(lua_mods)]
-    mod_keys_held: u16,
+    held: Held,
     last_tap: Option<LastTap>,
     hold_hints: Vec<(Vec2, f32)>,
     zoom: ZoomTaps,
+    holds: u32,
     seen_respawns: u32,
     flying: bool,
 }
 
+#[derive(Default)]
+struct Held {
+    cells: u16,
+    use_button: bool,
+    attack_button: bool,
+    stick_at: Option<Vec2>,
+    dpad: Option<(i8, i8)>,
+    dpad_sprint: bool,
+    keys: u16,
+    #[cfg(lua_mods)]
+    mod_keys: u16,
+}
+
 impl MobileUi {
     fn pressed(&self, i: usize) -> bool {
-        self.pressed_cells & (1 << i) != 0
+        self.held.cells & (1 << i) != 0
     }
 
     fn release_all(&mut self) {
         self.owners.clear();
-        self.pressed_cells = 0;
-        self.use_pressed = false;
-        self.attack_pressed = false;
-        self.stick_at = None;
-        self.dpad_held = None;
-        self.dpad_sprint = false;
-        self.keys_held = 0;
-        #[cfg(lua_mods)]
-        {
-            self.mod_keys_held = 0;
-        }
+        self.held = Held::default();
         self.last_tap = None;
         self.hold_hints.clear();
         crate::modules::zoom::set_touch(self.zoom.latched);
@@ -168,6 +165,8 @@ fn mobile_input(
     mut debug_overlay: ResMut<crate::renderer::systems::ProfVisible>,
     mut intent: ResMut<crate::renderer::intent::Intent>,
     mut freecam_touch: ResMut<FreecamTouch>,
+    view: Res<crate::renderer::FrameView>,
+    camera: Query<&Projection, With<crate::renderer::systems::WorldCamera>>,
 ) {
     let Ok(window) = windows.single() else { return };
     let gui = &mut *gui;
@@ -257,27 +256,33 @@ fn mobile_input(
         let mut s = shared.0.lock().unwrap();
         s.session.attack_held = false;
         s.session.use_held = false;
+        s.session.tap_held = None;
         return;
     }
 
     let sneak_hold = gui.options.touch_sneak == crate::gui::TouchSneak::Hold;
+    let aim = (gui.options.touch_aim == crate::gui::TouchAim::Tap
+        && !camera_view.free()
+        && !crate::modules::auto_mine::picking_corners()
+        && !crate::play::interaction::module_aims_body())
+    .then(|| {
+        aim::Aim::new(
+            &view,
+            camera.single().ok()?,
+            Vec2::new(win_w, win_h) / scale,
+        )
+    })
+    .flatten();
     let ui = &mut gui.mobile;
     let MobileUi {
         pad,
         pointers,
         owners,
-        pressed_cells,
-        use_pressed,
-        attack_pressed,
-        stick_at,
-        dpad_held,
-        dpad_sprint,
-        keys_held,
-        #[cfg(lua_mods)]
-        mod_keys_held,
+        held,
         last_tap,
         hold_hints,
         zoom,
+        holds,
         seen_respawns,
         flying: last_flying,
         ..
@@ -293,6 +298,8 @@ fn mobile_input(
     let mut hotbar: Option<u8> = None;
     let mut attack_click = false;
     let mut use_click = false;
+    let mut tap_click = None;
+    let mut tap_started = None;
     let mut fly_toggle = false;
     let mut drop_item = false;
     let mut swap_hands = false;
@@ -307,8 +314,30 @@ fn mobile_input(
     };
 
     for p in pointers.iter() {
+        #[cfg(feature = "replay")]
+        if p.pressed && crate::gui::replays::on_timeline(p.pos, layout.vw, layout.vh) {
+            nav = Some(Screen::ReplayControls);
+            claimed = true;
+            owners.retain(|o| o.id != p.id);
+            owners.push(Owner {
+                id: p.id,
+                claim: Claim::Chat,
+                seen: true,
+            });
+            continue;
+        }
         if p.pressed {
-            let mut control = layout.hit_in(p.pos, &xf, &gui.hud_state.layout.areas);
+            let areas = &gui.hud_state.layout.areas;
+            let mut control = if aim.is_some() {
+                let own: Vec<_> = areas
+                    .iter()
+                    .filter(|a| !crate::gui::hud_layout::untouched(a))
+                    .copied()
+                    .collect();
+                layout.hit_in(p.pos, &xf, &own)
+            } else {
+                layout.hit_in(p.pos, &xf, areas)
+            };
             #[cfg(lua_mods)]
             if let Some(b) = mod_keys.iter().find(|b| mod_key_hit(b.slot, p.pos, &xf)) {
                 crate::modules::script::touch_press(b);
@@ -322,9 +351,11 @@ fn mobile_input(
                 control = Control::Look;
             }
             match control {
-                Control::Pad(Cell::Inventory) => nav = inventory_screen(&shared).or(nav),
-                Control::Pad(Cell::Pause) => nav = Some(Screen::Pause),
-                Control::Pad(Cell::Jump) => {
+                Control::Pad(Cell::Inventory) | Control::Key(Key::Inventory) => {
+                    nav = inventory_screen(&shared).or(nav);
+                }
+                Control::Pad(Cell::Pause) | Control::Key(Key::Pause) => nav = Some(Screen::Pause),
+                Control::Pad(Cell::Jump) | Control::Key(Key::Jump) => {
                     crate::modules::auto_wind_charge::tap(now);
                     crate::modules::air_jump::tap();
                     fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs);
@@ -332,52 +363,34 @@ fn mobile_input(
                 Control::Pad(Cell::SneakToggle) if sneak_hold => {}
                 Control::Pad(cell) => pad.press(cell, now, cfg.double_tap_secs),
                 Control::Hotbar(slot) => hotbar = Some(slot),
-                Control::Use => use_click = true,
-                Control::Attack => attack_click = true,
-                Control::Chat => {
+                Control::Use | Control::Key(Key::Use) => use_click = true,
+                Control::Attack | Control::Key(Key::Attack) => attack_click = true,
+                Control::Chat | Control::Key(Key::Chat) => {
                     gui.chat.open("");
                     nav = Some(Screen::Chat);
                 }
+                Control::Key(Key::Command) => {
+                    gui.chat.open("/");
+                    nav = Some(Screen::Chat);
+                }
                 #[cfg(feature = "module_panel")]
-                Control::Modules => {
+                Control::Modules | Control::Key(Key::Mods) => {
                     gui.clickgui_parent = Screen::None;
                     nav = Some(Screen::ClickGui);
                 }
+                #[cfg(not(feature = "module_panel"))]
+                Control::Key(Key::Mods) => {}
                 Control::Zoom => zoom.press(now, &cfg),
-                Control::Key(key) => match key {
-                    Key::Jump => {
-                        crate::modules::auto_wind_charge::tap(now);
-                        crate::modules::air_jump::tap();
-                        fly_toggle |= pad.jump_double_tap(now, cfg.double_tap_secs);
-                    }
-                    Key::Sneak if sneak_hold || was_flying => {}
-                    Key::Sneak if scheme == Some(bedrock::Scheme::Dpad) => pad.dpad_sneak_tap(now),
-                    Key::Sneak => pad.press(Cell::SneakToggle, now, cfg.double_tap_secs),
-                    Key::Sprint => {}
-                    Key::Attack => attack_click = true,
-                    Key::Use => use_click = true,
-                    Key::Inventory => nav = inventory_screen(&shared).or(nav),
-                    Key::Pause => nav = Some(Screen::Pause),
-                    Key::Chat => {
-                        gui.chat.open("");
-                        nav = Some(Screen::Chat);
-                    }
-                    Key::Command => {
-                        gui.chat.open("/");
-                        nav = Some(Screen::Chat);
-                    }
-                    Key::Camera => camera_view.cycle_perspective(),
-                    Key::Debug => debug_overlay.toggle(&shared),
-                    Key::Drop => drop_item = true,
-                    Key::Offhand => swap_hands = true,
-                    Key::Mods => {
-                        #[cfg(feature = "module_panel")]
-                        {
-                            gui.clickgui_parent = Screen::None;
-                            nav = Some(Screen::ClickGui);
-                        }
-                    }
-                },
+                Control::Key(Key::Sneak) if sneak_hold || was_flying => {}
+                Control::Key(Key::Sneak) if scheme == Some(bedrock::Scheme::Dpad) => {
+                    pad.dpad_sneak_tap(now)
+                }
+                Control::Key(Key::Sneak) => pad.press(Cell::SneakToggle, now, cfg.double_tap_secs),
+                Control::Key(Key::Sprint) => {}
+                Control::Key(Key::Camera) => camera_view.cycle_perspective(),
+                Control::Key(Key::Debug) => debug_overlay.toggle(&shared),
+                Control::Key(Key::Drop) => drop_item = true,
+                Control::Key(Key::Offhand) => swap_hands = true,
                 Control::Stick | Control::DPad | Control::Look | Control::LookOnly => {}
                 #[cfg(lua_mods)]
                 Control::ModKey(_) => {}
@@ -435,7 +448,13 @@ fn mobile_input(
         };
         let moved = track.advance(p.pos);
         look_delta += moved;
-        if attacks && p.released && track.is_tap(now, &cfg) {
+        if let (true, Some(aim)) = (attacks, &aim) {
+            if track.settle(now, &cfg, holds) {
+                tap_started = aim.ray(track.last).map(|ray| TapHold { ray, nth: *holds });
+            } else if p.released && track.is_tap(now, &cfg) {
+                tap_click = aim.ray(track.last);
+            }
+        } else if attacks && p.released && track.is_tap(now, &cfg) {
             if last_tap.is_some_and(|t| t.doubles(track.start, now, &cfg)) {
                 use_click = true;
                 *last_tap = None;
@@ -452,29 +471,28 @@ fn mobile_input(
         }
     }
     owners.retain(|o| o.seen);
+    if aim.is_some() && zoom.latched {
+        zoom.latched = gui
+            .hud_state
+            .layout
+            .areas
+            .iter()
+            .any(|a| a.zoom && !crate::gui::hud_layout::untouched(a));
+    }
 
     let mut move_bits = 0u8;
     let mut stick_vec: Option<Vec2> = None;
     let mut attack_held = false;
     let mut use_held = false;
+    let mut tap_held = None;
     let mut zoom_held = false;
     let mut sprint_key = false;
-    *pressed_cells = 0;
-    *use_pressed = false;
-    *attack_pressed = false;
-    *stick_at = None;
-    *dpad_held = None;
-    *dpad_sprint = false;
-    *keys_held = 0;
-    #[cfg(lua_mods)]
-    {
-        *mod_keys_held = 0;
-    }
+    *held = Held::default();
     hold_hints.clear();
     for owner in owners.iter() {
         match owner.claim {
             Claim::Pad(cell) => {
-                *pressed_cells |= 1 << cell.index();
+                held.cells |= 1 << cell.index();
                 move_bits |= match cell {
                     Cell::Forward => MOVE_FORWARD,
                     Cell::Back => MOVE_BACK,
@@ -486,57 +504,53 @@ fn mobile_input(
             }
             Claim::Stick { at } => {
                 let Some(stick) = layout.stick else { continue };
-                *stick_at = Some(stick.knob(at));
+                held.stick_at = Some(stick.knob(at));
                 stick_vec = stick.vector(at);
-                let Some((x, y)) = stick.direction(at) else {
-                    continue;
-                };
-                if x > 0 {
-                    move_bits |= MOVE_RIGHT;
-                } else if x < 0 {
-                    move_bits |= MOVE_LEFT;
-                }
-                if y < 0 {
-                    move_bits |= MOVE_FORWARD;
-                } else if y > 0 {
-                    move_bits |= MOVE_BACK;
+                if let Some(direction) = stick.direction(at) {
+                    move_bits |= direction_bits(direction);
                 }
             }
             Claim::DPad { cell, sprint } => {
-                *dpad_held = Some(cell);
-                *dpad_sprint |= sprint;
-                let (x, y) = cell;
-                if x > 0 {
-                    move_bits |= MOVE_RIGHT;
-                } else if x < 0 {
-                    move_bits |= MOVE_LEFT;
-                }
-                if y < 0 {
-                    move_bits |= MOVE_FORWARD;
-                } else if y > 0 {
-                    move_bits |= MOVE_BACK;
-                }
+                held.dpad = Some(cell);
+                held.dpad_sprint |= sprint;
+                move_bits |= direction_bits(cell);
             }
             Claim::Key(key) => {
-                *keys_held |= key.bit();
+                held.keys |= key.bit();
                 match key {
                     Key::Jump => move_bits |= MOVE_JUMP,
                     Key::Attack => attack_held = true,
                     Key::Use => use_held = true,
-                    Key::Sneak => *pressed_cells |= 1 << Cell::SneakToggle.index(),
+                    Key::Sneak => held.cells |= 1 << Cell::SneakToggle.index(),
                     Key::Sprint => sprint_key = true,
                     _ => {}
                 }
             }
             Claim::Use => {
-                *use_pressed = true;
+                held.use_button = true;
                 use_held = true;
             }
             Claim::Attack => {
-                *attack_pressed = true;
+                held.attack_button = true;
                 attack_held = true;
             }
             Claim::Look(track) => {
+                if let Some(aim) = &aim {
+                    if let Some(nth) = track.held {
+                        tap_held = tap_held
+                            .or_else(|| aim.ray(track.last).map(|ray| TapHold { ray, nth }));
+                    }
+                    let dragging = track.held.is_none() && track.max_dist > cfg.drag_threshold;
+                    hold_hints.push((
+                        track.last,
+                        if dragging {
+                            0.0
+                        } else {
+                            track.progress(now, &cfg)
+                        },
+                    ));
+                    continue;
+                }
                 if track.attacking(now, &cfg) {
                     attack_held = true;
                 }
@@ -548,7 +562,7 @@ fn mobile_input(
             #[cfg(feature = "module_panel")]
             Claim::Modules => {}
             #[cfg(lua_mods)]
-            Claim::ModKey(slot) => *mod_keys_held |= 1 << slot,
+            Claim::ModKey(slot) => held.mod_keys |= 1 << slot,
         }
     }
     if layout.movement != Movement::Buttons {
@@ -562,11 +576,11 @@ fn mobile_input(
     }
     let sneak = if sneak_hold {
         pad.sneak = false;
-        *pressed_cells & (1 << Cell::SneakToggle.index()) != 0
+        held.cells & (1 << Cell::SneakToggle.index()) != 0
     } else {
-        pad.sneak || (was_flying && *keys_held & Key::Sneak.bit() != 0)
+        pad.sneak || (was_flying && held.keys & Key::Sneak.bit() != 0)
     };
-    let sprint = pad.sprint || *dpad_sprint || sprint_key;
+    let sprint = pad.sprint || held.dpad_sprint || sprint_key;
 
     crate::modules::zoom::set_touch(zoom_held || zoom.latched);
     if look_delta != Vec2::ZERO {
@@ -662,6 +676,9 @@ fn mobile_input(
     );
     intent.hold(attack_held, use_held);
     intent.click(attack_click, use_click);
+    if !(attack_held || use_held || attack_click || use_click) {
+        intent.tap(tap_held, tap_started, tap_click);
+    }
 }
 
 fn swallow_click(input: &mut crate::gui::render::GuiInput) {
@@ -808,10 +825,11 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
             if view.screen == Screen::Chat && crate::platform::orientation::SUPPORTED {
                 hud.follow(p, vw, vh, ElementId::ChatButton, |p| {
                     #[cfg(feature = "tutorial")]
-                    crate::gui::tutorial::mark_in(p, crate::gui::tutorial::Spot::Swap, {
-                        let r = layout.texting_button;
-                        crate::gui::hud_layout::Rect::new(r.x, r.y, r.w, r.h)
-                    });
+                    crate::gui::tutorial::mark_in(
+                        p,
+                        crate::gui::tutorial::Spot::Swap,
+                        layout.texting_button,
+                    );
                     button(
                         p,
                         layout.texting_button,
@@ -884,7 +902,7 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
             }
         }
         if let Some(stick) = layout.stick {
-            draw_stick(p, stick, ui.stick_at);
+            draw_stick(p, stick, ui.held.stick_at);
         }
     });
     if let Some(jump) = layout.jump_button {
@@ -906,7 +924,7 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
                 attack.center(),
                 attack.w * 0.5,
                 crate::lang::tr!("mobile.attack"),
-                ui.attack_pressed,
+                ui.held.attack_button,
                 false,
             );
         });
@@ -916,7 +934,7 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
             p,
             layout.use_button,
             crate::lang::tr!("mobile.use"),
-            ui.use_pressed,
+            ui.held.use_button,
             false,
         );
     });
@@ -944,17 +962,17 @@ pub fn draw(p: &mut Painter, ctx: &ScreenCtx, view: View, hud: &mut Hud) {
 }
 
 #[cfg(lua_mods)]
-const MOD_KEY_RECT: Rect = Rect {
-    x: 0.0,
-    y: 0.0,
-    w: crate::modules::script::TOUCH_SIZE,
-    h: crate::modules::script::TOUCH_SIZE,
-};
+const MOD_KEY_RECT: Rect = Rect::new(
+    0.0,
+    0.0,
+    crate::modules::script::TOUCH_SIZE,
+    crate::modules::script::TOUCH_SIZE,
+);
 
 #[cfg(lua_mods)]
 fn draw_mod_keys(p: &mut Painter, vw: f32, vh: f32, ui: &MobileUi, hud: &mut Hud) {
     for b in crate::modules::script::touch_buttons() {
-        let held = ui.mod_keys_held & (1 << b.slot) != 0;
+        let held = ui.held.mod_keys & (1 << b.slot) != 0;
         hud.draw(p, vw, vh, ElementId::mod_panel_slot(b.slot), |p| {
             button(p, MOD_KEY_RECT, b.text, held, false);
         });
@@ -987,9 +1005,9 @@ fn draw_bedrock(
     let lit = bedrock::Lit {
         art: bedrock::art_ready(p.atlas),
         flying: ui.flying,
-        keys: ui.keys_held | if ui.pad.sneak { Key::Sneak.bit() } else { 0 },
-        dpad: ui.dpad_held,
-        stick: match (stick, ui.stick_at) {
+        keys: ui.held.keys | if ui.pad.sneak { Key::Sneak.bit() } else { 0 },
+        dpad: ui.held.dpad,
+        stick: match (stick, ui.held.stick_at) {
             (Some(s), Some(at)) if s.radius > 0.0 => (at - s.center) / s.radius,
             _ => Vec2::ZERO,
         },
@@ -997,7 +1015,7 @@ fn draw_bedrock(
     hud.draw(p, vw, vh, ElementId::Pad, |p| {
         match (b.scheme, stick) {
             (bedrock::Scheme::Joystick, _) if lit.art => bedrock::draw_stick(p, b, &lit),
-            (bedrock::Scheme::Joystick, Some(stick)) => draw_stick(p, stick, ui.stick_at),
+            (bedrock::Scheme::Joystick, Some(stick)) => draw_stick(p, stick, ui.held.stick_at),
             (bedrock::Scheme::Joystick, None) => {}
             (bedrock::Scheme::Dpad, _) => bedrock::draw_dpad(p, b, &lit),
         }
@@ -1035,6 +1053,15 @@ fn draw_stick(p: &mut Painter, stick: Stick, at: Option<Vec2>) {
 }
 
 fn round_button(p: &mut Painter, c: Vec2, r: f32, label: &str, pressed: bool, latched: bool) {
+    let (face, edge, border) = button_style(pressed, latched);
+    disc(p, c, r, face);
+    ring(p, c, r, edge, border);
+    let text_w = p.atlas.font.width_str(label);
+    let (x, y) = ((c.x - text_w / 2.0).round(), (c.y - LINE_H / 2.0).round());
+    button_label(p, label, x, y, pressed || latched);
+}
+
+fn button_style(pressed: bool, latched: bool) -> (u32, f32, u32) {
     let face = if pressed {
         FACE_PRESSED
     } else if latched {
@@ -1047,20 +1074,11 @@ fn round_button(p: &mut Painter, c: Vec2, r: f32, label: &str, pressed: bool, la
     } else {
         (1.0, BORDER)
     };
-    disc(p, c, r, face);
-    ring(p, c, r, edge, border);
-    let text_w = p.atlas.font.width_str(label);
-    p.text_plain(
-        label,
-        (c.x - text_w / 2.0).round(),
-        (c.y - LINE_H / 2.0).round(),
-        if pressed || latched {
-            LABEL_PRESSED
-        } else {
-            LABEL
-        },
-        !pressed && !latched,
-    );
+    (face, edge, border)
+}
+
+fn button_label(p: &mut Painter, label: &str, x: f32, y: f32, lit: bool) {
+    p.text_plain(label, x, y, if lit { LABEL_PRESSED } else { LABEL }, !lit);
 }
 
 const STICK_EDGE: f32 = 1.0;
@@ -1107,19 +1125,8 @@ fn scan(c: Vec2, r: f32, mut row: impl FnMut(f32, f32)) {
 
 fn button(p: &mut Painter, r: Rect, label: &str, pressed: bool, latched: bool) {
     let (x, y, w, h) = (r.x + GAP, r.y + GAP, r.w - GAP * 2.0, r.h - GAP * 2.0);
-    let face = if pressed {
-        FACE_PRESSED
-    } else if latched {
-        FACE_LATCHED
-    } else {
-        FACE
-    };
+    let (face, edge, border) = button_style(pressed, latched);
     p.fill(x, y, w, h, face);
-    let (edge, border) = if latched {
-        (2.0, BORDER_LATCHED)
-    } else {
-        (1.0, BORDER)
-    };
     p.fill(x, y, w, edge, border);
     p.fill(x, y + h - edge, w, edge, border);
     p.fill(x, y, edge, h, border);
@@ -1135,17 +1142,25 @@ fn button(p: &mut Painter, r: Rect, label: &str, pressed: bool, latched: bool) {
     }
 
     let text_w = p.atlas.font.width_str(label);
-    p.text_plain(
-        label,
+    let (lx, ly) = (
         (x + (w - text_w) / 2.0).round(),
         (y + (h - LINE_H) / 2.0).round(),
-        if pressed || latched {
-            LABEL_PRESSED
-        } else {
-            LABEL
-        },
-        !pressed && !latched,
     );
+    button_label(p, label, lx, ly, pressed || latched);
+}
+
+fn direction_bits((x, y): (i8, i8)) -> u8 {
+    let across = match x {
+        1.. => MOVE_RIGHT,
+        0 => 0,
+        _ => MOVE_LEFT,
+    };
+    let along = match y {
+        1.. => MOVE_BACK,
+        0 => 0,
+        _ => MOVE_FORWARD,
+    };
+    across | along
 }
 
 #[cfg(test)]

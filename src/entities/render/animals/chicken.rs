@@ -5,6 +5,7 @@ use crate::entities::TexturePath;
 use crate::entities::models::animals::chicken;
 use crate::entities::registry::Registry;
 use crate::entities::state::EntityState;
+use crate::items::model::path_or;
 
 pub fn register(registry: &mut Registry) {
     registry.add(
@@ -40,10 +41,7 @@ pub fn register(registry: &mut Registry) {
 }
 
 fn variant(st: &EntityState) -> &str {
-    match &st.extras.variant {
-        Some(id) => id.rsplit(':').next().unwrap_or("temperate"),
-        None => "temperate",
-    }
+    path_or(st.extras.variant.as_deref(), "temperate")
 }
 
 fn is_cold(st: &EntityState) -> bool {

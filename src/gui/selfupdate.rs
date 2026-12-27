@@ -1,10 +1,10 @@
 use crate::client::self_update::{self, Stage};
 use crate::client::update_checker::{RELEASES_URL, available};
-use crate::gui::assetdownload::{bar, of_total};
+use crate::gui::assetdownload::of_total;
 use crate::gui::confirmlink::draw_box;
 use crate::gui::painter::Painter;
 use crate::gui::tooltip::label;
-use crate::gui::widgets::{Button, WIDGET_HEIGHT};
+use crate::gui::widgets::{Button, WIDGET_HEIGHT, bar};
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::lang::{Key, tr, trf};
 

@@ -373,6 +373,12 @@ impl FormattedText {
             for &string in strings.iter().skip(1) {
                 component.append(FormattedText::from(string));
             }
+        } else if let Some(lists) = list.lists() {
+            let mut lists = lists.into_iter();
+            component = FormattedText::from_nbt_list(lists.next()?)?;
+            for list in lists {
+                component.append(FormattedText::from_nbt_list(list)?);
+            }
         } else {
             debug!("couldn't parse {list:?} as FormattedText");
             return None;
@@ -391,6 +397,7 @@ impl FormattedText {
             component = FormattedText::Text(TextComponent::new(text));
         } else if let Some(translate) = compound.get("translate") {
             let translate = translate.string()?.into();
+            let fallback = compound.string("fallback").map(|s| s.to_string());
             if let Some(with) = compound.get("with") {
                 let mut with_array = Vec::new();
                 let with_list = with.list();
@@ -399,10 +406,7 @@ impl FormattedText {
                 } else if let Some(with) = with.long_array() {
                     with_array.extend(with.into_iter().map(PrimitiveOrComponent::Long));
                 } else if let Some(with) = with.byte_array() {
-                    with_array.extend(
-                        with.iter()
-                            .map(|&b| PrimitiveOrComponent::Short(i16::from(b as i8))),
-                    );
+                    with_array.extend(with.iter().map(|&b| PrimitiveOrComponent::Byte(b as i8)));
                 } else if with_list.as_ref()?.empty() {
                 } else if let Some(with) = with_list.as_ref()?.strings() {
                     for item in with {
@@ -420,7 +424,7 @@ impl FormattedText {
                     for item in with {
                         if let Some(primitive) = item.get("") {
                             if let Some(b) = primitive.byte() {
-                                with_array.push(PrimitiveOrComponent::Boolean(b != 0));
+                                with_array.push(PrimitiveOrComponent::Byte(b));
                             } else if let Some(s) = primitive.short() {
                                 with_array.push(PrimitiveOrComponent::Short(s));
                             } else if let Some(i) = primitive.int() {
@@ -433,6 +437,11 @@ impl FormattedText {
                                 with_array.push(PrimitiveOrComponent::Double(d));
                             } else if let Some(s) = primitive.string() {
                                 with_array.push(PrimitiveOrComponent::String(s.to_string()));
+                            } else if let Some(c) = primitive
+                                .list()
+                                .and_then(|list| FormattedText::from_nbt_list(list))
+                            {
+                                with_array.push(PrimitiveOrComponent::FormattedText(c));
                             } else {
                                 warn!(
                                     "couldn't parse {item:?} as FormattedText because it has a disallowed primitive"
@@ -440,32 +449,49 @@ impl FormattedText {
                                 with_array.push(PrimitiveOrComponent::String("?".to_owned()));
                             }
                         } else if let Some(c) = FormattedText::from_nbt_compound(item) {
-                            if let FormattedText::Text(text_component) = c
-                                && text_component.base.siblings.is_empty()
-                                && text_component.base.style.is_empty()
-                            {
-                                with_array.push(PrimitiveOrComponent::String(text_component.text));
-                                continue;
-                            }
-                            with_array.push(PrimitiveOrComponent::FormattedText(
-                                FormattedText::from_nbt_compound(item)?,
-                            ));
+                            with_array.push(match c {
+                                FormattedText::Text(text)
+                                    if text.base.siblings.is_empty()
+                                        && *text.base.style == Style::default() =>
+                                {
+                                    PrimitiveOrComponent::String(text.text)
+                                }
+                                c => PrimitiveOrComponent::FormattedText(c),
+                            });
                         } else {
                             warn!("couldn't parse {item:?} as FormattedText");
                             with_array.push(PrimitiveOrComponent::String("?".to_owned()));
                         }
                     }
+                } else if let Some(with) = with_list.as_ref()?.floats() {
+                    with_array.extend(with.into_iter().map(PrimitiveOrComponent::Float));
+                } else if let Some(with) = with_list.as_ref()?.doubles() {
+                    with_array.extend(with.into_iter().map(PrimitiveOrComponent::Double));
+                } else if let Some(with) = with_list.as_ref()?.shorts() {
+                    with_array.extend(with.into_iter().map(PrimitiveOrComponent::Short));
+                } else if let Some(with) = with_list.as_ref()?.bytes() {
+                    with_array.extend(with.iter().copied().map(PrimitiveOrComponent::Byte));
+                } else if let Some(with) = with_list.as_ref()?.lists() {
+                    for item in with {
+                        with_array.push(PrimitiveOrComponent::FormattedText(
+                            FormattedText::from_nbt_list(item)?,
+                        ));
+                    }
                 } else {
                     warn!(
-                        "couldn't parse {with:?} as FormattedText because it's not a list of compounds"
+                        "couldn't parse {with:?} as FormattedText because its arguments are not text"
                     );
                     return None;
                 }
-                component =
-                    FormattedText::Translatable(TranslatableComponent::new(translate, with_array));
+                component = FormattedText::Translatable(TranslatableComponent::with_fallback(
+                    translate, fallback, with_array,
+                ));
             } else {
-                component =
-                    FormattedText::Translatable(TranslatableComponent::new(translate, Vec::new()));
+                component = FormattedText::Translatable(TranslatableComponent::with_fallback(
+                    translate,
+                    fallback,
+                    Vec::new(),
+                ));
             }
         } else if let Some(tag) = compound.get("") {
             return FormattedText::from_nbt_tag(tag);
@@ -660,6 +686,112 @@ mod tests {
                 ]
             ))
         );
+    }
+
+    #[cfg(all(feature = "azalea-buf", feature = "simdnbt"))]
+    fn read_nbt(values: Vec<(simdnbt::Mutf8String, simdnbt::owned::NbtTag)>) -> FormattedText {
+        use simdnbt::owned::{BaseNbt, NbtCompound};
+
+        let mut bytes = Vec::new();
+        BaseNbt::write_unnamed(&NbtCompound::from_values(values).into(), &mut bytes);
+        FormattedText::azalea_read(&mut Cursor::new(&bytes)).unwrap()
+    }
+
+    #[cfg(all(feature = "azalea-buf", feature = "simdnbt"))]
+    #[test]
+    fn nbt_translation_keeps_its_fallback_and_float_arguments() {
+        use simdnbt::owned::{NbtList, NbtTag};
+
+        assert_eq!(
+            read_nbt(vec![
+                ("translate".into(), NbtTag::String("a.b".into())),
+                ("fallback".into(), NbtTag::String("Hello %s".into())),
+                ("with".into(), NbtTag::List(NbtList::Float(vec![1.5]))),
+            ]),
+            FormattedText::Translatable(TranslatableComponent::with_fallback(
+                "a.b".to_owned(),
+                Some("Hello %s".to_owned()),
+                vec![PrimitiveOrComponent::Float(1.5)],
+            ))
+        );
+    }
+
+    #[cfg(all(feature = "azalea-buf", feature = "simdnbt"))]
+    #[test]
+    fn a_custom_click_needs_no_payload() {
+        use simdnbt::{
+            Serialize,
+            owned::{NbtCompound, NbtTag},
+        };
+
+        use crate::click_event::ClickEvent;
+
+        for payload in [None, Some(NbtTag::String("x".into())), Some(NbtTag::Int(3))] {
+            let mut event = NbtCompound::from_values(vec![
+                ("action".into(), NbtTag::String("custom".into())),
+                ("id".into(), NbtTag::String("plugin:open".into())),
+            ]);
+            if let Some(payload) = &payload {
+                event.insert("payload", payload.clone());
+            }
+            let read = read_nbt(vec![
+                ("text".into(), NbtTag::String("[Open]".into())),
+                ("click_event".into(), NbtTag::Compound(event.clone())),
+            ]);
+            let click = read.get_base().style.click_event.clone();
+            assert_eq!(
+                click,
+                Some(ClickEvent::Custom {
+                    id: "plugin:open".to_owned(),
+                    payload,
+                })
+            );
+            assert_eq!(click.unwrap().to_compound(), event);
+        }
+    }
+
+    #[cfg(all(feature = "azalea-buf", feature = "simdnbt"))]
+    #[test]
+    fn a_translation_keeps_its_fallback_and_siblings_when_written() {
+        let mut translatable = TranslatableComponent::with_fallback(
+            "a.b".to_owned(),
+            Some("Hello".to_owned()),
+            Vec::new(),
+        );
+        translatable.base.siblings.push(FormattedText::from("tail"));
+        let component = FormattedText::Translatable(translatable);
+
+        let mut bytes = Vec::new();
+        component.azalea_write(&mut bytes).unwrap();
+        assert_eq!(
+            FormattedText::azalea_read(&mut Cursor::new(&bytes)).unwrap(),
+            component
+        );
+        assert_eq!(
+            serde_json::to_value(&component).unwrap(),
+            serde_json::json!({"translate": "a.b", "fallback": "Hello", "extra": ["tail"]})
+        );
+    }
+
+    #[cfg(all(feature = "azalea-buf", feature = "simdnbt"))]
+    #[test]
+    fn a_byte_argument_is_a_number() {
+        use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
+        let wrapped = |tag| NbtCompound::from_values(vec![("".into(), tag)]);
+        let args = NbtList::Compound(vec![
+            wrapped(NbtTag::Byte(1)),
+            wrapped(NbtTag::String("a".into())),
+        ]);
+        let read = read_nbt(vec![
+            ("translate".into(), NbtTag::String("a.b".into())),
+            ("with".into(), NbtTag::List(args)),
+        ]);
+        let FormattedText::Translatable(read) = read else {
+            panic!("{read:?}")
+        };
+        assert_eq!(read.args[0], PrimitiveOrComponent::Byte(1));
+        assert_eq!(read.args[0].to_string(), "1");
     }
 
     #[cfg(all(feature = "azalea-buf", feature = "simdnbt"))]

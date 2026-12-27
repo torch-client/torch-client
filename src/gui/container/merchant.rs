@@ -1,5 +1,6 @@
 use crate::gui::{tooltip, widgets};
 use crate::session::{MerchantOffer, MerchantOffers};
+use crate::text::{Span, Style};
 
 use super::{
     ContainerUi, Digits, GuiState, InvAction, Layout, Painter, ScreenCtx, SlotStack, Snapshot,
@@ -218,12 +219,12 @@ fn draw_merchant_labels(
     match offers.filter(|o| o.show_progress && (1..=5).contains(&o.level)) {
         Some(offers) => {
             let title = titled_with_level(ui, snap, offers.level);
-            p.text_centered(
+            let title_w = super::title_width(p, title);
+            draw_title(
+                p,
                 title,
-                left + 49.0 + img_w / 2.0,
+                (left + 49.0 + img_w / 2.0 - title_w / 2.0).floor(),
                 top + 6.0,
-                super::LABEL_COLOR,
-                false,
             );
         }
         None => {
@@ -253,28 +254,36 @@ fn restock_label() -> &'static str {
     tooltip::label!("merchant.deprecated")
 }
 
-fn titled_with_level<'a>(ui: &'a mut ContainerUi, snap: &Snapshot, level: u32) -> &'a str {
+fn titled_with_level<'a>(ui: &'a mut ContainerUi, snap: &Snapshot, level: u32) -> &'a [Span] {
     let fresh = ui
         .merchant_title
         .as_ref()
         .is_some_and(|c| c.container_id == snap.container_id && c.level == level);
     if !fresh {
-        let plain: String = snap
-            .container_title
-            .iter()
-            .map(|s| s.text.as_str())
-            .collect();
         let mut level_key = String::from("merchant.level.");
         level_key.push_str(Digits::new(level).as_str());
         let level_name = tooltip::translate(&level_key, &[]);
-        let text = tooltip::translate("merchant.title", &[plain, level_name]);
+        const TITLE: &str = "\u{0}";
+        let template = tooltip::translate("merchant.title", &[TITLE.to_owned(), level_name]);
+        let label = |s: &str| Span {
+            text: s.to_owned(),
+            style: Style::colored(super::LABEL_COLOR),
+        };
+        let (before, after) = template
+            .split_once(TITLE)
+            .unwrap_or((template.as_str(), ""));
+        let mut text = vec![label(before)];
+        text.extend_from_slice(&snap.container_title);
+        text.push(label(after));
         ui.merchant_title = Some(TitleCache {
             container_id: snap.container_id,
             level,
             text,
         });
     }
-    ui.merchant_title.as_ref().map_or("", |c| c.text.as_str())
+    ui.merchant_title
+        .as_ref()
+        .map_or(&[], |c| c.text.as_slice())
 }
 
 fn draw_cost_a(p: &mut Painter, offer: &MerchantOffer, x: f32, y: f32) {

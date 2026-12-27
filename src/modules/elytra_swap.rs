@@ -14,16 +14,17 @@ use bevy::input::mouse::MouseButton;
 
 use super::auto_totem::{Landing, landing};
 use super::feedback::Feedback;
+use super::hands::{self, Owner};
 use super::hotbar::Restore;
 use super::lead::track;
 use super::registry::{Id, auto_mace, elytra_swap as setting};
 use super::sent::box_distance;
-use super::throws::Armed;
+use super::throws::{self, Armed};
 use super::{Edge, Phase, Store, delay_ticks, store};
 use crate::gui::keybinds::Bound;
 use crate::play::elytra::can_glide_using;
 use crate::play::interaction::is_using_item;
-use crate::session::{Gamemode, SharedMutex};
+use crate::session::SharedMutex;
 use crate::util::fall::airborne_path;
 
 const HORIZON: usize = 30;
@@ -138,9 +139,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             BUSY.store(false, Relaxed);
             return;
         }
@@ -164,23 +163,12 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     if run.job.is_none() && !is_using_item() {
         Restore::release(&mut run.restore, bot, now, true);
     }
-    BUSY.store(run.job.is_some() || run.restore.is_some(), Relaxed);
+    let busy = run.job.is_some() || run.restore.is_some();
+    throws::hold_hand(&BUSY, Owner::ElytraSwap, busy, now);
 }
 
 fn allowed(bot: &Client, shared: &SharedMutex) -> bool {
-    let free = {
-        let st = shared.lock().unwrap();
-        !super::hands_off(&st)
-            && matches!(
-                st.session.gamemode,
-                Gamemode::Survival | Gamemode::Adventure
-            )
-            && !st.session.flying
-    };
-    free && !super::freecam::active()
-        && !is_using_item()
-        && crate::client::tracking::local_vehicle_id().is_none()
-        && !super::eats(bot, shared)
+    throws::on_foot(shared) && !super::eats(bot, shared)
 }
 
 fn decide(
@@ -214,8 +202,7 @@ fn decide(
     }
     if run.sent.is_some()
         || run.restore.is_some()
-        || super::throws::busy()
-        || super::auto_mace::swinging()
+        || hands::taken(Owner::ElytraSwap, now, hands::ANY)
     {
         return None;
     }
@@ -318,8 +305,7 @@ fn plan(bot: &Client, s: &Store, run: &mut Run, vel: [f64; 3], gliding: bool) ->
         {
             return;
         }
-        let b = &e.physics.bounding_box;
-        let (min, max) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+        let (min, max) = super::auto_web::corners(&e.physics.bounding_box);
         let at = [(min[0] + max[0]) * 0.5, min[1], (min[2] + max[2]) * 0.5];
         let track = track(e.id, at);
         let mut speed = track.speed();

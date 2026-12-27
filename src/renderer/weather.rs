@@ -1,21 +1,15 @@
-use bevy::asset::{Asset, RenderAssetUsages, embedded_asset};
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::math::{DVec3, IVec3};
-use bevy::mesh::{
-    Indices, Mesh, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexFormat,
-};
-use bevy::pbr::{Material, MaterialPipeline, MaterialPlugin};
+use bevy::mesh::{Indices, Mesh, MeshVertexAttribute, PrimitiveTopology, VertexFormat};
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-};
-use bevy::shader::ShaderRef;
 
 use azalea_core::heightmap_kind::HeightmapKind;
 use azalea_core::position::ChunkPos;
 
 use super::AppState;
 use super::environment::{Precipitation, precipitation_at};
+use super::scene_layer::{LayerKind, SceneLayer};
 use crate::util::javarandom::JavaRandom;
 use crate::util::particles::{Emitter, ParticleStatus};
 
@@ -30,11 +24,6 @@ pub const ATTRIBUTE_COLUMN: MeshVertexAttribute =
     MeshVertexAttribute::new("Weather_Column", 911, VertexFormat::Float32x4);
 pub const ATTRIBUTE_PACKED: MeshVertexAttribute =
     MeshVertexAttribute::new("Weather_Packed", 912, VertexFormat::Uint32);
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
-pub struct WeatherParams {
-    pub fade: Vec4,
-}
 
 #[derive(Default)]
 struct ScrollClock {
@@ -56,59 +45,11 @@ impl ScrollClock {
     }
 }
 
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct WeatherMaterial {
-    #[texture(0)]
-    #[sampler(1)]
-    pub rain: Handle<Image>,
-    #[texture(2)]
-    #[sampler(3)]
-    pub snow: Handle<Image>,
-    #[texture(4)]
-    #[sampler(5)]
-    pub lightmap: Handle<Image>,
-    #[uniform(6)]
-    pub params: WeatherParams,
-}
-
-impl Material for WeatherMaterial {
-    crate::renderer::material_shader_fns!();
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
-    }
-
-    crate::renderer::material_no_prepass_no_shadows!();
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            ATTRIBUTE_UV.at_shader_location(1),
-            ATTRIBUTE_COLUMN.at_shader_location(2),
-            ATTRIBUTE_PACKED.at_shader_location(3),
-        ])?;
-        descriptor.vertex.buffers = vec![vertex_layout];
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
-}
-
-fn shader() -> ShaderRef {
-    super::embedded_shader("renderer/weather.wgsl")
-}
-
 pub struct WeatherPlugin;
 
 impl Plugin for WeatherPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "weather.wgsl");
-        app.add_plugins(MaterialPlugin::<WeatherMaterial>::default())
-            .init_resource::<RainSoundTime>()
+        app.init_resource::<RainSoundTime>()
             .add_systems(
                 Update,
                 setup.run_if(
@@ -153,7 +94,6 @@ struct Column {
 #[derive(Resource)]
 struct WeatherAssets {
     mesh: Handle<Mesh>,
-    material: Handle<WeatherMaterial>,
     scanned: Option<(IVec3, u64)>,
     columns: Vec<Column>,
     built_at: Option<IVec3>,
@@ -186,24 +126,22 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<WeatherMaterial>>,
     lightmap: Res<super::terrain::LightmapPixels>,
 ) {
-    let material = materials.add(WeatherMaterial {
-        rain: images.add(load_texture("rain.png")),
-        snow: images.add(load_texture("snow.png")),
-        lightmap: lightmap.image.clone(),
-        params: WeatherParams::default(),
-    });
     let mesh = meshes.add(write_mesh(
         &[],
         IVec3::ZERO,
         &[0.0; TABLE * TABLE],
         &[0.0; TABLE * TABLE],
     ));
+    let mut layer = SceneLayer::new(LayerKind::Weather, Some(mesh.clone()));
+    layer.textures = [
+        Some(images.add(load_texture("rain.png"))),
+        Some(images.add(load_texture("snow.png"))),
+        Some(lightmap.image.clone()),
+    ];
     commands.spawn((
-        Mesh3d(mesh.clone()),
-        MeshMaterial3d(material.clone()),
+        layer,
         Transform::default(),
         Visibility::Hidden,
         NoFrustumCulling,
@@ -223,7 +161,6 @@ fn setup(
     }
     commands.insert_resource(WeatherAssets {
         mesh,
-        material,
         scanned: None,
         columns: Vec::new(),
         built_at: None,
@@ -233,13 +170,12 @@ fn setup(
 }
 
 fn reload_textures(
-    assets: Res<WeatherAssets>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<WeatherMaterial>>,
+    mut layer: Query<&mut SceneLayer, With<WeatherLayer>>,
 ) {
-    if let Some(mut material) = materials.get_mut(&assets.material) {
-        material.rain = images.add(load_texture("rain.png"));
-        material.snow = images.add(load_texture("snow.png"));
+    if let Ok(mut layer) = layer.single_mut() {
+        layer.textures[0] = Some(images.add(load_texture("rain.png")));
+        layer.textures[1] = Some(images.add(load_texture("snow.png")));
     }
 }
 
@@ -250,13 +186,12 @@ fn update_weather(
     origin: Res<super::RenderOrigin>,
     mut assets: ResMut<WeatherAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<WeatherMaterial>>,
-    mut layer: Query<(&mut Transform, &mut Visibility), With<WeatherLayer>>,
+    mut layer: Query<(&mut SceneLayer, &mut Transform, &mut Visibility), With<WeatherLayer>>,
     time: Res<Time>,
     mut scroll: Local<ScrollClock>,
 ) {
     crate::prof_span!("render:update_weather");
-    let Ok((mut transform, mut visibility)) = layer.single_mut() else {
+    let Ok((mut layer, mut transform, mut visibility)) = layer.single_mut() else {
         return;
     };
     let [bias, rate] = scroll.step(view.world_run.runs, time.elapsed_secs_wrapped() * 20.0);
@@ -299,16 +234,7 @@ fn update_weather(
         transform.translation = at;
     }
 
-    let params = WeatherParams {
-        fade: Vec4::new(intensity, (RADIUS * RADIUS) as f32, bias, rate),
-    };
-    if materials
-        .get(&assets.material)
-        .is_some_and(|m| m.params != params)
-        && let Some(mut material) = materials.get_mut(&assets.material)
-    {
-        material.params = params;
-    }
+    layer.params[0] = Vec4::new(intensity, (RADIUS * RADIUS) as f32, bias, rate);
 }
 
 struct ColumnProbe<'w> {

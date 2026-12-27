@@ -2,7 +2,7 @@
 
 [Torch](https://torchclient.com) is a Minecraft client rebuilt from the ground up in Rust. No JVM, a third of the memory, and twice the frame performance of the vanilla Java client.
 
-**Supported versions:** `26.2`, `26.1.1`, and `1.21.11`. One build joins all of them; there is no separate install per version.
+**Supported versions:** `26.3`, `26.2`, `26.1.1`, and `1.21.11`. One build joins all of them; there is no separate install per version.
 
 > [!WARNING]
 > Torch is in early development. Some features are missing and things will break. [Report a bug or suggest a feature](https://github.com/torch-client/torch-client/issues/new/choose), or join [the Discord server](https://discord.gg/qqXSHEYXaq) or the [Matrix community](https://matrix.to/#/#torch-client:matrix.org).
@@ -27,7 +27,7 @@ Measured on 26.1.1 at a 32 chunk render distance. Results vary by system.
 
 ## Download
 
-Builds for Linux, Android and Windows are on the [releases page](https://github.com/torch-client/torch-client/releases).
+Builds for Linux, Android and Windows are on the [releases page](https://github.com/torch-client/torch-client/releases). macOS builds are made less often, so check older releases if the latest one has none.
 
 Torch for Android is available on F-Droid. (GitHub updates faster than F-Droid.)
 

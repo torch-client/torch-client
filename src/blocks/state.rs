@@ -57,7 +57,7 @@ fn parse_ref(node: &Json) -> Option<ModelRef> {
         (deg.div_euclid(90).rem_euclid(4)) as u8
     };
     Some(ModelRef {
-        model: crate::items::model::strip_namespace(model).to_string(),
+        model: crate::items::model::asset_id(model).to_string(),
         rot: Rot {
             x: quadrant("x"),
             y: quadrant("y"),
@@ -197,6 +197,13 @@ impl StateDef {
                     .all(|(k, v)| props.get(k.as_str()) == Some(&v.as_str()))
             }),
             StateDef::Multipart(_) => true,
+        }
+    }
+
+    pub fn slots(&self) -> Box<dyn Iterator<Item = &Slot> + '_> {
+        match self {
+            StateDef::Variants(entries) => Box::new(entries.iter().map(|(_, slot)| slot)),
+            StateDef::Multipart(parts) => Box::new(parts.iter().map(|(_, slot)| slot)),
         }
     }
 

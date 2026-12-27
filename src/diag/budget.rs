@@ -47,7 +47,6 @@ static SCHED_FRAME: [AtomicU64; SCHED_COUNT] = [const { AtomicU64::new(0) }; SCH
 static SCHED_AT: AtomicU64 = AtomicU64::new(0);
 
 static VISIBLE_COLUMNS: AtomicU64 = AtomicU64::new(0);
-static VISIBLE_VERTS: AtomicU64 = AtomicU64::new(0);
 static DRAWN_ENTITIES: AtomicU64 = AtomicU64::new(0);
 static TERRAIN_DRAWN: AtomicU64 = AtomicU64::new(0);
 static TERRAIN_DRAWS: AtomicU64 = AtomicU64::new(0);
@@ -382,10 +381,6 @@ pub fn note_visible_columns(n: usize) {
     VISIBLE_COLUMNS.store(n as u64, Relaxed);
 }
 
-pub fn note_visible_verts(n: usize) {
-    VISIBLE_VERTS.store(n as u64, Relaxed);
-}
-
 pub fn note_drawn_entities(n: usize) {
     DRAWN_ENTITIES.store(n as u64, Relaxed);
 }
@@ -459,7 +454,6 @@ pub struct Budget {
     pub slots: [f32; SLOT_COUNT],
     pub rest_ms: f32,
     pub columns: u64,
-    pub verts: u64,
     pub entities: u64,
     pub views: u64,
     pub items: u64,
@@ -612,9 +606,8 @@ impl Budget {
                 self.rest_ms,
             ),
             format!(
-                "world c{} v{:.2}M e{} | views {} items {} | terrain {} in {} draws",
+                "world c{} e{} | views {} items {} | terrain {} in {} draws",
                 self.columns,
-                self.verts as f32 / 1.0e6,
                 self.entities,
                 self.views,
                 self.items,
@@ -675,11 +668,10 @@ impl Budget {
                 self.rest_ms,
             ),
             format!(
-                "lt {:.1} ms {:.1} c{} v{:.2}M e{} {:.0}tps",
+                "lt {:.1} ms {:.1} c{} e{} {:.0}tps",
                 self.slot(Slot::Light),
                 self.slot(Slot::Mesh),
                 self.columns,
-                self.verts as f32 / 1.0e6,
                 self.entities,
                 self.tps,
             ),
@@ -804,7 +796,6 @@ pub fn sample() -> Option<Budget> {
         outside_ms: frame - ours - gfx - bot,
         tps: ticks / secs,
         columns: VISIBLE_COLUMNS.load(Relaxed),
-        verts: VISIBLE_VERTS.load(Relaxed),
         entities: DRAWN_ENTITIES.load(Relaxed),
         views: VIEWS.load(Relaxed),
         items: ITEMS.load(Relaxed),

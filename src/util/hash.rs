@@ -21,7 +21,7 @@ pub(crate) fn sha1_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-#[cfg(any(self_update, singleplayer))]
+#[cfg(any(self_update, all(singleplayer, any(test, target_arch = "wasm32"))))]
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     <sha2::Sha256 as sha2::Digest>::digest(bytes)
         .iter()

@@ -391,7 +391,7 @@ pub fn widest() -> f32 {
     ALL.iter().map(|l| l.width).fold(0.0, f32::max)
 }
 
-pub static ALL: [&BitList; 22] = [
+pub static ALL: [&BitList; 23] = [
     &super::esp::blocks::XRAY,
     &super::esp::blocks::BLOCK_ESP,
     &super::esp::blocks::ORES,
@@ -411,6 +411,7 @@ pub static ALL: [&BitList; 22] = [
     &super::items::STORE,
     &super::items::NO_DROP,
     &super::items::AUTO_DROP,
+    &super::auto_tool::TOOLS,
     &super::sound_esp::SOUNDS,
     &super::pathfinder::THROWAWAY,
     &super::hidden::LIST,

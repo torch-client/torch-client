@@ -156,5 +156,3 @@ pub fn shield_layer() -> LayerDef {
     }
     LayerDef::create(mesh, 64, 64)
 }
-
-pub fn no_anim(_model: &BakedModel, _parts: &mut [PartState], _st: &EntityState) {}

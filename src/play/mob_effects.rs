@@ -1,12 +1,13 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::str::FromStr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use azalea::entity::{ActiveEffects, EffectGeneration, attribute_modifier_for_effect};
 use azalea::registry::builtin::MobEffect as AzMobEffect;
 
 use crate::gui::tooltip::translate;
+use crate::util::global;
 use crate::util::mth::lerp;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -252,13 +253,10 @@ pub fn compare(a: &MobEffectInstance, b: &MobEffectInstance) -> Ordering {
 
 type DurationState = HashMap<AzMobEffect, (EffectGeneration, i32, BlendState)>;
 
-static STATE: OnceLock<Mutex<DurationState>> = OnceLock::new();
+global!(fn durations() -> Mutex<DurationState>);
 
 pub fn tick_active_effects(active: &ActiveEffects) -> Vec<MobEffectInstance> {
-    let mut state = STATE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap();
+    let mut state = durations().lock().unwrap();
     state.retain(|id, _| active.0.contains_key(id));
 
     let mut out = Vec::with_capacity(active.0.len());

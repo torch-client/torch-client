@@ -90,17 +90,8 @@ pub fn emissive_rendering(name: &str, props: &HashMap<&str, &str>) -> bool {
     }
 }
 
-pub fn block_visual(state: azalea::block::BlockState) -> RenderedBlock {
-    block_visual_in(state, &crate::blocks::registry())
-}
-
-pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> RenderedBlock {
-    let tex = |name: &str| blocks.sprites().sprite(name).unwrap_or_default();
-    let block: Box<dyn BlockTrait> = Box::<dyn BlockTrait>::from(state);
-    let name = block.id();
-    let props = block.property_map();
-    let cull_group = cull_group(name, block.as_ref());
-    let tint_kind = if crate::util::biome_color::GRASS_TINTED_BLOCKS.contains(&name) {
+pub(crate) fn tint_kind(name: &str, props: &HashMap<&str, &str>) -> TintKind {
+    if crate::util::biome_color::GRASS_TINTED_BLOCKS.contains(&name) {
         TintKind::Grass
     } else if name == "vine" {
         TintKind::Foliage
@@ -134,7 +125,20 @@ pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> Ren
         TintKind::Foliage
     } else {
         TintKind::None
-    };
+    }
+}
+
+pub fn block_visual(state: azalea::block::BlockState) -> RenderedBlock {
+    block_visual_in(state, &crate::blocks::registry())
+}
+
+pub fn block_visual_in(state: azalea::block::BlockState, blocks: &Blocks) -> RenderedBlock {
+    let tex = |name: &str| blocks.sprites().sprite(name).unwrap_or_default();
+    let block: Box<dyn BlockTrait> = Box::<dyn BlockTrait>::from(state);
+    let name = block.id();
+    let props = block.property_map();
+    let cull_group = cull_group(name, block.as_ref());
+    let tint_kind = tint_kind(name, &props);
 
     #[cfg(feature = "builtin_shaders")]
     let sways = |ambient_occlusion: bool| -> bool {

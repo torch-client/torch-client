@@ -20,10 +20,10 @@ use crate::text::{LINE_HEIGHT, Span, WHITE};
 use crate::util::bytes::Bytes;
 
 use super::options::{SCROLLBAR_W, draw_scrollbar, row_visible, scroll_input_in, scroll_masked};
-use super::resourcepacks::{
-    BAR_ROW_W, DESCRIPTION, HEADER_H, ICON, LIST_GAP, LIST_W, PADDING, ROW_H, ROW_W, TEXT_W,
-    entry_text, header, icon_key, plain,
+use super::packlist::{
+    BAR_ROW_W, HEADER_H, ICON, LIST_GAP, LIST_W, PADDING, ROW_H, ROW_W, SEARCH_H, TEXT_W, header,
 };
+use super::resourcepacks::{DESCRIPTION, entry_text, icon_key, plain};
 
 pub(in crate::gui) const EXPLORE: Key = Key::of("explore_packs.open");
 const TABS: [Key; 2] = [
@@ -53,7 +53,7 @@ const BROWSE_LAYOUT: HeaderFooter =
     HeaderFooter::new(FILTER_Y + WIDGET_HEIGHT + 4.0, HeaderFooter::DEFAULT_H);
 const INSTALLED_LAYOUT: HeaderFooter = HeaderFooter::new(TAB_BAR_H + 6.0, HeaderFooter::DEFAULT_H);
 const SEARCH_Y: f32 = TAB_BAR_H + 6.0;
-const FILTER_Y: f32 = SEARCH_Y + packdrop::SEARCH_H + 4.0;
+const FILTER_Y: f32 = SEARCH_Y + SEARCH_H + 4.0;
 const FULL_W: f32 = 2.0 * (LIST_W + LIST_GAP);
 const FILTER_GAP: f32 = 5.0;
 const DETAIL_TEXT_W: f32 = ROW_W - 2.0 * PADDING - SCROLLBAR_W;
@@ -513,15 +513,9 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     if st.tab == BROWSE_TAB {
         let x0 = (ctx.vw / 2.0 - FULL_W / 2.0).floor();
-        let search_x = centered_row_x(ctx.vw, packdrop::SEARCH_W);
-        st.search.update(
-            p,
-            ctx,
-            search_x,
-            SEARCH_Y,
-            packdrop::SEARCH_W,
-            packdrop::SEARCH_H,
-        );
+        let search_x = centered_row_x(ctx.vw, LIST_W);
+        st.search
+            .update(p, ctx, search_x, SEARCH_Y, LIST_W, SEARCH_H);
         st.filters.text.clone_from(&st.search.text);
         filter_row(p, ctx, st, x0);
         st.schedule();
@@ -704,7 +698,7 @@ impl ListView {
             p.fill(self.row_x, y, ROW_W, ROW_H, fill);
         }
         if selected {
-            outline(p, self.row_x, y, ROW_W, ROW_H);
+            p.outline(self.row_x, y, ROW_W, ROW_H, SELECTED_OUTLINE);
         }
         self.input.left_click
             && ctx
@@ -1061,20 +1055,8 @@ fn field_lines(p: &Painter, fields: Vec<(&str, String)>) -> Vec<Vec<Span>> {
 }
 
 fn icon(p: &mut Painter, key: Option<String>, x: f32, y: f32) {
-    let region = key
-        .and_then(|key| crate::gui::ping::icon_slot(&key))
-        .and_then(|slot| p.atlas.server_icon(slot));
-    match region {
-        Some(region) => p.region(region, x, y, ICON, ICON),
-        None => p.sprite("unknown_pack", x, y, ICON, ICON),
-    }
-}
-
-fn outline(p: &mut Painter, x: f32, y: f32, w: f32, h: f32) {
-    p.fill(x, y, w, 1.0, SELECTED_OUTLINE);
-    p.fill(x, y + h - 1.0, w, 1.0, SELECTED_OUTLINE);
-    p.fill(x, y, 1.0, h, SELECTED_OUTLINE);
-    p.fill(x + w - 1.0, y, 1.0, h, SELECTED_OUTLINE);
+    let slot = key.and_then(|key| crate::gui::ping::icon_slot(&key));
+    crate::gui::ping::draw_icon(p, slot, "unknown_pack", x, y);
 }
 
 fn centred(p: &mut Painter, text: &str, left: f32, y: f32) {

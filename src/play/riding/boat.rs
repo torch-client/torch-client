@@ -29,6 +29,20 @@ impl Keys {
         sprint: false,
     };
 
+    pub(crate) fn of(flags: u8) -> Self {
+        use crate::session::{
+            MOVE_BACK, MOVE_FORWARD, MOVE_JUMP, MOVE_LEFT, MOVE_RIGHT, MOVE_SPRINT,
+        };
+        Self {
+            left: flags & MOVE_LEFT != 0,
+            right: flags & MOVE_RIGHT != 0,
+            up: flags & MOVE_FORWARD != 0,
+            down: flags & MOVE_BACK != 0,
+            jump: flags & MOVE_JUMP != 0,
+            sprint: flags & MOVE_SPRINT != 0,
+        }
+    }
+
     pub(crate) fn any(self) -> bool {
         self.left || self.right || self.up || self.down
     }

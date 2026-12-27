@@ -1,8 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use azalea::Client;
 use azalea::movement::LastSentLookDirection;
 
 use super::sent::Look;
-use crate::session::SharedState;
+use crate::session::{CameraAim, SessionState, SharedMutex, SharedState};
 use crate::util::mth::wrap_degrees;
 
 const TICK: f32 = super::MS_PER_TICK / 1000.0;
@@ -140,20 +142,8 @@ pub fn quantise(deg: f32) -> f32 {
     (deg / grid).round() * grid
 }
 
-pub fn look_toward(
-    s: &SharedState,
-    yaw: f32,
-    pitch: f32,
-    dt: f32,
-    d: (f32, f32),
-    aim: [f64; 3],
-    rate: f32,
-) -> (f32, f32) {
-    look_toward_by(s, yaw, pitch, dt, d, aim, rate, Shape::Eased)
-}
-
 #[allow(clippy::too_many_arguments)]
-pub fn look_toward_by(
+pub fn look_toward(
     s: &SharedState,
     yaw: f32,
     pitch: f32,
@@ -174,11 +164,42 @@ pub fn look_toward_by(
 }
 
 pub fn body_step(s: &mut SharedState, aim: [f64; 3], rate: f32) {
-    const TICK: f32 = 0.05;
     let (want_yaw, want_pitch) = super::aim_assist::look_at(super::aim_assist::eye(s, 1.0), aim);
     let (yaw, pitch) = (s.camera_yaw, s.camera_pitch);
     s.camera_yaw = yaw + step(wrap_degrees(want_yaw - yaw), rate, TICK);
     s.camera_pitch = (pitch + step(want_pitch - pitch, rate, TICK)).clamp(-89.0, 89.0);
+}
+
+pub fn put_look(
+    shared: &SharedMutex,
+    out: &AtomicBool,
+    look: Option<CameraAim>,
+    field: impl FnOnce(&mut SessionState) -> &mut Option<CameraAim>,
+) {
+    if look.is_none() && !out.load(Relaxed) {
+        return;
+    }
+    out.store(look.is_some(), Relaxed);
+    *field(&mut shared.lock().unwrap().session) = look;
+}
+
+pub fn publish_look(
+    shared: &SharedMutex,
+    out: &AtomicBool,
+    look: Option<CameraAim>,
+    field: impl FnOnce(&mut SessionState) -> &mut Option<CameraAim>,
+) {
+    if look.is_none() && !out.load(Relaxed) {
+        return;
+    }
+    out.store(look.is_some(), Relaxed);
+    let mut st = shared.lock().unwrap();
+    if let Some(a) = look
+        && super::freecam::active()
+    {
+        body_step(&mut st, a.aim, a.turn);
+    }
+    *field(&mut st.session) = look;
 }
 
 #[cfg(test)]

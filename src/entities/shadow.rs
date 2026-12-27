@@ -5,9 +5,11 @@ use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 
+use super::feed::is_minecart;
 use super::quads::QUAD_INDICES;
+use crate::play::riding::Hull;
 use crate::renderer::dimension::Dimension;
-use crate::renderer::entity_material::{EntityMaterial, LightMode, Lit};
+use crate::renderer::entity_material::{EntityLook, EntityMaterial, EntityMesh, LightMode, Lit};
 use crate::renderer::lightmap::levels_in;
 
 const FADE_DISTANCE_SQ: f64 = 256.0;
@@ -138,42 +140,13 @@ pub(crate) fn shadow(kind: EntityKind) -> (f32, f32) {
         | K::Sheep
         | K::Squid
         | K::GlowSquid
-        | K::Turtle
-        | K::Minecart
-        | K::ChestMinecart
-        | K::CommandBlockMinecart
-        | K::FurnaceMinecart
-        | K::HopperMinecart
-        | K::SpawnerMinecart
-        | K::TntMinecart => (0.7, 1.0),
+        | K::Turtle => (0.7, 1.0),
 
         K::Horse | K::Donkey | K::Mule | K::SkeletonHorse | K::ZombieHorse | K::Phantom => {
             (0.75, 1.0)
         }
 
-        K::Spider
-        | K::OakBoat
-        | K::OakChestBoat
-        | K::SpruceBoat
-        | K::SpruceChestBoat
-        | K::BirchBoat
-        | K::BirchChestBoat
-        | K::JungleBoat
-        | K::JungleChestBoat
-        | K::AcaciaBoat
-        | K::AcaciaChestBoat
-        | K::CherryBoat
-        | K::CherryChestBoat
-        | K::DarkOakBoat
-        | K::DarkOakChestBoat
-        | K::PaleOakBoat
-        | K::PaleOakChestBoat
-        | K::MangroveBoat
-        | K::MangroveChestBoat
-        | K::PoplarBoat
-        | K::PoplarChestBoat
-        | K::BambooRaft
-        | K::BambooChestRaft => (0.8, 1.0),
+        K::Spider => (0.8, 1.0),
 
         K::Panda | K::PolarBear | K::Warden => (0.9, 1.0),
         K::Wither => (1.0, 1.0),
@@ -182,6 +155,9 @@ pub(crate) fn shadow(kind: EntityKind) -> (f32, f32) {
         K::Ghast => (1.5, 1.0),
         K::HappyGhast => (2.0, 1.0),
         K::Giant => (3.0, 1.0),
+
+        _ if is_minecart(kind) => (0.7, 1.0),
+        _ if Hull::of(kind).is_some() => (0.8, 1.0),
 
         _ => (0.0, 1.0),
     }
@@ -200,36 +176,8 @@ fn age_scaled(kind: EntityKind) -> bool {
             | K::Tnt
             | K::FallingBlock
             | K::EnderDragon
-            | K::Minecart
-            | K::ChestMinecart
-            | K::CommandBlockMinecart
-            | K::FurnaceMinecart
-            | K::HopperMinecart
-            | K::SpawnerMinecart
-            | K::TntMinecart
-            | K::OakBoat
-            | K::OakChestBoat
-            | K::SpruceBoat
-            | K::SpruceChestBoat
-            | K::BirchBoat
-            | K::BirchChestBoat
-            | K::JungleBoat
-            | K::JungleChestBoat
-            | K::AcaciaBoat
-            | K::AcaciaChestBoat
-            | K::CherryBoat
-            | K::CherryChestBoat
-            | K::DarkOakBoat
-            | K::DarkOakChestBoat
-            | K::PaleOakBoat
-            | K::PaleOakChestBoat
-            | K::MangroveBoat
-            | K::MangroveChestBoat
-            | K::PoplarBoat
-            | K::PoplarChestBoat
-            | K::BambooRaft
-            | K::BambooChestRaft
-    )
+    ) && !is_minecart(kind)
+        && Hull::of(kind).is_none()
 }
 
 fn shadow_radius(
@@ -534,8 +482,8 @@ pub(crate) fn sync_shadows(
         let mesh = meshes.add(empty_mesh());
         #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
         let mut spawned = commands.spawn((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material),
+            EntityMesh(mesh.clone()),
+            EntityLook(material),
             Transform::default(),
             Visibility::Inherited,
             NoFrustumCulling,

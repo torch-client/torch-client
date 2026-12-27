@@ -133,38 +133,28 @@ impl Stand {
 fn piece(result: &SlotStack) -> Option<(usize, Arc<Vec<u8>>)> {
     use std::str::FromStr;
 
-    use azalea_inventory::components::{EquipmentSlot, Equippable};
-    use azalea_inventory::default_components::get_default_component;
     use azalea_registry::builtin::ItemKind;
+
+    use crate::entities::render::humanoid::armor::{ARMOR_SLOTS, Look};
 
     if result.item.is_empty() {
         return None;
     }
-    let (slot, has_asset) = match &result.raw {
-        Some(raw) => raw
-            .as_present()?
-            .get_unless_removed::<Equippable>()
-            .map(|e| (e.slot, e.asset_id.is_some()))?,
-        None => ItemKind::from_str(result.item)
-            .ok()
-            .and_then(get_default_component::<Equippable>)
-            .map(|e| (e.slot, e.asset_id.is_some()))?,
-    };
-    let slot = match slot {
-        EquipmentSlot::Head => 0,
-        EquipmentSlot::Chest => 1,
-        EquipmentSlot::Legs => 2,
-        EquipmentSlot::Feet => 3,
-        _ => return None,
-    };
-    if !has_asset {
-        return None;
-    }
+    let (slot, look) = ARMOR_SLOTS
+        .into_iter()
+        .enumerate()
+        .find_map(|(index, slot)| {
+            let look = match &result.raw {
+                Some(raw) => Look::of(raw, slot),
+                None => Look::of_item(ItemKind::from_str(result.item).ok()?, slot),
+            };
+            look.fits().then_some((index, look))
+        })?;
     let trim = result.raw.as_deref().and_then(|raw| {
         let registries = crate::items::tips::registries();
-        crate::entities::render::humanoid::trim::resolve(raw, result.item, registries.as_deref())
+        crate::entities::render::humanoid::trim::resolve(raw, look.asset()?, registries.as_deref())
     });
-    Some((slot, puppet::armor_cell(slot, result.item, trim)?))
+    Some((slot, puppet::armor_cell(slot, look, trim)?))
 }
 
 fn geometry() -> &'static [Part; 6] {

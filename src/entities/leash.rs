@@ -9,7 +9,7 @@ use crate::entities::feed::EntityAnim;
 use crate::entities::state::{EntityState, Pose};
 use crate::lighting::level::LightMap;
 use crate::renderer::anim::AnimSample;
-use crate::renderer::entity_material::{EntityMaterial, LightMode, Lit};
+use crate::renderer::entity_material::{EntityLook, EntityMaterial, EntityMesh, LightMode, Lit};
 use crate::renderer::lightmap::{cell_of, levels_in, light_color};
 use crate::session::PlayerBody;
 
@@ -137,6 +137,7 @@ fn leash_offset(st: &EntityState) -> Vec3 {
         K::Allay => (0.6 * eye, 0.1 * w),
         K::Bee => (0.5 * eye, 0.2 * w),
         K::HappyGhast => (0.0, 0.0),
+        K::SulfurCube => (0.5 * h, 0.0),
         K::Camel | K::CamelHusk => {
             let scale = if st.age_scale < 1.0 { 0.6 } else { 1.0 };
             let sit = if st.pose == Pose::Sitting {
@@ -430,8 +431,8 @@ pub(crate) fn sync_leashes(
             .clone();
         #[cfg_attr(not(feature = "builtin_shaders"), allow(unused_mut))]
         let mut spawned = commands.spawn((
-            Mesh3d(handle.clone()),
-            MeshMaterial3d(material),
+            EntityMesh(handle.clone()),
+            EntityLook(material),
             Transform::IDENTITY,
             Visibility::Inherited,
             NoFrustumCulling,

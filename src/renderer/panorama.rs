@@ -4,9 +4,11 @@ use bevy::camera::{Camera, ClearColorConfig, PerspectiveProjection, Projection};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
+use crate::entities::shown;
 use crate::gui::GuiState;
 use crate::renderer::AppState;
 use crate::renderer::hand::{HAND_LAYER, HandCamera, HandRoot};
+use crate::renderer::scene_layer::{LayerKind, SceneLayer};
 use crate::renderer::sky::SkyRoot;
 use crate::renderer::systems::WorldCamera;
 
@@ -98,7 +100,6 @@ const FACES: [Face; 6] = [
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let dir = crate::assets_root().join("textures/gui/title/background");
@@ -125,17 +126,11 @@ fn setup(
             (img.width() > 1 && img.height() > 1).then(|| img.to_rgba8())
         });
 
-        let material = materials.add(StandardMaterial {
-            base_color_texture: Some(texture),
-            unlit: true,
-            cull_mode: None,
-            fog_enabled: false,
-            ..default()
-        });
+        let mut layer = SceneLayer::new(LayerKind::Panorama, Some(meshes.add(face_mesh(face))));
+        layer.textures[0] = Some(texture);
 
         commands.spawn((
-            Mesh3d(meshes.add(face_mesh(face))),
-            MeshMaterial3d(material),
+            layer,
             Transform::default(),
             RenderLayers::layer(PANORAMA_LAYER),
             PanoramaLayerTag,
@@ -183,7 +178,6 @@ fn face_mesh(face: &Face) -> Mesh {
         corners.map(|c| [c.x, c.y, c.z]).to_vec(),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs.to_vec());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![(-face.normal).to_array(); 4]);
     mesh.insert_indices(Indices::U32(vec![0, 2, 1, 0, 3, 2]));
     mesh
 }
@@ -209,6 +203,7 @@ fn spin(
 fn toggle_cameras(
     state: Res<GuiState>,
     app_state: Res<State<AppState>>,
+    #[cfg(feature = "post_effects")] post: Res<crate::renderer::post_effect::PostChain>,
     mut panorama: Query<&mut Camera, (With<PanoramaCamera>, Without<WorldCamera>)>,
     mut hand: Query<
         &mut Camera,
@@ -232,10 +227,13 @@ fn toggle_cameras(
     if let Ok(mut c) = panorama.single_mut() {
         set(&mut c, in_menu);
     }
-    let pack = crate::renderer::terrain::pack_drawing();
+    let hand_apart =
+        crate::renderer::terrain::pack_drawing() && !crate::renderer::terrain::pack_draws_hand();
+    #[cfg(feature = "post_effects")]
+    let hand_apart = hand_apart || post.reads_depth();
     let show_hand = !in_menu && !hand_disabled();
     if let Ok(mut c) = hand.single_mut() {
-        set(&mut c, show_hand && pack);
+        set(&mut c, show_hand && hand_apart);
     }
     if let Ok((mut c, mut layers)) = world.single_mut() {
         #[cfg(target_arch = "wasm32")]
@@ -249,7 +247,7 @@ fn toggle_cameras(
         let borrowed = false;
         if !borrowed {
             set(&mut c, !in_menu);
-            let want = if pack {
+            let want = if hand_apart {
                 RenderLayers::layer(0)
             } else {
                 RenderLayers::from_layers(&[0, HAND_LAYER])
@@ -259,13 +257,6 @@ fn toggle_cameras(
             }
         }
     }
-    let shown = |visible: bool| {
-        if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        }
-    };
     if let Ok(mut visibility) = sky.single_mut() {
         let want = shown(!in_menu);
         if *visibility != want {

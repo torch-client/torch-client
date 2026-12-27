@@ -53,6 +53,15 @@ fn holding(tags: &Tags, id: i32) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn block_in(tag: &Identifier, kind: BlockKind) -> bool {
+    let name = tag.to_string();
+    let filed = filed().read().unwrap();
+    let found = filed
+        .blocks
+        .binary_search_by(|(held, _)| held.as_str().cmp(&name));
+    found.is_ok_and(|i| filed.blocks[i].1.contains(&(kind as i32)))
+}
+
 pub(crate) fn of_block(kind: BlockKind) -> Vec<String> {
     holding(&filed().read().unwrap().blocks, kind as i32)
 }

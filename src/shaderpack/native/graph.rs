@@ -129,10 +129,7 @@ pub(crate) fn plan(layout: Layout<'_>, values: &Values, reads: &Reads) -> (Plan,
     );
     steps.extend(passes_at(Anchor::Composite));
     steps.extend(passes_at(Anchor::Final));
-    let screen_writer = layout
-        .passes
-        .iter()
-        .rposition(|p| p.anchor == Anchor::Final);
+    let screen_writer = manifest::screen_writer(layout.passes);
 
     let no_writes: &[Named] = &[];
     let mut written = vec![false; plan.targets.len()];

@@ -83,7 +83,7 @@ pub(crate) fn stack_percent(data: &azalea_inventory::ItemStackData) -> u8 {
     if group.is_none() && data.is_modded() {
         return 0;
     }
-    percent(group, data.kind.to_str().trim_start_matches("minecraft:"))
+    percent(group, crate::util::identifier::item_path(data.kind))
 }
 
 #[cfg(test)]

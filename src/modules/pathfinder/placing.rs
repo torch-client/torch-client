@@ -8,9 +8,10 @@ use azalea_core::direction::Direction;
 use azalea_inventory::ItemStack;
 use azalea_registry::builtin::ItemKind;
 
-use super::{BUSY, GOING, IDLE, Track, turn_ticks};
+use super::{BUSY, Track, turn_ticks};
 use crate::lang::Key;
 use crate::modules::auto_mine::shared::{REACH, gate};
+use crate::modules::hotbar::main_stacks;
 use crate::modules::list::{BitList, Built, Entry};
 use crate::modules::place::stock::{self, Held};
 use crate::modules::place::{self, Click, Fired, Want};
@@ -60,14 +61,11 @@ pub static THROWAWAY: BitList = BitList::new(
 
 pub fn throwaway(bot: &Client) -> Option<ItemKind> {
     let inv = bot.component::<Inventory>().ok()?;
-    let menu = &inv.inventory_menu;
     (0..THROWAWAY.count())
         .filter(|&i| THROWAWAY.enabled(i))
         .find_map(|i| {
             let label = THROWAWAY.label(i);
-            menu.player_slots_without_hotbar_range()
-                .chain(menu.hotbar_slots_range())
-                .filter_map(|s| menu.slot(s))
+            main_stacks(&inv.inventory_menu)
                 .filter(|s| s.is_present())
                 .map(|s| s.kind())
                 .find(|k| k.to_str().strip_prefix("minecraft:") == Some(label))
@@ -246,8 +244,7 @@ pub(super) fn point(bot: &Client, cell: BlockPos, eye: Option<[f64; 3]>) -> (Vec
 }
 
 pub fn place_tick(bot: &Client, shared: &SharedMutex) {
-    if !PLACING.load(Relaxed) || !GOING.load(Relaxed) || IDLE.load(Relaxed) || FAILED.load(Relaxed)
-    {
+    if !PLACING.load(Relaxed) || !super::driving() || FAILED.load(Relaxed) {
         return;
     }
     let want = match &place_at().ask {

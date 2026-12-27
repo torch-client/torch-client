@@ -21,6 +21,7 @@ use crate::client::chat_text;
 use crate::gui::tooltip::{format_modifier, translate};
 use crate::items::component;
 use crate::text::{Span, Style};
+use crate::util::identifier::item_path;
 
 const DARK_GREEN: u32 = crate::text::FORMAT_COLORS[2];
 const GRAY: u32 = crate::text::GRAY;
@@ -51,13 +52,8 @@ fn colored(text: String, color: u32) -> Line {
     vec![Span::colored(text, color)]
 }
 
-fn item_id(data: &ItemStackData) -> &'static str {
-    let id = data.kind.to_str();
-    id.strip_prefix("minecraft:").unwrap_or(id)
-}
-
 fn hover_text(data: &ItemStackData, out: &mut Vec<Line>) {
-    let id = item_id(data);
+    let id = item_path(data.kind);
     if let Some((applies_to, ingredients)) = smithing_template_keys(id) {
         smithing_template_lines(applies_to, ingredients, out);
     } else if id == "disc_fragment_5" {
@@ -189,7 +185,7 @@ fn jukebox_line(data: &ItemStackData, ctx: &Ctx, out: &mut Vec<Line>) {
                 .and_then(|r| registry_description(r, "jukebox_song", song.protocol_id())),
         }
     } else {
-        let id = item_id(data);
+        let id = item_path(data.kind);
         DISC_SONGS
             .iter()
             .find(|(item, _)| *item == id)

@@ -75,35 +75,24 @@ fn build_swap_weapons() -> Built {
     build(true)
 }
 
-pub static WEAPONS: BitList = BitList::new(
-    "kill_aura_weapons",
-    Key::of("lists.weapons.title"),
-    168.0,
-    &GROUPS,
-    false,
-    &[Preset::Defaults, Preset::Clear],
-    build_weapons,
-);
+const fn weapon_list(key: &'static str, build: fn() -> Built) -> BitList {
+    let title = Key::of("lists.weapons.title");
+    BitList::new(
+        key,
+        title,
+        168.0,
+        &GROUPS,
+        false,
+        &[Preset::Defaults, Preset::Clear],
+        build,
+    )
+}
 
-pub static SWAP_WEAPONS: BitList = BitList::new(
-    "attribute_swap_weapons",
-    Key::of("lists.weapons.title"),
-    168.0,
-    &GROUPS,
-    false,
-    &[Preset::Defaults, Preset::Clear],
-    build_swap_weapons,
-);
+pub static WEAPONS: BitList = weapon_list("kill_aura_weapons", build_weapons);
 
-pub static HITBOX_WEAPONS: BitList = BitList::new(
-    "hitbox_weapons",
-    Key::of("lists.weapons.title"),
-    168.0,
-    &GROUPS,
-    false,
-    &[Preset::Defaults, Preset::Clear],
-    build_swap_weapons,
-);
+pub static SWAP_WEAPONS: BitList = weapon_list("attribute_swap_weapons", build_swap_weapons);
+
+pub static HITBOX_WEAPONS: BitList = weapon_list("hitbox_weapons", build_swap_weapons);
 
 pub(crate) fn weapon_of(item: &str) -> Option<Weapon> {
     Some(match item {

@@ -39,6 +39,7 @@ static LAST_KEY: AtomicU64 = AtomicU64::new(u64::MAX);
 static SINCE: AtomicU32 = AtomicU32::new(u32::MAX);
 static LAST_LEN: AtomicUsize = AtomicUsize::new(0);
 static DIRTY: AtomicBool = AtomicBool::new(false);
+static SWEPT: parking_lot::Mutex<Option<(ChunkPos, i32)>> = parking_lot::Mutex::new(None);
 
 struct Esp {
     edge: Edge,
@@ -99,6 +100,19 @@ static ESPS: [Esp; COUNT] = [
 #[inline]
 pub fn mark_dirty() {
     DIRTY.store(true, Relaxed);
+}
+
+pub fn column_changed(x: i32, z: i32) {
+    if !any_enabled() {
+        return;
+    }
+    let near = SWEPT.lock().is_some_and(|(at, r)| {
+        let (dx, dz) = (i64::from(x - at.x), i64::from(z - at.z));
+        dx * dx + dz * dz <= i64::from(r) * i64::from(r)
+    });
+    if near {
+        mark_dirty();
+    }
 }
 
 #[inline]
@@ -168,10 +182,11 @@ pub fn tick(bot: &azalea::Client, shared: &crate::session::SharedMutex) {
     SINCE.store(0, Relaxed);
     LAST_POS.store(pos, Relaxed);
     LAST_KEY.store(key, Relaxed);
+    let r = (table.max_range / 16) + 1;
+    *SWEPT.lock() = Some((centre_chunk, r));
     DIRTY.store(false, Relaxed);
 
     let Ok(world) = bot.world() else { return };
-    let r = (table.max_range / 16) + 1;
     let (handles, min_y) = handles(&world, centre_chunk, Some(r));
 
     let mut boxes = Vec::with_capacity(LAST_LEN.load(Relaxed).min(MAX_BOXES));
@@ -292,5 +307,6 @@ pub fn forget() {
     SINCE.store(u32::MAX, Relaxed);
     LAST_LEN.store(0, Relaxed);
     DIRTY.store(false, Relaxed);
+    *SWEPT.lock() = None;
     table::forget();
 }

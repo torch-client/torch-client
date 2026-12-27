@@ -6,7 +6,7 @@ use crate::gamepad::settings::{
 use crate::gui::op_blocks::on_off;
 use crate::gui::options::{
     BIG_W, COLUMN_STEP, COLUMN_W, GRID_LEFT_OFFSET, LAYOUT, ROW_H, ROW_INSET, draw_scrollbar,
-    draw_title, generic_value, masked_input, percent_value, row_visible, scroll_input,
+    draw_title, generic_value, percent_value, row_visible, scroll_masked,
 };
 use crate::gui::painter::Painter;
 use crate::gui::render::GuiInput;
@@ -114,23 +114,16 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
 
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let (list_x, list_y, list_w, list_h) = LAYOUT.content_rect(ctx.vw, ctx.vh);
-    scroll_input(
+    let list_input = scroll_masked(
         &mut state.gamepad_scroll,
         &mut state.gamepad_scroll_drag,
         ctx,
         left,
         BIG_W,
-        list_y,
-        list_h,
+        (list_x, list_y, list_w, list_h),
         CONTENT_H,
     );
     let top = (list_y - state.gamepad_scroll).floor();
-
-    let list_input = masked_input(
-        ctx,
-        (list_x, list_y, list_w, list_h),
-        state.gamepad_scroll_drag.is_some(),
-    );
     let list_ctx = &ctx.with_input(&list_input);
 
     let clip = p.push_clip(list_x, list_y, list_w, list_h);

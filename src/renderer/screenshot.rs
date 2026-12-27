@@ -75,12 +75,8 @@ fn announce(shared: &crate::session::SharedMutex, result: Result<String, String>
         .unwrap()
         .session
         .chat_incoming
-        .push(crate::session::ChatEntry {
-            spans: vec![crate::text::Span { text, style }],
-            events: None,
+        .push(crate::session::ChatEntry::client(
             tag,
-            original: None,
-            from: crate::session::ChatFrom::Client,
-            mention: false,
-        });
+            vec![crate::text::Span { text, style }],
+        ));
 }

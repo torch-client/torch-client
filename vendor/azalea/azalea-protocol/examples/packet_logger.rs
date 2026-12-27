@@ -415,12 +415,7 @@ enum Account {
 }
 impl Account {
     async fn microsoft(cache_key: &str) -> Result<Self, azalea_auth::AuthError> {
-        let minecraft_dir = minecraft_folder_path::minecraft_dir().unwrap_or_else(|| {
-            panic!(
-                "No {} environment variable found",
-                minecraft_folder_path::home_env_var()
-            )
-        });
+        let minecraft_dir = std::env::home_dir().expect("no home folder").join(".minecraft");
         let cache_file = minecraft_dir.join("azalea-auth.json");
 
         let auth_result = azalea_auth::auth(

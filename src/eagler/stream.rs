@@ -20,6 +20,7 @@ use tokio::{
 
 use super::socket::{Frame, Rx, Socket, Tx};
 use super::wisp;
+use crate::client::parked;
 use crate::platform::time::Instant;
 use crate::util::wire::{Reader, write_varint};
 use crate::{log_error, log_info, log_warn};
@@ -30,11 +31,11 @@ pub(super) fn prepare(socket: Socket, profile: GameProfile, eagler_version: u16)
     super::skins::begin(eagler_version, bridge.to_server.clone());
     #[cfg(not(eagler_skins))]
     let _ = eagler_version;
-    park(Connection::wrap_stream(bridge));
+    parked::park(Connection::wrap_stream(bridge));
 }
 
 pub(super) fn prepare_raw(socket: Socket, wisp: Option<wisp::Stream>) {
-    park(raw_connection(socket, wisp));
+    parked::park(raw_connection(socket, wisp));
 }
 
 pub(super) fn raw_connection(
@@ -94,14 +95,6 @@ fn spawn_bridge(
         game: true,
         closed: false,
     }
-}
-
-pub(super) fn discard() {
-    crate::client::parked::discard();
-}
-
-fn park(connection: transport::HandshakeConn) {
-    crate::client::parked::park(connection);
 }
 
 enum FromServer {

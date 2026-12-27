@@ -13,11 +13,12 @@ use azalea_core::position::{BlockPos, Vec3};
 use azalea_registry::builtin::{BlockKind, ItemKind};
 use azalea_world::World;
 
+use super::hands::{self, Owner};
 use super::hotbar::{Restore, held_or_first};
 use super::registry::{Id, safe_anchor as setting};
-use super::sent::{Look, distance, look_at, outline_trace, sent_view, view_vector};
-use super::turn::{Shape, SilentTurn};
-use super::{Edge, Phase, roll, store, turn};
+use super::sent::{Look, distance, outline_trace, sent_view, view_vector};
+use super::turn::SilentTurn;
+use super::{Edge, Phase, roll_range, store};
 use crate::play::interaction::{module_place, module_use_on};
 use crate::play::placement::{has_use_interaction, replaceable};
 use crate::session::{CameraAim, InteractionHand, SharedMutex};
@@ -39,7 +40,6 @@ struct Run {
     restore: Option<Restore>,
     fence: Vec<BlockPos>,
     charged: Vec<BlockPos>,
-    clock: i64,
 }
 
 impl Run {
@@ -53,7 +53,6 @@ impl Run {
         restore: None,
         fence: Vec::new(),
         charged: Vec::new(),
-        clock: 0,
     };
 }
 
@@ -96,6 +95,7 @@ pub fn use_gate(
     bot: &Client,
     use_held: bool,
     use_clicked: bool,
+    repeated: bool,
     hit: Option<&BlockHitResult>,
 ) -> (bool, bool) {
     if !enabled() || crate::play::interaction::is_using_item() {
@@ -105,7 +105,7 @@ pub fn use_gate(
     if run.pending.is_some() || run.job.is_some() || run.restore.is_some() {
         return (false, false);
     }
-    if use_clicked || !use_held {
+    if (use_clicked && !repeated) || !use_held {
         run.fence.clear();
         return (use_held, use_clicked);
     }
@@ -151,25 +151,15 @@ pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32,
         run.silent.drop_out();
         return None;
     }
-    let want = match run.aim {
-        Some(aim) => {
-            let Ok(eye) = bot.eye_position() else {
-                run.silent.drop_out();
-                return None;
-            };
-            Some(look_at([eye.x, eye.y, eye.z], aim))
-        }
-        None => None,
-    };
-    let rate = run.turn;
-    let next = run
-        .silent
-        .next(bot, Look { yaw, pitch }, want, rate, Shape::Eased)?;
-    Some((
-        next.yaw,
-        next.pitch,
-        turn::walk_keys(flags, yaw, next.yaw, s.flag(setting::MOVE_FIX)),
-    ))
+    let (aim, rate) = (run.aim, run.turn);
+    run.silent.toward(
+        bot,
+        Look { yaw, pitch },
+        flags,
+        aim,
+        rate,
+        s.flag(setting::MOVE_FIX),
+    )
 }
 
 pub fn tick(bot: &Client, shared: &SharedMutex) {
@@ -178,9 +168,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             shared.lock().unwrap().session.safe_anchor = None;
             return;
         }
@@ -189,16 +177,14 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
 
     let mut run = RUN.lock().unwrap();
-    run.clock += 1;
-    let now = run.clock;
+    let now = crate::client::tracking::client_ticks();
     if !run.charged.is_empty() {
         run.charged.retain(|&p| is_anchor(bot, p));
     }
     if let Some(pos) = run.pending.take()
         && is_anchor(bot, pos)
     {
-        let (lo, hi) = s.range(setting::TURN);
-        run.turn = roll(lo, hi);
+        run.turn = roll_range(s.range(setting::TURN));
         run.job = Some(Job {
             anchor: pos,
             stage: Stage::Charge,
@@ -208,7 +194,15 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
 
     let busy = match run.job {
-        Some(job) if now - job.started <= TIMEOUT => step(bot, shared, &mut run, job, now),
+        Some(job) if now - job.started <= TIMEOUT => {
+            hands::commit(Owner::SafeAnchor, now);
+            if hands::taken(Owner::SafeAnchor, now, hands::ANY) {
+                run.aim = None;
+                true
+            } else {
+                step(bot, shared, &mut run, job, now)
+            }
+        }
         _ => false,
     };
     if !busy {

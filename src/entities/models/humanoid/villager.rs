@@ -65,23 +65,18 @@ pub fn villager_mesh() -> MeshDef {
         [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
         PartPose::offset(-2.0, 12.0, 0.0),
     );
-    root.child(
+    root.part_mirror(
         "left_leg",
-        CubeList::new()
-            .tex_offs(0, 22)
-            .mirror()
-            .add_box(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0),
+        (0, 22),
+        [-2.0, 0.0, -2.0, 4.0, 12.0, 4.0],
+        Grow::NONE,
         PartPose::offset(2.0, 12.0, 0.0),
     );
     mesh
 }
 
 pub fn villager_layer() -> LayerDef {
-    LayerDef::create(
-        humanoid::scaling(villager_mesh(), VILLAGER_LIKE_SCALE),
-        64,
-        64,
-    )
+    LayerDef::create(villager_mesh().scaling(VILLAGER_LIKE_SCALE), 64, 64)
 }
 
 pub fn villager_no_hat_layer() -> LayerDef {
@@ -90,7 +85,7 @@ pub fn villager_no_hat_layer() -> LayerDef {
         mesh.root(),
         &["head", "head/hat", "head/hat/hat_rim", "head/nose"],
     );
-    LayerDef::create(humanoid::scaling(mesh, VILLAGER_LIKE_SCALE), 64, 64)
+    LayerDef::create(mesh.scaling(VILLAGER_LIKE_SCALE), 64, 64)
 }
 
 pub fn baby_villager_mesh() -> MeshDef {
@@ -180,8 +175,7 @@ pub fn baby_villager_no_hat_layer() -> LayerDef {
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
     let head = model.id("head");
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[head].look(st);
     if st.extras.unhappy_counter > 0 {
         parts[head].z_rot = 0.3 * (0.45 * st.age_ticks).sin();
         parts[head].x_rot = 0.4;
@@ -240,13 +234,11 @@ pub fn witch_layer() -> LayerDef {
         Grow::all(-0.25),
         PartPose::offset(0.0, -2.0, 0.0),
     );
-    LayerDef::create(humanoid::scaling(mesh, VILLAGER_LIKE_SCALE), 64, 128)
+    LayerDef::create(mesh.scaling(VILLAGER_LIKE_SCALE), 64, 128)
 }
 
 pub fn witch_setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[model.id("head")].look(st);
     let right_leg = model.id("right_leg");
     let left_leg = model.id("left_leg");
     parts[right_leg].x_rot = (st.walk_pos * 0.6662).cos() * 1.4 * st.walk_speed * 0.5;

@@ -1,17 +1,60 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+#[cfg(feature = "builtin_shaders")]
+use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use bevy::prelude::*;
 use parking_lot::Mutex;
 
 use crate::blocks::{self, Blocks};
 use crate::entities::BlockRef;
+use crate::entities::blockmodel::BlockMesh;
 use crate::gui::atlas::GuiAtlas;
 use crate::platform::time::Instant;
 use crate::renderer::AtlasTables;
 use crate::renderer::item_assets::{ItemArgs, ItemAssets, ItemParts};
 use crate::util::particle_assets::ParticleAtlasData;
+
+#[cfg(feature = "animated_textures")]
+static ANIMATED: std::sync::LazyLock<AtomicBool> =
+    std::sync::LazyLock::new(|| AtomicBool::new(crate::gui::saved_animated_textures()));
+
+fn with_frames() -> bool {
+    #[cfg(feature = "animated_textures")]
+    return ANIMATED.load(Ordering::Acquire);
+    #[cfg(not(feature = "animated_textures"))]
+    false
+}
+
+#[cfg(feature = "animated_textures")]
+fn follow_animated_textures(state: Res<crate::gui::GuiState>) {
+    let wanted = state.options.animated_textures;
+    if ANIMATED.load(Ordering::Relaxed) == wanted
+        || state.screen == crate::gui::Screen::VideoSettings
+    {
+        return;
+    }
+    ANIMATED.store(wanted, Ordering::Release);
+    request();
+}
+
+#[cfg(feature = "animated_textures")]
+fn animated_items_changed(state: Res<crate::gui::GuiState>) -> bool {
+    state.options.animated_items != crate::items::frames::animated()
+        && !BUILDING.load(Ordering::Acquire)
+        && !READY.load(Ordering::Acquire)
+}
+
+#[cfg(feature = "animated_textures")]
+fn follow_animated_items(
+    state: Res<crate::gui::GuiState>,
+    mut items: ResMut<ItemAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    items.set_animated(state.options.animated_items, &mut meshes, &mut images);
+}
 
 pub(crate) struct Atlases {
     block_image: Image,
@@ -33,7 +76,7 @@ pub(crate) fn build_atlases() -> Atlases {
         let textures_dir = crate::textures_dir().to_string_lossy().into_owned();
         let textures = crate::renderer::Textures::blocks(&textures_dir);
         let decoded = ms(t);
-        let atlas = crate::renderer::build_block_atlas(&textures, &textures_dir, true);
+        let atlas = crate::renderer::build_block_atlas(&textures, &textures_dir, with_frames());
         let blocks = Blocks::load(atlas.sprites);
         crate::log_debug!(
             "assets",
@@ -87,7 +130,7 @@ struct Prepared {
         crate::items::mesh::ItemMeshes,
         Vec<(ItemArgs, Option<ItemParts>)>,
     ),
-    block_meshes: Vec<(BlockRef, AssetId<Mesh>, Option<Mesh>)>,
+    block_meshes: Vec<(BlockRef, AssetId<Mesh>, Option<BlockMesh>)>,
     particles: Option<ParticleAtlasData>,
     ticket: Option<u64>,
     started: Instant,
@@ -140,7 +183,6 @@ fn reset_lazy_caches() {
     crate::util::particle_assets::reset();
     crate::entities::render::humanoid::armor::reset();
     crate::entities::reset_sheet_animations();
-    crate::gui::atlas::reset_sga();
 }
 
 type Decode = dyn Fn() -> Option<image::RgbaImage> + Send + Sync;
@@ -248,7 +290,7 @@ fn start(world: &mut World) {
             .map(|(id, decode)| (*id, decode.clone()))
             .collect();
     }
-    if let Some(mut items) = world.get_resource_mut::<ItemAssets>() {
+    if let Some(items) = world.get_resource::<ItemAssets>() {
         inputs.items = items.reload_args();
     }
     if let Some(mut entities) = world.get_resource_mut::<crate::entities::EntityAssets>() {
@@ -301,6 +343,7 @@ fn adopt(world: &mut World) {
         tables,
         gui,
     } = atlases;
+    let definitions = gui.item_definitions();
     tables.publish();
     blocks::install(registry);
 
@@ -324,19 +367,23 @@ fn adopt(world: &mut World) {
         world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             let (builder, rebuilt) = items;
             if let Some(mut items) = world.get_resource_mut::<ItemAssets>() {
-                items.adopt(builder, rebuilt, &mut meshes, &mut images);
+                items.adopt(builder, definitions, rebuilt, &mut meshes, &mut images);
             }
             if let Some(mut entities) = world.get_resource_mut::<crate::entities::EntityAssets>() {
                 for (block, id, mesh) in block_meshes {
                     match mesh {
-                        Some(mesh) => {
-                            let _ = meshes.insert(id, mesh);
+                        Some(built) => {
+                            entities.set_block_blend(&block, built.blend);
+                            let _ = meshes.insert(id, built.mesh);
                         }
                         None => entities.forget_block_mesh(&block),
                     }
                 }
             }
         });
+        if let Some(mut sheets) = world.get_resource_mut::<crate::entities::EntityImages>() {
+            sheets.forget_missing();
+        }
         if let (Some(built), Some(mut atlas)) = (
             particles,
             world.get_resource_mut::<crate::util::particles::ParticleAtlas>(),
@@ -358,6 +405,7 @@ fn adopt(world: &mut World) {
         overlay.forget_shown();
     }
     GENERATION.fetch_add(1, Ordering::Relaxed);
+    #[cfg(feature = "builtin_shaders")]
     TOUCH.store(2, Ordering::Relaxed);
     #[cfg(feature = "audio")]
     crate::audio::packs_changed();
@@ -405,20 +453,25 @@ fn finish_first_install(world: &mut World) {
 #[derive(Message)]
 pub(crate) struct AssetsReloaded;
 
+#[cfg(feature = "builtin_shaders")]
 static TOUCH: AtomicU8 = AtomicU8::new(0);
 
+#[cfg(feature = "builtin_shaders")]
 fn touch_due() -> bool {
     TOUCH.load(Ordering::Relaxed) == 1
 }
 
+#[cfg(feature = "builtin_shaders")]
 fn count_down_touch() {
     let _ = TOUCH.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
 }
 
+#[cfg(feature = "builtin_shaders")]
 fn touch<M: Asset>(mut materials: ResMut<Assets<M>>) {
     for _ in materials.iter_mut() {}
 }
 
+#[cfg(feature = "builtin_shaders")]
 pub(crate) fn touch_on_reload<M: Asset>(app: &mut App) {
     app.add_systems(Update, touch::<M>.run_if(touch_due));
 }
@@ -427,18 +480,25 @@ pub struct ReloadPlugin;
 
 impl Plugin for ReloadPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<AssetsReloaded>()
-            .add_systems(
-                Update,
-                (
-                    start.run_if(|| REQUESTED.load(Ordering::Relaxed)),
-                    adopt
-                        .run_if(|| READY.load(Ordering::Relaxed))
-                        .before(crate::gui::render::draw_gui),
-                ),
-            )
-            .add_systems(Last, count_down_touch);
-        touch_on_reload::<StandardMaterial>(app);
+        app.add_message::<AssetsReloaded>().add_systems(
+            Update,
+            (
+                start.run_if(|| REQUESTED.load(Ordering::Relaxed)),
+                adopt
+                    .run_if(|| READY.load(Ordering::Relaxed))
+                    .before(crate::gui::render::draw_gui),
+            ),
+        );
+        #[cfg(feature = "builtin_shaders")]
+        app.add_systems(Last, count_down_touch);
+        #[cfg(feature = "animated_textures")]
+        app.add_systems(
+            Update,
+            (
+                follow_animated_textures,
+                follow_animated_items.run_if(animated_items_changed),
+            ),
+        );
         #[cfg(resource_packs)]
         app.add_systems(Update, super::input::reload_resource_packs);
     }

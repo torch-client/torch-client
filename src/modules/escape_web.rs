@@ -14,6 +14,7 @@ use bevy::input::mouse::MouseButton;
 
 use super::auto_web::{corners, is_web};
 use super::feedback::Feedback;
+use super::hands::{self, Owner};
 use super::hotbar::{Restore, held_or_first};
 use super::outline::Box3;
 use super::place::{Fired, Want, bucket};
@@ -21,7 +22,7 @@ use super::registry::{Id, escape_web as setting, options};
 use super::scaffold::aim::WorldCells;
 use super::sent::Look;
 use super::throws::{self, Aimer, Armed};
-use super::turn::walk_keys;
+use super::turn::{put_look, walk_keys};
 use super::{Edge, Phase, Store, delay_ticks, store};
 use crate::gui::keybinds::Bound;
 use crate::play::interaction::is_using_item;
@@ -131,9 +132,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             BUSY.store(false, Relaxed);
             LOOK_OUT.store(false, Relaxed);
             shared.lock().unwrap().session.escape_web = None;
@@ -159,10 +158,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     let camera = throws::camera_look(shared);
     if pressed
         && run.job.is_none()
-        && !super::auto_wind_charge::busy()
-        && !super::pearl_catch::busy()
-        && !super::elytra_swap::busy()
-        && !super::auto_mace::swinging()
+        && !hands::taken(Owner::EscapeWeb, now, hands::ANY)
         && wanted(bot, shared, s, run, now)
     {
         run.aimer.start(s.range(setting::TURN));
@@ -189,15 +185,13 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     if run.job.is_none() && now >= run.back_at && !is_using_item() {
         Restore::release(&mut run.restore, bot, now, s.flag(setting::SWAP_BACK));
     }
-    BUSY.store(run.job.is_some() || run.restore.is_some(), Relaxed);
+    let busy = run.job.is_some() || run.restore.is_some();
+    throws::hold_hand(&BUSY, Owner::EscapeWeb, busy, now);
 
     let aim = run
         .aimer
         .camera_to(bot, camera, s.choice(setting::ROTATE), run.want, now);
-    if aim.is_some() || LOOK_OUT.load(Relaxed) {
-        LOOK_OUT.store(aim.is_some(), Relaxed);
-        shared.lock().unwrap().session.escape_web = aim;
-    }
+    put_look(shared, &LOOK_OUT, aim, |s| &mut s.escape_web);
 }
 
 fn wanted(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -> bool {

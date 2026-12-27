@@ -3,7 +3,7 @@ use azalea::physics::collision::{BlockWithShape, sturdy::is_face_sturdy};
 use azalea_core::{direction::Direction, position::BlockPos};
 use azalea_registry::builtin::BlockKind;
 
-use super::{PlaceContext, accepts, replaceable};
+use super::{PlaceContext, accepts, bool_str, replaceable};
 use crate::blocks::facing::{
     clockwise, counter_clockwise, from_name as direction_from_name, name as direction_name,
 };
@@ -19,7 +19,7 @@ pub(super) fn door_placement(block: BlockKind, ctx: &PlaceContext) -> Option<Blo
     }
     let powered =
         has_neighbor_signal(ctx.pos, ctx.block_at) || has_neighbor_signal(above, ctx.block_at);
-    let powered = if powered { "true" } else { "false" };
+    let powered = bool_str(powered);
     let mut placed = Box::<dyn BlockTrait>::from(BlockState::from(block));
     let _ = placed.set_property("facing", direction_name(ctx.horizontal()));
     let _ = placed.set_property("hinge", hinge(ctx));

@@ -118,15 +118,16 @@ pub fn draw(
     }
 
     let confirm_active = filled(snap, 0) && ui.beacon.primary.is_some();
-    if action_button(
+    if screen_button(
         p,
         ctx,
         &mut tip,
         left + 164.0,
         top + 107.0,
         confirm_active,
+        false,
         "container/beacon/confirm",
-        tooltip::label!("gui.done"),
+        || tooltip::label!("gui.done").to_string(),
     ) {
         out.push(InvAction::SetBeacon {
             primary: to_effect_option(ui.beacon.primary),
@@ -134,15 +135,16 @@ pub fn draw(
         });
         out.push(InvAction::Close);
     }
-    if action_button(
+    if screen_button(
         p,
         ctx,
         &mut tip,
         left + 190.0,
         top + 107.0,
         true,
+        false,
         "container/beacon/cancel",
-        tooltip::label!("gui.cancel"),
+        || tooltip::label!("gui.cancel").to_string(),
     ) {
         out.push(InvAction::Close);
     }
@@ -175,37 +177,32 @@ fn power_button(
     effect_name: &str,
     is_upgrade: bool,
 ) -> bool {
-    let (hovered, clicked) = button(ctx, x, y, 22.0, 22.0);
-    p.sprite(button_sprite(active, selected, hovered), x, y, 22.0, 22.0);
-    p.sprite(icon, x + 2.0, y + 2.0, 18.0, 18.0);
-
-    if hovered {
+    screen_button(p, ctx, tip, x, y, active, selected, icon, || {
         let mut name = mob_effects::display_name(effect_name, 0);
         if is_upgrade {
             name.push_str(" II");
         }
-        *tip = Some(name);
-    }
-
-    active && clicked
+        name
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn action_button(
+fn screen_button(
     p: &mut Painter,
     ctx: &ScreenCtx,
     tip: &mut Option<String>,
     x: f32,
     y: f32,
     active: bool,
+    selected: bool,
     icon: &str,
-    label: &str,
+    label: impl FnOnce() -> String,
 ) -> bool {
     let (hovered, clicked) = button(ctx, x, y, 22.0, 22.0);
-    p.sprite(button_sprite(active, false, hovered), x, y, 22.0, 22.0);
+    p.sprite(button_sprite(active, selected, hovered), x, y, 22.0, 22.0);
     p.sprite(icon, x + 2.0, y + 2.0, 18.0, 18.0);
     if hovered {
-        *tip = Some(label.to_string());
+        *tip = Some(label());
     }
     active && clicked
 }

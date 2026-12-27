@@ -43,8 +43,8 @@ pub use author::{
 };
 pub use chunk::{arrived as chunk_arrived, changed as block_changed};
 pub use game::{
-    CAMERA as CANVAS_CAMERA, Camera, FileAsk, OverPrompt, UiButton, UiForm, UiList, draw_canvas,
-    draw_canvas_overlay, draw_hud, draw_panel,
+    CAMERA as CANVAS_CAMERA, Camera, DragPart, FileAsk, OverPrompt, UiButton, UiForm, UiList,
+    draw_canvas, draw_canvas_overlay, draw_hud, draw_panel,
 };
 pub use install::uninstall;
 pub use install::{
@@ -52,7 +52,9 @@ pub use install::{
     note as install_note, set_note as set_install_note,
 };
 pub use perm::notice as permission_notice;
-pub use touch::{TOUCH_SIZE, TouchButton, is_touch_slot, touch_buttons, touch_press};
+pub use touch::is_touch_slot;
+#[cfg(feature = "mobile_ui")]
+pub use touch::{TOUCH_SIZE, touch_buttons, touch_press};
 
 pub const EXPLORE_URL: &str = "https://torchclient.com/mods";
 
@@ -222,8 +224,7 @@ pub fn set_mod_enabled(id: String, on: bool) {
             store_disabled(&ids);
             crate::log_debug!("mods", "{} {id}", if on { "enabled" } else { "disabled" });
         }
-        let world = in_world();
-        load(world, world);
+        load_again();
     });
 }
 
@@ -299,10 +300,12 @@ fn on_worker(f: impl FnOnce() + Send + 'static) {
 }
 
 pub fn reload() {
-    on_worker(|| {
-        let world = in_world();
-        load(world, world);
-    });
+    on_worker(load_again);
+}
+
+fn load_again() {
+    let world = in_world();
+    load(world, world);
 }
 
 pub fn reset(id: String) {
@@ -340,22 +343,8 @@ pub fn leave() {
         }
     }
     api::drop_sends();
+    drop_held();
     game::clear();
-    game::QUERIES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
-    game::CLAIMS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
-    render::clear();
-    ghost::clear();
-    build::clear();
-    image::clear();
-    web::clear();
-    chunk::clear();
-    nbt::forget();
     game::TYPED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -366,11 +355,29 @@ pub fn leave() {
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
     WANTS.fetch_and(!COMMAND, Relaxed);
+}
+
+fn drop_held() {
+    nbt::forget();
+    profile::forget_requests();
     game::clear_hud();
     game::clear_ui();
     game::MOVES.store(0, Relaxed);
     game::RELEASES.store(0, Relaxed);
-    profile::forget_requests();
+    game::CLAIMS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    game::QUERIES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    render::clear();
+    ghost::clear();
+    build::clear();
+    image::clear();
+    web::clear();
+    chunk::clear();
 }
 
 pub fn with_mods<R>(f: impl FnOnce(&[ModInfo]) -> R) -> R {
@@ -401,28 +408,9 @@ fn load(in_world: bool, chat: bool) {
     WANTS.fetch_and(OUTBOX | QUEUED | COMMAND, Relaxed);
     game::LISTEN.store(0, Relaxed);
     packets::store_mask(packets::PacketSet::default());
-    game::clear_hud();
-    game::MOVES.store(0, Relaxed);
-    game::RELEASES.store(0, Relaxed);
+    drop_held();
     game::drop_owned();
-    game::clear_ui();
-    game::CLAIMS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
-    game::QUERIES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
-    profile::forget_requests();
     fs::forget();
-    nbt::forget();
-    render::clear();
-    ghost::clear();
-    build::clear();
-    image::clear();
-    web::clear();
-    chunk::clear();
 
     registry::install(loaded.extras);
     let clashes = super::commands::install_scripts(loaded.commands);
@@ -462,18 +450,29 @@ pub(super) fn note_setting() {
     WANTS.fetch_or(SETTINGS, Relaxed);
 }
 
-pub(super) fn save_state(s: &Store) {
-    match runtime_briefly() {
-        Some(rt) => {
-            if let Some(rt) = rt.as_ref() {
-                state::save(s, &rt.mods);
-            }
-        }
-        None => crate::log_warn!(
+pub(super) fn save_state(s: &Store) -> bool {
+    let Some(rt) = runtime_briefly() else {
+        crate::log_warn!(
             "mods",
             "a mod is still running on the bot thread; mod-data was not saved this time"
-        ),
+        );
+        return false;
+    };
+    if let Some(rt) = rt.as_ref() {
+        state::save(s, &rt.mods);
     }
+    true
+}
+
+pub(super) fn switch_state(s: &Store, switch: impl FnOnce()) -> bool {
+    let Some(rt) = runtime_briefly() else {
+        return false;
+    };
+    let mods = rt.as_ref().map_or(&[][..], |rt| &rt.mods);
+    state::save(s, mods);
+    switch();
+    state::apply(s, mods);
+    true
 }
 
 fn runtime_briefly() -> Option<std::sync::MutexGuard<'static, Option<run::Runtime>>> {
@@ -566,6 +565,16 @@ pub fn tick(bot: &Client, shared: &SharedMutex) -> Option<(f32, f32)> {
     } else {
         Vec::new()
     };
+    let mut sign = wants_signs()
+        .then(|| {
+            shared
+                .lock()
+                .unwrap()
+                .session
+                .sign_editor_open
+                .take_if(|r| !r.offered)
+        })
+        .flatten();
     if let Some(rt) = RUNTIME
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -575,8 +584,22 @@ pub fn tick(bot: &Client, shared: &SharedMutex) -> Option<(f32, f32)> {
             rt.leave();
         }
         rt.tick(&world, snap, commands, bot);
+        if sign.as_ref().is_some_and(|r| rt.sign_open(r, bot)) {
+            sign = None;
+        }
+    }
+    if let Some(mut r) = sign {
+        r.offered = true;
+        let mut s = shared.lock().unwrap();
+        if !super::auto_sign::answer(&mut s.session, &r) {
+            s.session.sign_editor_open.get_or_insert(r);
+        }
     }
     flush(bot, shared)
+}
+
+pub fn wants_signs() -> bool {
+    game::listens(api::SIGNOPEN)
 }
 
 pub fn command_typed(name: String, raw: String) {
@@ -859,6 +882,16 @@ pub fn ui_canvas_click(serial: u64, button: UiButton, sx: f32, sy: f32) {
     });
 }
 
+pub fn ui_canvas_drag(list: &UiList, part: DragPart) {
+    if !game::listens(api::UIDRAG) {
+        return;
+    }
+    let up = ui().is_some_and(|now| now.same_canvas(list));
+    if up {
+        game::push_drag(list.owner, part);
+    }
+}
+
 pub fn setting_button(ix: registry::ModuleIx, key: &'static str) {
     let Some(owner) = (ix.0 as usize).checked_sub(registry::COUNT) else {
         return;
@@ -995,19 +1028,16 @@ fn flush(bot: &Client, shared: &SharedMutex) -> Option<(f32, f32)> {
     for line in &prints {
         super::chat_math::show_local(&mut s.session, line);
     }
-    s.session.attack_clicked |= act.attack;
+    s.session.script_attack |= act.attack;
     s.session.use_clicked |= act.use_item;
+    s.session.use_pressed |= act.use_item;
     s.respawn_requested |= act.respawn;
     if let Some(slot) = act.select {
         s.session.hotbar_target = Some(slot);
     }
     if let Some((yaw, pitch)) = act.look {
         let (yaw, pitch) = crate::modules::sent::Look { yaw, pitch }.camera();
-        s.pending_look = Some(crate::session::PendingLook {
-            yaw,
-            pitch,
-            glide: true,
-        });
+        s.pending_look = Some(crate::session::PendingLook::module(yaw, pitch));
     }
     act.look
 }

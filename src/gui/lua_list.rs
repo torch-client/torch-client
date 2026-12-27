@@ -6,7 +6,7 @@ use crate::gui::clickgui::{Look, Pane};
 use crate::gui::painter::{CORNERS_TOP, Painter};
 use crate::gui::widgets::TextBox;
 use crate::gui::{GuiState, Screen, ScreenCtx, options};
-use crate::modules::script::{self, FileAsk, OverPrompt, UiButton, UiForm, UiList};
+use crate::modules::script::{self, DragPart, FileAsk, OverPrompt, UiButton, UiForm, UiList};
 use crate::platform::packfs::{self, Kind};
 
 const PANEL_MAX_W: f32 = 260.0;
@@ -39,6 +39,7 @@ pub struct LuaListState {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     path_open: bool,
     canvas_press: Option<CanvasPress>,
+    canvas_middle: Option<CanvasPress>,
     #[cfg(feature = "mobile_ui")]
     touches: Vec<bevy::math::Vec2>,
     #[cfg(feature = "mobile_ui")]
@@ -99,9 +100,14 @@ impl LuaListState {
         self.touches.extend(touches);
     }
 
+    fn drop_presses(&mut self) {
+        self.canvas_press = None;
+        self.canvas_middle = None;
+    }
+
     pub fn close(&mut self) {
         self.drag = None;
-        self.canvas_press = None;
+        self.drop_presses();
         #[cfg(feature = "mobile_ui")]
         {
             self.pinch = None;
@@ -158,11 +164,15 @@ pub fn poll(state: &mut GuiState) {
         match want {
             None => {
                 st.list = None;
+                st.drop_presses();
                 if state.nav.is_none() {
                     state.nav = Some(Screen::None);
                 }
             }
             Some(list) if st.list.as_ref().is_none_or(|l| l.serial != list.serial) => {
+                if !st.list.as_ref().is_some_and(|old| list.same_canvas(old)) {
+                    st.drop_presses();
+                }
                 st.list = Some(list);
             }
             Some(_) => {}
@@ -190,6 +200,24 @@ fn over_click_gui(state: &GuiState) -> bool {
     }
 }
 
+fn draw_card(p: &mut Painter, ctx: &ScreenCtx, look: Look, title: &str, h: f32) -> (f32, f32, f32) {
+    let w = PANEL_MAX_W.min(ctx.vw - 2.0 * MARGIN).floor();
+    let x = ((ctx.vw - w) / 2.0).floor();
+    let y = ((ctx.vh - h) / 2.0).floor();
+    p.rounded_rect(x, y, w, h, look.radius, look.panel());
+    p.rounded_rect_corners(x, y, w, HEAD_H, look.radius, CORNERS_TOP, look.header());
+    p.fill(x, y + HEAD_H - 1.0, w, 1.0, look.accent());
+    let title = p.fit(title, w - 2.0 * PAD);
+    p.text_centered(
+        &title,
+        x + w / 2.0,
+        y + ((HEAD_H - GLYPH_H) / 2.0).floor(),
+        look.text_title(),
+        look.shadow,
+    );
+    (x, y, w)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_prompt(
     p: &mut Painter,
@@ -208,28 +236,12 @@ fn draw_prompt(
         st.field.focus();
         st.field_for = serial;
     }
-    let panel_w = PANEL_MAX_W.min(ctx.vw - 2.0 * MARGIN).floor();
-    let panel_h = HEAD_H + 3.0 * PAD + FIELD_H + ROW_H + 2.0;
-    let x = ((ctx.vw - panel_w) / 2.0).floor();
-    let y = ((ctx.vh - panel_h) / 2.0).floor();
-    p.rounded_rect(x, y, panel_w, panel_h, look.radius, look.panel());
-    p.rounded_rect_corners(
-        x,
-        y,
-        panel_w,
-        HEAD_H,
-        look.radius,
-        CORNERS_TOP,
-        look.header(),
-    );
-    p.fill(x, y + HEAD_H - 1.0, panel_w, 1.0, look.accent());
-    let title = p.fit(title, panel_w - 2.0 * PAD);
-    p.text_centered(
-        &title,
-        x + panel_w / 2.0,
-        y + ((HEAD_H - GLYPH_H) / 2.0).floor(),
-        look.text_title(),
-        look.shadow,
+    let (x, y, panel_w) = draw_card(
+        p,
+        ctx,
+        look,
+        title,
+        HEAD_H + 3.0 * PAD + FIELD_H + ROW_H + 2.0,
     );
 
     let fy = y + HEAD_H + PAD;
@@ -384,29 +396,8 @@ fn draw_file(
             ),
         },
     ];
-    let panel_w = PANEL_MAX_W.min(ctx.vw - 2.0 * MARGIN).floor();
     let panel_h = HEAD_H + 3.0 * PAD + lines.len() as f32 * ROW_H + ROW_H + 2.0;
-    let x = ((ctx.vw - panel_w) / 2.0).floor();
-    let y = ((ctx.vh - panel_h) / 2.0).floor();
-    p.rounded_rect(x, y, panel_w, panel_h, look.radius, look.panel());
-    p.rounded_rect_corners(
-        x,
-        y,
-        panel_w,
-        HEAD_H,
-        look.radius,
-        CORNERS_TOP,
-        look.header(),
-    );
-    p.fill(x, y + HEAD_H - 1.0, panel_w, 1.0, look.accent());
-    let title = p.fit(&list.title, panel_w - 2.0 * PAD);
-    p.text_centered(
-        &title,
-        x + panel_w / 2.0,
-        y + ((HEAD_H - GLYPH_H) / 2.0).floor(),
-        look.text_title(),
-        look.shadow,
-    );
+    let (x, y, panel_w) = draw_card(p, ctx, look, &list.title, panel_h);
 
     let mut ly = y + HEAD_H + PAD;
     for (text, rgb) in &lines {
@@ -490,6 +481,38 @@ pub struct CanvasPress {
     #[cfg_attr(not(feature = "mobile_ui"), allow(dead_code))]
     since: f32,
     held: bool,
+    does: Does,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Does {
+    Pan,
+    Draw,
+    Drawing,
+    Nothing,
+}
+
+impl CanvasPress {
+    fn new(at: bevy::math::Vec2, since: f32, does: Does) -> CanvasPress {
+        CanvasPress {
+            start: at,
+            last: at,
+            drag: false,
+            since,
+            held: false,
+            does,
+        }
+    }
+}
+
+fn pan(cam: &mut script::Camera, from: bevy::math::Vec2, to: bevy::math::Vec2) {
+    cam.x -= f64::from(to.x - from.x) / cam.scale;
+    cam.y -= f64::from(to.y - from.y) / cam.scale;
+}
+
+fn drag_point(cam: &script::Camera, at: bevy::math::Vec2) -> [f64; 4] {
+    let [x, y] = cam.canvas_at(at.x, at.y);
+    [x, y, f64::from(at.x), f64::from(at.y)]
 }
 
 fn draw_canvas(
@@ -502,8 +525,10 @@ fn draw_canvas(
 ) {
     let input = ctx.input;
     let mut clicks: Vec<(UiButton, bevy::math::Vec2)> = Vec::new();
+    let mut part = DragPart::default();
     if over.is_some() {
-        st.canvas_press = None;
+        part.last = st.canvas_press.is_some_and(|p| p.does == Does::Drawing);
+        st.drop_presses();
     }
     #[cfg(feature = "mobile_ui")]
     let pinching = over.is_none() && st.touches.len() >= 2;
@@ -537,21 +562,30 @@ fn draw_canvas(
         }
         if let Some(m) = ctx.mouse().filter(|_| over.is_none()) {
             if input.left_click {
-                st.canvas_press = Some(CanvasPress {
-                    start: m,
-                    last: m,
-                    drag: false,
-                    since: input.time,
-                    held: false,
-                });
+                let does = if cam.draw { Does::Draw } else { Does::Pan };
+                st.canvas_press = Some(CanvasPress::new(m, input.time, does));
             }
             if let Some(press) = &mut st.canvas_press
                 && input.left_down
             {
                 press.drag |= pinching || press.start.distance(m) > DRAG_SLOP;
+                if press.does != Does::Pan && (pinching || press.held) {
+                    part.last = press.does == Does::Drawing;
+                    part.cancelled = part.last;
+                    press.does = Does::Nothing;
+                }
                 if press.drag && !pinching {
-                    cam.x -= f64::from(m.x - press.last.x) / cam.scale;
-                    cam.y -= f64::from(m.y - press.last.y) / cam.scale;
+                    match press.does {
+                        Does::Pan => pan(&mut cam, press.last, m),
+                        Does::Draw => {
+                            part.first = true;
+                            part.points
+                                .extend([drag_point(&cam, press.start), drag_point(&cam, m)]);
+                            press.does = Does::Drawing;
+                        }
+                        Does::Drawing if m != press.last => part.points.push(drag_point(&cam, m)),
+                        Does::Drawing | Does::Nothing => {}
+                    }
                 }
                 press.last = m;
                 #[cfg(feature = "mobile_ui")]
@@ -567,7 +601,20 @@ fn draw_canvas(
                 clicks.push((UiButton::Right, m));
             }
             if input.middle_click {
-                clicks.push((UiButton::Middle, m));
+                if cam.draw {
+                    st.canvas_middle = Some(CanvasPress::new(m, input.time, Does::Pan));
+                } else {
+                    clicks.push((UiButton::Middle, m));
+                }
+            }
+            if let Some(press) = &mut st.canvas_middle
+                && input.middle_down
+            {
+                press.drag |= press.start.distance(m) > DRAG_SLOP;
+                if press.drag {
+                    pan(&mut cam, press.last, m);
+                }
+                press.last = m;
             }
             if input.scroll != 0.0 {
                 let before = cam.canvas_at(m.x, m.y);
@@ -580,15 +627,28 @@ fn draw_canvas(
             }
         }
         if input.left_release || !input.left_down {
-            if let Some(press) = st.canvas_press.take()
-                && !press.drag
-                && !press.held
-            {
-                clicks.push((UiButton::Left, press.start));
+            if let Some(press) = st.canvas_press.take() {
+                if press.does == Does::Drawing {
+                    part.last = true;
+                    if let Some(m) = ctx.mouse().filter(|&m| m != press.last) {
+                        part.points.push(drag_point(&cam, m));
+                    }
+                } else if !press.drag && !press.held {
+                    clicks.push((UiButton::Left, press.start));
+                }
             }
+        }
+        if !input.middle_down
+            && let Some(press) = st.canvas_middle.take()
+            && !press.drag
+        {
+            clicks.push((UiButton::Middle, press.start));
         }
         *cam
     };
+    if part != DragPart::default() {
+        script::ui_canvas_drag(list, part);
+    }
     for (button, at) in clicks {
         script::ui_canvas_click(list.serial, button, at.x, at.y);
     }
@@ -671,32 +731,10 @@ pub fn draw(p: &mut Painter, st: &mut LuaListState, look: Look, ctx: &ScreenCtx)
     let content_h = rows as f32 * row_h;
     let foot_h = if list.footer.is_empty() { 0.0 } else { FOOT_H };
 
-    let panel_w = PANEL_MAX_W.min(ctx.vw - 2.0 * MARGIN).floor();
     let room = (ctx.vh - 2.0 * MARGIN - HEAD_H - foot_h - 2.0 * PAD).max(row_h);
     let list_h = content_h.min(room).max(row_h);
     let panel_h = HEAD_H + 2.0 * PAD + list_h + foot_h;
-    let x = ((ctx.vw - panel_w) / 2.0).floor();
-    let y = ((ctx.vh - panel_h) / 2.0).floor();
-
-    p.rounded_rect(x, y, panel_w, panel_h, look.radius, look.panel());
-    p.rounded_rect_corners(
-        x,
-        y,
-        panel_w,
-        HEAD_H,
-        look.radius,
-        CORNERS_TOP,
-        look.header(),
-    );
-    p.fill(x, y + HEAD_H - 1.0, panel_w, 1.0, look.accent());
-    let title = p.fit(&list.title, panel_w - 2.0 * PAD);
-    p.text_centered(
-        &title,
-        x + panel_w / 2.0,
-        y + ((HEAD_H - GLYPH_H) / 2.0).floor(),
-        look.text_title(),
-        look.shadow,
-    );
+    let (x, y, panel_w) = draw_card(p, ctx, look, &list.title, panel_h);
 
     let overflow = content_h > list_h;
     let list_x = x + PAD;

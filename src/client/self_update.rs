@@ -183,6 +183,8 @@ fn install() -> Result<bool, String> {
     let exe = swap(&executable)?;
     crate::log_info!("update", "installed {} at {}", asset.tag, exe.display());
 
+    #[cfg(feature = "click_gui")]
+    crate::platform::storage::profile::release();
     std::process::Command::new(&exe)
         .args(std::env::args_os().skip(1))
         .spawn()

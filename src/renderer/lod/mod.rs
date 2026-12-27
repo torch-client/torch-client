@@ -1,40 +1,63 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use bevy::asset::{Asset, RenderAssetUsages, embedded_asset};
+use bevy::asset::{RenderAssetUsages, embedded_asset};
+use bevy::camera::primitives::Aabb;
 use bevy::mesh::{
-    Indices, Mesh, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology,
-    VertexAttributeValues, VertexFormat,
+    Indices, Mesh, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues, VertexFormat,
 };
-use bevy::pbr::{Material, MaterialPipeline, MaterialPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-    TextureDimension, TextureFormat,
-};
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-use crate::client::world_seed;
+use crate::client::lod_cache;
 use crate::platform::time::Instant;
 use crate::renderer::dimension::{self, Dimension};
+use crate::renderer::scene_layer::{LayerKind, SceneLayer};
 use crate::renderer::systems::{ChunkIndex, Shared};
 use crate::renderer::{FrameView, FrameViewSystems, RenderOrigin};
-use crate::singleplayer::locate::{self, Surface};
 
+#[cfg(seed_lod)]
+mod seed;
+#[cfg(not(seed_lod))]
+mod seed {
+    use super::tile::{Cell, TilePos};
+
+    #[derive(Default)]
+    pub struct Seed;
+
+    impl Seed {
+        pub fn poll(&mut self, _wanted: bool, _shared: &super::Shared) -> bool {
+            false
+        }
+
+        pub fn active(&self) -> bool {
+            false
+        }
+
+        pub fn queue(&mut self, _tiles: Vec<TilePos>) {}
+
+        pub fn step(&mut self) -> Option<(TilePos, Vec<Cell>)> {
+            None
+        }
+    }
+}
 mod tile;
 
-use tile::{Geometry, Looks, TilePos};
+#[cfg(seed_lod)]
+pub use seed::seed_changed;
+use tile::{Cell, Geometry, Ground, TilePos};
 
-const ATTRIBUTE_COLOR: MeshVertexAttribute =
+pub(super) const ATTRIBUTE_COLOR: MeshVertexAttribute =
     MeshVertexAttribute::new("Lod_Color", 920, VertexFormat::Unorm8x4);
-const ATTRIBUTE_FACE: MeshVertexAttribute =
+pub(super) const ATTRIBUTE_FACE: MeshVertexAttribute =
     MeshVertexAttribute::new("Lod_Face", 921, VertexFormat::Uint32);
 
 const POLL: Duration = Duration::from_millis(250);
 
-const IN_FLIGHT: usize = 8;
+const REMESH: Duration = Duration::from_millis(500);
+
+const LOOKED_AT: usize = 8;
 
 const MASK: i32 = 256;
 const RECENTRE: i32 = 32;
@@ -45,169 +68,44 @@ pub fn chunks() -> u32 {
     CHUNKS.load(Relaxed)
 }
 
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
-struct LodParams {
-    first: Vec4,
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-struct LodMaterial {
-    #[uniform(0)]
-    params: LodParams,
-    #[texture(1)]
-    #[sampler(2)]
-    lightmap: Handle<Image>,
-    #[texture(3)]
-    drawn: Handle<Image>,
-}
-
-impl Material for LodMaterial {
-    crate::renderer::material_shader_fns!();
-    crate::renderer::material_no_prepass_no_shadows!();
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            ATTRIBUTE_COLOR.at_shader_location(1),
-            ATTRIBUTE_FACE.at_shader_location(2),
-        ])?];
-        Ok(())
-    }
-}
-
-fn shader() -> ShaderRef {
-    super::embedded_shader("renderer/lod/lod.wgsl")
-}
-
 pub struct LodPlugin;
 
 impl Plugin for LodPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "lod.wgsl");
-        app.add_plugins(MaterialPlugin::<LodMaterial>::default())
-            .init_resource::<Lod>()
-            .add_systems(
-                Update,
-                (
-                    poll_seed,
-                    make_material,
-                    stream,
-                    follow_origin,
-                    update_drawn,
-                )
-                    .chain()
-                    .after(FrameViewSystems),
-            );
+        app.init_resource::<Lod>().add_systems(
+            Update,
+            (poll, make_layer, stream, follow_origin, update_drawn)
+                .chain()
+                .after(FrameViewSystems),
+        );
     }
 }
 
-struct Source {
-    seed: i64,
-    surface: Arc<OnceLock<Option<Surface>>>,
-    looks: Option<Looks>,
-    queue: Vec<TilePos>,
-    asked: Vec<TilePos>,
-    failed: bool,
+#[derive(Default)]
+struct Tile {
+    entity: Option<Entity>,
+    seeded: Option<Vec<Cell>>,
+    seen: bool,
+    meshed: Option<Instant>,
+    stale: bool,
 }
 
-impl Source {
-    fn new(seed: i64) -> Source {
-        let surface = Arc::new(OnceLock::new());
-        let slot = Arc::clone(&surface);
-        let open = move || {
-            let opened = locate::open_surface(seed)
-                .inspect_err(|e| crate::log_warn!("lod", "no seeded terrain: {e}"))
-                .ok();
-            let _ = slot.set(opened);
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Err(e) = std::thread::Builder::new()
-            .name("lod-open".into())
-            .spawn(open)
-        {
-            crate::log_warn!("lod", "no seeded terrain: {e}");
-        }
-        #[cfg(target_arch = "wasm32")]
-        open();
-        Source {
-            seed,
-            surface,
-            looks: None,
-            queue: Vec::new(),
-            asked: Vec::new(),
-            failed: false,
-        }
-    }
-
-    fn step(&mut self) -> Option<(TilePos, Geometry)> {
-        let surface = self.surface.get()?.as_ref()?;
-        if self.failed {
-            return None;
-        }
-        while self.asked.len() < IN_FLIGHT
-            && let Some(pos) = self.queue.pop()
-        {
-            surface.request(pos.samples());
-            self.asked.push(pos);
-        }
-        if self.asked.is_empty() {
-            return None;
-        }
-        let (tile, points) = match surface.poll(tile::POINTS) {
-            Ok(polled) => polled?,
-            Err(e) => {
-                crate::log_warn!("lod", "no more seeded terrain: {e}");
-                self.failed = true;
-                return None;
-            }
-        };
-        let i = self.asked.iter().position(|p| p.samples() == tile)?;
-        let pos = self.asked.swap_remove(i);
-        if points.len() != tile::POINTS {
-            return None;
-        }
-        let looks = self.looks.get_or_insert_with(|| Looks::read(surface));
-        Some((
-            pos,
-            tile::build(
-                &points,
-                looks,
-                self.seed,
-                pos,
-                Dimension::Overworld.cardinal(),
-            ),
-        ))
-    }
-}
-
-enum Tile {
-    Building,
-    Drawn(Entity),
-}
+type Selected = (i32, i32, u32, u32, u32, bool);
 
 #[derive(Resource, Default)]
 struct Lod {
-    source: Option<Source>,
+    on: bool,
+    dimension: Option<Dimension>,
+    seed: seed::Seed,
     tiles: HashMap<TilePos, Tile>,
     wanted: Vec<TilePos>,
-    selected: Option<(i32, i32, u32)>,
-    typed: Option<(world_seed::Key, u32, String)>,
-    polled: Option<Instant>,
-    material: Option<Handle<LodMaterial>>,
+    selected: Option<Selected>,
+    layer: Option<SceneLayer>,
     mask: Vec<u8>,
     centre: Option<(i32, i32)>,
     masked: Option<Instant>,
-}
-
-static TYPED: AtomicU32 = AtomicU32::new(0);
-
-pub fn seed_changed() {
-    TYPED.fetch_add(1, Relaxed);
+    compared: Option<(u64, (i32, i32))>,
 }
 
 #[derive(Component)]
@@ -216,90 +114,60 @@ struct LodTile(IVec3);
 impl Lod {
     fn clear(&mut self, commands: &mut Commands) {
         for (_, tile) in self.tiles.drain() {
-            if let Tile::Drawn(e) = tile {
+            if let Some(e) = tile.entity {
                 commands.entity(e).despawn();
             }
         }
         self.wanted.clear();
         self.selected = None;
+        CHUNKS.store(0, Relaxed);
     }
 }
 
-fn pack_draws() -> bool {
-    #[cfg(feature = "shader_support")]
-    return crate::renderer::packvertex::active();
-    #[cfg(not(feature = "shader_support"))]
-    false
-}
-
-fn poll_seed(
+fn poll(
     mut commands: Commands,
     mut lod: ResMut<Lod>,
     state: Res<crate::gui::GuiState>,
     view: Res<FrameView>,
     shared: Res<Shared>,
 ) {
-    if dimension::current() != Dimension::Overworld && lod.selected.is_some() {
+    let lod = &mut *lod;
+    let dimension = dimension::current();
+    if lod.dimension != Some(dimension) {
+        lod.dimension = Some(dimension);
         lod.clear(&mut commands);
-        CHUNKS.store(0, Relaxed);
     }
     if state.screen == crate::gui::Screen::LodOptions {
         return;
     }
     let o = &state.options;
-    let on = o.lod_enabled
-        && o.lod_seed_chunks > 0
-        && view.in_world
-        && !pack_draws()
-        && (lod.source.is_some() || dimension::current() == Dimension::Overworld)
-        && locate::available();
-    if on && lod.polled.is_some_and(|at| at.elapsed() < POLL) {
-        return;
-    }
-    let seed = if on {
-        lod.polled = Some(Instant::now());
-        let key = world_seed::key(&shared.0);
-        let edits = TYPED.load(Relaxed);
-        if !lod
-            .typed
-            .as_ref()
-            .is_some_and(|(k, n, _)| *k == key && *n == edits)
-        {
-            let text = world_seed::typed(&key);
-            lod.typed = Some((key, edits, text));
-        }
-        lod.typed
-            .as_ref()
-            .and_then(|(key, _, text)| world_seed::resolve(key, text))
-            .map(|(seed, _)| seed)
-    } else {
-        lod.polled = None;
-        None
-    };
-    if lod.source.as_ref().map(|s| s.seed) != seed {
+    let on = o.lod_enabled && view.in_world && !crate::renderer::terrain::pack_hides_distant();
+    if lod.seed.poll(on && o.lod_seed_chunks > 0, &shared) {
         lod.clear(&mut commands);
-        lod.source = seed.map(Source::new);
-        CHUNKS.store(0, Relaxed);
+    }
+    lod.on = on && dimension != Dimension::Nether && (o.lod_cache_chunks > 0 || lod.seed.active());
+    if !lod.on && !lod.tiles.is_empty() {
+        lod.clear(&mut commands);
     }
 }
 
-fn make_material(
+fn make_layer(
     mut lod: ResMut<Lod>,
     lightmap: Option<Res<crate::renderer::terrain::LightmapPixels>>,
-    mut materials: ResMut<Assets<LodMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    if lod.material.is_some() || lod.source.is_none() {
+    if lod.layer.is_some() || !lod.on {
         return;
     }
     let Some(lightmap) = lightmap else { return };
     lod.mask = vec![0; (MASK * MASK) as usize];
-    let material = LodMaterial {
-        params: LodParams::default(),
-        lightmap: lightmap.image.clone(),
-        drawn: images.add(mask_image(lod.mask.clone())),
-    };
-    lod.material = Some(materials.add(material));
+    let mut layer = SceneLayer::new(LayerKind::DistantTerrain, None);
+    layer.textures = [
+        Some(lightmap.image.clone()),
+        Some(images.add(mask_image(lod.mask.clone()))),
+        None,
+    ];
+    lod.layer = Some(layer);
 }
 
 fn mask_image(data: Vec<u8>) -> Image {
@@ -337,78 +205,161 @@ fn stream(
     origin: Res<RenderOrigin>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    let lod = &mut *lod;
-    let (Some(source), Some(material)) = (&mut lod.source, &lod.material) else {
+    let changes = lod_cache::take_changes();
+    let Lod {
+        on,
+        seed,
+        tiles,
+        wanted,
+        selected,
+        layer,
+        ..
+    } = &mut *lod;
+    let Some(layer) = layer.as_ref().filter(|_| *on) else {
         return;
     };
-    if dimension::current() != Dimension::Overworld {
-        return;
-    }
-    let radius = state.options.real_chunks() + state.options.lod_seed_chunks;
+    let o = &state.options;
+    let fills_in = seed.active() && o.lod_seed_chunks > 0;
+    let real = o.real_chunks();
+    let radius = real + o.lod_cache_chunks + if fills_in { o.lod_seed_chunks } else { 0 };
     let eye = (view.camera_world.x, view.camera_world.z);
-    let square = |v: f64| (v / 64.0).floor() as i32;
-    let key = (square(eye.0), square(eye.1), radius);
-    let mut changed = false;
 
-    if let Some((pos, geometry)) = source.step()
-        && matches!(lod.tiles.get(&pos), Some(Tile::Building))
+    if let Some((pos, cells)) = seed.step()
+        && let Some(tile) = tiles.get_mut(&pos)
     {
-        let (x, z) = pos.corner();
-        let corner = IVec3::new(x, 0, z);
-        let entity = commands
-            .spawn((
-                Mesh3d(meshes.add(to_mesh(geometry))),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(origin.block_to_render(corner)),
-                LodTile(corner),
-            ))
-            .id();
-        lod.tiles.insert(pos, Tile::Drawn(entity));
-        CHUNKS.store(state.options.lod_seed_chunks, Relaxed);
-        changed = true;
+        tile.seeded = Some(cells);
+        tile.stale = true;
+        tile.meshed = None;
     }
-
-    if lod.selected != Some(key) {
-        lod.selected = Some(key);
-        changed = true;
-        lod.wanted = tile::select(eye, f64::from(radius) * 16.0);
-        if CHUNKS.load(Relaxed) != 0 {
-            CHUNKS.store(state.options.lod_seed_chunks, Relaxed);
-        }
-        for pos in &lod.wanted {
-            lod.tiles.entry(*pos).or_insert(Tile::Building);
-        }
-        let mut queue: Vec<TilePos> = lod
-            .wanted
-            .iter()
-            .copied()
-            .filter(|p| matches!(lod.tiles.get(p), Some(Tile::Building)))
-            .filter(|p| !source.asked.contains(p))
-            .collect();
-        queue.sort_by(|a, b| b.distance(eye).total_cmp(&a.distance(eye)));
-        source.queue = queue;
+    if changes.all {
+        tiles.values_mut().for_each(|tile| tile.stale = true);
     }
-
-    if changed {
-        let Lod { tiles, wanted, .. } = lod;
-        let gone: Vec<TilePos> = tiles
-            .iter()
-            .filter(|(pos, tile)| {
-                !wanted.contains(pos)
-                    && (matches!(tile, Tile::Building)
-                        || wanted
-                            .iter()
-                            .filter(|w| w.overlaps(**pos))
-                            .all(|w| matches!(tiles.get(w), Some(Tile::Drawn(_)))))
-            })
-            .map(|(pos, _)| *pos)
-            .collect();
-        for pos in gone {
-            if let Some(Tile::Drawn(e)) = tiles.remove(&pos) {
-                commands.entity(e).despawn();
+    for (cx, cz) in changes.columns {
+        for pos in TilePos::showing(cx, cz) {
+            if let Some(tile) = tiles.get_mut(&pos) {
+                tile.stale = true;
+                tile.seen |= pos.holds(cx, cz);
             }
         }
     }
+
+    let square = |v: f64| (v / tile::PICKED_FOR).floor() as i32;
+    let key = (
+        square(eye.0),
+        square(eye.1),
+        real,
+        radius,
+        o.lod_detail,
+        fills_in,
+    );
+    let mut changed = false;
+    if *selected != Some(key) {
+        if selected.is_some_and(|old| old.5 != fills_in) {
+            tiles.values_mut().for_each(|tile| tile.stale = true);
+        }
+        *selected = Some(key);
+        changed = true;
+        let blocks = |chunks: u32| f64::from(chunks) * 16.0;
+        *wanted = tile::select(eye, blocks(radius), o.lod_bands().map(blocks), wanted);
+        lod_cache::with_columns(|columns| {
+            for &pos in wanted.iter() {
+                tiles.entry(pos).or_insert_with(|| Tile {
+                    seen: pos.any_seen(columns),
+                    stale: true,
+                    ..Tile::default()
+                });
+            }
+        });
+        if fills_in {
+            let mut queue: Vec<TilePos> = wanted
+                .iter()
+                .copied()
+                .filter(|p| tiles.get(p).is_some_and(|t| t.seeded.is_none()))
+                .collect();
+            queue.sort_by(|a, b| b.distance(eye).total_cmp(&a.distance(eye)));
+            seed.queue(queue);
+        }
+    }
+
+    let mut due: Vec<TilePos> = wanted
+        .iter()
+        .copied()
+        .filter(|pos| {
+            tiles.get(pos).is_some_and(|tile| {
+                tile.stale
+                    && (!fills_in || tile.seen || tile.seeded.is_some())
+                    && tile.meshed.is_none_or(|at| at.elapsed() >= REMESH)
+            })
+        })
+        .collect();
+    due.sort_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+    for pos in due.into_iter().take(LOOKED_AT) {
+        let Some(tile) = tiles.get_mut(&pos) else {
+            continue;
+        };
+        let seeded = tile.seeded.as_deref().filter(|_| fills_in);
+        let ground = lod_cache::with_columns(|columns| Ground::gather(pos, columns, seeded));
+        let geometry = tile::build(pos, &ground, dimension::current().cardinal());
+        let empty = geometry.indices.is_empty();
+        if empty {
+            if let Some(old) = tile.entity.take() {
+                commands.entity(old).despawn();
+            }
+        } else {
+            let mesh = SceneLayer {
+                mesh: Some(meshes.add(to_mesh(geometry))),
+                ..layer.clone()
+            };
+            if let Some(drawn) = tile.entity {
+                commands.entity(drawn).insert(mesh).remove::<Aabb>();
+            } else {
+                let (x, z) = pos.corner();
+                let corner = IVec3::new(x, 0, z);
+                let at = Transform::from_translation(origin.block_to_render(corner));
+                tile.entity = Some(commands.spawn((mesh, at, LodTile(corner))).id());
+            }
+        }
+        tile.stale = false;
+        tile.meshed = Some(Instant::now());
+        changed = true;
+        if !empty {
+            break;
+        }
+    }
+
+    if !changed {
+        return;
+    }
+    let whole = |tile: &Tile| tile.meshed.is_some() && (!fills_in || tile.seeded.is_some());
+    let kept: HashSet<TilePos> = wanted.iter().copied().collect();
+    let gone: Vec<TilePos> = tiles
+        .iter()
+        .filter(|(pos, tile)| {
+            !kept.contains(pos)
+                && (tile.entity.is_none()
+                    || wanted
+                        .iter()
+                        .filter(|w| w.overlaps(**pos))
+                        .all(|w| tiles.get(w).is_some_and(whole)))
+        })
+        .map(|(pos, _)| *pos)
+        .collect();
+    for pos in gone {
+        if let Some(e) = tiles.remove(&pos).and_then(|tile| tile.entity) {
+            commands.entity(e).despawn();
+        }
+    }
+    let far = tiles
+        .iter()
+        .filter(|(_, tile)| tile.entity.is_some())
+        .map(|(pos, _)| pos.distance(eye) + f64::from(pos.width()))
+        .fold(0.0, f64::max);
+    CHUNKS.store(
+        ((far / 16.0).ceil() as u32)
+            .min(radius)
+            .saturating_sub(real),
+        Relaxed,
+    );
 }
 
 fn follow_origin(origin: Res<RenderOrigin>, mut tiles: Query<(&LodTile, &mut Transform)>) {
@@ -422,13 +373,14 @@ fn follow_origin(origin: Res<RenderOrigin>, mut tiles: Query<(&LodTile, &mut Tra
 fn update_drawn(
     mut lod: ResMut<Lod>,
     index: Res<ChunkIndex>,
+    state: Res<crate::gui::GuiState>,
     view: Res<FrameView>,
     origin: Res<RenderOrigin>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<LodMaterial>>,
+    mut tiles: Query<&mut SceneLayer, With<LodTile>>,
 ) {
     let lod = &mut *lod;
-    let Some(handle) = lod.material.as_ref().filter(|_| lod.source.is_some()) else {
+    let Some(layer) = lod.layer.as_mut().filter(|_| lod.on) else {
         return;
     };
     let here = (
@@ -439,21 +391,29 @@ fn update_drawn(
         .centre
         .is_none_or(|c| (c.0 - here.0).abs() > RECENTRE || (c.1 - here.1).abs() > RECENTRE);
     let stale = lod.masked.is_none_or(|at| at.elapsed() >= POLL);
+    let compared = Some((index.generation(), here));
     let mut fresh = None;
-    if moved || stale {
+    if moved || stale || lod.compared != compared {
+        lod.compared = compared;
         if moved {
             lod.centre = Some(here);
         }
         let centre = lod.centre.unwrap_or(here);
         let mut mask = vec![0u8; (MASK * MASK) as usize];
-        for (x, z) in index.complete_columns() {
+        let window = state.options.real_chunks() + 1;
+        let shown =
+            |&(x, z): &(i32, i32)| x.abs_diff(here.0) <= window && z.abs_diff(here.1) <= window;
+        for (x, z) in index.complete_columns().filter(shown) {
             let (tx, tz) = (x - centre.0 + MASK / 2, z - centre.1 + MASK / 2);
             if (0..MASK).contains(&tx) && (0..MASK).contains(&tz) {
                 mask[(tz * MASK + tx) as usize] = 255;
             }
         }
-        lod.masked = Some(Instant::now());
-        if moved || mask != lod.mask {
+        if stale {
+            lod.masked = Some(Instant::now());
+        }
+        let went = mask.iter().zip(&lod.mask).any(|(new, old)| new < old);
+        if moved || went || (stale && mask != lod.mask) {
             lod.mask.clone_from(&mask);
             fresh = Some(images.add(mask_image(mask)));
         }
@@ -466,15 +426,15 @@ fn update_drawn(
         0.0,
         0.0,
     );
-    if (fresh.is_some()
-        || materials
-            .get(handle)
-            .is_some_and(|m| m.params.first != first))
-        && let Some(mut m) = materials.get_mut(handle)
-    {
-        m.params.first = first;
-        if let Some(image) = fresh {
-            m.drawn = image;
-        }
+    if fresh.is_none() && layer.params[0] == first {
+        return;
+    }
+    layer.params[0] = first;
+    if fresh.is_some() {
+        layer.textures[1] = fresh;
+    }
+    for mut tile in &mut tiles {
+        tile.params = layer.params;
+        tile.textures.clone_from(&layer.textures);
     }
 }

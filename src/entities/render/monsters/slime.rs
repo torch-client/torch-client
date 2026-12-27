@@ -4,33 +4,28 @@ use bevy::prelude::Vec3;
 use crate::entities::TexturePath;
 use crate::entities::models::monsters::slime;
 use crate::entities::registry::Registry;
+use crate::entities::render::no_anim;
 use crate::entities::state::EntityState;
 use crate::entities::{Blend, RenderSpec, RootPose, default_root, hook_scale_then_translate};
 
 pub fn register(registry: &mut Registry) {
     registry.add(
         EntityKind::Slime,
-        RenderSpec::new("slime", slime::inner_layer, texture, slime::setup_anim)
-            .with_root(slime_root),
+        RenderSpec::new("slime", slime::inner_layer, texture, no_anim).with_root(slime_root),
     );
     registry.add(
         EntityKind::Slime,
-        RenderSpec::new(
-            "slime_outer",
-            slime::outer_layer,
-            texture,
-            slime::setup_anim,
-        )
-        .with_root(slime_root)
-        .with_blend(Blend::Translucent)
-        .outlined_while_invisible(),
+        RenderSpec::new("slime_outer", slime::outer_layer, texture, no_anim)
+            .with_root(slime_root)
+            .with_blend(Blend::Translucent)
+            .outlined_while_invisible(),
     );
     registry.add(
         EntityKind::MagmaCube,
         RenderSpec::new(
             "magma_cube",
             slime::magma_cube_layer,
-            magma_cube_texture,
+            |_| "entity/slime/magmacube".into(),
             slime::magma_cube_setup_anim,
         )
         .with_root(magma_cube_root),
@@ -39,10 +34,6 @@ pub fn register(registry: &mut Registry) {
 
 fn texture(_st: &EntityState) -> TexturePath {
     "entity/slime/slime".into()
-}
-
-fn magma_cube_texture(_st: &EntityState) -> TexturePath {
-    "entity/slime/magmacube".into()
 }
 
 fn slime_root(st: &EntityState) -> RootPose {

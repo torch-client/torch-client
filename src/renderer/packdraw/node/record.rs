@@ -209,9 +209,7 @@ pub(in crate::renderer::packdraw) fn entity_segment_with(
             label: Some(gpu_label!("entities")),
             color_attachments: &attachments,
             depth_stencil_attachment: depth,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            ..Default::default()
         });
         if let Some((index, group)) = own.and_then(|s| s.draw_group) {
             encoder.set_bind_group(index as usize, group, &[]);

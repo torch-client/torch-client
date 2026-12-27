@@ -1,4 +1,4 @@
-use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
+use crate::entities::geom::{BakedModel, Grow, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 use crate::util::mth::DEG_TO_RAD;
 
@@ -34,20 +34,18 @@ pub fn layer() -> LayerDef {
         [0.0, 0.0, 0.0, 13.0, 1.0, 9.0],
         PartPose::offset_rotation(6.0, 0.0, 0.0, 0.0, 0.0, 0.1),
     );
-    let right_wing_base = body.child(
+    let right_wing_base = body.part_mirror(
         "right_wing_base",
-        CubeList::new()
-            .tex_offs(23, 12)
-            .mirror()
-            .add_box(-6.0, 0.0, 0.0, 6.0, 2.0, 9.0),
+        (23, 12),
+        [-6.0, 0.0, 0.0, 6.0, 2.0, 9.0],
+        Grow::NONE,
         PartPose::offset_rotation(-3.0, -2.0, -8.0, 0.0, 0.0, -0.1),
     );
-    right_wing_base.child(
+    right_wing_base.part_mirror(
         "right_wing_tip",
-        CubeList::new()
-            .tex_offs(16, 24)
-            .mirror()
-            .add_box(-13.0, 0.0, 0.0, 13.0, 1.0, 9.0),
+        (16, 24),
+        [-13.0, 0.0, 0.0, 13.0, 1.0, 9.0],
+        Grow::NONE,
         PartPose::offset_rotation(-6.0, 0.0, 0.0, 0.0, 0.0, -0.1),
     );
     body.part(

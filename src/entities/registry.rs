@@ -24,11 +24,13 @@ impl Registry {
     }
 
     pub fn add(&mut self, kind: EntityKind, spec: RenderSpec) {
-        let idx = self.push(spec);
-        self.slot(kind).push(idx);
+        self.add_many(&[kind], spec);
     }
 
-    pub fn add_many(&mut self, kinds: &[EntityKind], spec: RenderSpec) {
+    pub fn add_many(&mut self, kinds: &[EntityKind], mut spec: RenderSpec) {
+        if !kinds.iter().any(|&kind| tests_invisibility(kind)) {
+            spec = spec.ignoring_invisibility();
+        }
         let idx = self.push(spec);
         for kind in kinds {
             self.slot(*kind).push(idx);
@@ -72,13 +74,21 @@ impl Registry {
         }
     }
 
-    #[allow(dead_code, reason = "read by the entity coverage test")]
+    #[cfg(test)]
     pub fn registered_kinds(&self) -> impl Iterator<Item = EntityKind> + '_ {
         self.by_kind
             .iter()
             .enumerate()
             .filter(|(_, specs)| !specs.is_empty())
             .filter_map(|(id, _)| EntityKind::from_u32(id as u32))
+    }
+}
+
+fn tests_invisibility(kind: EntityKind) -> bool {
+    match kind {
+        EntityKind::EnderDragon => false,
+        EntityKind::ArmorStand | EntityKind::ItemFrame | EntityKind::GlowItemFrame => true,
+        _ => crate::play::entity_feed::is_living(kind),
     }
 }
 

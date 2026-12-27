@@ -72,7 +72,6 @@ pub fn show(shared: &SharedMutex) {
         title: title.clone(),
         external_title: title,
         can_close_with_escape: true,
-        pause: true,
         after_action: AfterAction::Close,
         body,
         inputs: Vec::new(),

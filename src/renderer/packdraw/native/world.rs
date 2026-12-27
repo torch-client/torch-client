@@ -122,9 +122,7 @@ pub(super) fn world_frame(
                     LoadOp::Clear(FAR),
                     store,
                 )),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+                ..Default::default()
             }),
         );
     };
@@ -166,9 +164,7 @@ pub(super) fn world_frame(
                 label: Some(gpu_label!("native geometry")),
                 color_attachments: &attachments,
                 depth_stencil_attachment: Some(depth_attachment_ops(&depth.view, load, store)),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+                ..Default::default()
             });
             encoder.set_render_pipeline(pipeline);
             encoder.set_bind_group(GLOBALS_GROUP as usize, &group.bind_group, &[]);
@@ -176,6 +172,12 @@ pub(super) fn world_frame(
             draw_pools(&mut encoder, &sources, |encoder, pool| {
                 let _ = draw_region(encoder, &sources, view.retained_view_entity, pool, *stream);
             });
+            #[cfg(feature = "render_lod")]
+            if at + 1 == terrain.len()
+                && let Some(pipeline) = &pipelines.groups[index].distant
+            {
+                super::distant::draw(&mut encoder, world, pipeline, &group.bind_group);
+            }
         }
     };
 

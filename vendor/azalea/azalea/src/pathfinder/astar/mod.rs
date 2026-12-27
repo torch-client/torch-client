@@ -11,7 +11,6 @@ use std::{
 };
 
 use futures_lite::future;
-use num_format::ToFormattedString;
 use tracing::{debug, trace, warn};
 
 use crate::pathfinder::astar::{
@@ -261,14 +260,9 @@ fn log_perf_info(start_time: Instant, num_nodes: usize, num_movements: usize) {
     let elapsed_seconds = elapsed.as_secs_f64();
     let nodes_per_second = (num_nodes as f64 / elapsed_seconds) as u64;
     let num_movements_per_second = (num_movements as f64 / elapsed_seconds) as u64;
+    debug!("Considered {num_nodes} nodes in {elapsed:?}");
     debug!(
-        "Considered {} nodes in {elapsed:?}",
-        num_nodes.to_formatted_string(&num_format::Locale::en)
-    );
-    debug!(
-        "A* ran at {} nodes per second and {} movements per second",
-        nodes_per_second.to_formatted_string(&num_format::Locale::en),
-        num_movements_per_second.to_formatted_string(&num_format::Locale::en),
+        "A* ran at {nodes_per_second} nodes per second and {num_movements_per_second} movements per second"
     );
 }
 

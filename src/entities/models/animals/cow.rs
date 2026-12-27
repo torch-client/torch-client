@@ -32,26 +32,7 @@ fn base_mesh() -> MeshDef {
     let right_leg = CubeList::new()
         .tex_offs(0, 16)
         .add_box(-2.0, 0.0, -2.0, 4.0, 12.0, 4.0);
-    root.child(
-        "right_hind_leg",
-        right_leg.clone(),
-        PartPose::offset(-4.0, 12.0, 7.0),
-    );
-    root.child(
-        "left_hind_leg",
-        left_leg.clone(),
-        PartPose::offset(4.0, 12.0, 7.0),
-    );
-    root.child(
-        "right_front_leg",
-        right_leg,
-        PartPose::offset(-4.0, 12.0, -5.0),
-    );
-    root.child(
-        "left_front_leg",
-        left_leg,
-        PartPose::offset(4.0, 12.0, -5.0),
-    );
+    root.legs(right_leg, left_leg, [-4.0, 4.0], 12.0, [7.0, -5.0]);
     mesh
 }
 

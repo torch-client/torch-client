@@ -1,0 +1,13 @@
+[package]
+name = "idna_adapter"
+version = "1.2.2"
+edition = "2021"
+description = "Back end for the idna crate without Unicode tables"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[features]
+compiled_data = []
+
+[lib]
+doctest = false

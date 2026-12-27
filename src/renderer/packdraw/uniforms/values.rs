@@ -340,7 +340,6 @@ impl FrameValues {
             B::InSwimmingAnimation => Value::Int(i32::from(inputs.swimming)),
             B::FeetInWater => Value::Int(i32::from(inputs.feet_in_water)),
             B::EyePosition => Value::Vec3(inputs.eye_position),
-            B::PlayerLookVector => Value::Vec3(inputs.body_vector),
             B::VehicleId => Value::Int(inputs.vehicle.id),
             B::VehicleInWater => Value::Int(i32::from(inputs.vehicle.in_water)),
             B::VehicleLookVector => Value::Vec3(inputs.vehicle.look),

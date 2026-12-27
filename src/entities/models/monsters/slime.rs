@@ -42,8 +42,6 @@ pub fn inner_layer() -> LayerDef {
     LayerDef::create(mesh, 64, 32)
 }
 
-pub fn setup_anim(_model: &BakedModel, _parts: &mut [PartState], _st: &EntityState) {}
-
 const SEGMENT_COUNT: usize = 8;
 
 const CUBE_NAMES: [&str; SEGMENT_COUNT] = [

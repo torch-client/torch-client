@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use azalea::entity::LocalEntity;
+use azalea::entity::{HasClientLoaded, LocalEntity};
 use azalea::loading::LevelLoadTracker;
 
 use crate::SHARED;
@@ -10,6 +10,7 @@ use crate::session::LevelLoading;
 #[derive(Default)]
 pub(crate) struct Published {
     loading: Option<LevelLoading>,
+    ready: bool,
     callback: Option<Arc<AtomicBool>>,
 }
 
@@ -17,6 +18,13 @@ pub(crate) fn publish(
     trackers: azalea::ecs::prelude::Query<
         &LevelLoadTracker,
         azalea::ecs::prelude::With<LocalEntity>,
+    >,
+    loaded: azalea::ecs::prelude::Query<
+        (),
+        (
+            azalea::ecs::prelude::With<LocalEntity>,
+            azalea::ecs::prelude::With<HasClientLoaded>,
+        ),
     >,
     mut last: azalea::ecs::prelude::Local<Published>,
 ) {
@@ -32,7 +40,8 @@ pub(crate) fn publish(
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         _ => false,
     };
-    if loading == last.loading && same_callback {
+    let ready = tracker.is_none() && !loaded.is_empty();
+    if loading == last.loading && ready == last.ready && same_callback {
         return;
     }
     let Some(shared) = SHARED.get() else {
@@ -44,6 +53,7 @@ pub(crate) fn publish(
             return;
         }
         s.session.level_loading = loading;
+        s.session.level_ready = ready;
         s.session.player_section_ready = callback.clone();
     }
     match (last.loading, loading) {
@@ -61,7 +71,11 @@ pub(crate) fn publish(
         (Some(_), None) => crate::log_info!("level", "level loaded; PlayerLoaded sent"),
         _ => {}
     }
-    *last = Published { loading, callback };
+    *last = Published {
+        loading,
+        ready,
+        callback,
+    };
 }
 
 pub(crate) fn note_player_section(

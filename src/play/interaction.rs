@@ -1,12 +1,18 @@
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
 };
+
+#[cfg(feature = "mobile_ui")]
+mod tap;
+#[cfg(feature = "mobile_ui")]
+pub(crate) use tap::held_buttons;
 
 use azalea::Client;
 use azalea::block::BlockState;
 use azalea::mining::{
-    HOLD_TO_MINE, MineBlockPos, MineDelay, MineProgress, Mining, StopMiningBlockEvent,
+    HOLD_TO_MINE, MINING_WAITS, MineBlockPos, MineDelay, MineProgress, Mining, PAUSE_MINING,
+    StopMiningBlockEvent,
 };
 use azalea::physics::collision::BlockWithShape;
 use azalea_core::direction::Direction;
@@ -14,6 +20,7 @@ use azalea_core::game_type::GameMode;
 use azalea_core::hit_result::{BlockHitResult, HitResult};
 use azalea_core::position::BlockPos;
 use azalea_inventory::ItemStack;
+use azalea_inventory::components::AttackRange;
 use azalea_protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction};
 use azalea_registry::builtin::ItemKind;
 
@@ -22,21 +29,18 @@ use crate::items::consume::Consumption;
 use crate::session::{
     BreakingBlock, CommandBlockMode, InteractionHand, ParticleSpawn, SharedMutex, TargetedBlock,
 };
+use crate::util::identifier::item_path;
 
 const DESTROY_DELAY: u32 = 5;
 const RIGHT_CLICK_DELAY: u32 = 4;
 
 static BREAK_DELAY: AtomicU32 = AtomicU32::new(0);
 static PLACE_DELAY: AtomicU32 = AtomicU32::new(0);
+static MISS_TIME: AtomicI32 = AtomicI32::new(0);
+const MISS_TICKS: i32 = 10;
+const SCREEN_MISS_TIME: i32 = 10000;
 static SEEN_PUBLISHES: AtomicU32 = AtomicU32::new(0);
-static USE_ITEM: Mutex<UseItem> = Mutex::new(UseItem {
-    started: false,
-    item: None,
-    consume: None,
-    remaining: 0,
-    duration: 0,
-    hand: InteractionHand::Main,
-});
+static USE_ITEM: Mutex<UseItem> = Mutex::new(UseItem::IDLE);
 static SERVER_USING_ITEM: AtomicBool = AtomicBool::new(false);
 static USE_COMPLETED: AtomicBool = AtomicBool::new(false);
 
@@ -48,6 +52,18 @@ struct UseItem {
     duration: i32,
     hand: InteractionHand,
 }
+
+impl UseItem {
+    const IDLE: UseItem = UseItem {
+        started: false,
+        item: None,
+        consume: None,
+        remaining: 0,
+        duration: 0,
+        hand: InteractionHand::Main,
+    };
+}
+
 static WAS_MINING: AtomicBool = AtomicBool::new(false);
 
 static LOCAL_BREAK: Mutex<Vec<(BlockPos, crate::platform::time::Instant)>> = Mutex::new(Vec::new());
@@ -56,6 +72,7 @@ const LOCAL_BREAK_TTL: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub(crate) fn install_local_break_hook() {
     let _ = azalea::mining::ON_LOCAL_BREAK.set(note_local_break);
+    crate::play::adventure::install();
 }
 
 fn note_local_break(pos: BlockPos) {
@@ -83,27 +100,23 @@ pub(crate) fn reset_session_state() {
     SERVER_USING_ITEM.store(false, Ordering::Relaxed);
     USE_COMPLETED.store(false, Ordering::Relaxed);
     WAS_MINING.store(false, Ordering::Relaxed);
+    MISS_TIME.store(0, Ordering::Relaxed);
     HOLD_TO_MINE.store(false, Ordering::Relaxed);
-    let use_item = match USE_ITEM.try_lock() {
-        Ok(guard) => Some(guard),
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-        Err(std::sync::TryLockError::WouldBlock) => None,
-    };
-    if let Some(mut use_item) = use_item {
-        use_item.started = false;
-        use_item.item = None;
-        use_item.consume = None;
-        use_item.remaining = 0;
-        use_item.duration = 0;
-        use_item.hand = InteractionHand::Main;
+    PAUSE_MINING.store(false, Ordering::Relaxed);
+    MINING_WAITS.store(false, Ordering::Relaxed);
+    if let Some(mut use_item) = lock_unless_busy(&USE_ITEM) {
+        *use_item = UseItem::IDLE;
     }
-    let local_break = match LOCAL_BREAK.try_lock() {
+    if let Some(mut local_break) = lock_unless_busy(&LOCAL_BREAK) {
+        local_break.clear();
+    }
+}
+
+fn lock_unless_busy<T>(mutex: &Mutex<T>) -> Option<std::sync::MutexGuard<'_, T>> {
+    match mutex.try_lock() {
         Ok(guard) => Some(guard),
         Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
         Err(std::sync::TryLockError::WouldBlock) => None,
-    };
-    if let Some(mut local_break) = local_break {
-        local_break.clear();
     }
 }
 
@@ -111,15 +124,29 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     let hit = block_hit(bot);
 
     let freecam = freecam_click(bot);
-    let hand_hit = match &freecam {
-        FreecamClick::At(HitResult::Block(h)) => Some(h.clone()),
-        FreecamClick::At(HitResult::Entity(_)) | FreecamClick::Nothing => None,
-        FreecamClick::Attached | FreecamClick::Swallow => hit.clone(),
-    };
     let crosshair = match &freecam {
         FreecamClick::At(h) => Some(h.clone()),
         FreecamClick::Nothing => None,
         FreecamClick::Attached | FreecamClick::Swallow => bot.hit_result().ok(),
+    };
+    #[cfg(feature = "mobile_ui")]
+    let tap = tap::take(bot, shared).filter(|_| matches!(freecam, FreecamClick::Attached));
+    #[cfg(feature = "mobile_ui")]
+    let (tapped, freecam) = match &tap {
+        Some(tap::Tap { hit: Some(h), .. }) => (true, FreecamClick::At(h.clone())),
+        Some(_) => (true, freecam),
+        None => (false, freecam),
+    };
+    #[cfg(not(feature = "mobile_ui"))]
+    let tapped = false;
+    let clicked_hit = match &freecam {
+        FreecamClick::At(h) => Some(h.clone()),
+        _ => crosshair.clone(),
+    };
+    let hand_hit = match &freecam {
+        FreecamClick::At(HitResult::Block(h)) => Some(h.clone()).filter(|h| !h.miss),
+        FreecamClick::At(HitResult::Entity(_)) | FreecamClick::Nothing => None,
+        FreecamClick::Attached | FreecamClick::Swallow => hit.clone(),
     };
 
     let target = hand_hit
@@ -161,7 +188,11 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     let (local, mining_particle) = mining_overlay(bot);
     let breaking = breaking_overlays(bot, local, &remote);
-    let targeted_entity = living_target(bot, crosshair.as_ref());
+    let targeted_entity = living_target(bot, crosshair.as_ref())
+        && crosshair.as_ref().is_none_or(|hit| {
+            active_attack_range(bot)
+                .is_none_or(|range| in_attack_range(bot, &range, hit.location()))
+        });
     let crosshair_entity = picked_entity(bot, crosshair.as_ref());
     let crosshair_entity_type = match &crosshair {
         Some(HitResult::Entity(hit)) => bot
@@ -178,7 +209,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
         _ => None,
     };
 
-    let (attack_held, attack_clicked, use_held, use_clicked, pick, attack_strength) = {
+    let (script_click, use_repeated);
+    let (attack_held, attack_clicked, use_held, use_clicked, pick, attack_strength, screen) = {
         let mut s = shared.lock().unwrap();
         s.session.targeted_block = target;
         s.session.targeted_entity = targeted_entity;
@@ -193,11 +225,17 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
                 crate::session::ParticleEmit::Block(spawn),
             );
         }
+        let script = !tapped && std::mem::take(&mut s.session.script_attack);
+        script_click = script && !s.screen_open;
+        let pressed = !tapped && std::mem::take(&mut s.session.use_pressed);
+        use_repeated = !tapped && s.session.use_clicked && !pressed;
         if s.screen_open {
             s.session.attack_clicked = false;
             s.session.use_clicked = false;
             s.session.pick_clicked = false;
-            (false, false, false, false, None, attack_strength)
+            (false, false, false, false, None, attack_strength, true)
+        } else if tapped {
+            (false, false, false, false, None, attack_strength, false)
         } else {
             (
                 s.session.attack_held,
@@ -206,9 +244,21 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
                 std::mem::take(&mut s.session.use_clicked),
                 std::mem::take(&mut s.session.pick_clicked).then_some(s.session.pick_include_data),
                 attack_strength,
+                false,
             )
         }
     };
+
+    #[cfg(feature = "mobile_ui")]
+    let (attack_held, attack_clicked, use_held, use_clicked) = match &tap {
+        Some(t) => (t.attack_held, t.attack_clicked, t.use_held, t.use_clicked),
+        None => (attack_held, attack_clicked, use_held, use_clicked),
+    };
+
+    let miss = miss_step(MISS_TIME.load(Ordering::Relaxed), screen, attack_held);
+    MISS_TIME.store(miss.left, Ordering::Relaxed);
+    let (hand_down, hand_clicked) = (attack_held, attack_clicked && !miss.refuses_click);
+    let attack_clicked = hand_clicked || script_click;
 
     let (attack_held, attack_clicked, use_held, use_clicked) = crate::modules::auto_clicker::press(
         shared,
@@ -220,8 +270,13 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     let (attack_held, attack_clicked, use_held, use_clicked) =
         crate::modules::auto_mine::pick_gate(attack_held, attack_clicked, use_held, use_clicked);
-    let (use_held, use_clicked) =
-        crate::modules::safe_anchor::use_gate(bot, use_held, use_clicked, hand_hit.as_ref());
+    let (use_held, use_clicked) = crate::modules::safe_anchor::use_gate(
+        bot,
+        use_held,
+        use_clicked,
+        use_repeated,
+        hand_hit.as_ref(),
+    );
     let (use_held, use_clicked) =
         crate::modules::auto_bow::use_gate(bot, shared, use_held, use_clicked);
     let (attack_held, attack_clicked, use_held, use_clicked) = match freecam {
@@ -230,9 +285,11 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
             (attack_held, attack_clicked, use_held, use_clicked)
         }
     };
-    let forced_face = matches!(freecam, FreecamClick::At(HitResult::Block(_)));
+    let forced_face = matches!(&freecam, FreecamClick::At(HitResult::Block(h)) if !h.miss);
 
-    if let Some(include_data) = pick {
+    if let Some(include_data) = pick
+        && !is_using_item()
+    {
         apply_pick_block(bot, include_data);
     }
     let hands_busy = crate::play::riding::hands_busy();
@@ -250,13 +307,28 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     } else {
         (use_held, use_clicked)
     };
+    crate::modules::auto_potion::tick(bot, shared);
     let (use_held, use_clicked) =
         crate::modules::auto_eat::use_gate(bot, shared, use_held, use_clicked);
     let attack_held = attack_held && !crate::modules::auto_eat::eating();
     let (use_held, use_clicked) =
+        crate::modules::auto_shield::use_gate(bot, shared, use_held, use_clicked);
+    let (use_held, use_clicked) =
         crate::modules::auto_cart::use_gate(bot, shared, use_held, use_clicked);
     let (use_held, use_clicked) =
-        crate::modules::auto_spear::use_gate(bot, shared, use_held, use_clicked);
+        crate::modules::spear_kill::use_gate(bot, shared, use_held, use_clicked);
+    let (attack_held, attack_clicked) = if crate::modules::god_reach::tick(
+        bot,
+        shared,
+        attack_clicked && !tapped,
+        attack_held && !tapped,
+        matches!(clicked_hit, Some(HitResult::Entity(_))),
+        attack_strength,
+    ) {
+        (false, false)
+    } else {
+        (attack_held, attack_clicked)
+    };
     #[cfg(feature = "mobile_ui")]
     let attack_entity = attack_clicked || (attack_held && attack_strength >= 1.0 && !hands_busy);
     #[cfg(not(feature = "mobile_ui"))]
@@ -275,6 +347,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     crate::modules::gamemode_notifier::tick(bot);
     crate::modules::name_protect::tick(shared);
     crate::modules::logout_spots::tick(shared);
+    crate::modules::locator_esp::tick(shared);
 
     crate::modules::aim_assist::tick(bot, shared);
 
@@ -284,6 +357,7 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
 
     crate::modules::mass_tpa::tick(shared);
     crate::modules::message_aura::tick(bot, shared);
+    crate::modules::anti_afk::tick(bot, shared);
 
     crate::modules::auto_totem::tick(bot, shared);
 
@@ -298,6 +372,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     crate::modules::drop_items::tick(bot, shared);
     crate::modules::xcarry::tick(bot);
 
+    let miss_held = attack_held && miss.refuses_hold;
+    let attack_held = attack_held && !miss_held;
     let hand_attack_held = attack_held;
     let attack_held = crate::modules::auto_mine::tick(bot, shared, hit.as_ref()) || attack_held;
     let attack_held = crate::modules::pathfinder::attack(shared, hit.as_ref()) || attack_held;
@@ -308,19 +384,36 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
         crate::modules::villager_roller::tick(bot, shared, hit.as_ref()) || attack_held;
     let use_clicked = crate::modules::villager_roller::take_click() || use_clicked;
 
+    crate::modules::auto_dodge::tick(bot, shared);
     crate::modules::auto_wind_charge::tick(bot, shared);
     crate::modules::pearl_catch::tick(bot, shared);
     crate::modules::escape_web::tick(bot, shared);
     crate::modules::elytra_swap::tick(bot, shared);
+    crate::modules::sign_writer::tick(bot, shared);
     let (use_held, use_clicked) = if crate::modules::throws::busy() && !is_using_item() {
         (false, false)
     } else {
         (use_held, use_clicked)
     };
 
+    let (use_held, use_clicked) = crate::modules::fast_elytra::use_gate(
+        bot,
+        shared,
+        use_held,
+        use_clicked,
+        crosshair.as_ref(),
+    );
+
     crate::modules::auto_mace::tick(bot, shared);
 
     crate::modules::lunge_swap::tick(bot, shared);
+
+    crate::modules::auto_dtap::tick(bot, shared);
+    let (use_held, use_clicked) = if crate::modules::auto_dtap::masks_use() {
+        (false, false)
+    } else {
+        (use_held, use_clicked)
+    };
 
     crate::modules::crystal_aura::tick(bot, shared);
 
@@ -345,12 +438,23 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     crate::modules::scaffold::tick(bot, shared);
 
     crate::modules::pathfinder::place_tick(bot, shared);
+    crate::modules::fly_follower::tick(bot, shared);
     crate::modules::pathfinder::tick(bot, shared);
     #[cfg(feature = "click_gui")]
     crate::modules::locate::tick(bot, shared);
 
+    sync_server_using_item(bot, shared);
+    let was_using = is_using_item();
+    if was_using && !use_held {
+        release_using_item(bot);
+    }
+    let attack_clicked = attack_clicked && !was_using;
+    let attack_entity = attack_entity && !was_using;
+    let paused = was_using && use_held;
+    let miss_paused = miss_held && !attack_held;
+
     let attack_entity = attack_entity
-        || (crate::modules::triggerbot::enabled() && {
+        || (!tapped && crate::modules::triggerbot::ready(was_using) && {
             let mut kind = crosshair_kind(bot, crosshair.as_ref());
             if kind == Some(azalea_registry::builtin::EntityKind::Player)
                 && crate::modules::friends::guarding()
@@ -375,12 +479,9 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
             crate::modules::triggerbot::should_attack(kind, strength, weapon)
         });
 
-    if bot
-        .component::<GameMode>()
-        .is_ok_and(|gm| *gm == GameMode::Spectator)
-    {
+    if game_mode(bot) == Some(GameMode::Spectator) {
         if attack_clicked {
-            let target = match &crosshair {
+            let target = match &clicked_hit {
                 Some(HitResult::Entity(e)) => bot
                     .entity_component::<azalea_core::entity_id::MinecraftEntityId>(e.entity)
                     .map(|id| *id)
@@ -402,14 +503,23 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
             forced_face,
             hand_attack_held,
         );
-        apply_place(bot, shared, use_held, use_clicked, hands_busy, confirmed);
+        apply_place(
+            bot,
+            shared,
+            use_held,
+            use_clicked,
+            hands_busy,
+            confirmed,
+            was_using,
+            None,
+        );
         publish_item_in_use(bot);
         return;
     }
 
-    crate::modules::attribute_swap::tick(bot, shared, attack_entity, crosshair.as_ref());
+    crate::modules::attribute_swap::tick(bot, shared, attack_entity, clicked_hit.as_ref());
 
-    let weapon = if attack_entity || attack_held {
+    let weapon = if attack_entity || (attack_held && !paused) {
         crate::play::spear::held_weapon(bot)
     } else {
         crate::play::spear::HeldWeapon::default()
@@ -420,17 +530,26 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     if let Some(sound) = weapon.piercing
         && attack_entity
         && !hands_busy
-        && !is_using_item()
-        && bot
-            .component::<GameMode>()
-            .map_or(true, |gm| *gm != GameMode::Spectator)
+        && game_mode(bot) != Some(GameMode::Spectator)
     {
         crate::play::spear::stab(bot, shared, sound);
     }
 
+    let mut hand_target = None;
     let attacked_entity = !piercing
         && attack_entity
-        && match &crosshair {
+        && match &clicked_hit {
+            Some(HitResult::Entity(e))
+                if weapon
+                    .range
+                    .is_some_and(|range| !in_attack_range(bot, &range, e.location)) =>
+            {
+                if attack_clicked {
+                    swing_attack(bot, shared);
+                    send_punch(bot);
+                }
+                attack_clicked
+            }
             #[cfg(lua_mods)]
             Some(HitResult::Entity(e)) if crate::modules::script::attack(bot, shared, e.entity) => {
                 true
@@ -440,12 +559,35 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
                 swing_attack(bot, shared);
                 note_entity_attack(bot);
                 crate::modules::sprint_reset::on_hit(bot, e.entity);
+                hand_target = Some(e.entity);
                 true
             }
             _ => false,
         };
+    if crate::modules::auto_w_tap::enabled()
+        || crate::modules::spacing::enabled()
+        || crate::modules::auto_dtap::enabled()
+    {
+        let target = hand_target.or_else(|| {
+            bot.component::<azalea::attack::AttackQueued>()
+                .ok()
+                .map(|q| q.target)
+        });
+        if let Some(target) = target
+            && bot
+                .entity_component::<azalea::entity::metadata::Health>(target)
+                .is_ok_and(|h| h.0 > 0.0)
+        {
+            crate::modules::auto_w_tap::observe(bot);
+            crate::modules::spacing::observe(target);
+            crate::modules::auto_dtap::observe(bot, target);
+        }
+    }
 
     if !piercing && attack_clicked && !attacked_entity && hand_hit.is_none() {
+        if hand_clicked && game_mode(bot) != Some(GameMode::Creative) {
+            MISS_TIME.store(after_miss(hand_down), Ordering::Relaxed);
+        }
         crate::client::tick::request_attack_ticker_reset();
         swing_attack(bot, shared);
         send_punch(bot);
@@ -455,7 +597,22 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
         crate::modules::reach::on_attack();
     }
 
-    if !piercing && !attacked_entity {
+    let mines = !(piercing || paused || (miss_paused && !attack_clicked));
+    let (attack_held, attack_clicked) = crate::modules::auto_tool::gate(
+        bot,
+        shared,
+        hand_hit.as_ref().filter(|_| mines),
+        crate::modules::auto_tool::Press {
+            down: hand_down || hand_attack_held || attack_clicked,
+            held: attack_held,
+            clicked: attack_clicked,
+            own: !forced_face,
+        },
+    );
+    let started = if !mines {
+        pause_break();
+        None
+    } else {
         apply_break(
             bot,
             shared,
@@ -464,15 +621,36 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
             attack_clicked,
             forced_face,
             hand_attack_held,
-        );
-    }
+        )
+    };
     let restore = match &freecam {
         FreecamClick::At(h) if use_held || use_clicked => swap_hit_result(bot, h.clone()),
         _ => None,
     };
-    apply_place(bot, shared, use_held, use_clicked, hands_busy, confirmed);
+    let place = || {
+        apply_place(
+            bot,
+            shared,
+            use_held,
+            use_clicked,
+            hands_busy,
+            confirmed,
+            was_using,
+            started,
+        )
+    };
+    #[cfg(feature = "mobile_ui")]
+    match tap.as_ref().and_then(|t| t.look) {
+        Some(look) => tap::turned(bot, look, place),
+        None => place(),
+    }
+    #[cfg(not(feature = "mobile_ui"))]
+    place();
     if let Some(old) = restore {
         swap_hit_result(bot, old);
+    }
+    if attack_held && !was_using && is_using_item() {
+        pause_break();
     }
     publish_item_in_use(bot);
 }
@@ -494,20 +672,29 @@ fn publish_item_in_use(bot: &Client) {
         ItemInUse {
             speed_multiplier: effects.speed_multiplier,
             can_sprint: effects.can_sprint,
+            offhand: hand == InteractionHand::Off,
         }
     });
-    let have = bot.component::<ItemInUse>().ok().map(|u| *u);
+    publish_component(bot, want);
+}
+
+#[inline]
+pub(crate) fn publish_component<C>(bot: &Client, want: Option<C>)
+where
+    C: azalea::ecs::component::Component + Copy + PartialEq,
+{
+    let have = bot.component::<C>().ok().map(|c| *c);
     if have == want {
         return;
     }
     let mut ecs = bot.ecs.write();
     let mut player = ecs.entity_mut(bot.entity);
     match want {
-        Some(u) => {
-            player.insert(u);
+        Some(c) => {
+            player.insert(c);
         }
         None => {
-            player.remove::<ItemInUse>();
+            player.remove::<C>();
         }
     }
 }
@@ -575,7 +762,10 @@ fn mining_overlay(bot: &Client) -> (Option<BreakingBlock>, Option<ParticleSpawn>
         mining.filter(|m| before != Some(m.0))
     };
     let (breaking, tick_spawn) = match mining_overlay_block(bot) {
-        Some((breaking, spawn)) => (Some(breaking), Some(spawn)),
+        Some((breaking, spawn)) => (
+            Some(breaking),
+            (!PAUSE_MINING.load(Ordering::Relaxed)).then_some(spawn),
+        ),
         None => (None, None),
     };
     if legacy {
@@ -644,20 +834,23 @@ enum FreecamClick {
 
 const FREECAM_PICK: f64 = 128.0;
 
-fn freecam_click(bot: &Client) -> FreecamClick {
-    use crate::modules::freecam::{self, InputMode};
-
-    if !freecam::active() {
-        return FreecamClick::Attached;
-    }
-    if crate::modules::auto_mine::enabled()
+pub(crate) fn module_aims_body() -> bool {
+    crate::modules::auto_mine::enabled()
         || crate::modules::ore_miner::enabled()
         || crate::modules::builder::enabled()
         || crate::modules::farmer::enabled()
         || crate::modules::villager_roller::enabled()
         || crate::modules::pathfinder::mining()
         || crate::modules::pathfinder::placing()
-    {
+}
+
+fn freecam_click(bot: &Client) -> FreecamClick {
+    use crate::modules::freecam::{self, InputMode};
+
+    if !freecam::active() {
+        return FreecamClick::Attached;
+    }
+    if module_aims_body() {
         return FreecamClick::Swallow;
     }
     match freecam::input_mode() {
@@ -720,6 +913,85 @@ fn block_hit(bot: &Client) -> Option<BlockHitResult> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MissStep {
+    refuses_click: bool,
+    refuses_hold: bool,
+    left: i32,
+}
+
+fn miss_step(miss: i32, screen: bool, down: bool) -> MissStep {
+    if screen {
+        return MissStep {
+            refuses_click: false,
+            refuses_hold: false,
+            left: SCREEN_MISS_TIME,
+        };
+    }
+    MissStep {
+        refuses_click: miss > 0,
+        refuses_hold: down && miss > 0,
+        left: if down { (miss - 1).max(0) } else { 0 },
+    }
+}
+
+fn after_miss(down: bool) -> i32 {
+    if down { MISS_TICKS - 1 } else { 0 }
+}
+
+fn pause_break() {
+    HOLD_TO_MINE.store(false, Ordering::Relaxed);
+    PAUSE_MINING.store(true, Ordering::Relaxed);
+}
+
+fn active_attack_range(bot: &Client) -> Option<AttackRange> {
+    let hand = using_hand().unwrap_or(InteractionHand::Main);
+    let inventory = bot
+        .component::<azalea::entity::inventory::Inventory>()
+        .ok()?;
+    let held = inventory.get_equipment(hand.equipment())?.as_present()?;
+    crate::items::component::<AttackRange>(held).map(|range| *range)
+}
+
+fn in_attack_range(bot: &Client, range: &AttackRange, at: azalea_core::position::Vec3) -> bool {
+    let Ok(eye) = bot.eye_position() else {
+        return true;
+    };
+    let creative = game_mode(bot) == Some(GameMode::Creative);
+    range.is_in_range(
+        creative,
+        at.distance_squared_to(eye).sqrt(),
+        crate::modules::reach::bonus().0,
+    )
+}
+
+fn within_entity_range(bot: &Client, entity: azalea::ecs::entity::Entity) -> bool {
+    let bounds = match bot.entity_component::<azalea::interact::pick::PickBoundingBox>(entity) {
+        Ok(b) => b.0,
+        Err(_) => match bot
+            .entity_component::<azalea::physics::collision::entity_collisions::LastBoundingBox>(
+                entity,
+            ) {
+            Ok(b) => b.0,
+            Err(_) => return true,
+        },
+    };
+    let Ok(eye) = bot.eye_position() else {
+        return true;
+    };
+    let Ok(range) = bot
+        .component::<azalea::entity::Attributes>()
+        .map(|attrs| attrs.entity_interaction_range.calculate())
+    else {
+        return true;
+    };
+    let gap = |e: f64, lo: f64, hi: f64| (lo - e).max(0.0).max(e - hi);
+    let d2 = gap(eye.x, bounds.min.x, bounds.max.x).powi(2)
+        + gap(eye.y, bounds.min.y, bounds.max.y).powi(2)
+        + gap(eye.z, bounds.min.z, bounds.max.z).powi(2);
+    d2 < range * range
+}
+
 fn break_finished(was_mining: bool, mining_now: bool, mine_delay: u32) -> bool {
     was_mining && !mining_now && mine_delay > 0
 }
@@ -751,6 +1023,14 @@ fn break_step(
     (true, delay)
 }
 
+fn delay_after_click(delay: u32, broke: impl FnOnce() -> bool) -> u32 {
+    if delay > 0 && !broke() {
+        delay - 1
+    } else {
+        delay
+    }
+}
+
 fn apply_break(
     bot: &Client,
     shared: &SharedMutex,
@@ -759,11 +1039,8 @@ fn apply_break(
     clicked: bool,
     forced_face: bool,
     hand_held: bool,
-) {
-    let game_mode = bot
-        .component::<GameMode>()
-        .map(|gm| *gm)
-        .unwrap_or(GameMode::Survival);
+) -> Option<BlockPos> {
+    let game_mode = game_mode(bot).unwrap_or(GameMode::Survival);
     let creative = game_mode == GameMode::Creative;
     let (held, clicked) = match game_mode {
         GameMode::Spectator => (false, false),
@@ -777,6 +1054,8 @@ fn apply_break(
     };
     let was_mining = WAS_MINING.swap(mining_at.is_some(), Ordering::Relaxed);
 
+    PAUSE_MINING.store(false, Ordering::Relaxed);
+    MINING_WAITS.store(false, Ordering::Relaxed);
     if !held && !clicked {
         BREAK_DELAY.store(0, Ordering::Relaxed);
         if mining_at.is_some() {
@@ -785,7 +1064,7 @@ fn apply_break(
                 .write_message(StopMiningBlockEvent { entity: bot.entity });
             crate::client::tick::request_attack_ticker_reset();
         }
-        return;
+        return None;
     }
 
     let (mining_at, was_mining) = if hit.is_none() && mining_at.is_some() {
@@ -802,20 +1081,41 @@ fn apply_break(
     sync_permission_level(bot, shared);
 
     let target = hit.map(|h| h.block_pos);
-    let outside = target.is_some_and(|pos| !within_border(bot, pos));
+    let gone = clicked && target.is_some_and(|pos| is_air(bot, pos));
+    let clicked = clicked && !gone;
+    let refused = target.is_some_and(|pos| {
+        !within_border(bot, pos)
+            || (game_mode == GameMode::Adventure
+                && (clicked || mining_at != Some(pos))
+                && crate::play::adventure::break_restricted(bot, pos))
+    });
+    let parked = refused && mining_at.is_some() && mining_at != target;
+    PAUSE_MINING.store(parked, Ordering::Relaxed);
+    let finished = break_finished(
+        was_mining,
+        mining_at.is_some(),
+        bot.component::<MineDelay>().map_or(0, |d| d.0),
+    );
+    let waiting = BREAK_DELAY.load(Ordering::Relaxed);
     let (start, delay) = break_step(
         creative,
         clicked,
-        BREAK_DELAY.load(Ordering::Relaxed),
-        break_finished(
-            was_mining,
-            mining_at.is_some(),
-            bot.component::<MineDelay>().map_or(0, |d| d.0),
-        ),
+        waiting,
+        finished,
         mining_at,
-        target.filter(|_| !outside),
+        target.filter(|_| !refused && (held || !gone)),
     );
+    let counting = finished || waiting > 0;
+    let started = target.filter(|_| start && clicked && !creative);
+    let delay = if clicked && !creative && target.is_some() {
+        delay_after_click(delay, || {
+            started.is_some_and(|pos| breaks_at_once(bot, pos))
+        })
+    } else {
+        delay
+    };
     BREAK_DELAY.store(delay, Ordering::Relaxed);
+    MINING_WAITS.store(counting && !creative, Ordering::Relaxed);
     let hold_in_tick =
         start && !clicked && hand_held && !creative && !forced_face && mining_at.is_none();
     HOLD_TO_MINE.store(hold_in_tick, Ordering::Relaxed);
@@ -831,16 +1131,26 @@ fn apply_break(
         }
     }
 
-    let owed_punch = hit.is_some()
-        && !hold_in_tick
-        && !is_using_item()
-        && ((!start && (clicked || mining_at.is_none())) || (start && creative && clicked));
+    let owed_punch =
+        hit.is_some() && !hold_in_tick && !start && (clicked || (counting && mining_at.is_none()));
     if owed_punch {
         send_punch(bot);
     }
-    if start || mining_at.is_some() || owed_punch {
+    if start || (mining_at.is_some() && !parked) || owed_punch {
         swing_attack(bot, shared);
     }
+    started
+}
+
+fn is_air(bot: &Client, pos: BlockPos) -> bool {
+    bot.world()
+        .ok()
+        .and_then(|w| w.read().get_block_state(pos))
+        .is_some_and(|s| s.is_air())
+}
+
+fn breaks_at_once(bot: &Client, pos: BlockPos) -> bool {
+    azalea::mining::breaks_at_once(&bot.ecs.read(), bot.entity, pos)
 }
 
 fn place_step(
@@ -864,6 +1174,7 @@ fn place_step(
     (swing, RIGHT_CLICK_DELAY)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_place(
     bot: &Client,
     shared: &SharedMutex,
@@ -871,24 +1182,16 @@ fn apply_place(
     clicked: bool,
     hands_busy: bool,
     confirmed: bool,
+    was_using: bool,
+    started: Option<BlockPos>,
 ) {
-    let game_mode = bot
-        .component::<GameMode>()
-        .map(|gm| *gm)
-        .unwrap_or(GameMode::Survival);
+    let game_mode = game_mode(bot).unwrap_or(GameMode::Survival);
     #[cfg(lua_mods)]
-    let offered = clicked && !hands_busy && !is_using_item();
+    let offered = clicked && !hands_busy && !was_using;
     #[cfg(lua_mods)]
     if offered && crate::modules::script::use_item(bot, shared) {
-        sync_server_using_item(bot, shared);
         updating_using_item(bot, shared);
         return;
-    }
-    sync_server_using_item(bot, shared);
-
-    let was_using = is_using_item();
-    if was_using && !held {
-        release_using_item(bot);
     }
     let mut swung = InteractionHand::Main;
     let (swing, delay) = place_step(
@@ -898,7 +1201,8 @@ fn apply_place(
         PLACE_DELAY.load(Ordering::Relaxed),
         was_using,
         || {
-            if hands_busy || bot.is_mining() {
+            if hands_busy || bot.is_mining() || started.is_some_and(|pos| !breaks_at_once(bot, pos))
+            {
                 return false;
             }
             #[cfg(lua_mods)]
@@ -914,6 +1218,10 @@ fn apply_place(
                 spectator: game_mode == GameMode::Spectator,
             };
             for hand in InteractionHand::BOTH {
+                if !crate::client::tracking::items_enabled() && held_item_kind(bot, hand).is_some()
+                {
+                    return false;
+                }
                 if let Used::Done { swing } = use_hand(bot, shared, hand, &click) {
                     swung = hand;
                     return swing;
@@ -989,7 +1297,13 @@ fn use_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand, click: &C
             if block.is_ok_and(|block| !within_border(bot, block)) {
                 return Used::Done { swing: false };
             }
-            match interact_entity(bot, shared, hit, click, hand, stack.map(|s| s.kind)) {
+            let answer =
+                if active_attack_range(bot).is_some() && !within_entity_range(bot, hit.entity) {
+                    EntityUse::Pass
+                } else {
+                    interact_entity(bot, shared, hit, click, hand, stack.map(|s| s.kind))
+                };
+            match answer {
                 EntityUse::Success => return Used::Done { swing: true },
                 EntityUse::Unknown => return Used::Done { swing: false },
                 EntityUse::Pass => {
@@ -1007,6 +1321,9 @@ fn use_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand, click: &C
             let consumed = block_takes_it;
             if consumed {
                 open_game_master_block(bot, shared, hit);
+            }
+            if click.fresh {
+                crate::modules::sign_writer::hand_click(hit.block_pos);
             }
             send_use_item_on(bot, hit, consumed, hand);
             #[cfg(feature = "audio")]
@@ -1372,7 +1689,7 @@ fn use_item(
             used => used,
         };
         if stack.consumable
-            && let Some(consume) = hand_consumption(bot, hand)
+            && let Some(consume) = hand_consumption(bot, hand).filter(|c| c.ticks <= 0)
         {
             crate::play::item_use::emit_local(
                 bot,
@@ -1453,7 +1770,7 @@ fn hand_stack(bot: &Client, hand: InteractionHand) -> Option<HandStack> {
     Some(HandStack {
         kind: data.kind,
         use_duration: use_duration(data),
-        consumable: data.get_component::<Consumable>().is_some(),
+        consumable: crate::items::component::<Consumable>(data).is_some(),
         needs_appetite: data
             .get_component::<Food>()
             .is_some_and(|f| !f.can_always_eat),
@@ -1470,7 +1787,7 @@ fn use_on_ends(kind: ItemKind) -> bool {
     if matches!(kind, I::LilyPad | I::Frogspawn) {
         return false;
     }
-    let id = kind.to_str().trim_start_matches("minecraft:");
+    let id = item_path(kind);
     matches!(
         kind,
         I::Painting
@@ -1499,7 +1816,7 @@ fn instant_use(bot: &Client, hand: InteractionHand, stack: &HandStack) -> Used {
         state.map_or(FluidState::from(BlockState::AIR), FluidState::from)
     };
 
-    let id = stack.kind.to_str().trim_start_matches("minecraft:");
+    let id = item_path(stack.kind);
     match stack.kind {
         I::CarrotOnAStick | I::WarpedFungusOnAStick => Used::Pass,
         I::FireworkRocket => pass_unless(fall_flying(bot), SUCCESS),
@@ -1684,7 +2001,7 @@ fn main_hand_kind(bot: &Client) -> ItemKind {
         .unwrap_or(ItemKind::Air)
 }
 
-fn pov_block_hit(
+pub(crate) fn pov_block_hit(
     bot: &Client,
     fluid: azalea::physics::clip::FluidPickType,
 ) -> Option<BlockHitResult> {
@@ -1790,11 +2107,10 @@ fn start_using_item(
 
 fn stop_using_item() {
     let mut use_item = USE_ITEM.lock().unwrap();
-    use_item.started = false;
-    use_item.item = None;
-    use_item.consume = None;
-    use_item.remaining = 0;
-    use_item.duration = 0;
+    *use_item = UseItem {
+        hand: use_item.hand,
+        ..UseItem::IDLE
+    };
 }
 
 pub(crate) fn note_use_completed() {
@@ -1949,6 +2265,11 @@ fn sync_server_using_item(bot: &Client, shared: &SharedMutex) {
     }
 }
 
+#[inline]
+pub(crate) fn game_mode(bot: &Client) -> Option<GameMode> {
+    bot.component::<GameMode>().map(|gm| *gm).ok()
+}
+
 fn held_item_kind(bot: &Client, hand: InteractionHand) -> Option<ItemKind> {
     let inventory = bot
         .component::<azalea::entity::inventory::Inventory>()
@@ -1960,22 +2281,24 @@ fn held_item_kind(bot: &Client, hand: InteractionHand) -> Option<ItemKind> {
 }
 
 pub(crate) fn use_duration(held: &azalea_inventory::ItemStackData) -> i32 {
+    use crate::items::component;
     use azalea_inventory::components::{BlocksAttacks, KineticWeapon};
 
+    match held.kind {
+        ItemKind::Trident => return HELD_INDEFINITELY,
+        ItemKind::Spyglass => return SPYGLASS_USE_DURATION,
+        ItemKind::Brush => return BRUSH_USE_DURATION,
+        ItemKind::Bow | ItemKind::Crossbow | ItemKind::GoatHorn | ItemKind::EnderEye => return 0,
+        kind if is_bundle(kind) => return BUNDLE_USE_DURATION,
+        _ => {}
+    }
     if let Some(consume) = Consumption::of(held) {
         return consume.ticks;
     }
-    if held.kind == ItemKind::Trident
-        || held.get_component::<BlocksAttacks>().is_some()
-        || held.get_component::<KineticWeapon>().is_some()
-    {
-        return HELD_INDEFINITELY;
-    }
-    match held.kind {
-        ItemKind::Spyglass => SPYGLASS_USE_DURATION,
-        ItemKind::Brush => BRUSH_USE_DURATION,
-        kind if is_bundle(kind) => BUNDLE_USE_DURATION,
-        _ => 0,
+    if component::<BlocksAttacks>(held).is_some() || component::<KineticWeapon>(held).is_some() {
+        HELD_INDEFINITELY
+    } else {
+        0
     }
 }
 
@@ -1998,6 +2321,7 @@ fn send_use_item_on(bot: &Client, hit: &BlockHitResult, interacted: bool, hand: 
     if interacted {
         predict_open_toggle(bot, hit);
     }
+    crate::modules::threats::note_use(hit);
     crate::client::outbox::send(
         bot,
         ServerboundUseItemOn {
@@ -2064,10 +2388,7 @@ fn predict_open_toggle(bot: &Client, hit: &BlockHitResult) {
     if bot.is_mining() {
         return;
     }
-    if matches!(
-        bot.component::<GameMode>().map(|gm| *gm),
-        Ok(GameMode::Spectator)
-    ) {
+    if game_mode(bot) == Some(GameMode::Spectator) {
         return;
     }
     let (Ok(world), Ok(player_pos)) = (bot.world(), bot.position()) else {
@@ -2077,10 +2398,7 @@ fn predict_open_toggle(bot: &Client, hit: &BlockHitResult) {
     #[cfg(feature = "audio")]
     {
         let clicked = world.read().get_block_state(hit.block_pos);
-        let may_build = !matches!(
-            bot.component::<GameMode>().map(|gm| *gm),
-            Ok(GameMode::Adventure)
-        );
+        let may_build = game_mode(bot) != Some(GameMode::Adventure);
         if let Some(clicked) = clicked {
             crate::play::player_sounds::block_used(clicked, hit.block_pos, may_build);
         }
@@ -2120,16 +2438,16 @@ fn predict_open_toggle(bot: &Client, hit: &BlockHitResult) {
 }
 
 pub(crate) fn hand_animation(bot: &Client, hand: InteractionHand, attack: bool) -> SwingAnimation {
-    use azalea_inventory::components::EquipmentSlot;
     let Ok(inventory) = bot.component::<azalea::entity::inventory::Inventory>() else {
         return SwingAnimation::DEFAULT;
     };
-    let slot = match hand {
-        InteractionHand::Main => EquipmentSlot::Mainhand,
-        InteractionHand::Off => EquipmentSlot::Offhand,
-    };
-    match inventory.get_equipment(slot).and_then(|s| s.as_present()) {
-        Some(data) if attack => crate::items::kinetic::attack_animation(data),
+    match inventory
+        .get_equipment(hand.equipment())
+        .and_then(|s| s.as_present())
+    {
+        Some(data) if attack || crate::util::wire_before_26_3() => {
+            crate::items::kinetic::attack_animation(data)
+        }
         Some(data) => crate::items::kinetic::interact_animation(data),
         None => SwingAnimation::DEFAULT,
     }
@@ -2169,48 +2487,40 @@ fn item_used(shared: &SharedMutex, hand: InteractionHand) {
 }
 
 fn consume_held_item(bot: &Client, hand: InteractionHand) {
-    if !matches!(
-        bot.component::<GameMode>().map(|gm| *gm),
-        Ok(GameMode::Survival)
-    ) {
+    edit_held_slot(bot, hand, |slot| {
+        if let ItemStack::Present(data) = slot {
+            data.count -= 1.min(data.count);
+            if data.count == 0 {
+                *slot = ItemStack::Empty;
+            }
+        }
+    });
+}
+
+fn edit_held_slot(bot: &Client, hand: InteractionHand, edit: impl FnOnce(&mut ItemStack)) {
+    if game_mode(bot) != Some(GameMode::Survival) {
         return;
     }
     let Ok(selected) = bot.selected_hotbar_slot() else {
         return;
     };
-    let slot_index = hand.menu_slot(selected);
     let mut ecs = bot.ecs.write();
     if let Some(mut inv) = ecs.get_mut::<azalea::entity::inventory::Inventory>(bot.entity)
-        && let Some(slot) = inv.inventory_menu.slot_mut(slot_index)
-        && let azalea_inventory::ItemStack::Present(data) = slot
+        && let Some(slot) = inv.inventory_menu.slot_mut(hand.menu_slot(selected))
     {
-        data.count -= 1.min(data.count);
-        if data.count == 0 {
-            *slot = azalea_inventory::ItemStack::Empty;
-        }
+        edit(slot);
     }
 }
 
 fn fill_held_bucket(bot: &Client, filled: ItemKind, hand: InteractionHand) {
-    if !matches!(
-        bot.component::<GameMode>().map(|gm| *gm),
-        Ok(GameMode::Survival)
-    ) {
-        return;
-    }
-    let Ok(selected) = bot.selected_hotbar_slot() else {
-        return;
-    };
-    let slot_index = hand.menu_slot(selected);
-    let mut ecs = bot.ecs.write();
-    if let Some(mut inv) = ecs.get_mut::<azalea::entity::inventory::Inventory>(bot.entity)
-        && let Some(slot) = inv.inventory_menu.slot_mut(slot_index)
-        && let azalea_inventory::ItemStack::Present(data) = slot
-        && data.kind == ItemKind::Bucket
-        && data.count == 1
-    {
-        data.kind = filled;
-    }
+    edit_held_slot(bot, hand, |slot| {
+        if let ItemStack::Present(data) = slot
+            && data.kind == ItemKind::Bucket
+            && data.count == 1
+        {
+            data.kind = filled;
+        }
+    });
 }
 
 fn used_block_interaction(
@@ -2258,10 +2568,8 @@ fn cauldron_takes(state: BlockState, held: Option<ItemKind>) -> bool {
 }
 
 fn can_use_game_master_blocks(bot: &Client, shared: &SharedMutex) -> bool {
-    let creative = bot
-        .component::<GameMode>()
-        .is_ok_and(|gm| *gm == GameMode::Creative);
-    creative && shared.lock().unwrap().session.op_level >= crate::session::GAME_MASTER_LEVEL
+    game_mode(bot) == Some(GameMode::Creative)
+        && shared.lock().unwrap().session.op_level >= crate::session::GAME_MASTER_LEVEL
 }
 
 fn sync_permission_level(bot: &Client, shared: &SharedMutex) {
@@ -2395,13 +2703,25 @@ fn predict_place(
     secondary_use: bool,
     hand: InteractionHand,
 ) -> bool {
-    use azalea_protocol::packets::game::s_use_item_on::ServerboundUseItemOn;
-
-    let Some(predicted) = predict_use(bot, shared, UseKind::Place, secondary_use, None, hand)
-    else {
+    let Some(pos) = place_predicted(bot, shared, secondary_use, None, hand) else {
         return false;
     };
+    crate::modules::scaffold::note_hand_place(pos);
+    crate::modules::safe_anchor::note_hand_place(bot, pos);
+    true
+}
 
+fn place_predicted(
+    bot: &Client,
+    shared: &SharedMutex,
+    secondary_use: bool,
+    aimed: Option<(BlockHitResult, (f32, f32))>,
+    hand: InteractionHand,
+) -> Option<BlockPos> {
+    use azalea_protocol::packets::game::s_use_item_on::ServerboundUseItemOn;
+
+    let predicted = predict_use(bot, shared, UseKind::Place, secondary_use, aimed, hand)?;
+    crate::modules::threats::note_use(&predicted.hit);
     crate::client::outbox::send(
         bot,
         ServerboundUseItemOn {
@@ -2410,9 +2730,7 @@ fn predict_place(
             seq: predicted.seq,
         },
     );
-    crate::modules::scaffold::note_hand_place(predicted.pos);
-    crate::modules::safe_anchor::note_hand_place(bot, predicted.pos);
-    true
+    Some(predicted.pos)
 }
 
 pub(crate) fn module_place(
@@ -2433,26 +2751,9 @@ pub(crate) fn module_place_in(
     secondary_use: bool,
     hand: InteractionHand,
 ) -> bool {
-    use azalea_protocol::packets::game::s_use_item_on::ServerboundUseItemOn;
-
-    let Some(predicted) = predict_use(
-        bot,
-        shared,
-        UseKind::Place,
-        secondary_use,
-        Some((hit.clone(), look)),
-        hand,
-    ) else {
+    if place_predicted(bot, shared, secondary_use, Some((hit.clone(), look)), hand).is_none() {
         return false;
-    };
-    crate::client::outbox::send(
-        bot,
-        ServerboundUseItemOn {
-            hand: hand.packet(),
-            block_hit: (&predicted.hit).into(),
-            seq: predicted.seq,
-        },
-    );
+    }
     consume_held_item(bot, hand);
     item_used(shared, hand);
     swing_hand(bot, shared, hand);
@@ -2482,6 +2783,7 @@ pub(crate) fn module_use_on_after_attack(
     let Some(seq) = next_sequence(bot) else {
         return;
     };
+    crate::modules::threats::note_use(hit);
     crate::client::outbox::send_after_attack(
         bot,
         ServerboundUseItemOn {
@@ -2501,11 +2803,14 @@ pub(crate) fn module_click_block(bot: &Client, shared: &SharedMutex, hit: &Block
     swing_hand(bot, shared, InteractionHand::Main);
 }
 
+pub(crate) fn module_light(bot: &Client, shared: &SharedMutex, hit: &BlockHitResult) {
+    #[cfg(feature = "audio")]
+    crate::play::player_sounds::item_used_on(bot, shared, ItemKind::FlintAndSteel, hit, false);
+    module_click_block(bot, shared, hit);
+}
+
 pub(crate) fn module_use_item(bot: &Client, shared: &SharedMutex, hand: InteractionHand) -> bool {
-    let game_mode = bot
-        .component::<GameMode>()
-        .map(|gm| *gm)
-        .unwrap_or(GameMode::Survival);
+    let game_mode = game_mode(bot).unwrap_or(GameMode::Survival);
     if game_mode == GameMode::Spectator
         || crate::play::riding::hands_busy()
         || bot.is_mining()
@@ -2584,6 +2889,8 @@ fn predict_bucket_use(bot: &Client, shared: &SharedMutex, hand: InteractionHand)
             },
         );
     }
+    #[cfg(feature = "mobile_ui")]
+    tap::note_use_packet();
     crate::client::outbox::send(
         bot,
         ServerboundUseItem {
@@ -2629,7 +2936,7 @@ fn open_book_editor(bot: &Client, shared: &SharedMutex, hand: InteractionHand) {
         Some(crate::session::BookEditRequest { hand, author });
 }
 
-fn next_sequence(bot: &Client) -> Option<u32> {
+pub(crate) fn next_sequence(bot: &Client) -> Option<u32> {
     use azalea::interact::BlockStatePredictionHandler;
 
     let mut ecs = bot.ecs.write();
@@ -2650,6 +2957,8 @@ pub(crate) fn send_use_item(bot: &Client, hand: InteractionHand) {
         return;
     };
 
+    #[cfg(feature = "mobile_ui")]
+    tap::note_use_packet();
     crate::client::outbox::send(
         bot,
         ServerboundUseItem {
@@ -2699,17 +3008,15 @@ fn predict_use(
 ) -> Option<Predicted> {
     use azalea::interact::BlockStatePredictionHandler;
 
-    let creative = match bot.component::<GameMode>().map(|gm| *gm) {
-        Ok(GameMode::Survival) => false,
-        Ok(GameMode::Creative) => true,
+    let creative = match game_mode(bot) {
+        Some(GameMode::Survival) => false,
+        Some(GameMode::Creative) => true,
         _ => return None,
     };
 
     if matches!(kind, UseKind::Place)
         && held_item_kind(bot, hand)
-            .and_then(|item| {
-                crate::items::placed::placed_block(item.to_str().trim_start_matches("minecraft:"))
-            })
+            .and_then(|item| crate::items::placed::placed_block(item_path(item)))
             .is_some_and(crate::play::placement::is_game_master_block)
         && !can_use_game_master_blocks(bot, shared)
     {
@@ -2919,15 +3226,12 @@ fn crosshair_kind(
     bot: &Client,
     crosshair: Option<&HitResult>,
 ) -> Option<azalea_registry::builtin::EntityKind> {
+    if !living_target(bot, crosshair) {
+        return None;
+    }
     let Some(HitResult::Entity(hit)) = crosshair else {
         return None;
     };
-    if !bot
-        .entity_component::<azalea::entity::metadata::Health>(hit.entity)
-        .is_ok_and(|h| h.0 > 0.0)
-    {
-        return None;
-    }
     bot.entity_component::<azalea::entity::EntityKindComponent>(hit.entity)
         .ok()
         .map(|k| k.0)
@@ -2956,13 +3260,14 @@ fn apply_pick_block(bot: &Client, ctrl: bool) {
             });
         }
         Ok(HitResult::Entity(e)) => {
-            let Ok(id) =
-                bot.entity_component::<azalea_core::entity_id::MinecraftEntityId>(e.entity)
+            let Ok(id) = bot
+                .entity_component::<azalea_core::entity_id::MinecraftEntityId>(e.entity)
+                .map(|id| *id)
             else {
                 return;
             };
             bot.write_packet(ServerboundPickItemFromEntity {
-                id: *id,
+                id,
                 include_data: ctrl,
             });
         }
@@ -2976,6 +3281,82 @@ mod tests {
 
     const P: BlockPos = BlockPos { x: 1, y: 2, z: 3 };
     const Q: BlockPos = BlockPos { x: 1, y: 2, z: 4 };
+
+    #[test]
+    fn a_click_spends_a_tick_of_the_delay() {
+        assert_eq!(
+            delay_after_click(DESTROY_DELAY, || false),
+            DESTROY_DELAY - 1
+        );
+        assert_eq!(delay_after_click(DESTROY_DELAY, || true), DESTROY_DELAY);
+        assert_eq!(delay_after_click(0, || panic!("not asked")), 0);
+
+        assert_eq!(break_step(false, true, 3, false, None, Some(P)), (true, 3));
+        assert_eq!(
+            break_step(false, false, 2, false, Some(P), Some(P)),
+            (false, 1)
+        );
+    }
+
+    #[test]
+    fn miss_time_runs_ten_ticks_or_until_release() {
+        assert_eq!(
+            miss_step(0, false, true),
+            MissStep {
+                refuses_click: false,
+                refuses_hold: false,
+                left: 0
+            }
+        );
+        let mut left = after_miss(true);
+        let mut refused = 0;
+        while miss_step(left, false, true).refuses_hold {
+            left = miss_step(left, false, true).left;
+            refused += 1;
+        }
+        assert_eq!(refused, MISS_TICKS - 1);
+
+        let up = miss_step(after_miss(true), false, false);
+        assert_eq!(
+            up,
+            MissStep {
+                refuses_click: true,
+                refuses_hold: false,
+                left: 0
+            }
+        );
+        assert!(!miss_step(up.left, false, true).refuses_click);
+        assert_eq!(after_miss(false), 0);
+    }
+
+    #[test]
+    fn a_screen_leaves_a_long_miss_time() {
+        let open = miss_step(0, true, false);
+        assert_eq!(
+            open,
+            MissStep {
+                refuses_click: false,
+                refuses_hold: false,
+                left: SCREEN_MISS_TIME
+            }
+        );
+        let closed = miss_step(open.left, false, true);
+        assert!(closed.refuses_click && closed.refuses_hold);
+        assert_eq!(miss_step(closed.left, false, false).left, 0);
+    }
+
+    #[test]
+    fn attack_range_reads_both_ends() {
+        let stack = ItemStack::new(ItemKind::IronSpear, 1);
+        let range = *crate::items::component::<AttackRange>(stack.as_present().unwrap()).unwrap();
+        assert!(!range.is_in_range(false, 1.8, 0.0));
+        assert!(range.is_in_range(false, 1.9, 0.0));
+        assert!(range.is_in_range(false, 4.6, 0.0));
+        assert!(!range.is_in_range(false, 4.7, 0.0));
+        assert!(range.is_in_range(false, 4.7, 0.5));
+        assert!(range.is_in_range(true, 6.6, 0.0));
+        assert!(!range.is_in_range(true, 6.7, 0.0));
+    }
 
     fn target(kind: azalea_registry::builtin::EntityKind) -> EntityTarget {
         EntityTarget {

@@ -3,13 +3,14 @@ use std::sync::Arc;
 
 use image::RgbaImage;
 
-use crate::blockentities::render::skull;
+use crate::blockentities::banner::BannerLayer;
 use crate::entities::quads::QUAD_INDICES;
 
+use super::dispatch::Leaf;
+use super::frames::{self, ItemFrames, Placed, TexFrames};
 use super::icons::{
-    LAYERS, Part, Synthetic, banner_quads, chest_quads, copper_golem_statue_quads, cube_quads,
-    decorated_pot_quads, model_quads, parts_of, rgb_of, rigid_quads, shield_quads, skull_quads,
-    tint_at, transform_quads,
+    LAYERS, Part, Synthetic, banner_quads, collect_leaf, draw_icon, leaf_parts, missing_quads,
+    part_quads, parts_of, rgb_of, shield_quads, synthetic_quads, tint_at, transform_quads,
 };
 use super::model::{
     Assets, DIR_SHADE, DOWN, DisplayTransforms, EAST, NORTH, Resolved, SOUTH, Tex, UP, WEST,
@@ -17,7 +18,7 @@ use super::model::{
 };
 use super::raster::{self, Quad};
 
-pub use super::dispatch::{ChargeType, ItemUse, ItemWorld, ModelTree, Owner};
+pub use super::dispatch::{ChargeType, ItemState, ItemUse, ItemWorld, ModelTree, Owner};
 pub use super::model::Transform;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +33,7 @@ pub struct ItemMesh {
     pub vertices: Vec<ItemVertex>,
     pub indices: Vec<u32>,
     pub image: RgbaImage,
+    pub frames: Option<Arc<ItemFrames>>,
     pub display: DisplayTransforms,
     #[allow(dead_code, reason = "asserted on by this module's tests")]
     pub generated: bool,
@@ -46,34 +48,47 @@ impl ItemMeshes {
         ItemMeshes { assets }
     }
 
-    pub fn swap_animation_scale(&self, id: &str) -> f32 {
+    pub fn swap_animation(&self, id: &str) -> (f32, bool) {
         self.assets
-            .json(&format!("items/{}.json", id))
-            .and_then(|doc| doc.get("swap_animation_scale").and_then(|v| v.as_f32()))
-            .unwrap_or(1.0)
+            .item(id)
+            .map_or((1.0, true), |doc| super::dispatch::swap_animation(&doc))
+    }
+
+    #[cfg(feature = "animated_textures")]
+    pub fn forget_frames(&self) {
+        self.assets.forget_frames();
     }
 
     pub fn tree(&self, id: &str) -> Option<ModelTree> {
-        let id = match crate::items::potions::parse_tint_key(id) {
+        self.definition(id)?
+            .get("model")
+            .and_then(ModelTree::compile)
+    }
+
+    pub fn is_defined(&self, id: &str) -> bool {
+        self.definition(id)
+            .is_some_and(|doc| doc.get("model").is_some())
+    }
+
+    fn definition(&self, id: &str) -> Option<Arc<super::json::Json>> {
+        self.assets.item(Self::item_of(id))
+    }
+
+    pub fn item_of(id: &str) -> &str {
+        match crate::items::potions::parse_tint_key(id) {
             Some((item, _)) => item,
             None => crate::blockentities::banner::key_item(id),
-        };
-        self.assets
-            .json(&format!("items/{}.json", id))
-            .and_then(|doc| doc.get("model").and_then(ModelTree::compile))
+        }
     }
 
     pub fn bake_pattern_icon(&self, key: &str, edge: u32) -> Option<image::RgbaImage> {
         let (item, layers) = crate::blockentities::banner::parse_model_key(key)?;
-        let root = self
-            .assets
-            .json(&format!("items/{item}.json"))?
-            .get("model")
-            .cloned()?;
+        let doc = self.assets.item(item)?;
+        let root = doc.get("model")?;
 
         let parts = parts_of(
             &self.assets,
-            &root,
+            root,
             "gui",
             &ItemUse::NONE,
             &ItemWorld::default(),
@@ -102,6 +117,40 @@ impl ItemMeshes {
         Some(raster::render(&quads, &transform, edge))
     }
 
+    pub fn bake_icon(
+        &self,
+        key: &str,
+        edge: u32,
+        state: Option<&ItemState>,
+        tree: Option<&ModelTree>,
+    ) -> Option<image::RgbaImage> {
+        let (id, leaf) = super::dispatch::parse_leaf_key(key);
+        if leaf.is_none() && crate::blockentities::banner::is_model_key(key) {
+            return self.bake_pattern_icon(key, edge);
+        }
+        let assets = &*self.assets;
+        let (id, layers, tint) = parse_model_key(id);
+        let mut parts = match leaf.zip(tree) {
+            Some((leaf, tree)) => {
+                let leaf = tree.leaves().get(usize::from(leaf))?;
+                let mut parts = Vec::new();
+                let use_ = state.map_or(ItemUse::NONE, ItemState::use_);
+                let world = state.map_or_else(ItemWorld::default, |state| state.world);
+                collect_leaf(assets, leaf, "gui", &use_, &world, &mut parts);
+                parts
+            }
+            None => {
+                let doc = assets.item(id);
+                let Some(root) = doc.as_deref().and_then(|doc| doc.get("model")) else {
+                    return Some(raster::render(&missing_quads(), &Transform::NONE, edge));
+                };
+                parts_of(assets, root, "gui", &ItemUse::NONE, &ItemWorld::default())
+            }
+        };
+        override_tint(&mut parts, tint);
+        draw_icon(assets, &parts, &layers, edge)
+    }
+
     pub fn build(
         &self,
         id: &str,
@@ -109,79 +158,67 @@ impl ItemMeshes {
         use_: &ItemUse,
         world: &ItemWorld,
     ) -> Option<ItemMesh> {
+        let tree = self.tree(id);
+        let leaf = tree
+            .as_ref()
+            .map(|tree| tree.leaf(tree.eval(ctx, use_, world)));
+        self.build_leaf(id, leaf, ctx, use_, world)
+    }
+
+    pub fn build_leaf(
+        &self,
+        id: &str,
+        leaf: Option<&Leaf>,
+        ctx: &str,
+        use_: &ItemUse,
+        world: &ItemWorld,
+    ) -> Option<ItemMesh> {
         let assets = &*self.assets;
-        let (id, banner_layers) = match crate::blockentities::banner::parse_model_key(id) {
-            Some((item, layers)) => (item, layers),
-            None => (id, Vec::new()),
-        };
-        let (id, tint_override) = match crate::items::potions::parse_tint_key(id) {
-            Some((item, color)) => (item, Some(rgb_of(color as i32))),
-            None => (id, None),
-        };
-        let root = assets
-            .json(&format!("items/{}.json", id))?
-            .get("model")
-            .cloned()?;
-        let mut parts: Vec<Part> = parts_of(assets, &root, ctx, use_, world);
-        if let Some(tint) = tint_override {
-            for part in &mut parts {
-                if let Some(first) = part.tints.first_mut() {
-                    *first = tint;
-                }
+        let (id, banner_layers, tint_override) = parse_model_key(id);
+        if id.is_empty() {
+            return None;
+        }
+        let mut parts: Vec<Part> = Vec::new();
+        match leaf {
+            Some(leaf) => collect_leaf(assets, leaf, ctx, use_, world, &mut parts),
+            None => {
+                let doc = assets.item(id);
+                let Some(root) = doc.as_deref().and_then(|doc| doc.get("model")) else {
+                    return finish(
+                        &missing_quads(),
+                        &Animated::new(),
+                        DisplayTransforms::default(),
+                        false,
+                    );
+                };
+                parts = leaf_parts(assets, root, None, ctx, use_, world);
             }
         }
+        override_tint(&mut parts, tint_override);
 
         let mut quads: Vec<Quad> = Vec::new();
         let mut display: Option<DisplayTransforms> = None;
         let mut generated = false;
         let mut synthesised = false;
+        let mut animated = Animated::new();
 
         for part in &parts {
             let model = assets.model(&part.model);
+            if frames::animated() {
+                find_frames(assets, &model, &mut animated);
+            }
             let before = quads.len();
             match &part.synthetic {
-                Some(Synthetic::Chest(texture)) => {
-                    if let Some(tex) = assets.texture(texture) {
-                        chest_quads(&tex, &mut quads);
-                    }
-                }
-                Some(Synthetic::Skull(kind, animation, local)) => {
-                    if let Some(tex) = assets.texture(skull::texture_for_type(kind)) {
-                        skull_quads(kind, *animation, *local, &tex, &mut quads);
-                    }
-                }
-                Some(Synthetic::Banner(color, local)) => {
-                    banner_quads(assets, *color, &banner_layers, *local, &mut quads);
-                }
-                Some(Synthetic::Shield(local)) => {
-                    shield_quads(assets, &banner_layers, *local, &mut quads);
-                }
-                Some(Synthetic::Rigid(layer, texture, local)) => {
-                    rigid_quads(assets, *layer, texture, *local, &mut quads);
-                }
-                Some(Synthetic::DecoratedPot(local)) => {
-                    decorated_pot_quads(assets, *local, &mut quads);
-                }
-                Some(Synthetic::CopperGolemStatue(layer, texture, local)) => {
-                    copper_golem_statue_quads(assets, *layer, texture, *local, &mut quads);
-                }
-                Some(Synthetic::Cube(explicit)) => {
-                    let path = explicit
-                        .clone()
-                        .or_else(|| model.texture_path("#particle"))
-                        .unwrap_or_default();
-                    if let Some(tex) = assets.texture(&path) {
-                        cube_quads(&tex, &mut quads);
-                    }
+                Some(synthetic) => {
+                    synthetic_quads(assets, synthetic, &model, &banner_layers, &mut quads);
                 }
                 None if model.generated => {
-                    generated |= extruded_sprite(assets, &model, &part.tints, &mut quads);
+                    generated |=
+                        extruded_sprite(assets, &model, &part.tints, &animated, &mut quads);
                 }
-                None => {
-                    model_quads(assets, &model, &part.tints, &mut quads);
-                    transform_quads(&mut quads[before..], part.transform);
-                }
+                None => part_quads(assets, part, &model, &mut quads),
             }
+            transform_quads(&mut quads[before..], part.transform);
             if quads.len() > before {
                 synthesised |= part.synthetic.is_some();
                 display.get_or_insert(model.display);
@@ -196,19 +233,58 @@ impl ItemMeshes {
         if display.is_empty() && synthesised {
             display = assets.model("block/block").display;
         }
+        finish(&quads, &animated, display, generated)
+    }
+}
 
-        let packed = Packed::of(&quads);
-        let (vertices, indices) = triangulate(&quads, &packed);
-        if vertices.is_empty() {
-            return None;
+fn parse_model_key(key: &str) -> (&str, Vec<BannerLayer>, Option<[f32; 3]>) {
+    let (id, layers) =
+        crate::blockentities::banner::parse_model_key(key).unwrap_or((key, Vec::new()));
+    match crate::items::potions::parse_tint_key(id) {
+        Some((item, color)) => (item, layers, Some(rgb_of(color as i32))),
+        None => (id, layers, None),
+    }
+}
+
+fn override_tint(parts: &mut [Part], tint: Option<[f32; 3]>) {
+    let Some(tint) = tint else { return };
+    for first in parts.iter_mut().filter_map(|part| part.tints.first_mut()) {
+        *first = tint;
+    }
+}
+
+fn finish(
+    quads: &[Quad],
+    animated: &Animated,
+    display: DisplayTransforms,
+    generated: bool,
+) -> Option<ItemMesh> {
+    let packed = Packed::of(quads, animated);
+    let (vertices, indices) = triangulate(quads, &packed);
+    let Packed { image, frames, .. } = packed;
+    (!vertices.is_empty()).then_some(ItemMesh {
+        vertices,
+        indices,
+        image,
+        frames,
+        display,
+        generated,
+    })
+}
+
+type Animated = HashMap<usize, Arc<TexFrames>>;
+
+fn find_frames(assets: &Assets, model: &Resolved, out: &mut Animated) {
+    for slot in model.textures.keys() {
+        let Some(path) = model.texture_path(slot) else {
+            continue;
+        };
+        let Some(tex) = assets.texture(&path) else {
+            continue;
+        };
+        if let Some(frames) = assets.frames(&path, &tex) {
+            out.insert(Arc::as_ptr(&tex) as usize, frames);
         }
-        Some(ItemMesh {
-            vertices,
-            indices,
-            image: packed.image,
-            display,
-            generated,
-        })
     }
 }
 
@@ -221,6 +297,7 @@ fn extruded_sprite(
     assets: &Assets,
     model: &Resolved,
     tints: &[[f32; 3]],
+    animated: &Animated,
     out: &mut Vec<Quad>,
 ) -> bool {
     let mut drew = false;
@@ -235,13 +312,14 @@ fn extruded_sprite(
             break;
         };
         let tint = tint_at(tints, index as i32);
-        sprite_faces(&tex, tint, out);
+        let frames = animated.get(&(Arc::as_ptr(&tex) as usize));
+        sprite_faces(&tex, frames.map(|frames| &**frames), tint, out);
         drew = true;
     }
     drew
 }
 
-fn sprite_faces(tex: &Arc<Tex>, tint: [f32; 3], out: &mut Vec<Quad>) {
+fn sprite_faces(tex: &Arc<Tex>, frames: Option<&TexFrames>, tint: [f32; 3], out: &mut Vec<Quad>) {
     let from = [0.0, 0.0, MIN_Z];
     let to = [16.0, 16.0, MAX_Z];
     push_quad(out, from, to, SOUTH, [0.0, 0.0, 16.0, 16.0], tex, tint);
@@ -249,11 +327,13 @@ fn sprite_faces(tex: &Arc<Tex>, tint: [f32; 3], out: &mut Vec<Quad>) {
 
     let xs = 16.0 / tex.w as f32;
     let ys = 16.0 / tex.h as f32;
+    let edge = |x: i32, y: i32, dx: i32, dy: i32| match frames {
+        Some(tex) => (0..tex.count())
+            .any(|f| !tex.transparent(f, x, y) && tex.transparent(f, x + dx, y + dy)),
+        None => !transparent(tex, x, y) && transparent(tex, x + dx, y + dy),
+    };
     for y in 0..tex.h {
         for x in 0..tex.w {
-            if transparent(tex, x as i32, y as i32) {
-                continue;
-            }
             let (xi, yi) = (x as i32, y as i32);
             let (u0, u1) = (
                 (x as f32 + UV_SHRINK) * xs,
@@ -265,7 +345,7 @@ fn sprite_faces(tex: &Arc<Tex>, tint: [f32; 3], out: &mut Vec<Quad>) {
             );
             let (x0, x1) = (x as f32 * xs, (x as f32 + 1.0) * xs);
             let (y_top, y_bottom) = (16.0 - y as f32 * ys, 16.0 - (y as f32 + 1.0) * ys);
-            if transparent(tex, xi, yi - 1) {
+            if edge(xi, yi, 0, -1) {
                 push_quad(
                     out,
                     [x0, y_top, MIN_Z],
@@ -276,7 +356,7 @@ fn sprite_faces(tex: &Arc<Tex>, tint: [f32; 3], out: &mut Vec<Quad>) {
                     tint,
                 );
             }
-            if transparent(tex, xi, yi + 1) {
+            if edge(xi, yi, 0, 1) {
                 push_quad(
                     out,
                     [x0, y_bottom, MIN_Z],
@@ -288,7 +368,7 @@ fn sprite_faces(tex: &Arc<Tex>, tint: [f32; 3], out: &mut Vec<Quad>) {
                 );
             }
             let (vv0, vv1) = (vh1, vh0);
-            if transparent(tex, xi - 1, yi) {
+            if edge(xi, yi, -1, 0) {
                 push_quad(
                     out,
                     [x0, y_top, MIN_Z],
@@ -299,7 +379,7 @@ fn sprite_faces(tex: &Arc<Tex>, tint: [f32; 3], out: &mut Vec<Quad>) {
                     tint,
                 );
             }
-            if transparent(tex, xi + 1, yi) {
+            if edge(xi, yi, 1, 0) {
                 push_quad(
                     out,
                     [x1, y_top, MIN_Z],
@@ -349,10 +429,11 @@ fn push_quad(
 struct Packed {
     image: RgbaImage,
     slots: HashMap<usize, [u32; 4]>,
+    frames: Option<Arc<ItemFrames>>,
 }
 
 impl Packed {
-    fn of(quads: &[Quad]) -> Packed {
+    fn of(quads: &[Quad], animated: &Animated) -> Packed {
         let mut order: Vec<(usize, &Arc<Tex>)> = Vec::new();
         for quad in quads {
             let key = Arc::as_ptr(&quad.tex) as usize;
@@ -364,6 +445,7 @@ impl Packed {
         let height: u32 = order.iter().map(|(_, t)| t.h).max().unwrap_or(1);
         let mut image = RgbaImage::new(width.max(1), height.max(1));
         let mut slots = HashMap::with_capacity(order.len());
+        let mut placed = Vec::new();
         let mut x = 0u32;
         for (key, tex) in order {
             for ty in 0..tex.h {
@@ -372,9 +454,21 @@ impl Packed {
                 }
             }
             slots.insert(key, [x, 0, tex.w, tex.h]);
+            if let Some(frames) = animated.get(&key) {
+                placed.push(Placed {
+                    x,
+                    tex: frames.clone(),
+                });
+            }
             x += tex.w;
         }
-        Packed { image, slots }
+        let size = (image.width(), image.height());
+        let frames = (!placed.is_empty()).then(|| Arc::new(ItemFrames::new(size, placed)));
+        Packed {
+            image,
+            slots,
+            frames,
+        }
     }
 
     fn remap(&self, tex: &Arc<Tex>, uv: [f32; 2]) -> [f32; 2] {
@@ -425,8 +519,8 @@ fn triangulate(quads: &[Quad], packed: &Packed) -> (Vec<ItemVertex>, Vec<u32>) {
     (vertices, indices)
 }
 
-#[allow(dead_code, reason = "used by this module's tests")]
-pub fn apply_transform(p: [f32; 3], t: &Transform, left_hand: bool) -> [f32; 3] {
+#[cfg(test)]
+fn apply_transform(p: [f32; 3], t: &Transform, left_hand: bool) -> [f32; 3] {
     let sign = if left_hand { -1.0 } else { 1.0 };
     let rotation = [t.rotation[0], t.rotation[1] * sign, t.rotation[2] * sign];
     let translation = [t.translation[0] * sign, t.translation[1], t.translation[2]];
@@ -456,6 +550,25 @@ mod tests {
             return None;
         }
         Some(ItemMeshes::new(crate::blocks::registry().assets().clone()))
+    }
+
+    #[test]
+    fn a_branch_left_out_draws_the_missing_model() {
+        let meshes = ItemMeshes::new(Arc::new(Assets::new(std::path::Path::new("none"))));
+        let select =
+            r#"{"type":"minecraft:select","property":"minecraft:display_context","cases":[]}"#;
+        let vertices = |src: &str| {
+            let tree = ModelTree::compile(&crate::items::json::Json::parse(src).unwrap())
+                .expect("dynamic tree");
+            let (use_, world) = (ItemUse::NONE, ItemWorld::default());
+            let leaf = tree.leaf(tree.eval("gui", &use_, &world));
+            meshes
+                .build_leaf("x:y", Some(leaf), "gui", &use_, &world)
+                .map(|mesh| mesh.vertices.len())
+        };
+        assert_eq!(vertices(select), Some(24));
+        let layered = format!(r#"{{"type":"minecraft:composite","models":[{select},{select}]}}"#);
+        assert_eq!(vertices(&layered), Some(48));
     }
 
     #[test]
@@ -644,6 +757,55 @@ mod tests {
     }
 
     #[test]
+    fn an_animated_sprite_is_outlined_over_every_frame() {
+        let strip = RgbaImage::from_fn(2, 4, |x, y| {
+            image::Rgba([
+                255,
+                255,
+                255,
+                if (x, y) == (0, 0) || (x, y) == (1, 3) {
+                    255
+                } else {
+                    0
+                },
+            ])
+        });
+        let frames = Arc::new(frames::tests::cut(r#"{"animation":{}}"#, &strip).unwrap());
+        let first = (0..4).map(|i| strip.get_pixel(i % 2, i / 2).0).collect();
+        let tex = Arc::new(Tex {
+            w: 2,
+            h: 2,
+            px: first,
+            layout: None,
+        });
+        let still = Arc::new(Tex {
+            w: 3,
+            h: 1,
+            px: vec![[9; 4]; 3],
+            layout: None,
+        });
+
+        let (mut one, mut both) = (Vec::new(), Vec::new());
+        sprite_faces(&tex, None, [1.0; 3], &mut one);
+        sprite_faces(&tex, Some(&frames), [1.0; 3], &mut both);
+        assert_eq!((one.len(), both.len()), (2 + 4, 2 + 8));
+
+        let mut quads = Vec::new();
+        sprite_faces(&still, None, [1.0; 3], &mut quads);
+        quads.append(&mut both);
+        let packed = Packed::of(
+            &quads,
+            &Animated::from([(Arc::as_ptr(&tex) as usize, frames)]),
+        );
+        let animated = packed.frames.expect("one sprite animates");
+        assert_eq!(
+            (animated.size, animated.sprites.len(), animated.sprites[0].x),
+            ((5, 2), 1, 3)
+        );
+        assert!(Packed::of(&quads, &Animated::new()).frames.is_none());
+    }
+
+    #[test]
     fn no_transform_only_recentres() {
         let p = [0.25, 1.0, 0.0];
         assert_eq!(
@@ -657,31 +819,23 @@ mod tests {
     }
 
     #[test]
-    fn unknown_id_is_none() {
+    fn unknown_id_is_the_missing_cube() {
         let Some(meshes) = meshes() else { return };
-        assert!(
-            meshes
-                .build(
-                    "not_a_real_item",
-                    "gui",
-                    &ItemUse::NONE,
-                    &ItemWorld::default()
-                )
-                .is_none()
-        );
+        for id in [
+            "not_a_real_item",
+            "carsim:delorean",
+            "../../etc/passwd",
+            "a:../../b",
+        ] {
+            let mesh = meshes
+                .build(id, "gui", &ItemUse::NONE, &ItemWorld::default())
+                .expect(id);
+            assert_eq!(mesh.vertices.len(), 24, "{id}");
+            assert!(mesh.display.is_empty(), "{id}");
+        }
         assert!(
             meshes
                 .build("", "gui", &ItemUse::NONE, &ItemWorld::default())
-                .is_none()
-        );
-        assert!(
-            meshes
-                .build(
-                    "../../etc/passwd",
-                    "gui",
-                    &ItemUse::NONE,
-                    &ItemWorld::default()
-                )
                 .is_none()
         );
     }

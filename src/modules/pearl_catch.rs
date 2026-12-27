@@ -8,10 +8,12 @@ use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseButton;
 
 use super::feedback::Feedback;
+use super::hands::{self, Owner};
 use super::hotbar::Restore;
 use super::registry::{Id, pearl_catch as setting};
 use super::sent::Look;
 use super::throws::{self, Aimer, Armed};
+use super::turn::put_look;
 use super::{Edge, Phase, Store, delay_ticks, store};
 use crate::gui::keybinds::Bound;
 use crate::play::interaction::is_using_item;
@@ -98,9 +100,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         Phase::Off => return,
         Phase::Stopped => {
             let run = std::mem::replace(&mut *RUN.lock().unwrap(), Run::IDLE);
-            if let Some(r) = run.restore {
-                r.put_back(bot);
-            }
+            Restore::end(run.restore, bot);
             BUSY.store(false, Relaxed);
             LOOK_OUT.store(false, Relaxed);
             shared.lock().unwrap().session.pearl_catch = None;
@@ -124,13 +124,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
 
     let camera = throws::camera_look(shared);
-    if pressed
-        && run.job.is_none()
-        && !super::auto_wind_charge::busy()
-        && !super::escape_web::busy()
-        && !super::elytra_swap::busy()
-        && !super::auto_mace::swinging()
-    {
+    if pressed && run.job.is_none() && !hands::taken(Owner::Pearl, now, hands::ANY) {
         run.aimer.start(s.range(setting::TURN));
         run.job = Some(Job {
             started: now,
@@ -145,16 +139,14 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     if run.job.is_none() && now >= run.back_at && !is_using_item() {
         Restore::release(&mut run.restore, bot, now, s.flag(setting::SWAP_BACK));
     }
-    BUSY.store(run.job.is_some() || run.restore.is_some(), Relaxed);
+    let busy = run.job.is_some() || run.restore.is_some();
+    throws::hold_hand(&BUSY, Owner::Pearl, busy, now);
 
     let want = run.job.map(|_| PITCH);
     let aim = run
         .aimer
         .camera(bot, camera, s.choice(setting::ROTATE), want, now);
-    if aim.is_some() || LOOK_OUT.load(Relaxed) {
-        LOOK_OUT.store(aim.is_some(), Relaxed);
-        shared.lock().unwrap().session.pearl_catch = aim;
-    }
+    put_look(shared, &LOOK_OUT, aim, |s| &mut s.pearl_catch);
 }
 
 fn step(

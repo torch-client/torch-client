@@ -23,6 +23,20 @@
     "replay.paused": "Paused",
     "replay.following": "Following",
     "replay.indexing": "Indexing",
-    "replay.keys": "P pause, Left/Right 5 s, Comma/Period speed, C follow",
-    "replay.exit": "Exit Replay"
+    "replay.keys": "P pause, Left/Right 5 s, Home/End start/end, Comma/Period speed, C follow",
+    "replay.exit": "Exit Replay",
+    "replay.open_key": "Enter: replay controls",
+    "replay.open_touch": "Tap for replay controls",
+    "replay.leave": "Exit",
+    "replay.follow": "Follow",
+    "replay.free": "Free camera",
+    "replay.step": "5s",
+    "replay.tip_back": "Back 5 seconds (Left)",
+    "replay.tip_play": "Play or pause (P)",
+    "replay.tip_forward": "Forward 5 seconds (Right)",
+    "replay.tip_slower": "Slower (Comma)",
+    "replay.tip_speed": "Speed; click for normal",
+    "replay.tip_faster": "Faster (Period)",
+    "replay.tip_free": "Back to the free camera (C)",
+    "replay.tip_follow": "Follow the recorded player (C)"
 }

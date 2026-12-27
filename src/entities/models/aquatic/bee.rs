@@ -42,27 +42,29 @@ pub fn adult_layer() -> LayerDef {
         wing,
         PartPose::offset_rotation(-1.5, -4.0, -3.0, 0.0, -0.2618, 0.0),
     );
-    bone.child(
+    bone.part_mirror(
         "left_wing",
-        CubeList::new()
-            .tex_offs(0, 18)
-            .mirror()
-            .add_box_grow(0.0, 0.0, 0.0, 9.0, 0.0, 6.0, wing),
+        (0, 18),
+        [0.0, 0.0, 0.0, 9.0, 0.0, 6.0],
+        wing,
         PartPose::offset_rotation(1.5, -4.0, -3.0, 0.0, 0.2618, 0.0),
     );
-    bone.child(
+    bone.part(
         "front_legs",
-        CubeList::new().add_box_at(-5.0, 0.0, 0.0, 7.0, 2.0, 0.0, Grow::NONE, 26, 1),
+        (26, 1),
+        [-5.0, 0.0, 0.0, 7.0, 2.0, 0.0],
         PartPose::offset(1.5, 3.0, -2.0),
     );
-    bone.child(
+    bone.part(
         "middle_legs",
-        CubeList::new().add_box_at(-5.0, 0.0, 0.0, 7.0, 2.0, 0.0, Grow::NONE, 26, 3),
+        (26, 3),
+        [-5.0, 0.0, 0.0, 7.0, 2.0, 0.0],
         PartPose::offset(1.5, 3.0, 0.0),
     );
-    bone.child(
+    bone.part(
         "back_legs",
-        CubeList::new().add_box_at(-5.0, 0.0, 0.0, 7.0, 2.0, 0.0, Grow::NONE, 26, 5),
+        (26, 5),
+        [-5.0, 0.0, 0.0, 7.0, 2.0, 0.0],
         PartPose::offset(1.5, 3.0, 2.0),
     );
     LayerDef::create(mesh, 64, 64)
@@ -97,13 +99,11 @@ pub fn baby_layer() -> LayerDef {
         [-3.0, 0.0, 0.0, 3.0, 0.0, 3.0],
         PartPose::offset_rotation(-1.0, -0.6667, 0.8567, 0.2182, 0.3491, 0.0),
     );
-    bone.child(
+    bone.part_mirror(
         "left_wing",
-        CubeList::new()
-            .tex_offs(-3, 9)
-            .mirror()
-            .add_box(0.0, 0.0, 0.0, 3.0, 0.0, 3.0)
-            .mirror_if(false),
+        (-3, 9),
+        [0.0, 0.0, 0.0, 3.0, 0.0, 3.0],
+        Grow::NONE,
         PartPose::offset_rotation(1.0, -0.6667, 0.8567, 0.2182, -0.3491, 0.0),
     );
     bone.part(

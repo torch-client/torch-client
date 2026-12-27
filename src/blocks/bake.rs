@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use crate::items::model::{
-    Assets, Elem, FaceDef, Resolved, corner_uv, default_face_uv, face_positions,
+    Assets, Elem, FaceDef, Resolved, corner_normal, corner_uv, default_face_uv, face_positions,
 };
-use crate::items::raster;
 use crate::renderer::{AtlasGrid, Sprites, TILE_PX};
 
 use super::rotation::{self, Mat3};
@@ -39,6 +38,10 @@ fn region_is_opaque(sprites: &Sprites, path: &str, rect: [f32; 4]) -> bool {
     sprites.region_is_opaque(sprite_key(path), rect)
 }
 
+fn region_is_translucent(sprites: &Sprites, path: &str, rect: [f32; 4]) -> bool {
+    sprites.region_is_translucent(sprite_key(path), rect)
+}
+
 #[derive(Clone, Debug)]
 pub struct BakedQuad {
     pub pos: [[f32; 3]; 4],
@@ -49,6 +52,7 @@ pub struct BakedQuad {
     pub shade_override: Option<u8>,
     pub tint: i32,
     pub opaque: bool,
+    pub translucent: bool,
     pub light_emission: u8,
 }
 
@@ -62,7 +66,7 @@ impl BakedQuad {
 #[derive(Debug)]
 pub struct BakedModel {
     pub quads: Vec<BakedQuad>,
-    #[allow(dead_code, reason = "read by the block coverage sweep in tests")]
+    #[cfg(test)]
     pub had_elements: bool,
     pub ambient_occlusion: bool,
     pub missing_textures: u32,
@@ -73,6 +77,7 @@ impl Default for BakedModel {
     fn default() -> Self {
         Self {
             quads: Vec::new(),
+            #[cfg(test)]
             had_elements: false,
             ambient_occlusion: true,
             missing_textures: 0,
@@ -143,6 +148,7 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
         .and_then(|path| tile_of(sprites, &path))
         .map(|tile| sprites.uv_rect(tile));
     let mut out = BakedModel {
+        #[cfg(test)]
         had_elements: !resolved.elements.is_empty(),
         ambient_occlusion: resolved.ambient_occlusion,
         particle_uv,
@@ -176,15 +182,8 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
                 continue;
             };
             let mut pos = face_positions(from, to, dir);
-            if let Some(er) = elem.rotation {
-                let origin = [
-                    er.origin[0] / 16.0,
-                    er.origin[1] / 16.0,
-                    er.origin[2] / 16.0,
-                ];
-                for p in pos.iter_mut() {
-                    *p = raster::rotate_axis(*p, origin, er.axis, er.angle, er.rescale);
-                }
+            if let Some(er) = &elem.rotation {
+                er.apply(&mut pos);
             }
             if !identity {
                 for p in pos.iter_mut() {
@@ -203,6 +202,15 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
                     .texture_path(&face.texture)
                     .is_some_and(|path| region_is_opaque(sprites, &path, rect))
             };
+            let face_translucent = !face_opaque
+                && resolved.texture_path(&face.texture).is_some_and(|path| {
+                    let covered = if uv_t.is_some() {
+                        [0.0, 0.0, 16.0, 16.0]
+                    } else {
+                        rect
+                    };
+                    region_is_translucent(sprites, &path, covered)
+                });
             let [au0, av0, au1, av1] = sprites.uv_rect(*tile);
             let mut uv = [[0.0f32; 2]; 4];
             for (i, out_uv) in uv.iter_mut().enumerate() {
@@ -225,6 +233,10 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
             } else {
                 rotation::rotate_dir(&matrix, dir).unwrap_or(dir)
             };
+            let rotated_dir = elem
+                .rotation
+                .as_ref()
+                .map_or(rotated_dir, |er| er.face_dir(&pos, rotated_dir));
 
             if !identity && elem.rotation.is_none() {
                 recalculate_winding(&mut pos, &mut uv, rotated_dir);
@@ -238,6 +250,7 @@ pub fn bake_resolved(resolved: &Resolved, rot: Rot, sprites: &Sprites) -> BakedM
                 shade_override: elem.shade_override.map(|d| d as u8),
                 tint: face.tint,
                 opaque: face_opaque,
+                translucent: face_translucent,
                 light_emission: elem.light_emission,
             });
         }
@@ -278,23 +291,13 @@ fn is_full_cube(elem: &Elem) -> bool {
 }
 
 fn quad_normal(pos: &[[f32; 3]; 4], matrix: &Mat3, dir: usize) -> [f32; 3] {
-    let e1 = sub(pos[1], pos[0]);
-    let e2 = sub(pos[2], pos[0]);
-    let n = [
-        e1[1] * e2[2] - e1[2] * e2[1],
-        e1[2] * e2[0] - e1[0] * e2[2],
-        e1[0] * e2[1] - e1[1] * e2[0],
-    ];
+    let n = corner_normal(pos);
     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     if len > 1e-9 {
         return [n[0] / len, n[1] / len, n[2] / len];
     }
     let d = rotation::DIR_VEC[dir];
     rotation::apply(matrix, [d[0] as f32, d[1] as f32, d[2] as f32])
-}
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 fn recalculate_winding(pos: &mut [[f32; 3]; 4], uv: &mut [[f32; 2]; 4], dir: usize) {

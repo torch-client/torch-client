@@ -61,7 +61,6 @@ fn drive(
     time: Res<Time<Real>>,
     adapter: Option<Res<RenderAdapterInfo>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<gpu::BenchMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut live: Local<Option<Live>>,
 ) {
@@ -93,8 +92,7 @@ fn drive(
     let progress = match &mut state.stage {
         Stage::Cpu(run) => match run.step() {
             Some(cpu) => {
-                let run =
-                    gpu::GpuRun::start(&mut commands, &mut meshes, &mut materials, &mut images);
+                let run = gpu::GpuRun::start(&mut commands, &mut meshes, &mut images);
                 next = Some(Stage::Gpu { run, cpu });
                 CPU_SHARE
             }

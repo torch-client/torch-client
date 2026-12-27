@@ -6,6 +6,7 @@ use image::RgbaImage;
 
 use crate::entities::geom;
 use crate::entities::quads::QuadMesh;
+use crate::entities::render::humanoid::armor::Look;
 use crate::gui::atlas::{PUPPET_ARMOR_SLOT, PUPPET_SKIN_SLOT, PUPPET_SLOTS, Region};
 use crate::gui::painter::Painter;
 use crate::renderer::anim::AnimSample;
@@ -330,7 +331,7 @@ pub struct Worn {
     slim: bool,
     parts: u8,
     skin: Option<(SkinKey, Option<Arc<Vec<u8>>>)>,
-    armor: [Option<(&'static str, Option<Arc<Vec<u8>>>)>; 4],
+    armor: [Option<(Look, Option<Arc<Vec<u8>>>)>; 4],
     trims: [Option<&'static str>; 4],
     assets_seen: u32,
     body: crate::session::PlayerBody,
@@ -432,11 +433,13 @@ pub fn update(
         show_skin(pixels);
     }
 
-    for (slot, &item) in view.local.armor.items.iter().enumerate() {
+    for (slot, &look) in view.local.armor.looks.iter().enumerate() {
         let trim = view.local.armor.trim[slot];
-        if worn.armor[slot].as_ref().map(|(seen, _)| *seen) != item || worn.trims[slot] != trim {
+        if worn.armor[slot].as_ref().map(|(seen, _)| *seen) != Some(look)
+            || worn.trims[slot] != trim
+        {
             worn.trims[slot] = trim;
-            worn.armor[slot] = item.map(|item| (item, armor_cell(slot, item, trim)));
+            worn.armor[slot] = Some((look, armor_cell(slot, look, trim)));
         }
         if let Some((_, Some(pixels))) = &worn.armor[slot] {
             show_armor(slot, pixels);
@@ -444,9 +447,9 @@ pub fn update(
     }
 }
 
-pub(super) fn armor_cell(slot: usize, item: &str, trim: Option<&str>) -> Option<Arc<Vec<u8>>> {
+pub(super) fn armor_cell(slot: usize, look: Look, trim: Option<&str>) -> Option<Arc<Vec<u8>>> {
     use crate::entities::render::humanoid::{armor, trim as trims};
-    let path = crate::renderer::player_model::armor_texture(slot, item)?;
+    let path = crate::renderer::player_model::armor_texture(slot, look)?;
     let mut sheet = fit(
         crate::entities::decode_entity_texture(&path)?,
         SHEET_PX,

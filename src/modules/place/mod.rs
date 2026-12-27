@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 pub mod bucket;
 pub mod stock;
 
@@ -366,19 +364,6 @@ fn candidates_with(
     found.into_iter().map(|(_, c)| c).collect()
 }
 
-pub fn solve(
-    world: &azalea_world::World,
-    eye: [f64; 3],
-    reach: f64,
-    held: &ItemStack,
-    want: &Want,
-    visible: bool,
-) -> Option<Click> {
-    candidates(world, eye, reach, held, want, visible)
-        .into_iter()
-        .next()
-}
-
 pub fn air_candidates(
     world: &azalea_world::World,
     eye: [f64; 3],
@@ -453,6 +438,25 @@ pub fn air_candidates(
     found.into_iter().map(|(_, c)| c).collect()
 }
 
+fn placed_by(
+    world: &azalea_world::World,
+    held: &ItemStack,
+    hit: &BlockHitResult,
+    look: Look,
+    sneak: bool,
+) -> Option<Placed> {
+    predict_placed(
+        held,
+        hit,
+        look.yaw,
+        look.pitch,
+        sneak,
+        world.chunks.min_y(),
+        world.chunks.height(),
+        |at| world.get_block_state(at),
+    )
+}
+
 pub fn fire_at(bot: &Client, shared: &SharedMutex, want: &Want, hit: &BlockHitResult) -> Fired {
     let Some((_, look)) = sent::sent_view(bot) else {
         return Fired::NotAimed;
@@ -464,19 +468,7 @@ pub fn fire_at(bot: &Client, shared: &SharedMutex, want: &Want, hit: &BlockHitRe
     let Ok(world) = bot.world() else {
         return Fired::NotAimed;
     };
-    let predicted = {
-        let world = world.read();
-        predict_placed(
-            &held,
-            hit,
-            look.yaw,
-            look.pitch,
-            secondary_use,
-            world.chunks.min_y(),
-            world.chunks.height(),
-            |at| world.get_block_state(at),
-        )
-    };
+    let predicted = placed_by(&world.read(), &held, hit, look, secondary_use);
     let placed = match predicted {
         Some(p) if meets(want, p.pos, p.state) => p,
         Some(_) => return Fired::NotAimed,
@@ -503,10 +495,6 @@ fn send(
     } else {
         interaction::module_place(bot, shared, hit, (look.pitch, look.yaw), secondary_use)
     }
-}
-
-pub fn use_block(bot: &Client, shared: &SharedMutex, hit: &BlockHitResult) {
-    interaction::module_use_on(bot, shared, hit, crate::session::InteractionHand::Main);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -537,17 +525,7 @@ pub fn fire(bot: &Client, shared: &SharedMutex, want: &Want, reach: f64) -> Fire
             return Fired::NotAimed;
         };
         let hit = face_click(&hit);
-        let predicted = predict_placed(
-            &held,
-            &hit,
-            look.yaw,
-            look.pitch,
-            secondary_use,
-            world.chunks.min_y(),
-            world.chunks.height(),
-            |at| world.get_block_state(at),
-        );
-        match predicted {
+        match placed_by(&world, &held, &hit, look, secondary_use) {
             Some(p) if meets(want, p.pos, p.state) => (hit, p),
             Some(_) => return Fired::NotAimed,
             None => {
@@ -580,19 +558,7 @@ pub fn fire_fast(bot: &Client, shared: &SharedMutex, click: &Click) -> bool {
     let Ok(world) = bot.world() else {
         return false;
     };
-    let placed = {
-        let world = world.read();
-        predict_placed(
-            &held,
-            &click.hit,
-            click.look.yaw,
-            click.look.pitch,
-            secondary_use,
-            world.chunks.min_y(),
-            world.chunks.height(),
-            |at| world.get_block_state(at),
-        )
-    };
+    let placed = placed_by(&world.read(), &held, &click.hit, click.look, secondary_use);
     let Some(placed) = placed else {
         return false;
     };
@@ -636,10 +602,7 @@ fn held_item(bot: &Client) -> Option<ItemStack> {
 
 fn move_flags(bot: &Client) -> Option<MoveFlags> {
     let physics = bot.component::<Physics>().ok()?;
-    Some(MoveFlags {
-        on_ground: physics.on_ground(),
-        horizontal_collision: physics.horizontal_collision,
-    })
+    Some(crate::play::move_flags(&physics, physics.on_ground()))
 }
 
 #[cfg(test)]

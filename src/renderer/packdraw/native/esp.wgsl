@@ -2,7 +2,6 @@ struct EspView {
     clip_from_world: mat4x4<f32>,
     camera: vec3<f32>,
     band_floor: f32,
-    line: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> esp: EspView;
@@ -45,7 +44,7 @@ fn vertex_through(in: EspVertex) -> EspVaryings {
 
 @fragment
 fn fragment(in: EspVaryings) -> @location(0) vec4<f32> {
-    let color = box_color(in.color, in.uv, in.edges, in.fade, esp.line.x);
+    let color = box_color(in.color, in.uv, in.edges, in.fade);
     if color.a < 0.004 {
         discard;
     }

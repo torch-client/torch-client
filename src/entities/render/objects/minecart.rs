@@ -9,6 +9,7 @@ use crate::blockentities::render::chest;
 use crate::entities::TexturePath;
 use crate::entities::models::objects::minecart;
 use crate::entities::registry::Registry;
+use crate::entities::render::no_anim;
 use crate::entities::render::objects::{hook_for, mirror};
 use crate::entities::state::EntityState;
 use crate::entities::{BlockRef, RenderSpec, RootPose};
@@ -26,7 +27,7 @@ const MINECARTS: &[EntityKind] = &[
 pub fn register(registry: &mut Registry) {
     registry.add_many(
         MINECARTS,
-        RenderSpec::new("minecart", minecart::layer, texture, minecart::setup_anim).with_root(root),
+        RenderSpec::new("minecart", minecart::layer, texture, no_anim).with_root(root),
     );
     registry.add_many(
         MINECARTS,
@@ -70,7 +71,7 @@ fn chest_spec(
         ChestHalf::Left => |st| chest_cart(st).is_some_and(|c| c.half == ChestHalf::Left),
         ChestHalf::Right => |st| chest_cart(st).is_some_and(|c| c.half == ChestHalf::Right),
     };
-    RenderSpec::new(name, layer, chest_texture, |_, _, _| {})
+    RenderSpec::new(name, layer, chest_texture, no_anim)
         .with_root(chest_root)
         .with_visible(visible)
 }
@@ -194,10 +195,9 @@ fn cart_pose(st: &EntityState) -> RootPose {
             world_offset: render_offset + Vec3::new(jitter_x, jitter_y, jitter_z),
             rotation: Quat::from_rotation_y(pose.y_rot.to_radians())
                 * Quat::from_rotation_z((-pose.x_rot).to_radians()),
-            scale: 1.0,
             extra_rotation: super::hurt_wobble(st),
             extra_offset: Vec3::new(0.0, 0.375, 0.0),
-            hook: Transform::IDENTITY,
+            ..RootPose::default()
         };
     }
 
@@ -210,10 +210,8 @@ fn cart_pose(st: &EntityState) -> RootPose {
     RootPose {
         world_offset: render_offset + on_rail + Vec3::new(jitter_x, jitter_y + 0.375, jitter_z),
         rotation: Quat::from_rotation_y((180.0 - yaw).to_radians()),
-        scale: 1.0,
         extra_rotation,
-        extra_offset: Vec3::ZERO,
-        hook: Transform::IDENTITY,
+        ..RootPose::default()
     }
 }
 

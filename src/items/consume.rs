@@ -18,7 +18,7 @@ pub struct Consumption {
 
 impl Consumption {
     pub fn of(data: &ItemStackData) -> Option<Consumption> {
-        let consumable = data.get_component::<Consumable>()?;
+        let consumable = super::component::<Consumable>(data)?;
         Some(Consumption {
             ticks: (consumable.consume_seconds * 20.0) as i32,
             drink: matches!(consumable.animation, ItemUseAnimation::Drink),

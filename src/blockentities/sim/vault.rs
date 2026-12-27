@@ -3,6 +3,7 @@ use simdnbt::owned::Nbt;
 
 use super::TickCtx;
 use crate::blockentities::feed::BlockEntityData;
+use crate::blocks::direction::Direction;
 use crate::renderer::anim::HeldItem;
 use crate::util::mth;
 
@@ -100,14 +101,13 @@ fn connection_particles(ctx: &TickCtx, data: &Data) {
     if data.connected_players.is_empty() {
         return;
     }
-    let step = match ctx.state.prop("facing") {
-        "south" => [0.0, 1.0],
-        "west" => [-1.0, 0.0],
-        "east" => [1.0, 0.0],
-        _ => [0.0, -1.0],
-    };
+    let facing = Direction::from_name(ctx.state.prop("facing")).unwrap_or(Direction::North);
     let [x, y, z] = ctx.pos.map(f64::from);
-    let keyhole = [x + 0.5 + step[0] * 0.5, y + 1.75, z + 0.5 + step[1] * 0.5];
+    let keyhole = [
+        x + 0.5 + f64::from(facing.step_x()) * 0.5,
+        y + 1.75,
+        z + 0.5 + f64::from(facing.step_z()) * 0.5,
+    ];
     let range_sq = data.connected_particles_range * data.connected_particles_range;
     for &uuid in &data.connected_players {
         let Some(player) = ctx.player_by_uuid(uuid) else {

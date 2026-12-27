@@ -10,6 +10,7 @@ use super::super::registry::{
     COUNT, Category, Kind, MODULES, Mode, SETTING_COUNT, SettingDef, Show,
 };
 use super::super::{Value as Setting, store};
+use super::game::game_fn;
 use super::{OUTBOX, WANTS, kinds};
 use crate::gui::keybinds::Bound;
 use crate::lang::Key;
@@ -108,7 +109,7 @@ pub(super) fn shown(x: f32, decimals: u8) -> f64 {
     (x as f64 * scale).round() / scale
 }
 
-pub(super) const EVENTS: [&str; 28] = [
+pub(super) const EVENTS: [&str; 30] = [
     "enable",
     "disable",
     "tick",
@@ -137,6 +138,8 @@ pub(super) const EVENTS: [&str; 28] = [
     "leave",
     "containeropen",
     "containerclose",
+    "signopen",
+    "uidrag",
 ];
 pub(super) const ENABLE: usize = 0;
 pub(super) const DISABLE: usize = 1;
@@ -166,9 +169,11 @@ pub(super) const BLOCKCHANGE: usize = 24;
 pub(super) const LEAVE: usize = 25;
 pub(super) const CONTAINEROPEN: usize = 26;
 pub(super) const CONTAINERCLOSE: usize = 27;
+pub(super) const SIGNOPEN: usize = 28;
+pub(super) const UIDRAG: usize = 29;
 
 pub(super) fn cancelable(ev: usize) -> bool {
-    matches!(ev, CHAT | CHATSEND | ATTACK | USE)
+    matches!(ev, CHAT | CHATSEND | ATTACK | USE | SIGNOPEN)
 }
 
 pub(super) const NONE: usize = usize::MAX;
@@ -1001,13 +1006,15 @@ fn player_velocity(lua: &Lua, ctx: &Arc<Ctx>, player: &Table) -> mlua::Result<()
             v => Ok(v),
         }
     }
-    let c = ctx.clone();
+    type Axes = (Option<f64>, Option<f64>, Option<f64>);
     player.raw_set(
         "setvelocity",
-        lua.create_function(
-            move |_, (x, y, z): (Option<f64>, Option<f64>, Option<f64>)| {
+        game_fn(
+            lua,
+            ctx,
+            "torch.player.setvelocity",
+            |_, _, (x, y, z): Axes| {
                 let what = "torch.player.setvelocity";
-                c.at_load(what)?;
                 let set = [axis(x, what)?, axis(y, what)?, axis(z, what)?];
                 OUT.lock().unwrap_or_else(PoisonError::into_inner).act(|a| {
                     let p = a.velocity.get_or_insert_with(Push::default);
@@ -1022,13 +1029,14 @@ fn player_velocity(lua: &Lua, ctx: &Arc<Ctx>, player: &Table) -> mlua::Result<()
             },
         )?,
     )?;
-    let c = ctx.clone();
     player.raw_set(
         "addvelocity",
-        lua.create_function(
-            move |_, (x, y, z): (Option<f64>, Option<f64>, Option<f64>)| {
+        game_fn(
+            lua,
+            ctx,
+            "torch.player.addvelocity",
+            |_, _, (x, y, z): Axes| {
                 let what = "torch.player.addvelocity";
-                c.at_load(what)?;
                 let add = [axis(x, what)?, axis(y, what)?, axis(z, what)?];
                 OUT.lock().unwrap_or_else(PoisonError::into_inner).act(|a| {
                     let p = a.velocity.get_or_insert_with(Push::default);
@@ -1073,11 +1081,9 @@ fn log_fn(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Function> {
 
 fn chat_table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
     let chat = lua.create_table()?;
-    let c = ctx.clone();
     chat.raw_set(
         "send",
-        lua.create_function(move |_, text: String| {
-            c.at_load("torch.chat.send")?;
+        game_fn(lua, ctx, "torch.chat.send", |_, _, text: String| {
             let mut out = OUT.lock().unwrap_or_else(PoisonError::into_inner);
             if out.sends.len() >= SEND_QUEUE {
                 return Ok(false);
@@ -1087,11 +1093,9 @@ fn chat_table(lua: &Lua, ctx: &Arc<Ctx>) -> mlua::Result<Table> {
             Ok(true)
         })?,
     )?;
-    let c = ctx.clone();
     chat.raw_set(
         "print",
-        lua.create_function(move |_, text: String| {
-            c.at_load("torch.chat.print")?;
+        game_fn(lua, ctx, "torch.chat.print", |_, _, text: String| {
             let mut out = OUT.lock().unwrap_or_else(PoisonError::into_inner);
             if out.prints.len() >= PRINT_QUEUE {
                 return Ok(false);
@@ -1345,13 +1349,13 @@ fn setting_table(lua: &Lua) -> mlua::Result<Table> {
     Ok(t)
 }
 
-struct Fields {
+pub(super) struct Fields {
     what: &'static str,
-    map: HashMap<String, Value>,
+    pub map: HashMap<String, Value>,
 }
 
 impl Fields {
-    fn read(arg: &Value, what: &'static str, allowed: &[&str]) -> mlua::Result<Fields> {
+    pub fn read(arg: &Value, what: &'static str, allowed: &[&str]) -> mlua::Result<Fields> {
         let Value::Table(t) = arg else {
             return Err(Error::runtime(format!(
                 "{what} takes a table: {what} {{ ... }}"
@@ -1375,11 +1379,11 @@ impl Fields {
         Ok(Fields { what, map })
     }
 
-    fn wrong(&self, k: &str, ty: &str) -> Error {
+    pub fn wrong(&self, k: &str, ty: &str) -> Error {
         Error::runtime(format!("{}: `{k}` is a {ty}", self.what))
     }
 
-    fn bool(&self, k: &str) -> mlua::Result<Option<bool>> {
+    pub fn bool(&self, k: &str) -> mlua::Result<Option<bool>> {
         match self.map.get(k) {
             None => Ok(None),
             Some(Value::Boolean(b)) => Ok(Some(*b)),
@@ -1387,7 +1391,7 @@ impl Fields {
         }
     }
 
-    fn num(&self, k: &str) -> mlua::Result<Option<f64>> {
+    pub fn num(&self, k: &str) -> mlua::Result<Option<f64>> {
         match self.map.get(k) {
             None => Ok(None),
             Some(Value::Integer(i)) => Ok(Some(*i as f64)),
@@ -1925,6 +1929,8 @@ mod tests {
             (LEAVE, "leave"),
             (CONTAINEROPEN, "containeropen"),
             (CONTAINERCLOSE, "containerclose"),
+            (SIGNOPEN, "signopen"),
+            (UIDRAG, "uidrag"),
         ] {
             assert_eq!(EVENTS[ix], name);
         }

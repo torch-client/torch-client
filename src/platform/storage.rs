@@ -1,3 +1,6 @@
+#[cfg(feature = "click_gui")]
+pub(crate) mod profile;
+
 pub(crate) struct Slot(pub &'static str);
 
 macro_rules! slots {
@@ -27,6 +30,8 @@ slots! {
     #[cfg(seed_lod)]
     WORLD_SEEDS = "world_seeds.json";
     #[cfg(feature = "click_gui")]
+    ACTIVE_PROFILE = "active_profile.txt";
+    #[cfg(feature = "click_gui")]
     CLICKGUI = "clickgui.json";
     #[cfg(any(feature = "eagler", target_arch = "wasm32"))]
     PROXY = "proxy.txt";
@@ -39,6 +44,8 @@ slots! {
     HUD = "hud.json";
     #[cfg(feature = "tutorial")]
     TUTORIAL = "tutorial.txt";
+    #[cfg(feature = "mobile_ui")]
+    TOUCH_CHOICE = "touch_choice.txt";
     #[cfg(resource_packs)]
     RESOURCE_PACKS = "resourcepacks.json";
     #[cfg(explore_modrinth)]
@@ -81,6 +88,10 @@ slots! {
 
 impl Slot {
     pub(crate) fn load(&self) -> Option<String> {
+        #[cfg(feature = "click_gui")]
+        if let Some(answer) = profile::load(self.0) {
+            return answer;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             if self.in_memory() {
@@ -93,6 +104,10 @@ impl Slot {
     }
 
     pub(crate) fn store(&self, value: &str) {
+        #[cfg(feature = "click_gui")]
+        if profile::store(self.0, Some(value)) {
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             if self.in_memory() {
@@ -102,7 +117,7 @@ impl Slot {
             web::set(&self.web_key(), value);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Err(e) = self.store_native(value) {
+        if let Err(e) = write_file(&self.path(), value) {
             crate::log_warn!(
                 "storage",
                 "could not save {}: {e}. The change is only in memory and will be lost when this \
@@ -112,25 +127,11 @@ impl Slot {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn store_native(&self, value: &str) -> std::io::Result<()> {
-        let path = self.path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let temp = path.with_extension("tmp");
-        std::fs::write(&temp, value)?;
-        match std::fs::rename(&temp, &path) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                let _ = std::fs::remove_file(&temp);
-                Err(e)
-            }
-        }
-    }
-
     #[cfg(lua_mods)]
     pub(crate) fn remove(&self) -> std::io::Result<()> {
+        if profile::store(self.0, None) {
+            return Ok(());
+        }
         #[cfg(target_arch = "wasm32")]
         {
             if self.in_memory() {
@@ -185,11 +186,41 @@ impl Slot {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_through(
+    temp: &std::path::Path,
+    path: &std::path::Path,
+    text: &str,
+) -> std::io::Result<()> {
+    std::fs::write(temp, text)?;
+    std::fs::rename(temp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(temp);
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_file(path: &std::path::Path, value: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&temp, value)
+        .and_then(|()| std::fs::rename(&temp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+        })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dir() -> std::path::PathBuf {
     match std::env::var_os("MC_CLIENT_CONFIG_DIR") {
         Some(p) => std::path::PathBuf::from(p),
         None => default_dir(),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn logs_dir() -> std::path::PathBuf {
+    dir().join("logs")
 }
 
 #[cfg(target_os = "windows")]
@@ -393,7 +424,7 @@ mod web {
         }
     }
 
-    #[cfg(any(lua_mods, singleplayer))]
+    #[cfg(any(feature = "click_gui", singleplayer))]
     pub(super) fn remove(key: &str) {
         if let Some(storage) = storage() {
             let _ = storage.remove_item(key);
@@ -417,7 +448,7 @@ mod web {
     }
 }
 
-#[cfg(all(target_arch = "wasm32", singleplayer))]
+#[cfg(all(target_arch = "wasm32", any(feature = "click_gui", singleplayer)))]
 pub(crate) mod named {
     fn key(name: &str) -> String {
         format!("{}{name}", super::Slot("").web_key())

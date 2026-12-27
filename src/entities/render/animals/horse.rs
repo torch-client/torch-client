@@ -51,6 +51,7 @@ pub fn register(registry: &mut Registry) {
             equine::setup_anim,
         )
         .with_visible(|st| !st.extras.is_baby && wears_armor(st))
+        .without_hurt_overlay()
         .ignoring_invisibility(),
     );
     registry.add(
@@ -106,11 +107,11 @@ fn markings_texture(st: &EntityState) -> TexturePath {
 }
 
 pub fn wears_armor(st: &EntityState) -> bool {
-    armor::has_layer(st.extras.body_armor.as_deref(), armor::LAYER_HORSE_BODY)
+    armor::has_layer(st.extras.body_look, armor::LAYER_HORSE_BODY)
 }
 
 pub fn armor_texture(st: &EntityState) -> TexturePath {
-    armor::slot_texture(st.extras.body_armor.as_deref(), armor::LAYER_HORSE_BODY).into()
+    armor::slot_texture(st.extras.body_look, armor::LAYER_HORSE_BODY).into()
 }
 
 fn saddle_texture(_st: &EntityState) -> TexturePath {

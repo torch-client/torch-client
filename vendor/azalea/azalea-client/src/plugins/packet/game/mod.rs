@@ -8,14 +8,15 @@ use azalea_core::{
     position::{ChunkPos, Vec3},
 };
 use azalea_entity::{
-    Dead, EntityBundle, EntityKindComponent, EntityUuid, LoadedBy, LocalEntity, LookDirection,
-    Physics, PlayerAbilities, Position,
+    Dead, EntityBundle, EntityDataValue, EntityKindComponent, EntityUuid, LoadedBy, LocalEntity,
+    LookDirection, Physics, PlayerAbilities, Position,
     dimensions::RemoteScale,
     effect_events::{AddEffectEvent, RemoveEffectsEvent},
     indexing::{EntityChunkPos, EntityIdIndex, EntityUuidIndex},
     inventory::Inventory,
-    metadata::{Health, PlayerMetadataBundle, Sprinting, apply_metadata},
+    metadata::{self, Health, PlayerMetadataBundle, Sprinting, apply_metadata},
 };
+use azalea_physics::collision::entity_collisions::LastBoundingBox;
 use azalea_protocol::packets::{
     ConnectionProtocol,
     game::{
@@ -38,6 +39,7 @@ use crate::{
     connection::RawConnection,
     cookies::{RequestCookieEvent, StoreCookieEvent},
     disconnect::DisconnectEvent,
+    interact::pick::PickBoundingBox,
     inventory::{
         ClientsideCloseContainerEvent, CloseContainerEvent, MenuOpenedEvent,
         SetContainerContentEvent,
@@ -51,6 +53,159 @@ use crate::{
     player::{GameProfileComponent, PlayerInfo},
     tick_counter::TicksConnected,
 };
+
+pub(crate) fn entity_data<'p>(
+    ecs: &mut World,
+    player: Entity,
+    packets: impl IntoIterator<Item = &'p ClientboundSetEntityData>,
+) {
+    as_system::<(
+        Commands,
+        Query<(&EntityIdIndex, &WorldHolder)>,
+        Query<&EntityKindComponent>,
+        EntityUpdateQuery,
+        Query<(
+            &mut metadata::TransformationInterpolationStartDeltaTicks,
+            &mut metadata::TransformationInterpolationDuration,
+            &mut metadata::PosRotInterpolationDuration,
+            &mut metadata::Translation,
+            &mut metadata::Scale,
+            &mut metadata::LeftRotation,
+            &mut metadata::RightRotation,
+        )>,
+    )>(
+        ecs,
+        |(mut commands, query, entity_kind_query, mut entity_update_query, mut transformations)| {
+            let (entity_id_index, world_holder) = query.get(player).unwrap();
+            let mut partial_world = world_holder.partial.write();
+
+            for p in packets {
+                let Some(entity) = entity_id_index.get_by_minecraft_entity(p.id) else {
+                    debug!(
+                        "Server sent an entity data packet for an entity id ({}) that we don't know about",
+                        p.id
+                    );
+                    continue;
+                };
+
+                let Ok(entity_kind) = entity_kind_query.get(entity) else {
+                    debug!(
+                        "Server sent an entity data packet for an entity id ({}) that we have indexed as {entity} but they don't have EntityKind. Maybe a second local client that just disconnected?",
+                        p.id
+                    );
+                    continue;
+                };
+                let entity_kind = **entity_kind;
+
+                debug!("Got set entity data packet {p:?} for entity {entity} of kind {entity_kind:?}");
+
+                if !should_apply_entity_update(
+                    &mut commands,
+                    &mut partial_world,
+                    entity,
+                    entity_update_query.reborrow(),
+                ) {
+                    continue;
+                }
+
+                let mut transformation = transformations.get_mut(entity).ok();
+                let mut items = Vec::new();
+                for item in &p.packed_items.0 {
+                    if let Some((delta, duration, pos_rot, translation, scale, left, right)) =
+                        transformation.as_mut()
+                    {
+                        match (item.index, &item.value) {
+                            (8, EntityDataValue::Int(v)) => delta.0 = *v,
+                            (9, EntityDataValue::Int(v)) => duration.0 = *v,
+                            (10, EntityDataValue::Int(v)) => pos_rot.0 = *v,
+                            (11, EntityDataValue::Vector3(v)) => translation.0 = v.clone(),
+                            (12, EntityDataValue::Vector3(v)) => scale.0 = v.clone(),
+                            (13, EntityDataValue::Quaternion(v)) => left.0 = v.clone(),
+                            (14, EntityDataValue::Quaternion(v)) => right.0 = v.clone(),
+                            _ => items.push(item.clone()),
+                        }
+                    } else {
+                        items.push(item.clone());
+                    }
+                }
+                if items.is_empty() {
+                    continue;
+                }
+                if let Err(e) = apply_metadata(&mut commands.entity(entity), entity_kind, items) {
+                    warn!("{e}");
+                }
+            }
+        },
+    );
+}
+
+pub(crate) fn position_syncs<'p>(
+    ecs: &mut World,
+    player: Entity,
+    packets: impl IntoIterator<Item = &'p ClientboundEntityPositionSync>,
+) {
+    as_system::<(
+        Commands,
+        Query<(&EntityIdIndex, &WorldHolder)>,
+        Query<(
+            &mut Physics,
+            &mut Position,
+            &mut LookDirection,
+            Option<&LocalEntity>,
+        )>,
+        EntityUpdateQuery,
+    )>(
+        ecs,
+        |(mut commands, query, mut entity_query, mut entity_update_query)| {
+            let (entity_id_index, world_holder) = query.get(player).unwrap();
+            let mut partial_world = world_holder.partial.write();
+
+            for p in packets {
+                let Some(entity) = entity_id_index.get_by_minecraft_entity(p.id) else {
+                    debug!("Got teleport entity packet for unknown entity id {}", p.id);
+                    continue;
+                };
+
+                let new_position = p.position.end_position();
+                let new_on_ground = p.on_ground;
+                let new_look_direction = p.look_direction;
+
+                if !should_apply_entity_update(
+                    &mut commands,
+                    &mut partial_world,
+                    entity,
+                    entity_update_query.reborrow(),
+                ) {
+                    continue;
+                }
+
+                let Ok((mut physics, mut position, mut look_direction, local_entity)) =
+                    entity_query.get_mut(entity)
+                else {
+                    continue;
+                };
+
+                physics.vec_delta_codec.set_base(new_position);
+
+                let is_client_authoritative = local_entity.is_some();
+                if is_client_authoritative {
+                    debug!("Ignoring entity position sync packet for local player");
+                    continue;
+                }
+
+                physics.set_on_ground(new_on_ground);
+
+                if **position != new_position {
+                    **position = new_position;
+                }
+
+                if *look_direction != new_look_direction {
+                    *look_direction = new_look_direction;
+                }
+            }
+        },
+    );
+}
 
 pub fn process_packet(ecs: &mut World, player: Entity, packet: &ClientboundGamePacket) {
     let mut handler = GamePacketHandler { player, ecs };
@@ -490,19 +645,32 @@ impl GamePacketHandler<'_> {
         debug!("Got player position packet {p:?}");
 
         as_system::<(
-            Query<(&mut Physics, &mut LookDirection, &mut Position)>,
+            Query<(
+                &mut Physics,
+                &mut LookDirection,
+                &mut Position,
+                Option<&crate::movement::ServerSetLook>,
+            )>,
             Commands,
         )>(self.ecs, |(mut query, mut commands)| {
-            let Ok((mut physics, mut direction, mut position)) = query.get_mut(self.player) else {
+            let Ok((mut physics, mut direction, mut position, pending)) =
+                query.get_mut(self.player)
+            else {
                 return;
             };
 
             p.relative
                 .apply(&p.change, &mut position, &mut direction, &mut physics);
             physics.set_old_pos(*position);
+            use crate::movement::{LookTurn, ServerSetLook};
+            let turn = &p.change.look_direction;
+            let look = ServerSetLook {
+                yaw: LookTurn::of(p.relative.y_rot, turn.y_rot(), direction.y_rot()),
+                pitch: LookTurn::of(p.relative.x_rot, turn.x_rot(), direction.x_rot()),
+            };
             commands
                 .entity(self.player)
-                .insert(crate::movement::ServerSetLook);
+                .insert(pending.map_or(look, |p| p.then(look)));
 
             commands.trigger(SendGamePacketEvent::new(
                 self.player,
@@ -812,8 +980,37 @@ impl GamePacketHandler<'_> {
                 };
 
                 let bundle = p.as_entity_bundle(world_name.to_owned());
-                let mut spawned =
-                    commands.spawn((entity_id, LoadedBy(HashSet::from([self.player])), bundle));
+                let loaded_by = LoadedBy(HashSet::from([self.player]));
+                let bounds = bundle.physics.bounding_box;
+                let boxes = (LastBoundingBox(bounds), PickBoundingBox(bounds));
+                let is_display = matches!(
+                    p.entity_type,
+                    EntityKind::BlockDisplay | EntityKind::ItemDisplay | EntityKind::TextDisplay
+                );
+                let mut spawned = match p.entity_type {
+                    EntityKind::BlockDisplay => commands.spawn((
+                        entity_id,
+                        loaded_by,
+                        bundle,
+                        metadata::BlockDisplayMetadataBundle::default(),
+                        boxes,
+                    )),
+                    EntityKind::ItemDisplay => commands.spawn((
+                        entity_id,
+                        loaded_by,
+                        bundle,
+                        metadata::ItemDisplayMetadataBundle::default(),
+                        boxes,
+                    )),
+                    EntityKind::TextDisplay => commands.spawn((
+                        entity_id,
+                        loaded_by,
+                        bundle,
+                        metadata::TextDisplayMetadataBundle::default(),
+                        boxes,
+                    )),
+                    _ => commands.spawn((entity_id, loaded_by, bundle)),
+                };
                 let ecs_entity: Entity = spawned.id();
                 debug!(
                     "spawned entity {ecs_entity:?} with id {entity_id:?} at {pos:?}",
@@ -835,59 +1032,15 @@ impl GamePacketHandler<'_> {
                     }
                 }
 
-                p.apply_metadata(&mut spawned);
+                if !is_display {
+                    p.apply_metadata(&mut spawned);
+                }
             },
         );
     }
 
     pub fn set_entity_data(&mut self, p: &ClientboundSetEntityData) {
-        as_system::<(
-            Commands,
-            Query<(&EntityIdIndex, &WorldHolder)>,
-            Query<&EntityKindComponent>,
-        )>(self.ecs, |(mut commands, query, entity_kind_query)| {
-            let (entity_id_index, world_holder) = query.get(self.player).unwrap();
-
-            let entity = entity_id_index.get_by_minecraft_entity(p.id);
-
-            let Some(entity) = entity else {
-                debug!(
-                    "Server sent an entity data packet for an entity id ({}) that we don't know about",
-                    p.id
-                );
-                return;
-            };
-
-            let Ok(entity_kind) = entity_kind_query.get(entity) else {
-                debug!(
-                    "Server sent an entity data packet for an entity id ({}) that we have indexed as {entity} but they don't have EntityKind. Maybe a second local client that just disconnected?",
-                    p.id
-                );
-                return;
-            };
-            let entity_kind = **entity_kind;
-
-            debug!("Got set entity data packet {p:?} for entity {entity} of kind {entity_kind:?}");
-
-            let packed_items = p.packed_items.clone().to_vec();
-
-            commands.entity(entity).queue(RelativeEntityUpdate::new(
-                world_holder.partial.clone(),
-                move |entity| {
-                    let entity_id = entity.id();
-                    entity.world_scope(|world| {
-                        let mut commands = world.commands();
-                        let mut entity_commands = commands.entity(entity_id);
-                        if let Err(e) =
-                            apply_metadata(&mut entity_commands, entity_kind, packed_items)
-                        {
-                            warn!("{e}");
-                        }
-                        world.flush();
-                    });
-                },
-            ));
-        });
+        entity_data(self.ecs, self.player, [p]);
     }
 
     pub fn update_attributes(&mut self, p: &ClientboundUpdateAttributes) {
@@ -1572,7 +1725,10 @@ impl GamePacketHandler<'_> {
             *direction = LookDirection::new(y_rot, x_rot);
             commands
                 .entity(self.player)
-                .insert(crate::movement::ServerSetLook);
+                .insert(crate::movement::ServerSetLook {
+                    yaw: crate::movement::LookTurn::To(direction.y_rot()),
+                    pitch: crate::movement::LookTurn::To(direction.x_rot()),
+                });
         });
     }
 
@@ -1797,64 +1953,7 @@ impl GamePacketHandler<'_> {
     }
 
     pub fn entity_position_sync(&mut self, p: &ClientboundEntityPositionSync) {
-        as_system::<(
-            Commands,
-            Query<(&EntityIdIndex, &WorldHolder)>,
-            Query<(
-                &mut Physics,
-                &mut Position,
-                &mut LookDirection,
-                Option<&LocalEntity>,
-            )>,
-            EntityUpdateQuery,
-        )>(
-            self.ecs,
-            |(mut commands, mut query, mut entity_query, entity_update_query)| {
-                let (entity_id_index, world_holder) = query.get_mut(self.player).unwrap();
-
-                let Some(entity) = entity_id_index.get_by_minecraft_entity(p.id) else {
-                    debug!("Got teleport entity packet for unknown entity id {}", p.id);
-                    return;
-                };
-
-                let new_position = p.position.end_position();
-                let new_on_ground = p.on_ground;
-                let new_look_direction = p.look_direction;
-
-                if !should_apply_entity_update(
-                    &mut commands,
-                    &mut world_holder.partial.write(),
-                    entity,
-                    entity_update_query,
-                ) {
-                    return;
-                }
-
-                let Ok((mut physics, mut position, mut look_direction, local_entity)) =
-                    entity_query.get_mut(entity)
-                else {
-                    return;
-                };
-
-                physics.vec_delta_codec.set_base(new_position);
-
-                let is_client_authoritative = local_entity.is_some();
-                if is_client_authoritative {
-                    debug!("Ignoring entity position sync packet for local player");
-                    return;
-                }
-
-                physics.set_on_ground(new_on_ground);
-
-                if **position != new_position {
-                    **position = new_position;
-                }
-
-                if *look_direction != new_look_direction {
-                    *look_direction = new_look_direction;
-                }
-            },
-        );
+        position_syncs(self.ecs, self.player, [p]);
     }
 
     pub fn select_advancements_tab(&mut self, _p: &ClientboundSelectAdvancementsTab) {}
@@ -1984,10 +2083,11 @@ impl GamePacketHandler<'_> {
     pub fn player_rotation(&mut self, p: &ClientboundPlayerRotation) {
         debug!("Got player rotation packet {p:?}");
 
-        as_system::<(Query<&mut LookDirection>, Commands)>(
+        use crate::movement::{LookTurn, ServerSetLook};
+        as_system::<(Query<(&mut LookDirection, Option<&ServerSetLook>)>, Commands)>(
             self.ecs,
             |(mut query, mut commands)| {
-                let Ok(mut direction) = query.get_mut(self.player) else {
+                let Ok((mut direction, pending)) = query.get_mut(self.player) else {
                     return;
                 };
                 let y_rot = if p.relative_y {
@@ -2001,9 +2101,13 @@ impl GamePacketHandler<'_> {
                     p.x_rot
                 };
                 *direction = LookDirection::new(y_rot, x_rot);
+                let look = ServerSetLook {
+                    yaw: LookTurn::of(p.relative_y, p.y_rot, p.y_rot),
+                    pitch: LookTurn::of(p.relative_x, p.x_rot, direction.x_rot()),
+                };
                 commands
                     .entity(self.player)
-                    .insert(crate::movement::ServerSetLook);
+                    .insert(pending.map_or(look, |p| p.then(look)));
                 commands.trigger(SendGamePacketEvent::new(
                     self.player,
                     ServerboundMovePlayerRot {

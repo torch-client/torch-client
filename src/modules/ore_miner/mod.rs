@@ -4,24 +4,25 @@ use std::sync::{Mutex, PoisonError};
 
 use azalea::Client;
 use azalea::block::BlockState;
-use azalea::interact::BlockStatePredictionHandler;
-use azalea::mining::MineBlockPos;
 use azalea::pathfinder::player_pos_to_block_pos;
-use azalea_core::game_type::GameMode;
-use azalea_core::hit_result::{BlockHitResult, HitResult};
+use azalea_core::hit_result::BlockHitResult;
 use azalea_core::position::BlockPos;
 
 use super::auto_mine::shared::{
     self, EYE, MAX_STALLS, REACH, STALL_TICKS, aim_at, best_tool, creative_tool, exposes_fluid,
-    harvests, inventory_full, present, select_tool, solid, state_at,
+    eye_d2, harvests, held_up, inventory_full, predicting, present, progressing, select_tool,
+    solid, state_at, world_name,
 };
 use super::auto_mine::{FluidRule, InvFull, LowHealth};
+use super::chat_math::tell;
 use super::list::BitList;
 use super::outline::{Outline, block_box};
-use super::pathfinder::{self, QuietGoal, QuietOpts, Travel, near_success};
+use super::pathfinder::{
+    self, QuietGoal, QuietOpts, TRAVEL_IDLE, Travel, near_success, route_watch,
+};
 use super::registry::{Id, options, ore_miner as setting};
 use super::seed_xray::table::Kind;
-use super::{ButtonAction, Edge, Phase, Store, delay_ticks, roll, store};
+use super::{ButtonAction, Edge, Phase, Store, creative, delay_ticks, roll_range, store};
 use crate::session::{CameraAim, SharedMutex};
 
 mod find;
@@ -56,8 +57,6 @@ const REVEAL_TICKS: i64 = 10;
 const VEIN_WAIT: i64 = 20;
 
 const VEIN_GRACE: i64 = 2;
-
-const TRAVEL_IDLE: i64 = 300;
 
 const NO_ROUTE_TRIES: u32 = 3;
 
@@ -162,12 +161,11 @@ fn take_home_ask(bot: &Client, shared: &SharedMutex) {
     };
     HOME_ASK.store(false, Relaxed);
     let at = player_pos_to_block_pos(pos);
-    let world = bot
-        .component::<azalea_world::WorldName>()
-        .ok()
-        .map(|n| n.clone());
-    *HOME.lock().unwrap_or_else(PoisonError::into_inner) = Some(Home { pos: at, world });
-    say(
+    *HOME.lock().unwrap_or_else(PoisonError::into_inner) = Some(Home {
+        pos: at,
+        world: world_name(bot),
+    });
+    tell(
         shared,
         &crate::lang::trf!("ore_miner.home_set_at", at.x, at.y, at.z),
     );
@@ -310,11 +308,10 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
-            end_run(bot);
-            if s.enabled(Id::AutoMine) {
-                s.set_enabled(Id::AutoMine, false);
-                say(shared, crate::lang::tr!("ore_miner.switched_auto_mine_off"));
+            if super::stop_if_incompatible(shared, Id::OreMiner, &super::ATTACK_HOLDERS) {
+                return false;
             }
+            end_run(bot);
         }
         Phase::Running => {}
     }
@@ -322,7 +319,6 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
     if s.choice(setting::LOW_HEALTH) == LowHealth::Disconnect
         && shared::low_health(
             shared,
-            true,
             s.num(setting::HEALTH),
             super::registry::module(Id::OreMiner).label(),
         )
@@ -338,10 +334,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
         clear_draw();
         return false;
     };
-    let world = bot
-        .component::<azalea_world::WorldName>()
-        .ok()
-        .map(|n| n.clone());
+    let world = world_name(bot);
     {
         let mut guard = RUN.lock().unwrap_or_else(PoisonError::into_inner);
         if guard.as_ref().is_some_and(|r| r.world != world)
@@ -514,10 +507,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
                 let ready = select_tool(bot, tool);
                 look = Some(CameraAim { aim, turn });
                 attack = ready && hit.is_some_and(|h| h.block_pos == t) && now >= arm_at;
-                let progressing = bot.is_mining()
-                    && bot.component::<MineBlockPos>().ok().and_then(|p| p.0) == Some(t);
-                let blocked = hit.is_none() && matches!(bot.hit_result(), Ok(HitResult::Entity(_)));
-                if progressing || blocked {
+                if progressing(bot, t) || held_up(bot, hit) {
                     run.stage = Stage::Mine {
                         pos: t,
                         group,
@@ -728,7 +718,7 @@ fn refuse(shared: &SharedMutex, run: &mut Run, t: BlockPos) -> Option<Halt> {
     run.unreachable += 1;
     if !run.tool_said {
         run.tool_said = true;
-        say(shared, crate::lang::tr!("ore_miner.no_tool"));
+        tell(shared, crate::lang::tr!("ore_miner.no_tool"));
     }
     None
 }
@@ -744,42 +734,19 @@ fn mine_stage(
     now: i64,
     creative: bool,
 ) -> Stage {
-    let (lo, hi) = s.range(setting::TURN);
     Stage::Mine {
         pos: t,
         group,
         aim,
         arm_at: now + delay_ticks(s.range(setting::DELAY)),
         stall_at: now + STALL_TICKS,
-        turn: roll(lo, hi),
+        turn: roll_range(s.range(setting::TURN)),
         tool: if creative {
             creative_tool(bot, bot.selected_hotbar_slot().unwrap_or(0))
         } else {
             best_tool(bot, state)
         },
     }
-}
-
-fn creative(bot: &Client) -> bool {
-    bot.component::<GameMode>()
-        .is_ok_and(|gm| *gm == GameMode::Creative)
-}
-
-fn route_watch(
-    bot: &Client,
-    now: i64,
-    idle_at: i64,
-    at: BlockPos,
-    feet: BlockPos,
-) -> Option<(i64, BlockPos)> {
-    if feet != at || pathfinder::mining() {
-        return Some((now + TRAVEL_IDLE, feet));
-    }
-    if now < idle_at {
-        return Some((idle_at, at));
-    }
-    pathfinder::cancel_quiet(bot);
-    None
 }
 
 fn home_step(
@@ -841,19 +808,17 @@ fn wanted() -> Want {
 }
 
 fn in_reach(list: &[BlockPos], feet: BlockPos, eye: [f64; 3]) -> Vec<BlockPos> {
-    let d2 = |t: &BlockPos| {
-        let c = [
-            f64::from(t.x) + 0.5,
-            f64::from(t.y) + 0.5,
-            f64::from(t.z) + 0.5,
-        ];
-        (0..3).map(|i| (c[i] - eye[i]).powi(2)).sum::<f64>()
-    };
     let limit = (REACH + 1.0) * (REACH + 1.0);
     let mut out: Vec<(bool, f64, BlockPos)> = list
         .iter()
         .filter(|p| !(p.x == feet.x && p.z == feet.z && p.y < feet.y))
-        .map(|p| (!near_success(std::slice::from_ref(p), feet), d2(p), *p))
+        .map(|p| {
+            (
+                !near_success(std::slice::from_ref(p), feet),
+                eye_d2(*p, eye),
+                *p,
+            )
+        })
         .filter(|(_, d, _)| *d <= limit)
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
@@ -862,11 +827,6 @@ fn in_reach(list: &[BlockPos], feet: BlockPos, eye: [f64; 3]) -> Vec<BlockPos> {
 
 fn wants(mask: u16, kind: Kind) -> bool {
     mask >> kind as u16 & 1 != 0
-}
-
-fn predicting(bot: &Client, pos: BlockPos) -> bool {
-    bot.component::<BlockStatePredictionHandler>()
-        .is_ok_and(|h| h.is_predicting(pos))
 }
 
 fn nearest(list: &[BlockPos], feet: BlockPos) -> Option<BlockPos> {
@@ -898,17 +858,7 @@ fn end_run(bot: &Client) {
 }
 
 fn publish(shared: &SharedMutex, look: Option<CameraAim>) {
-    if look.is_none() && !LOOK_OUT.load(Relaxed) {
-        return;
-    }
-    LOOK_OUT.store(look.is_some(), Relaxed);
-    let mut st = shared.lock().unwrap();
-    if let Some(a) = look
-        && super::freecam::active()
-    {
-        super::turn::body_step(&mut st, a.aim, a.turn);
-    }
-    st.session.ore_miner_look = look;
+    super::turn::publish_look(shared, &LOOK_OUT, look, |s| &mut s.ore_miner_look);
 }
 
 fn draw(target: Option<BlockPos>) {
@@ -920,11 +870,6 @@ fn draw(target: Option<BlockPos>) {
 
 fn clear_draw() {
     draw(None);
-}
-
-fn say(shared: &SharedMutex, text: &str) {
-    let mut st = shared.lock().unwrap();
-    super::chat_math::show_local(&mut st.session, text);
 }
 
 fn stop(
@@ -980,10 +925,8 @@ fn stop(
             crate::lang::trf!("ore_miner.end.need_seed", t.0, t.1, t.2)
         }
     };
-    LOOK_OUT.store(false, Relaxed);
-    let mut st = shared.lock().unwrap();
-    st.session.ore_miner_look = None;
-    super::chat_math::show_local(&mut st.session, &text);
+    publish(shared, None);
+    tell(shared, &text);
     false
 }
 

@@ -68,7 +68,7 @@ pub fn draw_stonecutter(
             16.0,
             18.0,
         );
-        p.item_icon(recipe.result.item, bx, by + 2.0);
+        p.stack_icon(&recipe.result, bx, by + 2.0);
         if clicked {
             out.push(InvAction::ButtonClick(cell.min(255) as u8));
             #[cfg(feature = "audio")]
@@ -138,9 +138,6 @@ pub fn draw_loom(
         .take(count.min(VISIBLE))
     {
         let slot = cell - start;
-        if slot >= VISIBLE {
-            break;
-        }
         let bx = left + 60.0 + (slot % COLS) as f32 * 14.0;
         let by = top + 13.0 + (slot / COLS) as f32 * 14.0;
         let (hovered, clicked) = button(ctx, bx, by, 14.0, 14.0);

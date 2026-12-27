@@ -1,3 +1,4 @@
+pub mod adventure;
 pub mod pick;
 
 use std::collections::HashMap;
@@ -76,6 +77,7 @@ impl Plugin for InteractPlugin {
 #[derive(Clone, Component, Debug, Default)]
 pub struct BlockStatePredictionHandler {
     seq: u32,
+    acked: u32,
     server_state: HashMap<BlockPos, ServerVerifiedState>,
 }
 #[derive(Clone, Debug)]
@@ -90,6 +92,14 @@ impl BlockStatePredictionHandler {
     pub fn start_predicting(&mut self) -> u32 {
         self.seq += 1;
         self.seq
+    }
+
+    pub fn last_sequence(&self) -> u32 {
+        self.seq
+    }
+
+    pub fn last_acknowledged(&self) -> u32 {
+        self.acked
     }
 
     pub fn retain_known_server_state(
@@ -122,6 +132,7 @@ impl BlockStatePredictionHandler {
     }
 
     pub fn end_prediction_up_to(&mut self, seq: u32, world: &World) {
+        self.acked = self.acked.max(seq);
         let mut to_remove = Vec::new();
         for (pos, state) in &self.server_state {
             if state.seq > seq {
@@ -309,12 +320,12 @@ pub fn check_is_interaction_restricted(
 
             let held_item = inventory.held_item();
             match &held_item {
-                ItemStack::Present(item) => {
+                ItemStack::Present(item) if !item.is_empty() => {
                     let block = world.chunks.get_block_state(block_pos);
                     let Some(block) = block else {
                         return true;
                     };
-                    check_block_can_be_broken_by_item_in_adventure_mode(item, &block)
+                    !check_block_can_be_broken_by_item_in_adventure_mode(item, block, block_pos)
                 }
                 _ => true,
             }
@@ -326,15 +337,11 @@ pub fn check_is_interaction_restricted(
 
 pub fn check_block_can_be_broken_by_item_in_adventure_mode(
     item: &ItemStackData,
-    _block: &BlockState,
+    block: BlockState,
+    pos: BlockPos,
 ) -> bool {
-
-    if item.get_component::<components::CanBreak>().is_none() {
-        return false;
-    };
-
-    false
-
+    item.get_unless_removed::<components::CanBreak>()
+        .is_some_and(|can_break| adventure::test(&can_break.predicate, block, pos))
 }
 
 pub fn can_use_game_master_blocks(

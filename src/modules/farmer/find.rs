@@ -10,6 +10,7 @@ use azalea_registry::builtin::{EntityKind, ItemKind};
 use super::Crop;
 pub(super) use crate::modules::auto_mine::shared::dist2;
 use crate::modules::esp::table::Merged;
+use crate::modules::hotbar::main_stacks;
 
 pub(super) struct Sweep {
     pub(super) targets: Vec<BlockPos>,
@@ -156,27 +157,21 @@ pub(super) fn room_for(bot: &Client, item: ItemKind) -> bool {
     let Ok(inv) = bot.component::<Inventory>() else {
         return false;
     };
-    let menu = &inv.inventory_menu;
-    menu.player_slots_without_hotbar_range()
-        .chain(menu.hotbar_slots_range())
-        .any(|i| match menu.slot(i) {
-            Some(ItemStack::Present(d)) => {
-                d.kind == item && d.count < azalea_inventory::bundle::max_stack_size(d)
-            }
-            Some(_) => true,
-            None => false,
-        })
+    main_stacks(&inv.inventory_menu).any(|s| match s {
+        ItemStack::Present(d) => {
+            d.kind == item && d.count < azalea_inventory::bundle::max_stack_size(d)
+        }
+        ItemStack::Empty => true,
+    })
 }
 
 pub(super) fn held_count(bot: &Client, item: ItemKind) -> i32 {
     let Ok(inv) = bot.component::<Inventory>() else {
         return 0;
     };
-    let menu = &inv.inventory_menu;
-    menu.player_slots_without_hotbar_range()
-        .chain(menu.hotbar_slots_range())
-        .map(|i| match menu.slot(i) {
-            Some(ItemStack::Present(d)) if d.kind == item => d.count,
+    main_stacks(&inv.inventory_menu)
+        .map(|s| match s {
+            ItemStack::Present(d) if d.kind == item => d.count,
             _ => 0,
         })
         .sum()

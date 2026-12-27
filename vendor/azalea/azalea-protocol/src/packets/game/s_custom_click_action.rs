@@ -3,12 +3,12 @@ use std::io::{self, Cursor, Write};
 use azalea_buf::{AzBuf, AzBufVar, BufReadError};
 use azalea_protocol_macros::ServerboundGamePacket;
 use azalea_registry::identifier::Identifier;
-use simdnbt::owned::Nbt;
+use simdnbt::owned::NbtTag;
 
 #[derive(Clone, Debug, PartialEq, ServerboundGamePacket)]
 pub struct ServerboundCustomClickAction {
     pub id: Identifier,
-    pub payload: Nbt,
+    pub payload: Option<NbtTag>,
 }
 
 impl AzBuf for ServerboundCustomClickAction {
@@ -16,9 +16,10 @@ impl AzBuf for ServerboundCustomClickAction {
         let id = Identifier::azalea_read(buf)?;
         let data = Vec::<u8>::azalea_read(buf)?;
         let payload = if data.is_empty() {
-            Nbt::None
+            None
         } else {
-            simdnbt::owned::read_unnamed(&mut Cursor::new(&data[..]))?
+            simdnbt::owned::read_optional_tag(&mut Cursor::new(&data[..]))
+                .map_err(simdnbt::Error::from)?
         };
         Ok(Self { id, payload })
     }
@@ -26,7 +27,10 @@ impl AzBuf for ServerboundCustomClickAction {
     fn azalea_write(&self, buf: &mut impl Write) -> io::Result<()> {
         self.id.azalea_write(buf)?;
         let mut data = Vec::new();
-        self.payload.write_unnamed(&mut data);
+        match &self.payload {
+            Some(tag) => tag.write(&mut data),
+            None => data.push(0),
+        }
         (data.len() as u32).azalea_write_var(buf)?;
         buf.write_all(&data)
     }

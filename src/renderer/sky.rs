@@ -2,28 +2,28 @@ use crate::util::javarandom::JavaRandom;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::camera::{Camera, ClearColorConfig};
-use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
-use bevy::{
-    asset::{Asset, embedded_asset},
-    pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin},
-    render::render_resource::AsBindGroup,
-    shader::ShaderRef,
-};
 #[cfg(feature = "builtin_shaders")]
 use bevy::{
+    asset::{Asset, embedded_asset},
+    light::NotShadowCaster,
     mesh::{MeshBuilder, MeshVertexBufferLayoutRef, SphereKind, SphereMeshBuilder},
-    pbr::{Material, MaterialPipeline},
-    render::render_resource::{RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError},
+    pbr::{Material, MaterialPipeline, MaterialPlugin},
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    },
+    shader::ShaderRef,
 };
 
 use super::AppState;
 use super::dimension::{self, Skybox};
+use super::fog::WorldFog;
 use super::mesh::QUAD_INDICES;
+use super::scene_layer::{LayerKind, SceneLayer};
 use super::systems::WorldCamera;
+use super::terrain_pool::draw::WATER_SORT_BIAS;
 use super::timeline::{self, Argb, HORIZON_HEIGHT, SkyState};
 
 const SKY_SCALE: f32 = 16.0;
@@ -76,7 +76,7 @@ impl Material for SkyMaterial {
     }
 
     fn depth_bias(&self) -> f32 {
-        BIAS_SKY_DOME
+        SkyPart::SkyDisc.sort_bias()
     }
 
     crate::renderer::material_no_prepass_no_shadows!();
@@ -104,78 +104,10 @@ const DOME_STACKS: u32 = 24;
 #[cfg(feature = "builtin_shaders")]
 const GLARE_GAIN: f32 = 6.0;
 
-const BIAS_SKY_DISC: f32 = -1000.0 * SKY_SCALE;
-#[cfg(feature = "builtin_shaders")]
-const BIAS_SKY_DOME: f32 = BIAS_SKY_DISC;
-const BIAS_END_SKY: f32 = BIAS_SKY_DISC;
-const BIAS_SUNRISE: f32 = 1000.0 * SKY_SCALE;
-const BIAS_SUN: f32 = 2000.0 * SKY_SCALE;
-const BIAS_MOON: f32 = 3000.0 * SKY_SCALE;
-const BIAS_STARS: f32 = 4000.0 * SKY_SCALE;
-const BIAS_END_FLASH: f32 = BIAS_SUN;
-const BIAS_DARK_DISC: f32 = 5000.0 * SKY_SCALE;
-
-pub type BackdropMaterial = ExtendedMaterial<StandardMaterial, FarPlane>;
-
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
-pub struct FarPlane {}
-
-impl MaterialExtension for FarPlane {
-    fn vertex_shader() -> ShaderRef {
-        super::embedded_shader("renderer/sky_far.wgsl")
-    }
-
-    #[cfg(any(
-        all(target_arch = "wasm32", not(feature = "webgpu")),
-        target_os = "android"
-    ))]
-    fn fragment_shader() -> ShaderRef {
-        super::embedded_shader("renderer/unlit_fragment.wgsl")
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-
-    fn specialize(
-        _pipeline: &bevy::pbr::MaterialExtensionPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialExtensionKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
-            depth_stencil.bias = Default::default();
-        }
-        Ok(())
-    }
-}
-
-fn backdrop(base: StandardMaterial) -> BackdropMaterial {
-    debug_assert!(base.unlit, "the WebGL2 sky fragment has no lit branch");
-    ExtendedMaterial {
-        base,
-        extension: FarPlane {},
-    }
-}
-
 pub struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "sky_far.wgsl");
-        #[cfg(any(
-            all(target_arch = "wasm32", not(feature = "webgpu")),
-            target_os = "android"
-        ))]
-        {
-            embedded_asset!(app, "unlit_fragment.wgsl");
-        }
-        app.add_plugins(MaterialPlugin::<BackdropMaterial>::default());
-        super::reload::touch_on_reload::<BackdropMaterial>(app);
         #[cfg(feature = "builtin_shaders")]
         {
             embedded_asset!(app, "sky.wgsl");
@@ -215,22 +147,41 @@ pub(crate) enum SkyPart {
     EndFlash,
 }
 
+impl SkyPart {
+    fn kind(self) -> LayerKind {
+        let (additive, textured) = match self {
+            SkyPart::SkyDisc | SkyPart::DarkDisc | SkyPart::SunriseFan => (false, false),
+            SkyPart::EndSky => (false, true),
+            SkyPart::Stars => (true, false),
+            SkyPart::Sun | SkyPart::Moon | SkyPart::EndFlash => (true, true),
+        };
+        LayerKind::Sky { additive, textured }
+    }
+
+    fn sort_bias(self) -> f32 {
+        let step = match self {
+            SkyPart::SkyDisc | SkyPart::EndSky => 6.0,
+            SkyPart::SunriseFan => 5.0,
+            SkyPart::Sun | SkyPart::EndFlash => 4.0,
+            SkyPart::Moon => 3.0,
+            SkyPart::Stars => 2.0,
+            SkyPart::DarkDisc => 1.0,
+        };
+        step * 100.0 * WATER_SORT_BIAS
+    }
+}
+
 #[derive(Resource)]
 pub(super) struct SkyAssets {
     sky_disc_mesh: Handle<Mesh>,
     dark_disc_mesh: Handle<Mesh>,
-    sunrise_material: Handle<BackdropMaterial>,
-    star_material: Handle<BackdropMaterial>,
-    end_flash_material: Handle<BackdropMaterial>,
-    moon_materials: Vec<Handle<BackdropMaterial>>,
+    moon_textures: Vec<Handle<Image>>,
     discs_built_for: Option<(Argb, Argb, f32)>,
-    moon_phase: usize,
 }
 
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<BackdropMaterial>>,
     #[cfg(feature = "builtin_shaders")] mut sky_materials: ResMut<Assets<SkyMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -269,171 +220,85 @@ fn setup(
         SkyDome,
     ));
 
-    let sky_material = materials.add(backdrop(StandardMaterial {
-        depth_bias: BIAS_SKY_DISC,
-        ..sky_material_props()
-    }));
-    let dark_material = materials.add(backdrop(StandardMaterial {
-        depth_bias: BIAS_DARK_DISC,
-        ..sky_material_props()
-    }));
-    let sunrise_material = materials.add(backdrop(StandardMaterial {
-        depth_bias: BIAS_SUNRISE,
-        ..sky_material_props()
-    }));
-    let star_material = materials.add(backdrop(StandardMaterial {
-        depth_bias: BIAS_STARS,
-        ..celestial_material_props()
-    }));
-
-    let sun_material = materials.add(backdrop(StandardMaterial {
-        base_color_texture: Some(add_celestial(&mut images, celestial.join("sun.png"), false)),
-        depth_bias: BIAS_SUN,
-        ..celestial_material_props()
-    }));
-    let moon_materials: Vec<Handle<BackdropMaterial>> = timeline::MOON_PHASE_NAMES
+    let moon_textures: Vec<Handle<Image>> = timeline::MOON_PHASE_NAMES
         .iter()
         .map(|name| {
-            let path = celestial.join(format!("moon/{name}.png"));
-            materials.add(backdrop(StandardMaterial {
-                base_color_texture: Some(add_celestial(&mut images, path, false)),
-                depth_bias: BIAS_MOON,
-                ..celestial_material_props()
-            }))
+            add_celestial(
+                &mut images,
+                celestial.join(format!("moon/{name}.png")),
+                false,
+            )
         })
         .collect();
+    let sun_texture = add_celestial(&mut images, celestial.join("sun.png"), false);
+    let end_sky_texture = add_celestial(
+        &mut images,
+        crate::textures_dir().join("environment/end_sky.png"),
+        true,
+    );
+    let end_flash_texture = add_celestial(&mut images, celestial.join("end_flash.png"), false);
 
     let white = Argb(0xFFFF_FFFF);
     let black = Argb(0xFF00_0000);
     let sky_disc_mesh = meshes.add(disc_mesh(SKY_DISC_HEIGHT, white, white, SKY_DISC_RADIUS));
     let dark_disc_mesh = meshes.add(disc_mesh(-SKY_DISC_HEIGHT, black, white, SKY_DISC_RADIUS));
 
-    commands.spawn((
-        Mesh3d(sky_disc_mesh.clone()),
-        MeshMaterial3d(sky_material.clone()),
-        Transform::IDENTITY,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::SkyDisc,
-    ));
-    commands.spawn((
-        Mesh3d(dark_disc_mesh.clone()),
-        MeshMaterial3d(dark_material.clone()),
-        Transform::from_xyz(0.0, DARK_DISC_OFFSET, 0.0),
-        Visibility::Hidden,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::DarkDisc,
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(celestial_quad(false))),
-        MeshMaterial3d(sun_material),
-        Transform::IDENTITY,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::Sun,
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(celestial_quad(true))),
-        MeshMaterial3d(moon_materials[0].clone()),
-        Transform::IDENTITY,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::Moon,
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(star_mesh())),
-        MeshMaterial3d(star_material.clone()),
-        Transform::IDENTITY,
-        Visibility::Hidden,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::Stars,
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(sunrise_mesh())),
-        MeshMaterial3d(sunrise_material.clone()),
-        Transform::IDENTITY,
-        Visibility::Hidden,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::SunriseFan,
-    ));
-    let end_sky_material = materials.add(backdrop(StandardMaterial {
-        base_color_texture: Some(add_celestial(
-            &mut images,
-            crate::textures_dir().join("environment/end_sky.png"),
-            true,
-        )),
-        depth_bias: BIAS_END_SKY,
-        ..sky_material_props()
-    }));
-    commands.spawn((
-        Mesh3d(meshes.add(end_sky_mesh())),
-        MeshMaterial3d(end_sky_material),
-        Transform::IDENTITY,
-        Visibility::Hidden,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::EndSky,
-    ));
-
-    let end_flash_material = materials.add(backdrop(StandardMaterial {
-        base_color_texture: Some(add_celestial(
-            &mut images,
-            celestial.join("end_flash.png"),
-            false,
-        )),
-        depth_bias: BIAS_END_FLASH,
-        ..celestial_material_props()
-    }));
-    commands.spawn((
-        Mesh3d(meshes.add(celestial_quad(false))),
-        MeshMaterial3d(end_flash_material.clone()),
-        Transform::IDENTITY,
-        Visibility::Hidden,
-        ChildOf(root),
-        NotShadowCaster,
-        NoFrustumCulling,
-        SkyPart::EndFlash,
-    ));
+    let parts = [
+        (SkyPart::SkyDisc, sky_disc_mesh.clone(), None),
+        (SkyPart::DarkDisc, dark_disc_mesh.clone(), None),
+        (
+            SkyPart::Sun,
+            meshes.add(celestial_quad(false)),
+            Some(sun_texture),
+        ),
+        (
+            SkyPart::Moon,
+            meshes.add(celestial_quad(true)),
+            Some(moon_textures[0].clone()),
+        ),
+        (SkyPart::Stars, meshes.add(star_mesh()), None),
+        (SkyPart::SunriseFan, meshes.add(sunrise_mesh()), None),
+        (
+            SkyPart::EndSky,
+            meshes.add(end_sky_mesh()),
+            Some(end_sky_texture),
+        ),
+        (
+            SkyPart::EndFlash,
+            meshes.add(celestial_quad(false)),
+            Some(end_flash_texture),
+        ),
+    ];
+    for (part, mesh, texture) in parts {
+        let mut layer = SceneLayer::new(part.kind(), Some(mesh));
+        layer.textures[0] = texture;
+        layer.params[0] = Vec4::ONE;
+        layer.sort_bias = part.sort_bias();
+        let height = if part == SkyPart::DarkDisc {
+            DARK_DISC_OFFSET
+        } else {
+            0.0
+        };
+        commands.spawn((
+            layer,
+            Transform::from_xyz(0.0, height, 0.0),
+            Visibility::Hidden,
+            ChildOf(root),
+            NoFrustumCulling,
+            part,
+        ));
+    }
 
     commands.insert_resource(SkyAssets {
         sky_disc_mesh,
         dark_disc_mesh,
-        sunrise_material,
-        star_material,
-        end_flash_material,
-        moon_materials,
+        moon_textures,
         discs_built_for: None,
-        moon_phase: 0,
     });
 }
 
-fn sky_material_props() -> StandardMaterial {
-    StandardMaterial {
-        base_color: Color::WHITE,
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        cull_mode: None,
-        double_sided: true,
-        fog_enabled: false,
-        ..default()
-    }
-}
-
-fn celestial_material_props() -> StandardMaterial {
-    StandardMaterial {
-        alpha_mode: AlphaMode::Add,
-        ..sky_material_props()
-    }
+fn tint(color: Color) -> Vec4 {
+    color.to_linear().to_vec4()
 }
 
 fn load_celestial(path: &std::path::Path) -> Image {
@@ -479,6 +344,30 @@ pub(super) fn add_celestial(
         Some(crate::platform::assets::open_image(&path).ok()?.to_rgba8())
     });
     handle
+}
+
+fn sky_mesh(
+    positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    uvs: Option<Vec<[f32; 2]>>,
+    indices: Vec<u32>,
+    usage: RenderAssetUsages,
+) -> Mesh {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usage);
+    #[cfg(feature = "shader_support")]
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0f32, 1.0, 0.0]; positions.len()],
+    );
+    #[cfg(feature = "shader_support")]
+    let uvs = uvs.or_else(|| Some(vec![[0.0, 0.0]; positions.len()]));
+    if let Some(uvs) = uvs {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
 }
 
 fn disc_mesh(yy: f32, sky: Argb, fog: Argb, sky_end: f32) -> Mesh {
@@ -541,18 +430,13 @@ fn disc_mesh(yy: f32, sky: Argb, fog: Argb, sky_end: f32) -> Mesh {
         }
     }
 
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
+    sky_mesh(
+        positions,
+        colors,
+        None,
+        indices,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    #[cfg(feature = "shader_support")]
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; positions.len()]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+    )
 }
 
 fn celestial_quad(mirrored: bool) -> Mesh {
@@ -567,17 +451,13 @@ fn celestial_quad(mirrored: bool) -> Mesh {
     } else {
         [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
     };
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
+    sky_mesh(
+        positions.to_vec(),
+        vec![[1.0; 4]; 4],
+        Some(uvs.to_vec()),
+        vec![0, 1, 2, 0, 2, 3],
         RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions.to_vec());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs.to_vec());
-    #[cfg(feature = "shader_support")]
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32, 1.0, 1.0, 1.0]; 4]);
-    mesh.insert_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
-    mesh
+    )
 }
 
 fn end_sky_mesh() -> Mesh {
@@ -614,17 +494,14 @@ fn end_sky_mesh() -> Mesh {
         indices.extend(QUAD_INDICES.map(|i| base + i));
     }
 
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
+    let colors = vec![[grey, grey, grey, 1.0]; positions.len()];
+    sky_mesh(
+        positions,
+        colors,
+        Some(uvs),
+        indices,
         RenderAssetUsages::RENDER_WORLD,
-    );
-    let n = positions.len();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[grey, grey, grey, 1.0]; n]);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+    )
 }
 
 fn sunrise_mesh() -> Mesh {
@@ -640,17 +517,19 @@ fn sunrise_mesh() -> Mesh {
     for i in 1..SUNRISE_STEPS as u32 + 1 {
         indices.extend_from_slice(&[0, i, i + 1]);
     }
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
+    #[allow(unused_mut, reason = "only a build with shader packs has normals")]
+    let mut mesh = sky_mesh(
+        positions,
+        colors,
+        None,
+        indices,
         RenderAssetUsages::RENDER_WORLD,
     );
-    let n = positions.len();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; n]);
     #[cfg(feature = "shader_support")]
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; n]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(indices));
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0f32, 0.0, 1.0]; mesh.count_vertices()],
+    );
     mesh
 }
 
@@ -692,20 +571,14 @@ fn star_mesh() -> Mesh {
         indices.extend(QUAD_INDICES.map(|i| base + i));
     }
 
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
+    let colors = vec![[1.0; 4]; positions.len()];
+    sky_mesh(
+        positions,
+        colors,
+        None,
+        indices,
         RenderAssetUsages::RENDER_WORLD,
-    );
-    let n = positions.len();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
-    #[cfg(feature = "shader_support")]
-    {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; n]);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32, 1.0, 1.0, 1.0]; n]);
-    }
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+    )
 }
 
 use crate::util::block_model::{EyeFluid, eye_fluid_at};
@@ -766,7 +639,6 @@ pub(super) fn update_sky(
     mut cloud_end: ResMut<super::clouds::CloudEnd>,
     mut assets: ResMut<SkyAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<BackdropMaterial>>,
     #[cfg(feature = "builtin_shaders")] mut sky_materials: ResMut<Assets<SkyMaterial>>,
     #[cfg(feature = "builtin_shaders")] mut dome: Query<
         (&MeshMaterial3d<SkyMaterial>, &mut Visibility),
@@ -778,15 +650,10 @@ pub(super) fn update_sky(
         ),
     >,
     world_camera: Query<&Transform, (With<WorldCamera>, Without<SkyRoot>, Without<SkyPart>)>,
-    mut world_view: Query<(&mut DistanceFog, &mut Camera), With<WorldCamera>>,
+    mut world_view: Query<(&mut WorldFog, &mut Camera), With<WorldCamera>>,
     mut root: Query<&mut Transform, (With<SkyRoot>, Without<WorldCamera>, Without<SkyPart>)>,
     mut parts: Query<
-        (
-            &SkyPart,
-            &mut Transform,
-            &mut Visibility,
-            &mut MeshMaterial3d<BackdropMaterial>,
-        ),
+        (&SkyPart, &mut Transform, &mut Visibility, &mut SceneLayer),
         (Without<WorldCamera>, Without<SkyRoot>),
     >,
 ) {
@@ -884,16 +751,9 @@ pub(super) fn update_sky(
 
     if let Ok((mut fog, mut camera)) = world_view.single_mut() {
         fog.color = fog_color;
-        fog.falloff = FogFalloff::Linear {
-            start: render_fog.0,
-            end: render_fog.1,
-        };
-        fog.directional_light_color = Color::linear_rgba(
-            environmental.0,
-            environmental.1,
-            env.render_fog_distance.1,
-            0.0,
-        );
+        fog.environmental = environmental;
+        fog.render = render_fog;
+        fog.edge = env.render_fog_distance.1;
         camera.clear_color = ClearColorConfig::Custom(fog_color);
     }
 
@@ -930,11 +790,7 @@ pub(super) fn update_sky(
     #[cfg(feature = "builtin_shaders")]
     if let Ok((handle, mut dome_visibility)) = dome.single_mut() {
         let fancy = dome_on;
-        *dome_visibility = if skybox == Skybox::Overworld && fancy {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        *dome_visibility = crate::entities::shown(skybox == Skybox::Overworld && fancy);
         if fancy {
             let to_sun = (yaw * Quat::from_rotation_x(sky.sun_angle)) * Vec3::Y;
             let sky_rgba = sky.sky_color.to_rgba_f32();
@@ -968,17 +824,13 @@ pub(super) fn update_sky(
         }
     }
 
-    for (part, mut transform, mut visibility, mut material) in parts.iter_mut() {
+    for (part, mut transform, mut visibility, mut layer) in parts.iter_mut() {
         if sky_blocked {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
         if *part == SkyPart::EndSky {
-            visibility.set_if_neq(if skybox == Skybox::End {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            });
+            visibility.set_if_neq(crate::entities::shown(skybox == Skybox::End));
             continue;
         }
         if *part == SkyPart::EndFlash {
@@ -996,14 +848,7 @@ pub(super) fn update_sky(
                 scale: Vec3::new(END_FLASH_SIZE, 1.0, END_FLASH_SIZE),
             });
             let i = flash.intensity;
-            let want = Color::srgba(i, i, i, i);
-            if materials
-                .get(&assets.end_flash_material)
-                .is_some_and(|m| m.base.base_color != want)
-                && let Some(mut m) = materials.get_mut(&assets.end_flash_material)
-            {
-                m.base.base_color = want;
-            }
+            layer.params[0] = tint(Color::srgba(i, i, i, i));
             continue;
         }
         if skybox != Skybox::Overworld {
@@ -1019,11 +864,7 @@ pub(super) fn update_sky(
                 visibility.set_if_neq(Visibility::Inherited);
             }
             SkyPart::DarkDisc => {
-                visibility.set_if_neq(if eye_y < HORIZON_HEIGHT {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                });
+                visibility.set_if_neq(crate::entities::shown(eye_y < HORIZON_HEIGHT));
             }
             SkyPart::Sun | SkyPart::Moon => {
                 visibility.set_if_neq(Visibility::Inherited);
@@ -1031,46 +872,22 @@ pub(super) fn update_sky(
                     transform.set_if_neq(place(sky.sun_angle, SUN_HEIGHT, SUN_SIZE));
                 } else {
                     transform.set_if_neq(place(sky.moon_angle, MOON_HEIGHT, MOON_SIZE));
-                    if sky.moon_phase != assets.moon_phase {
-                        assets.moon_phase = sky.moon_phase;
-                        material.0 = assets.moon_materials[sky.moon_phase].clone();
-                    }
+                    layer.textures[0] = Some(assets.moon_textures[sky.moon_phase].clone());
                 }
-                let want = Color::srgba(1.0, 1.0, 1.0, 1.0 - env.rain);
-                if materials
-                    .get(&material.0)
-                    .is_some_and(|m| m.base.base_color != want)
-                    && let Some(mut m) = materials.get_mut(&material.0)
-                {
-                    m.base.base_color = want;
-                }
+                layer.params[0] = Vec4::new(1.0, 1.0, 1.0, 1.0 - env.rain);
             }
             SkyPart::Stars => {
                 let brightness = sky.star_brightness;
-                visibility.set_if_neq(if brightness > 0.0 {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                });
+                visibility.set_if_neq(crate::entities::shown(brightness > 0.0));
                 let rotation = yaw * Quat::from_rotation_x(sky.star_angle);
                 if transform.rotation != rotation {
                     transform.rotation = rotation;
                 }
-                let want = Color::srgba(brightness, brightness, brightness, brightness);
-                if materials
-                    .get(&assets.star_material)
-                    .is_some_and(|m| m.base.base_color != want)
-                    && let Some(mut material) = materials.get_mut(&assets.star_material)
-                {
-                    material.base.base_color = want;
-                }
+                layer.params[0] =
+                    tint(Color::srgba(brightness, brightness, brightness, brightness));
             }
             SkyPart::SunriseFan => {
-                visibility.set_if_neq(if sunrise_alpha > 0.001 {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                });
+                visibility.set_if_neq(crate::entities::shown(sunrise_alpha > 0.001));
                 if sunrise_alpha > 0.001 {
                     let flip = if sky.sun_angle.sin() < 0.0 {
                         180.0f32
@@ -1084,14 +901,7 @@ pub(super) fn update_sky(
                             * Quat::from_rotation_z((flip + 90.0).to_radians()),
                         scale: Vec3::new(1.0, 1.0, sunrise_alpha),
                     });
-                    let want = sky.sunrise_color.to_color();
-                    if materials
-                        .get(&assets.sunrise_material)
-                        .is_some_and(|m| m.base.base_color != want)
-                        && let Some(mut material) = materials.get_mut(&assets.sunrise_material)
-                    {
-                        material.base.base_color = want;
-                    }
+                    layer.params[0] = tint(sky.sunrise_color.to_color());
                 }
             }
             SkyPart::EndSky | SkyPart::EndFlash => {}

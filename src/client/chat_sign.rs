@@ -261,5 +261,5 @@ fn forget_session_on_login(
 
 #[cfg(feature = "online_mode")]
 fn now_millis() -> i64 {
-    crate::platform::time::unix_time().as_millis() as i64
+    crate::platform::time::unix_ms() as i64
 }

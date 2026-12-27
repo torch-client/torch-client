@@ -33,15 +33,8 @@ impl Walk {
     }
 
     pub(super) fn clear(&mut self, targets: &[BuiltTarget], t: usize) -> usize {
-        let target = &targets[t];
-        let which = if !target.double() {
-            0
-        } else if target.history {
-            1 - bit(self.start, t)
-        } else {
-            bit(self.front, t)
-        };
-        self.front = with_bit(self.front, t, which);
+        let which = self.group_target(targets, t);
+        self.wrote(t, which);
         which
     }
 

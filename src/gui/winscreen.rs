@@ -142,7 +142,7 @@ pub fn draw(
 
     let total = st.lines.len() as f32 * LINE_PITCH;
     if ctx.input.escape || st.skip || st.scroll > total + vh + vh + 24.0 {
-        shared.lock().unwrap().respawn_requested = true;
+        crate::gui::death::request_respawn(shared);
         return Some(Screen::None);
     }
 

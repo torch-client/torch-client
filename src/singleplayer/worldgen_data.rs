@@ -8,13 +8,11 @@ use crate::platform::storage;
 
 struct Set {
     name: &'static str,
-    base: &'static str,
     dirs: &'static [&'static str],
 }
 
 const WORLDGEN: Set = Set {
     name: "worldgen",
-    base: "worldgen",
     dirs: &[
         "worldgen/density_function",
         "worldgen/material_condition",
@@ -26,7 +24,6 @@ const WORLDGEN: Set = Set {
 
 const STRUCTURE: Set = Set {
     name: "structure",
-    base: "structure",
     dirs: &["structure"],
 };
 
@@ -109,7 +106,7 @@ fn extracted(set: &Set) -> bool {
     !incomplete_marker(set).exists()
         && set.dirs.iter().all(|dir| {
             let inner = dir
-                .strip_prefix(set.base)
+                .strip_prefix(set.name)
                 .unwrap_or(dir)
                 .trim_start_matches('/');
             target.join(inner).is_dir()
@@ -132,7 +129,7 @@ pub(crate) fn install(entries: &[(String, Vec<u8>)]) -> Result<(), String> {
         if extracted(set) {
             continue;
         }
-        let base = format!("{DATA_KEY}{}/", set.base);
+        let base = format!("{DATA_KEY}{}/", set.name);
         let mut files = Vec::new();
         for &dir in set.dirs {
             let prefix = format!("{DATA_KEY}{dir}/");
@@ -240,7 +237,7 @@ fn write_set(set: &Set, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
 
 fn collect(set: &Set) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     let data = crate::datapack_root();
-    let base = data.join(set.base);
+    let base = data.join(set.name);
     let mut out = Vec::new();
     for &dir in set.dirs {
         let paths = assets::walk(data.join(dir));

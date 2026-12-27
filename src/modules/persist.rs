@@ -17,32 +17,82 @@ pub fn load(s: &Store) {
         return;
     };
 
-    if let Some(name) = root.get("profile").and_then(Json::as_str)
-        && let Some(i) = Mode::NAMES.iter().position(|n| *n == name)
-    {
-        s.set_profile(Mode::ALL[i]);
+    if let Some(mode) = saved_mode(&root) {
+        s.set_profile(mode);
     }
 
-    let legacy = root
-        .get("version")
-        .and_then(Json::as_u64)
-        .is_none_or(|v| v < VERSION);
-    if let Some(mods) = root.get("modules").and_then(Json::as_object) {
-        for m in &MODULES {
-            let saved = mods
-                .get(m.name)
-                .or_else(|| old_name(m.name).and_then(|o| mods.get(o)));
-            if let Some(saved) = saved.and_then(Json::as_object) {
-                let skip = if legacy { moved(m.name) } else { &[] };
-                load_module(s, m.id, saved, by_name(m), skip);
-            }
+    let legacy = is_legacy(&root);
+    for m in &MODULES {
+        if let Some(saved) = saved_module(&root, m.name) {
+            let skip = if legacy { moved(m.name) } else { &[] };
+            load_module(s, m.id, saved, by_name(m), skip);
         }
     }
 
     for l in list::ALL {
         load_list(l, &root);
     }
+    load_favorites(s, &root);
+}
 
+pub(super) fn apply(s: &Store) {
+    let root = match storage::MODULES
+        .load()
+        .map(|text| serde_json::from_str(&text))
+    {
+        Some(Ok(Json::Object(root))) => root,
+        _ => Map::new(),
+    };
+    let mode = saved_mode(&root).unwrap_or(Mode::Blatant);
+    if mode < s.profile() {
+        s.set_profile(mode);
+    }
+    let legacy = !root.is_empty() && is_legacy(&root);
+    let empty = Map::new();
+    for m in &MODULES {
+        let saved = saved_module(&root, m.name).unwrap_or(&empty);
+        apply_module(
+            s,
+            m.id,
+            saved,
+            by_name(m),
+            if legacy { moved(m.name) } else { &[] },
+        );
+    }
+    for l in list::ALL {
+        if l.touched() {
+            l.apply_preset(list::Preset::Defaults);
+        }
+        load_list(l, &root);
+    }
+    s.set_favorite_names(Vec::new());
+    load_favorites(s, &root);
+    s.set_profile(mode);
+    *LAST_WRITTEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+fn saved_mode(root: &Map<String, Json>) -> Option<Mode> {
+    let name = root.get("profile").and_then(Json::as_str)?;
+    Mode::NAMES
+        .iter()
+        .position(|n| *n == name)
+        .map(|i| Mode::ALL[i])
+}
+
+fn is_legacy(root: &Map<String, Json>) -> bool {
+    root.get("version")
+        .and_then(Json::as_u64)
+        .is_none_or(|v| v < VERSION)
+}
+
+fn saved_module<'a>(root: &'a Map<String, Json>, name: &str) -> Option<&'a Map<String, Json>> {
+    let mods = root.get("modules")?.as_object()?;
+    mods.get(name)
+        .or_else(|| old_name(name).and_then(|o| mods.get(o)))?
+        .as_object()
+}
+
+fn load_favorites(s: &Store, root: &Map<String, Json>) {
     if let Some(f) = root.get("favorites").and_then(Json::as_array) {
         let name = |n: &str| {
             RENAMED
@@ -97,6 +147,22 @@ fn is_old_default(v: &Json, old: Value) -> bool {
     }
 }
 
+fn was_default(moved: &[(&str, Value)], key: &str, v: &Json) -> bool {
+    moved
+        .iter()
+        .any(|(k, old)| *k == key && is_old_default(v, *old))
+}
+
+fn restores_switch(id: ModuleIx) -> bool {
+    #[cfg(feature = "world_download")]
+    return id != ModuleIx::from(super::registry::Id::WorldDownload);
+    #[cfg(not(feature = "world_download"))]
+    {
+        let _ = id;
+        true
+    }
+}
+
 fn by_name(m: &ModuleDef) -> impl Iterator<Item = (usize, &'static str, Kind)> {
     m.slots()
         .zip(m.settings())
@@ -110,12 +176,8 @@ pub(super) fn load_module<'a>(
     settings: impl Iterator<Item = (usize, &'a str, Kind)>,
     moved: &[(&str, Value)],
 ) {
-    #[cfg(feature = "world_download")]
-    let restore = id != ModuleIx::from(super::registry::Id::WorldDownload);
-    #[cfg(not(feature = "world_download"))]
-    let restore = true;
     if let Some(on) = saved.get("on").and_then(Json::as_bool)
-        && restore
+        && restores_switch(id)
     {
         s.set_enabled(id, on);
     }
@@ -127,13 +189,50 @@ pub(super) fn load_module<'a>(
     };
     for (slot, key, kind) in settings {
         if let Some(v) = vals.get(key) {
-            if moved
-                .iter()
-                .any(|(k, old)| *k == key && is_old_default(v, *old))
-            {
+            if was_default(moved, key, v) {
                 continue;
             }
             read_setting(s, slot, kind, v);
+        }
+    }
+}
+
+pub(super) fn apply_module<'a>(
+    s: &Store,
+    id: ModuleIx,
+    saved: &Map<String, Json>,
+    settings: impl Iterator<Item = (usize, &'a str, Kind)>,
+    moved: &[(&str, Value)],
+) {
+    let on = saved
+        .get("on")
+        .and_then(Json::as_bool)
+        .unwrap_or_else(|| super::store::on_by_default(id));
+    if !on && restores_switch(id) {
+        s.set_enabled(id, false);
+    }
+    let bind = saved.get("bind").and_then(Json::as_str);
+    s.set_bind(id, bind.map_or(Bound::Unbound, Bound::from_serialized_name));
+    let vals = saved.get("settings").and_then(Json::as_object);
+    for (slot, key, kind) in settings {
+        match vals.and_then(|v| v.get(key)) {
+            Some(v) if !was_default(moved, key, v) => read_setting(s, slot, kind, v),
+            _ => reset_setting(s, slot, kind),
+        }
+    }
+    if on && restores_switch(id) {
+        s.set_enabled(id, true);
+    }
+}
+
+fn reset_setting(s: &Store, slot: usize, kind: Kind) {
+    match kind {
+        Kind::Text { default, .. } => s.set_text_at(slot, default),
+        Kind::List { list } if list.inline => list.apply_preset(list::Preset::Defaults),
+        _ => {
+            if let Some(v) = Value::default_of(kind) {
+                s.set_value(slot, v);
+            }
         }
     }
 }

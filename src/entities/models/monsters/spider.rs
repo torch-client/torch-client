@@ -2,17 +2,13 @@
 
 use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
-use crate::util::mth::DEG_TO_RAD;
 
 pub fn layer() -> LayerDef {
     LayerDef::create(body_mesh(), 64, 32)
 }
 
 pub fn cave_spider_layer() -> LayerDef {
-    const FACTOR: f32 = 0.7;
-    const Y_OFFSET: f32 = 24.016 * (1.0 - FACTOR);
-    let mesh = body_mesh().transformed(|pose| pose.scaled(FACTOR).translated(0.0, Y_OFFSET, 0.0));
-    LayerDef::create(mesh, 64, 32)
+    LayerDef::create(body_mesh().scaling(0.7), 64, 32)
 }
 
 fn body_mesh() -> MeshDef {
@@ -87,9 +83,7 @@ fn body_mesh() -> MeshDef {
 }
 
 pub fn setup_anim(model: &BakedModel, parts: &mut [PartState], st: &EntityState) {
-    let head = model.id("head");
-    parts[head].y_rot = st.y_rot * DEG_TO_RAD;
-    parts[head].x_rot = st.x_rot * DEG_TO_RAD;
+    parts[model.id("head")].look(st);
 
     let pos = st.walk_pos * 0.6662;
     let speed = st.walk_speed;

@@ -394,6 +394,25 @@ fn parse_color(value: &serde_json::Value) -> Option<Argb> {
     Some(Argb(value.as_i64()? as u32))
 }
 
+fn keyframe_ticks(keyframe: &serde_json::Value) -> Option<i32> {
+    keyframe.get("ticks")?.as_i64().map(|t| t as i32)
+}
+
+fn parse_track<T: 'static>(
+    keyframes: &[serde_json::Value],
+    ease: Ease,
+    parse: impl Fn(&serde_json::Value) -> Option<T>,
+) -> Option<Track<T>> {
+    let parsed: Vec<(i32, T)> = keyframes
+        .iter()
+        .filter_map(|kf| Some((keyframe_ticks(kf)?, parse(kf.get("value")?)?)))
+        .collect();
+    (!parsed.is_empty()).then(|| Track {
+        keyframes: Box::leak(parsed.into_boxed_slice()),
+        ease,
+    })
+}
+
 fn load(id: &str, fallback_period: i32) -> Timeline {
     let mut out = Timeline {
         period: fallback_period,
@@ -418,40 +437,21 @@ fn load(id: &str, fallback_period: i32) -> Timeline {
         let Some(keyframes) = track["keyframes"].as_array() else {
             continue;
         };
-        let ticks = |kf: &serde_json::Value| kf.get("ticks")?.as_i64().map(|t| t as i32);
 
         if attribute == "moon_phase" {
             out.phases = keyframes
                 .iter()
-                .filter_map(|kf| Some((ticks(kf)?, kf.get("value")?.as_str()?.to_owned())))
+                .filter_map(|kf| Some((keyframe_ticks(kf)?, kf.get("value")?.as_str()?.to_owned())))
                 .collect();
             continue;
         }
 
         if attribute.ends_with("_color") {
-            let parsed: Vec<(i32, Argb)> = keyframes
-                .iter()
-                .filter_map(|kf| Some((ticks(kf)?, parse_color(kf.get("value")?)?)))
-                .collect();
-            if !parsed.is_empty() {
-                let track = Track {
-                    keyframes: Box::leak(parsed.into_boxed_slice()),
-                    ease,
-                };
+            if let Some(track) = parse_track(keyframes, ease, parse_color) {
                 out.colors.insert(attribute.to_owned(), track);
             }
-        } else {
-            let parsed: Vec<(i32, f32)> = keyframes
-                .iter()
-                .filter_map(|kf| Some((ticks(kf)?, kf.get("value")?.as_f64()? as f32)))
-                .collect();
-            if !parsed.is_empty() {
-                let track = Track {
-                    keyframes: Box::leak(parsed.into_boxed_slice()),
-                    ease,
-                };
-                out.numbers.insert(attribute.to_owned(), track);
-            }
+        } else if let Some(track) = parse_track(keyframes, ease, |v| Some(v.as_f64()? as f32)) {
+            out.numbers.insert(attribute.to_owned(), track);
         }
     }
 

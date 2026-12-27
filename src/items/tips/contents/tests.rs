@@ -187,14 +187,19 @@ fn has_lang() -> bool {
 
 #[test]
 fn pot_sides_print_front_left_right_back() {
-    let items = [
-        Some(ItemKind::AnglerPotterySherd),
-        Some(ItemKind::ArcherPotterySherd),
-        Some(ItemKind::Brick),
-        Some(ItemKind::PrizePotterySherd),
-    ];
+    let stacks = [
+        ItemKind::AnglerPotterySherd,
+        ItemKind::ArcherPotterySherd,
+        ItemKind::Brick,
+        ItemKind::PrizePotterySherd,
+    ]
+    .map(ItemStack::from);
     let mut out = Vec::new();
-    pot_rows(&items, |k| k.to_str().to_owned(), &mut out);
+    pot_rows(
+        &stacks.each_ref().map(Some),
+        |s| s.kind().to_str().to_owned(),
+        &mut out,
+    );
     let rows: Vec<String> = out.iter().map(|l| text(l)).collect();
     assert_eq!(
         rows,
@@ -212,8 +217,20 @@ fn pot_sides_print_front_left_right_back() {
 #[test]
 fn undecorated_pot_prints_nothing() {
     let mut out = Vec::new();
-    pot_rows(&[None; 4], |k| k.to_str().to_owned(), &mut out);
+    pot_rows(&[None; 4], |s| s.kind().to_str().to_owned(), &mut out);
     assert!(out.is_empty());
+}
+
+#[test]
+fn a_renamed_pot_side_prints_its_name() {
+    use azalea_inventory::components::CustomName;
+
+    let mut name = FormattedText::from("Relic");
+    name.get_base_mut()
+        .siblings
+        .push(FormattedText::from(" of old"));
+    let stack = ItemStack::from(ItemKind::Brick).with_component(CustomName { name });
+    assert_eq!(plain_hover_name(&stack, &ctx(false)), "Relic");
 }
 
 #[test]

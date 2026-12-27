@@ -1,6 +1,6 @@
 use super::{
-    Digits, GuiState, INV_H, INV_W, InvAction, Layout, Painter, ScreenCtx, SlotStack, Snapshot,
-    dim_background, draw_labels, slots, window_origin,
+    Digits, GuiState, InvAction, Layout, Painter, ScreenCtx, SlotStack, Snapshot, close_window,
+    open_window,
 };
 use crate::gui::tooltip;
 use crate::text::Span;
@@ -13,17 +13,7 @@ pub fn draw(
     snap: &Snapshot,
     out: &mut Vec<InvAction>,
 ) -> Option<SlotStack> {
-    let (left, top) = window_origin(Layout::Enchantment, ctx);
-    dim_background(p, ctx.vw, ctx.vh);
-    p.blit_sheet(
-        "container/enchanting_table",
-        0.0,
-        0.0,
-        INV_W,
-        INV_H,
-        left,
-        top,
-    );
+    let (left, top) = open_window(p, ctx, Layout::Enchantment, "container/enchanting_table");
 
     let seed = snap.container_data[3] as i32;
     let gold_count = snap.menu_slots.get(1).map_or(0, |s| s.count) as i32;
@@ -117,17 +107,16 @@ pub fn draw(
         }
     }
 
-    let hovered_stack = slots::panel(
+    close_window(
         p,
-        Layout::Enchantment,
-        (left, top),
+        state,
         ctx,
         snap,
-        &mut state.slots,
         out,
-    );
-    draw_labels(p, snap, left, top, INV_H, 8.0);
-    hovered_stack
+        Layout::Enchantment,
+        (left, top),
+        (8.0, 6.0),
+    )
 }
 
 const DISABLED_NAME_RGB: u32 = (((-9937334i32 as u32) & 16711422) >> 1) & 0x00FF_FFFF;

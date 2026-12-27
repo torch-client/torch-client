@@ -53,6 +53,7 @@ impl PackRender {
 pub(super) struct PackVertices<'a> {
     pub(super) block_ids: Option<&'a Arc<BlockIds>>,
     pub(super) player_shadow: bool,
+    pub(super) distant: bool,
 }
 
 impl CompiledPack {
@@ -66,6 +67,7 @@ impl CompiledPack {
             block_ids: installed.block_ids.as_ref(),
             player_shadow: installed.entities[EntityKind::ShadowCaster.index()].is_some()
                 && (casters.player || casters.entities),
+            distant: false,
         })
     }
 }

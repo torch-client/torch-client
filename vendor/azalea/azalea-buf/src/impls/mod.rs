@@ -162,10 +162,14 @@ pub(crate) fn write_utf_with_len(
     string: &str,
     max_len: u32,
 ) -> io::Result<()> {
-    let actual_len = string.len();
-    if actual_len > max_len as usize {
-        panic!("String too big (was {actual_len} bytes encoded, max {max_len})");
+    if string.len() > max_len as usize {
+        let length = string.encode_utf16().count();
+        if length > max_len as usize {
+            return Err(io::Error::other(format!(
+                "String too big (was {length} characters, max {max_len})"
+            )));
+        }
     }
-    string.as_bytes().to_vec().azalea_write(buf)?;
-    Ok(())
+    (string.len() as u32).azalea_write_var(buf)?;
+    buf.write_all(string.as_bytes())
 }

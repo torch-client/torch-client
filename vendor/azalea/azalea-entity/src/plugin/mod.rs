@@ -206,7 +206,10 @@ pub struct LoadedBy(pub HashSet<Entity>);
 
 pub fn clamp_look_direction(mut query: Query<&mut LookDirection>) {
     for mut look_direction in &mut query {
-        *look_direction = look_direction.clamped();
+        let clamped = look_direction.clamped();
+        if *look_direction != clamped {
+            *look_direction = clamped;
+        }
     }
 }
 
@@ -264,7 +267,7 @@ pub fn tick_shulker_peek(
     frozen: Option<Res<Frozen>>,
 ) {
     for (entity, peek, id, current) in &mut query {
-        let target = peek.0 as f32 * 0.01;
+        let target = f32::from(peek.0 as i8) * 0.01;
         let now = current.as_ref().map_or(0.0, |c| c.0);
         if now == target || frozen.as_ref().is_some_and(|frozen| !frozen.entity_ticks(id.0)) {
             continue;
@@ -465,7 +468,7 @@ pub struct InLoadedChunk;
 
 pub fn update_in_loaded_chunk(
     mut commands: bevy_ecs::system::Commands,
-    query: Query<(Entity, &WorldName, &Position, Option<&InLoadedChunk>)>,
+    query: Query<(Entity, &WorldName, &Position, Option<&InLoadedChunk>), With<LocalEntity>>,
     worlds: Res<Worlds>,
 ) {
     for (entity, world_name, position, last_in_loaded_chunk) in &query {

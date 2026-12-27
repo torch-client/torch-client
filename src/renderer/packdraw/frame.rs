@@ -288,53 +288,23 @@ fn install(device: &RenderDevice, queue: &RenderQueue, installed: Arc<Installed>
     }
 }
 
-#[derive(Resource, Default)]
-pub(crate) struct HandTaken(bool);
-
-pub(crate) fn empty_hand_phases(
-    taken: Res<HandTaken>,
-    hand_views: Query<&ExtractedView, With<crate::renderer::hand::HandCamera>>,
-    mut opaque: ResMut<ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::Opaque3d>>,
-    mut alpha_mask: ResMut<ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::AlphaMask3d>>,
-    mut transmissive: ResMut<ViewSortedRenderPhases<bevy::pbr::Transmissive3d>>,
-    mut transparent: ResMut<ViewSortedRenderPhases<bevy::core_pipeline::core_3d::Transparent3d>>,
-    gpu_preprocessing: Res<bevy::render::batching::gpu_preprocessing::GpuPreprocessingSupport>,
-) {
-    if !taken.0 {
-        return;
-    }
-    let mode = gpu_preprocessing
-        .min(bevy::render::batching::gpu_preprocessing::GpuPreprocessingMode::PreprocessingOnly);
-    for view in &hand_views {
-        let key = view.retained_view_entity;
-        opaque.remove(&key);
-        alpha_mask.remove(&key);
-        transmissive.remove(&key);
-        transparent.remove(&key);
-        opaque.prepare_for_new_frame(key, mode);
-        alpha_mask.prepare_for_new_frame(key, mode);
-        transmissive.prepare_for_new_frame(key);
-        transparent.prepare_for_new_frame(key);
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn take_over_view(
     terrain_group: Res<TerrainBindGroup>,
     takeover: Option<ResMut<PackTakeover>>,
-    mut hand_taken: ResMut<HandTaken>,
     packs: ViewPacks,
     views: Query<(&ExtractedView, &ViewTarget), With<TerrainView>>,
     hand_views: Query<&ExtractedView, With<crate::renderer::hand::HandCamera>>,
     mut opaque: ResMut<ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::Opaque3d>>,
     mut alpha_mask: ResMut<ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::AlphaMask3d>>,
-    mut transmissive: ResMut<ViewSortedRenderPhases<bevy::pbr::Transmissive3d>>,
+    #[cfg(feature = "builtin_shaders")] mut transmissive: ResMut<
+        ViewSortedRenderPhases<bevy::pbr::Transmissive3d>,
+    >,
     mut transparent: ResMut<ViewSortedRenderPhases<bevy::core_pipeline::core_3d::Transparent3d>>,
     mut prepass: (
         Option<ResMut<ViewBinnedRenderPhases<bevy::core_pipeline::prepass::Opaque3dPrepass>>>,
         Option<ResMut<ViewBinnedRenderPhases<bevy::core_pipeline::prepass::AlphaMask3dPrepass>>>,
     ),
-    gpu_preprocessing: Res<bevy::render::batching::gpu_preprocessing::GpuPreprocessingSupport>,
     mut dirty: ResMut<bevy::render::camera::DirtySpecializations>,
     #[cfg(feature = "builtin_shaders")] light_views: Query<
         &ExtractedView,
@@ -348,6 +318,7 @@ pub(crate) fn take_over_view(
         let mut hide = |key: &bevy::render::view::RetainedViewEntity| {
             opaque.remove(key);
             alpha_mask.remove(key);
+            #[cfg(feature = "builtin_shaders")]
             transmissive.remove(key);
             transparent.remove(key);
             if let Some(phases) = prepass.0.as_mut() {
@@ -367,27 +338,12 @@ pub(crate) fn take_over_view(
         }
         if taken_over && draws_hand {
             hand = true;
-            let mode = gpu_preprocessing.min(
-                bevy::render::batching::gpu_preprocessing::GpuPreprocessingMode::PreprocessingOnly,
-            );
-            let keys: Vec<_> = hand_views
-                .iter()
-                .map(|view| view.retained_view_entity)
-                .collect();
-            for key in &keys {
-                hide(key);
-            }
-            for key in keys {
-                opaque.prepare_for_new_frame(key, mode);
-                alpha_mask.prepare_for_new_frame(key, mode);
-                transmissive.prepare_for_new_frame(key);
-                transparent.prepare_for_new_frame(key);
+            for view in &hand_views {
+                hide(&view.retained_view_entity);
             }
         }
     }
-    if hand_taken.0 != hand {
-        hand_taken.0 = hand;
-    }
+    super::HAND_TAKEN.store(hand, std::sync::atomic::Ordering::Release);
     if taken_over {
         super::loading::note_drawn(
             super::CURRENT_GENERATION.load(std::sync::atomic::Ordering::Acquire),
@@ -395,12 +351,9 @@ pub(crate) fn take_over_view(
     }
     if takeover.0 != taken_over {
         if !taken_over {
-            let world = views.iter().map(|(view, _)| view);
-            dirty.views.extend(
-                world
-                    .chain(&hand_views)
-                    .map(|view| view.retained_view_entity),
-            );
+            dirty
+                .views
+                .extend(views.iter().map(|(view, _)| view.retained_view_entity));
             #[cfg(feature = "builtin_shaders")]
             dirty
                 .views

@@ -1,7 +1,7 @@
 use crate::entities::geom::{BakedModel, CubeList, LayerDef, MeshDef, PartPose, PartState};
 use crate::entities::state::EntityState;
 
-use super::{quadruped, scaling};
+use super::quadruped;
 
 pub fn layer() -> LayerDef {
     let mut mesh = MeshDef::new();
@@ -51,7 +51,7 @@ pub fn layer() -> LayerDef {
         front_leg,
         PartPose::offset(3.5, 14.0, -8.0),
     );
-    LayerDef::create(scaling(mesh, 1.2), 128, 64)
+    LayerDef::create(mesh.scaling(1.2), 128, 64)
 }
 
 pub fn baby_layer() -> LayerDef {

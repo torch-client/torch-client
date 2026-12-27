@@ -95,10 +95,6 @@ pub fn spawned(server_hash: i64) {
     GENERATION.fetch_add(1, Relaxed);
 }
 
-#[cfg_attr(
-    not(any(feature = "seed_cracker", feature = "click_gui", seed_lod)),
-    allow(dead_code)
-)]
 pub(crate) fn server_hash() -> i64 {
     SERVER_HASH.load(Relaxed)
 }
@@ -112,7 +108,6 @@ pub fn request_check() {
     CHECK.store(true, Relaxed);
 }
 
-#[cfg_attr(not(feature = "click_gui"), allow(dead_code))]
 pub fn setting_seed() -> Option<i64> {
     parse_seed(&store().text(setting::SEED))
 }
@@ -128,16 +123,6 @@ pub fn parse_seed(text: &str) -> Option<i64> {
     }))
 }
 
-#[cfg(feature = "multiversion")]
-fn hopped() -> bool {
-    !matches!(crate::util::session_version_name(), Some("26.2" | "26.3"))
-}
-
-#[cfg(not(feature = "multiversion"))]
-fn hopped() -> bool {
-    false
-}
-
 fn rows() -> &'static [Row] {
     match dimension::current() {
         Dimension::Overworld => &table::OVERWORLD,
@@ -151,9 +136,6 @@ fn report(shared: &SharedMutex, seed: Option<i64>) {
         say(shared, YELLOW, crate::lang::tr!("seed_xray.no_seed"));
         return;
     };
-    if hopped() {
-        say(shared, YELLOW, crate::lang::tr!("seed_xray.hopped"));
-    }
     let server = SERVER_HASH.load(Relaxed);
     if server != 0 && server != crate::util::hash::obfuscate_seed(seed) {
         say(shared, RED, crate::lang::tr!("seed_xray.mismatch"));
@@ -326,10 +308,7 @@ pub fn append(
                     exposed: false,
                     fade: false,
                 };
-                slots.iter().position(|s| *s == slot).unwrap_or_else(|| {
-                    slots.push(slot);
-                    slots.len() - 1
-                }) as u16
+                esp_table::intern(slots, slot)
             })
         });
 
@@ -491,17 +470,13 @@ pub fn tick(bot: &azalea::Client, shared: &SharedMutex) -> Tick {
         st.done
     });
 
-    let key = [
+    let key = esp_table::hash([
         done,
         ORES.generation() as u64,
         range as u64,
         s.choice(setting::SHAPE) as u64,
         s.num(setting::FILL).to_bits() as u64,
-    ]
-    .into_iter()
-    .fold(0xcbf2_9ce4_8422_2325_u64, |h, v| {
-        (h ^ v).wrapping_mul(0x100_0000_01b3)
-    });
+    ]);
 
     Tick {
         running: true,

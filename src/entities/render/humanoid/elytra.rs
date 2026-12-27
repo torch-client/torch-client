@@ -13,24 +13,32 @@ pub fn register(registry: &mut Registry, kinds: &[EntityKind]) {
         kinds,
         RenderSpec::new("elytra", model::layer, texture, setup)
             .with_visible(visible)
-            .with_armor_glint(armor::chestplate_foil)
+            .with_armor_glint(armor::foil::<1>)
+            .without_hurt_overlay()
             .ignoring_invisibility(),
     );
     registry.add_many(
         kinds,
         RenderSpec::new("elytra_baby", model::baby_layer, texture, setup)
             .with_visible(visible_baby)
-            .with_armor_glint(armor::chestplate_foil)
+            .with_armor_glint(armor::foil::<1>)
+            .without_hurt_overlay()
             .ignoring_invisibility(),
     );
 }
 
 fn texture(st: &EntityState) -> TexturePath {
-    armor::slot_texture(st.extras.chestplate, LAYER_WINGS).into()
+    if let Some(avatar) = st.extras.avatar.as_deref()
+        && let Some(own) = avatar.skin.elytra.or(avatar.shown_cape())
+        && armor::takes_player_texture(st.extras.armor_look[1])
+    {
+        return own.into();
+    }
+    armor::slot_texture(st.extras.armor_look[1], LAYER_WINGS).into()
 }
 
 fn wearing(st: &EntityState) -> bool {
-    armor::has_layer(st.extras.chestplate, LAYER_WINGS)
+    armor::has_layer(st.extras.armor_look[1], LAYER_WINGS)
 }
 
 fn visible(st: &EntityState) -> bool {

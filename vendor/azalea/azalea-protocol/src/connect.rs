@@ -14,7 +14,7 @@ use azalea_crypto::{Aes128CfbDec, Aes128CfbEnc};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 #[cfg(not(target_arch = "wasm32"))]
-use tokio::{io::BufStream, net::TcpStream};
+use tokio::net::TcpStream;
 use tracing::{error, info};
 #[cfg(feature = "online-mode")]
 use uuid::Uuid;
@@ -298,17 +298,12 @@ pub enum ConnectionError {
     Io(#[from] io::Error),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-use socks5_impl::UserKey;
-
-#[cfg(target_arch = "wasm32")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserKey {
     pub username: String,
     pub password: String,
 }
 
-#[cfg(target_arch = "wasm32")]
 impl Display for UserKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.username, self.password)
@@ -387,18 +382,10 @@ impl Connection<ClientboundHandshakePacket, ServerboundHandshakePacket> {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub async fn new_with_proxy(
-        address: &SocketAddr,
-        proxy: Proxy,
-    ) -> Result<Self, ConnectionError> {
-        let proxy_stream = connect_tcp(&proxy.addr).await?;
-        let mut stream = BufStream::new(proxy_stream);
-
-        let _ = socks5_impl::client::connect(&mut stream, address, proxy.auth)
-            .await
-            .map_err(io::Error::other)?;
-
-        Self::new_from_stream(stream.into_inner()).await
+    pub async fn new_unrecorded(address: &SocketAddr) -> Result<Self, ConnectionError> {
+        let stream = connect_tcp(address).await?;
+        stream.set_nodelay(true)?;
+        Ok(Self::wrap_stream(stream))
     }
 
     #[cfg(not(target_arch = "wasm32"))]

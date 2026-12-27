@@ -116,11 +116,23 @@ const MESHER_FILES: [&str; 4] = [
     "assets/minecraft/models/",
 ];
 
+#[cfg(resource_packs)]
+const FOREIGN_MESHER_FILES: [&str; 2] = ["textures/block", "models"];
+
+#[cfg(resource_packs)]
+fn mesher_file(key: &str) -> bool {
+    MESHER_FILES.iter().any(|prefix| key.starts_with(prefix))
+        || FOREIGN_MESHER_FILES
+            .iter()
+            .any(|folder| crate::platform::assets::archive::foreign_file(key, folder).is_some())
+}
+
 pub enum ToWorker {
     Options {
         lighting: bool,
         smooth: bool,
         cutout_leaves: bool,
+        biome_blend: bool,
         fake_air: u8,
     },
     Level {
@@ -170,6 +182,7 @@ impl ToWorker {
             lighting: crate::renderer::lighting_enabled(),
             smooth: crate::renderer::smooth_lighting_enabled(),
             cutout_leaves: crate::renderer::cutout_leaves_enabled(),
+            biome_blend: crate::renderer::biome_blend_enabled(),
             fake_air: crate::renderer::fake_air_pocket(),
         }
     }
@@ -201,12 +214,14 @@ impl ToWorker {
                 lighting,
                 smooth,
                 cutout_leaves,
+                biome_blend,
                 fake_air,
             } => {
                 let mut w = Writer::new(TO_OPTIONS);
                 w.bool(*lighting);
                 w.bool(*smooth);
                 w.bool(*cutout_leaves);
+                w.bool(*biome_blend);
                 w.u8(*fake_air);
                 w.finish()
             }
@@ -302,7 +317,7 @@ impl ToWorker {
                     let files: Vec<(&String, &[u8])> = layer
                         .files
                         .keys()
-                        .filter(|key| MESHER_FILES.iter().any(|prefix| key.starts_with(prefix)))
+                        .filter(|key| mesher_file(key))
                         .filter_map(|key| Some((key, layer.get(key)?)))
                         .collect();
                     w.u32(files.len() as u32);
@@ -329,6 +344,7 @@ impl ToWorker {
                 lighting: r.bool()?,
                 smooth: r.bool()?,
                 cutout_leaves: r.bool()?,
+                biome_blend: r.bool()?,
                 fake_air: r.u8()?,
             },
             TO_LEVEL => ToWorker::Level {

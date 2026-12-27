@@ -48,6 +48,13 @@ impl JobResult {
             e.raw_set("ok", false)?;
             e.raw_set("error", why)
         };
+        let image = |made: Result<Value, String>| match made {
+            Ok(image) => {
+                e.raw_set("image", image)?;
+                e.raw_set("ok", true)
+            }
+            Err(why) => failed(&why),
+        };
         match self {
             JobResult::Tag(tag) => {
                 e.raw_set("result", to_lua(lua, tag)?)?;
@@ -89,26 +96,14 @@ impl JobResult {
             }
             JobResult::Loaded(slot) => {
                 match slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
-                    Some(Ok(loaded)) => match super::image::adopt(lua, loaded)? {
-                        Ok(image) => {
-                            e.raw_set("image", image)?;
-                            e.raw_set("ok", true)
-                        }
-                        Err(why) => failed(&why),
-                    },
+                    Some(Ok(loaded)) => image(super::image::adopt(lua, loaded)?),
                     Some(Err(why)) => failed(&why),
                     None => failed("already delivered"),
                 }
             }
             JobResult::Picture(slot) => {
                 match slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
-                    Some(Ok(decoded)) => match super::image::show_picture(lua, decoded)? {
-                        Ok(image) => {
-                            e.raw_set("image", image)?;
-                            e.raw_set("ok", true)
-                        }
-                        Err(why) => failed(&why),
-                    },
+                    Some(Ok(decoded)) => image(super::image::show_picture(lua, decoded)?),
                     Some(Err(why)) => failed(&why),
                     None => failed("already delivered"),
                 }
@@ -161,20 +156,27 @@ fn owned(lua: &Lua, tag: NbtTag) -> mlua::Result<Value> {
     }
 }
 
-fn owned_list(lua: &Lua, l: NbtList) -> mlua::Result<Value> {
-    fn each<T>(lua: &Lua, v: Vec<T>, f: impl Fn(T) -> mlua::Result<Value>) -> mlua::Result<Value> {
-        let t = lua.create_table_with_capacity(v.len(), 0)?;
-        for (i, x) in v.into_iter().enumerate() {
-            t.raw_set(i + 1, f(x)?)?;
-        }
-        Ok(Value::Table(t))
+fn each<T>(
+    lua: &Lua,
+    it: impl ExactSizeIterator<Item = T>,
+    f: impl Fn(T) -> mlua::Result<Value>,
+) -> mlua::Result<Value> {
+    let t = lua.create_table_with_capacity(it.len(), 0)?;
+    for (i, x) in it.enumerate() {
+        t.raw_set(i + 1, f(x)?)?;
     }
+    Ok(Value::Table(t))
+}
+
+fn owned_list(lua: &Lua, l: NbtList) -> mlua::Result<Value> {
     match l {
-        NbtList::ByteArray(v) => each(lua, v, |a| owned(lua, NbtTag::ByteArray(a))),
-        NbtList::IntArray(v) => each(lua, v, |a| owned(lua, NbtTag::IntArray(a))),
-        NbtList::LongArray(v) => each(lua, v, |a| owned(lua, NbtTag::LongArray(a))),
-        NbtList::Compound(v) => each(lua, v, |c| Ok(Value::Table(owned_compound(lua, c)?))),
-        NbtList::List(v) => each(lua, v, |l| owned_list(lua, l)),
+        NbtList::ByteArray(v) => each(lua, v.into_iter(), |a| owned(lua, NbtTag::ByteArray(a))),
+        NbtList::IntArray(v) => each(lua, v.into_iter(), |a| owned(lua, NbtTag::IntArray(a))),
+        NbtList::LongArray(v) => each(lua, v.into_iter(), |a| owned(lua, NbtTag::LongArray(a))),
+        NbtList::Compound(v) => each(lua, v.into_iter(), |c| {
+            Ok(Value::Table(owned_compound(lua, c)?))
+        }),
+        NbtList::List(v) => each(lua, v.into_iter(), |l| owned_list(lua, l)),
         other => list(lua, &other),
     }
 }
@@ -188,13 +190,6 @@ fn numbers(lua: &Lua, it: impl ExactSizeIterator<Item = f64>) -> mlua::Result<Va
 }
 
 fn list(lua: &Lua, l: &NbtList) -> mlua::Result<Value> {
-    fn each<T>(lua: &Lua, v: &[T], f: impl Fn(&T) -> mlua::Result<Value>) -> mlua::Result<Value> {
-        let t = lua.create_table_with_capacity(v.len(), 0)?;
-        for (i, x) in v.iter().enumerate() {
-            t.raw_set(i + 1, f(x)?)?;
-        }
-        Ok(Value::Table(t))
-    }
     match l {
         NbtList::Empty => Ok(Value::Table(lua.create_table()?)),
         NbtList::Byte(v) => numbers(lua, v.iter().map(|&n| n as f64)),
@@ -203,14 +198,18 @@ fn list(lua: &Lua, l: &NbtList) -> mlua::Result<Value> {
         NbtList::Long(v) => numbers(lua, v.iter().map(|&n| n as f64)),
         NbtList::Float(v) => numbers(lua, v.iter().map(|&n| n as f64)),
         NbtList::Double(v) => numbers(lua, v.iter().copied()),
-        NbtList::ByteArray(v) => each(lua, v, |a| numbers(lua, a.iter().map(|&b| b as i8 as f64))),
-        NbtList::String(v) => each(lua, v, |s| {
+        NbtList::ByteArray(v) => each(lua, v.iter(), |a| {
+            numbers(lua, a.iter().map(|&b| b as i8 as f64))
+        }),
+        NbtList::String(v) => each(lua, v.iter(), |s| {
             Ok(Value::String(lua.create_string(s.to_str().as_ref())?))
         }),
-        NbtList::List(v) => each(lua, v, |l| list(lua, l)),
-        NbtList::Compound(v) => each(lua, v, |c| Ok(Value::Table(compound_to_lua(lua, c)?))),
-        NbtList::IntArray(v) => each(lua, v, |a| numbers(lua, a.iter().map(|&n| n as f64))),
-        NbtList::LongArray(v) => each(lua, v, |a| numbers(lua, a.iter().map(|&n| n as f64))),
+        NbtList::List(v) => each(lua, v.iter(), |l| list(lua, l)),
+        NbtList::Compound(v) => each(lua, v.iter(), |c| {
+            Ok(Value::Table(compound_to_lua(lua, c)?))
+        }),
+        NbtList::IntArray(v) => each(lua, v.iter(), |a| numbers(lua, a.iter().map(|&n| n as f64))),
+        NbtList::LongArray(v) => each(lua, v.iter(), |a| numbers(lua, a.iter().map(|&n| n as f64))),
     }
 }
 

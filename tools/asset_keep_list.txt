@@ -12,6 +12,11 @@ assets/minecraft/waypoint_style/
 
 assets/minecraft/equipment/
 
+assets/minecraft/post_effect/
+assets/minecraft/shaders/post/
+assets/minecraft/shaders/include/
+assets/minecraft/shaders/core/screenquad.vsh
+
 assets/minecraft/texts/
 
 assets/minecraft/lang/en_us.json

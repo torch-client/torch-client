@@ -18,10 +18,9 @@ use azalea::world::{World, WorldName, Worlds};
 use azalea_core::entity_id::MinecraftEntityId;
 use azalea_core::position::{BlockPos, ChunkPos, Vec3};
 use azalea_core::tick::GameTick;
-use azalea_protocol::common::movements::MoveFlags;
 use azalea_protocol::packets::game::s_move_player_status_only::ServerboundMovePlayerStatusOnly;
 use azalea_protocol::packets::game::s_player_command::{Action, ServerboundPlayerCommand};
-use azalea_registry::builtin::{ItemKind, MobEffect};
+use azalea_registry::builtin::ItemKind;
 
 use crate::modules::elytra_fly::{self as module, ElytraMode, YawLock};
 use crate::modules::registry::elytra_fly as setting;
@@ -54,7 +53,7 @@ static PLAN: Mutex<Option<Plan>> = Mutex::new(None);
 static STALLED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Resource)]
-struct Fly {
+pub(crate) struct Fly {
     mode: Option<ElytraMode>,
     last_jump: bool,
     jump_timer: u32,
@@ -118,14 +117,11 @@ fn start_packet(entity: Entity, id: MinecraftEntityId) -> SendGamePacketEvent {
     )
 }
 
-fn ground_packet(entity: Entity, horizontal_collision: bool) -> SendGamePacketEvent {
+fn ground_packet(entity: Entity, physics: &Physics) -> SendGamePacketEvent {
     SendGamePacketEvent::new(
         entity,
         ServerboundMovePlayerStatusOnly {
-            flags: MoveFlags {
-                on_ground: true,
-                horizontal_collision,
-            },
+            flags: crate::play::move_flags(physics, true),
         },
     )
 }
@@ -137,22 +133,8 @@ fn release() {
     module::set_hover_clamp(false);
 }
 
-fn bounce_conditions(
-    abilities: &PlayerAbilities,
-    climbing: bool,
-    physics: &Physics,
-    effects: &ActiveEffects,
-) -> bool {
-    !abilities.flying
-        && crate::client::tracking::local_vehicle_id().is_none()
-        && !climbing
-        && !physics.is_in_water()
-        && (!physics.is_in_lava() || crate::util::wire_before_26_3())
-        && !effects.has(MobEffect::Levitation)
-}
-
 #[allow(clippy::type_complexity)]
-fn fly_pre_travel(
+pub(crate) fn fly_pre_travel(
     mut query: Query<
         (
             Entity,
@@ -240,7 +222,8 @@ fn fly_pre_travel(
         }
 
         if mode == ElytraMode::Bounce {
-            let conditions = bounce_conditions(abilities, **climbing, &physics, effects);
+            let conditions =
+                crate::play::elytra::may_glide(abilities, **climbing, &physics, Some(effects));
             if fly.was_gliding
                 && !**fall_flying
                 && !fly.rubberbanded
@@ -566,12 +549,12 @@ fn fly_post_send(
         if packet && module::chest_glider(inventory) && physics.fall_distance > 0.2 && !sneak {
             physics.velocity = Vec3::ZERO;
             commands.trigger(start_packet(entity, *id));
-            commands.trigger(ground_packet(entity, physics.horizontal_collision));
+            commands.trigger(ground_packet(entity, &physics));
         }
         if fly.insta_drop {
             if **fall_flying {
                 physics.velocity = Vec3::ZERO;
-                commands.trigger(ground_packet(entity, physics.horizontal_collision));
+                commands.trigger(ground_packet(entity, &physics));
             } else {
                 fly.insta_drop = false;
             }

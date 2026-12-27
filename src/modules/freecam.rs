@@ -117,8 +117,6 @@ pub fn pick(
     range: f64,
     held_item: azalea_registry::builtin::ItemKind,
 ) -> Option<azalea_core::hit_result::HitResult> {
-    use azalea_core::{aabb::Aabb, position::Vec3};
-
     if !active() {
         return None;
     }
@@ -126,18 +124,8 @@ pub fn pick(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let look = super::sent::Look::from_camera(v.yaw, v.pitch);
-    let eye = Vec3::new(v.eye[0], v.eye[1], v.eye[2]);
-    let mut ecs = bot.ecs.write();
-    azalea::interact::pick::pick_from(
-        &mut ecs,
-        bot.entity,
-        eye,
-        azalea::entity::LookDirection::new(look.yaw, look.pitch),
-        Aabb { min: eye, max: eye },
-        range,
-        range,
-        held_item,
-    )
+    let eye = azalea_core::position::Vec3::new(v.eye[0], v.eye[1], v.eye[2]);
+    super::sent::pick_along(bot, eye, look, range, held_item, &[])
 }
 
 pub fn speed(sprint: bool) -> f32 {

@@ -66,6 +66,7 @@ pub(crate) struct Target<'a> {
     pub(crate) outputs: Option<u32>,
     pub(crate) gl_clip: bool,
     pub(crate) upright: bool,
+    pub(crate) base_level: bool,
     pub(crate) attribute_defaults: bool,
 }
 
@@ -150,35 +151,21 @@ fn normalize(source: &str, fog_coord: bool) -> (Vec<lexer::Token>, Vec<interface
 }
 
 fn rename_reserved(tokens: &mut [lexer::Token]) {
-    let rename = |word: &mut lexer::Token| {
+    lexer::rename_words(tokens, |word| {
         if matches!(word.text.as_str(), "sample" | "sampler") {
             word.text = format!("iris_renamed_{}", word.text);
         }
-    };
-    for token in tokens.iter_mut() {
-        match token.kind {
-            lexer::Kind::Word => rename(token),
-            lexer::Kind::Directive => lexer::in_define(token, rename),
-            _ => {}
-        }
-    }
+    });
 }
 
 const FOG_FRAG_COORD: &str = "gl_FogFragCoord";
 
 fn legacy_fog_coord(tokens: &mut Vec<lexer::Token>) {
-    let rename = |word: &mut lexer::Token| {
+    lexer::rename_words(tokens, |word| {
         if word.text == FOG_FRAG_COORD {
             word.text = "iris_FogFragCoord".to_owned();
         }
-    };
-    for token in tokens.iter_mut() {
-        match token.kind {
-            lexer::Kind::Word => rename(token),
-            lexer::Kind::Directive => lexer::in_define(token, rename),
-            _ => {}
-        }
-    }
+    });
     let mut at = tokens
         .iter()
         .position(lexer::is_version)
@@ -232,7 +219,7 @@ pub(crate) fn transform(
     declarations::size_unsized_arrays(&mut tokens);
     indices::clamp_array_indices(&mut tokens, &shared.uniforms);
     let used = builtins::builtins(&mut tokens, stage);
-    if stage != Stage::Fragment {
+    if stage != Stage::Fragment || target.base_level {
         builtins::explicit_lod(&mut tokens);
     }
     samplers::split_samplers(&mut tokens, &mut interface, &shared.samplers, target.set);
@@ -290,6 +277,7 @@ pub(crate) const TEST_TARGET: Target<'static> = Target {
     outputs: None,
     gl_clip: false,
     upright: false,
+    base_level: false,
     attribute_defaults: false,
 };
 

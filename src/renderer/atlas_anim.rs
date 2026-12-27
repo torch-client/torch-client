@@ -65,9 +65,11 @@ impl AnimationState {
     }
 }
 
-fn blend_byte(from: u8, to: u8, q: u32) -> u8 {
+pub(super) fn blend_byte(from: u8, to: u8, q: u32) -> u8 {
     ((u32::from(from) * (1000 - q) + u32::from(to) * q + 500) / 1000) as u8
 }
+
+pub(super) const INTERPOLATES: bool = !cfg!(any(target_arch = "wasm32", target_os = "android"));
 
 const PLACEMENT_ALIGN: u32 = 512;
 
@@ -254,7 +256,7 @@ pub(super) fn build_frames(
                 atlas_tile: sprite.atlas_tile,
                 span,
                 frames,
-                interpolate: sprite.layout.interpolate,
+                interpolate: INTERPOLATES && sprite.layout.interpolate,
                 blend_slot: None,
                 pack_blend_slot: None,
             }
@@ -366,6 +368,10 @@ impl AtlasClock {
         self.residual -= ticks;
         self.step = ticks >= 1.0;
     }
+
+    pub(super) fn steps(&self) -> bool {
+        self.step
+    }
 }
 
 pub fn extract_atlas_clock(
@@ -472,6 +478,9 @@ impl AtlasAnimator {
         self.buffer = None;
         self.states.clear();
         self.tail.clear();
+        if let Some(stats) = super::terrain_pool::stats() {
+            stats.0.atlas_copies.store(0, Ordering::Relaxed);
+        }
     }
 
     fn tick(&mut self, copies: &mut Vec<TileCopy>) {

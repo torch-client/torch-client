@@ -75,21 +75,14 @@ pub fn check(paths: Vec<PathBuf>, already: &[Candidate]) -> Vec<Candidate> {
                 if already
                     .iter()
                     .chain(&out)
-                    .any(|c| c.installs() && id_of(c) == Some(i.id.as_str())) =>
+                    .any(|c| c.installs() && c.id == i.id) =>
             {
                 Verdict::Rejected(format!(
                     "`{}` is dropped twice; only the first is installed",
                     i.id
                 ))
             }
-            Ok(i) => {
-                let same = same_id(&dir, &i.id);
-                if same.is_empty() {
-                    Verdict::New
-                } else {
-                    Verdict::Replaces(same)
-                }
-            }
+            Ok(i) => accepted(&dir, &i.id),
         };
         out.push(Candidate {
             path,
@@ -113,30 +106,25 @@ pub(super) fn from_memory(
     bytes: Arc<Vec<u8>>,
 ) -> Candidate {
     let file = format!("{id}.zip");
-    let same = same_id(&folder(), id);
     Candidate {
         path: PathBuf::from(&file),
         file,
         title: title.to_string(),
         version: Some(version.to_string()),
-        verdict: if same.is_empty() {
-            Verdict::New
-        } else {
-            Verdict::Replaces(same)
-        },
+        verdict: accepted(&folder(), id),
         id: id.to_string(),
         perms: perms.to_vec(),
         bytes: Some(bytes),
     }
 }
 
-fn id_of(c: &Candidate) -> Option<&str> {
-    let f = c.file.as_str();
-    Some(
-        f.strip_suffix(".lua")
-            .or_else(|| f.strip_suffix(".zip"))
-            .unwrap_or(f),
-    )
+fn accepted(dir: &Path, id: &str) -> Verdict {
+    let same = same_id(dir, id);
+    if same.is_empty() {
+        Verdict::New
+    } else {
+        Verdict::Replaces(same)
+    }
 }
 
 pub(super) fn same_id(dir: &Path, id: &str) -> Vec<String> {
@@ -182,9 +170,13 @@ pub fn install(candidates: Vec<Candidate>) {
                 problems.join("\n")
             ));
         }
-        super::enable_ids(candidates.iter().filter(|c| c.installs()).filter_map(id_of));
-        let world = super::in_world();
-        super::load(world, world);
+        super::enable_ids(
+            candidates
+                .iter()
+                .filter(|c| c.installs())
+                .map(|c| c.id.as_str()),
+        );
+        super::load_again();
     });
 }
 
@@ -210,8 +202,7 @@ pub fn uninstall(id: String) {
         }
         super::web::set_granted(&id, &[], false);
         super::enable_ids([id.as_str()]);
-        let world = super::in_world();
-        super::load(world, world);
+        super::load_again();
         super::state::delete(&id);
         if problems.is_empty() {
             crate::log_info!("mods", "uninstalled {id}");

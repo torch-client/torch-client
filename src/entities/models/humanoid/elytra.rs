@@ -1,4 +1,4 @@
-use crate::entities::geom::{CubeList, Grow, LayerDef, MeshDef, PartPose};
+use crate::entities::geom::{Grow, LayerDef, MeshDef, PartPose};
 
 pub const DEFAULT_X_ROT: f32 = 0.261_799_4;
 pub const DEFAULT_Z_ROT: f32 = -0.261_799_4;
@@ -63,12 +63,11 @@ fn mesh() -> MeshDef {
         WIND,
         PartPose::offset_rotation(5.0, 0.0, 0.0, DEFAULT_X_ROT, 0.0, DEFAULT_Z_ROT),
     );
-    root.child(
+    root.part_mirror(
         "right_wing",
-        CubeList::new()
-            .tex_offs(22, 0)
-            .mirror()
-            .add_box_grow(0.0, 0.0, 0.0, 10.0, 20.0, 2.0, WIND),
+        (22, 0),
+        [0.0, 0.0, 0.0, 10.0, 20.0, 2.0],
+        WIND,
         PartPose::offset_rotation(-5.0, 0.0, 0.0, DEFAULT_X_ROT, 0.0, -DEFAULT_Z_ROT),
     );
     mesh

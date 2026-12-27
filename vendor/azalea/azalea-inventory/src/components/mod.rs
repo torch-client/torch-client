@@ -1989,7 +1989,7 @@ impl Default for KineticWeaponCondition {
     }
 }
 
-#[derive(AzBuf, Clone, Debug, PartialEq, Serialize)]
+#[derive(AzBuf, Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct AttackRange {
     pub min_reach: f32,
     pub max_reach: f32,
@@ -2008,6 +2008,20 @@ impl AttackRange {
             hitbox_margin: 0.3,
             mob_factor: 1.,
         }
+    }
+
+    pub fn player_reach(&self, creative: bool) -> (f32, f32) {
+        if creative {
+            (self.min_creative_reach, self.max_creative_reach)
+        } else {
+            (self.min_reach, self.max_reach)
+        }
+    }
+
+    pub fn is_in_range(&self, creative: bool, distance: f64, further: f64) -> bool {
+        let (min, max) = self.player_reach(creative);
+        distance >= f64::from(min - self.hitbox_margin)
+            && distance <= f64::from(max + self.hitbox_margin) + further
     }
 }
 impl Default for AttackRange {

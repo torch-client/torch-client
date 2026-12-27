@@ -106,7 +106,7 @@ impl CommandPrompt {
                 Accepted::Chat(format!("/{}", self.command))
             }
             Check::SignatureRequired => {
-                crate::gui::render::clipboard_set(&format!("/{}", self.command));
+                crate::platform::clipboard::set(&format!("/{}", self.command));
                 Accepted::Copied
             }
             _ => Accepted::Run(self.command.clone()),

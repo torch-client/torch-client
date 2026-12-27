@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use crate::protocol::version::{NATIVE, ProtocolVersion};
 
@@ -10,6 +10,19 @@ pub(crate) enum Phase {
     Login,
     Configuration,
     Game,
+}
+
+impl From<azalea_protocol::packets::ConnectionProtocol> for Phase {
+    fn from(p: azalea_protocol::packets::ConnectionProtocol) -> Phase {
+        use azalea_protocol::packets::ConnectionProtocol as C;
+        match p {
+            C::Handshake => Phase::Handshake,
+            C::Status => Phase::Status,
+            C::Login => Phase::Login,
+            C::Configuration => Phase::Configuration,
+            C::Game => Phase::Game,
+        }
+    }
 }
 
 impl Phase {
@@ -59,39 +72,35 @@ struct DirectionTable {
 
 impl PacketTable {
     pub(crate) fn native() -> &'static PacketTable {
-        static TABLE: OnceLock<PacketTable> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            Self::parse(include_str!("data/packets-26.3.json"), NATIVE)
-                .unwrap_or_else(|e| panic!("embedded {} packet table: {e}", NATIVE.name))
-        })
+        static TABLE: LazyLock<PacketTable> = LazyLock::new(|| {
+            PacketTable::load(NATIVE.name, include_str!("data/packets-26.3.json"))
+        });
+        &TABLE
     }
 
     pub(crate) fn v26_2() -> &'static PacketTable {
-        static TABLE: OnceLock<PacketTable> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            let version = ProtocolVersion::from_name("26.2").expect("26.2 is a known version");
-            Self::parse(include_str!("data/packets-26.2.json"), version)
-                .unwrap_or_else(|e| panic!("embedded 26.2 packet table: {e}"))
-        })
+        static TABLE: LazyLock<PacketTable> =
+            LazyLock::new(|| PacketTable::load("26.2", include_str!("data/packets-26.2.json")));
+        &TABLE
     }
 
     pub(crate) fn v26_1_1() -> &'static PacketTable {
-        static TABLE: OnceLock<PacketTable> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            let version = ProtocolVersion::from_name("26.1.1").expect("26.1.1 is a known version");
-            Self::parse(include_str!("data/packets-26.1.1.json"), version)
-                .unwrap_or_else(|e| panic!("embedded 26.1.1 packet table: {e}"))
-        })
+        static TABLE: LazyLock<PacketTable> =
+            LazyLock::new(|| PacketTable::load("26.1.1", include_str!("data/packets-26.1.1.json")));
+        &TABLE
     }
 
     pub(crate) fn v1_21_11() -> &'static PacketTable {
-        static TABLE: OnceLock<PacketTable> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            let version =
-                ProtocolVersion::from_name("1.21.11").expect("1.21.11 is a known version");
-            Self::parse(include_str!("data/packets-1.21.11.json"), version)
-                .unwrap_or_else(|e| panic!("embedded 1.21.11 packet table: {e}"))
-        })
+        static TABLE: LazyLock<PacketTable> = LazyLock::new(|| {
+            PacketTable::load("1.21.11", include_str!("data/packets-1.21.11.json"))
+        });
+        &TABLE
+    }
+
+    fn load(name: &str, json: &str) -> PacketTable {
+        let version = ProtocolVersion::from_name(name)
+            .unwrap_or_else(|| panic!("{name} is not a known version"));
+        Self::parse(json, version).unwrap_or_else(|e| panic!("embedded {name} packet table: {e}"))
     }
 
     pub(crate) fn for_protocol(protocol: i32) -> Option<&'static PacketTable> {

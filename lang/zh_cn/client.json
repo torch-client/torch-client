@@ -1,0 +1,21 @@
+{
+  "client.status.connecting": "正在连接 %s…",
+  "client.status.still_closing": "上一次连接仍在关闭，请重试",
+  "client.status.thread_failed": "无法启动连接线程",
+  "client.status.refused": "被拒绝：%s",
+  "client.status.could_not_connect": "无法连接：%s",
+  "client.status.waiting_for_chunks": "已连接，正在等待区块…",
+  "client.status.spawned": "出生于 (%s,%s,%s)",
+  "client.status.disconnected": "已断开连接",
+  "client.status.disconnected_because": "已断开连接：%s",
+  "client.status.connection_failed": "连接失败：%s",
+  "client.status.connection_lost": "连接已丢失",
+  "client.status.stalled": "已断开连接（机器人线程停滞）",
+  "client.status.stalled_reason": "连接停止响应，已被客户端关闭。",
+  "client.status.transfer_unsupported": "服务器尝试将你转移到另一台服务器。此连接不支持服务器转移。",
+  "client.chat.signing_unavailable": "服务器启用了签名聊天，但本客户端尚无签名证书，将以未签名方式发送。",
+  "client.chat.tag_secure": "已验证消息，由发送者签名：",
+  "client.self_update.start_failed": "无法开始下载：%s",
+  "client.bedrock_art.no_answer": "GitHub 无响应",
+  "client.bedrock_art.damaged": "按钮贴图下载损坏"
+}

@@ -1,0 +1,22 @@
+{
+  "log_export.title": "导出日志",
+  "log_export.info_1": "可将其粘贴到漏洞报告中，或发给帮助你的人。",
+  "log_export.info_android": "文件应用中也可找到：Torch Client > logs。",
+  "log_export.info_session": "仅包含本次会话：重启游戏会生成新日志。",
+  "log_export.copy": "复制到剪贴板",
+  "log_export.save": "保存到文件",
+  "log_export.share": "分享…",
+  "log_export.report": "在 GitHub 上报告问题",
+  "log_export.copied.one": "已复制 %s 行",
+  "log_export.copied.few": "已复制 %s 行",
+  "log_export.copied.many": "已复制 %s 行",
+  "log_export.copied_cut.one": "已复制最新的 %2$s 行（共 %1$s 行）",
+  "log_export.copied_cut.few": "已复制最新的 %2$s 行（共 %1$s 行）",
+  "log_export.copied_cut.many": "已复制最新的 %2$s 行（共 %1$s 行）",
+  "log_export.downloaded": "已保存到下载目录",
+  "log_export.saved": "已保存 %s",
+  "log_export.save_failed": "无法保存：%s",
+  "log_export.shared": "已打开分享菜单",
+  "log_export.share_failed": "没有可分享的应用，已改为复制日志",
+  "log_export.report_opened": "日志也已复制：若内容被截断，请粘贴到 Logs 文本框中"
+}

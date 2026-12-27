@@ -1,0 +1,12 @@
+{
+  "keybinds.category.client": "客户端",
+  "keybinds.spectator_menu": "旁观者菜单",
+  "keybinds.freecam": "自由视角",
+  "keybinds.pause": "暂停菜单",
+  "keybinds.web_console": "网页控制台（配合调试键）",
+  "keybinds.click_gui": "点击式菜单",
+  "keybinds.zoom": "Zoom",
+  "keybinds.hud_editor": "编辑 HUD",
+  "keybinds.category.voice_chat": "简易语音聊天",
+  "keybinds.voice_chat": "语音聊天菜单"
+}

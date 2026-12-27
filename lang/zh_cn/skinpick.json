@@ -1,0 +1,11 @@
+{
+  "skinpick.skin": "皮肤",
+  "skinpick.model.classic": "经典",
+  "skinpick.model.slim": "纤细",
+  "skinpick.model": "模型：%s",
+  "skinpick.upload": "上传皮肤…",
+  "skinpick.drop_file": "拖入皮肤文件",
+  "skinpick.delete": "删除皮肤",
+  "skinpick.rejected": "不是有效的皮肤 PNG",
+  "skinpick.preset.zombie": "僵尸"
+}

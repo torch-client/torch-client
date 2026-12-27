@@ -1,0 +1,12 @@
+{
+  "selfupdate.title": "有新版本可用",
+  "selfupdate.prompt": "Torch Client %s 已发布，当前为 %s。\n现在下载并安装吗？\n安装完成后客户端将自动重启。",
+  "selfupdate.dont_show": "不再提示",
+  "selfupdate.skip_warning": "「不再提示」将跳过直到 %s 之前的所有版本。",
+  "selfupdate.downloading": "正在下载更新",
+  "selfupdate.installing": "正在安装",
+  "selfupdate.restarting": "正在重启",
+  "selfupdate.failed_title": "更新失败",
+  "selfupdate.try_again": "重试",
+  "selfupdate.releases_page": "版本发布页"
+}

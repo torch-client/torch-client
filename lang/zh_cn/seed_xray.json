@@ -1,0 +1,6 @@
+{
+  "seed_xray.check.empty": "种子校验：周围尚未模拟任何区块",
+  "seed_xray.check.head": "种子校验（%s 个区块）：匹配数/预测数，实际数",
+  "seed_xray.mismatch": "种子透视：该种子与服务器不一致，矿石位置可能有误",
+  "seed_xray.no_seed": "种子透视：未设置种子"
+}

@@ -483,6 +483,7 @@ fn plain_chat_completes_player_names() {
     let source = Source {
         player_names: vec!["Alex".to_string(), "Steve".to_string()],
         custom_completions: vec!["!help".to_string()],
+        crosshair: None,
     };
     let info = update_command_info(None, "hey St", 6, &source, Options::CHAT, None);
     assert!(!info.is_command);

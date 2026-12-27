@@ -1,0 +1,14 @@
+{
+  "world_download.recording": "世界下载：正在记录区块 %2$s、%3$s 周围 %1$s 个区块。请加载显示为橙色的区块",
+  "world_download.paused": "世界下载：已在此暂停；回到 %1$s 后将继续",
+  "world_download.resumed": "世界下载：继续记录",
+  "world_download.saving": "正在保存 %1$s 个区块…",
+  "world_download.saved": "已下载 %1$s 个区块（%2$s MB），保存为 %3$s",
+  "world_download.failed": "世界下载失败：%1$s",
+  "world_download.nothing": "范围内尚无已加载的区块",
+  "world_download.cancelled": "未选择文件，世界下载已关闭",
+  "world_download.web_cap": "浏览器中半径最多为 %1$s 个区块，已按此设置",
+  "world_download.disconnected": "记录过程中连接已断开",
+  "world_download.not_saved": "未选择文件，未保存任何内容",
+  "world_download.queued": "另一次保存仍在进行，本次将排队等待"
+}

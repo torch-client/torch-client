@@ -1,0 +1,7 @@
+{
+  "voice_chat.title": "语音聊天",
+  "voice_chat.status.absent": "此服务器未启用语音聊天",
+  "voice_chat.status.off": "此服务器支持语音聊天",
+  "voice_chat.status.connecting": "正在连接语音聊天…",
+  "voice_chat.status.connected": "已连接，仅收听"
+}

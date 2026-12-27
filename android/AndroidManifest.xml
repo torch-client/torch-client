@@ -32,8 +32,15 @@
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="false"
+            android:windowLayoutInDisplayCutoutMode="shortEdges"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|touchscreen">
 
+            <meta-data
+                android:name="android.window.PROPERTY_CUTOUT_MODE"
+                android:value="always" />
+            <meta-data
+                android:name="android.notch_support"
+                android:value="true" />
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="torch_client" />

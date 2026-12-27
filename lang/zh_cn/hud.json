@@ -1,0 +1,8 @@
+{
+  "hud.flying": "飞行中",
+  "hud.status_preview": "连接中…",
+  "hud.fps": "帧率：%s",
+  "hud.tps": "TPS：%s",
+  "hud.ram": "内存：%s",
+  "hud.freecam": "[ 自由视角 ]"
+}

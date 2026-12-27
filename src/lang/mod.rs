@@ -1,6 +1,7 @@
 include!(concat!(env!("OUT_DIR"), "/lang_tables.rs"));
 
 static EN_TABLE: [&str; KEYS.len()] = EN;
+static ZH_TABLE: [&str; KEYS.len()] = ZH;
 #[cfg(feature = "multi_language")]
 static RU_TABLE: [&str; KEYS.len()] = RU;
 
@@ -31,6 +32,7 @@ impl Key {
         }
         match active() {
             Lang::EnUs => EN_TABLE[self.index()],
+            Lang::ZhCn => ZH_TABLE[self.index()],
             #[cfg(feature = "multi_language")]
             Lang::RuRu => RU_TABLE[self.index()],
             #[cfg(not(feature = "multi_language"))]
@@ -196,6 +198,7 @@ pub(crate) enum Lang {
     EnUs = 0,
     #[cfg_attr(not(feature = "multi_language"), allow(dead_code))]
     RuRu = 1,
+    ZhCn = 2,
 }
 
 impl Lang {
@@ -204,6 +207,7 @@ impl Lang {
         match self {
             Lang::EnUs => "en_us",
             Lang::RuRu => "ru_ru",
+            Lang::ZhCn => "zh_cn",
         }
     }
 
@@ -211,6 +215,7 @@ impl Lang {
     fn from_code(code: &str) -> Lang {
         match primary(code).as_deref() {
             Some("ru") => Lang::RuRu,
+            Some("zh") => Lang::ZhCn,
             _ => Lang::EnUs,
         }
     }
@@ -224,6 +229,7 @@ impl Lang {
                     Plural::Many
                 }
             }
+            Lang::ZhCn => Plural::One,
             Lang::RuRu => {
                 let (a, b) = (n % 10, n % 100);
                 if a == 1 && b != 11 {
@@ -247,7 +253,7 @@ fn primary(code: &str) -> Option<String> {
 #[cfg_attr(not(feature = "multi_language"), allow(dead_code))]
 pub(crate) fn supported(code: &str) -> bool {
     match primary(code).as_deref() {
-        Some("en") => true,
+        Some("en") | Some("zh") => true,
         Some("ru") => cfg!(feature = "multi_language"),
         _ => false,
     }
@@ -308,6 +314,8 @@ mod state {
     fn decode(value: u8) -> Lang {
         if value == Lang::RuRu as u8 {
             Lang::RuRu
+        } else if value == Lang::ZhCn as u8 {
+            Lang::ZhCn
         } else {
             Lang::EnUs
         }
@@ -473,6 +481,12 @@ mod tests {
         assert_eq!(Lang::from_code("ru_ru"), Lang::RuRu);
         assert_eq!(Lang::from_code("ru-RU"), Lang::RuRu);
         assert_eq!(Lang::from_code("RU"), Lang::RuRu);
+        assert_eq!(Lang::from_code("zh_cn"), Lang::ZhCn);
+        assert_eq!(Lang::from_code("zh-CN"), Lang::ZhCn);
+        assert_eq!(Lang::from_code("ZH"), Lang::ZhCn);
+        assert!(supported("zh_cn"));
+        assert_eq!(Lang::ZhCn.plural(1), Plural::One);
+        assert_eq!(Lang::ZhCn.plural(5), Plural::One);
         assert_eq!(Lang::from_code("en_us"), Lang::EnUs);
         assert_eq!(Lang::from_code("de_de"), Lang::EnUs);
         assert_eq!(Lang::from_code(""), Lang::EnUs);

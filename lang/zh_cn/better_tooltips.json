@@ -1,0 +1,15 @@
+{
+  "better_tooltips.axolotl.blue": "蓝色",
+  "better_tooltips.axolotl.cyan": "青色",
+  "better_tooltips.axolotl.gold": "金色",
+  "better_tooltips.axolotl.lucy": "白化",
+  "better_tooltips.axolotl.wild": "野生",
+  "better_tooltips.bucket.baby": "幼年",
+  "better_tooltips.bucket.health": "生命值：%s",
+  "better_tooltips.bucket.size": "体型：%s",
+  "better_tooltips.bucket.variant": "变种：%s",
+  "better_tooltips.hold_to_preview": "按住 %s 预览",
+  "better_tooltips.salmon.large": "大型",
+  "better_tooltips.salmon.medium": "中型",
+  "better_tooltips.salmon.small": "小型"
+}

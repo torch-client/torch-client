@@ -1,0 +1,17 @@
+{
+  "asset_export.title": "导出资源",
+  "asset_export.language_builtin": "%s：英语（内置）",
+  "asset_export.size": "约 %s",
+  "asset_export.export": "导出",
+  "asset_export.part.jar": "Jar 游戏资源",
+  "asset_export.part.panorama": "主菜单全景图",
+  "asset_export.part.unifont": "Unifont 字体",
+  "asset_export.part.sounds": "部分音效",
+  "asset_export.part.languages": "语言列表",
+  "asset_export.part.language": "当前语言",
+  "asset_export.imported": "已导入：%s",
+  "asset_export.imported_reload": "已导入：%s。请刷新页面以生效",
+  "asset_export.refused.not_ours": "不是 Torch 资源文件",
+  "asset_export.refused.version": "适用于 %s，而当前需要 %s",
+  "asset_export.refused.empty": "文件中没有可导入的内容"
+}

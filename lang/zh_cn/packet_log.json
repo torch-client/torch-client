@@ -1,0 +1,13 @@
+{
+  "packet_log.capture_noisy": "捕获区块与移动数据包",
+  "packet_log.clear": "清空",
+  "packet_log.copy": "复制",
+  "packet_log.edit": "编辑",
+  "packet_log.filters": "过滤器",
+  "packet_log.not_retroactive": "不回溯：已排除的数据包不会被复制",
+  "packet_log.resend": "重发",
+  "packet_log.reset_filters": "重置过滤器",
+  "packet_log.search": "搜索",
+  "packet_log.starting_in": "%s 后开始",
+  "packet_log.stop_capture": "停止捕获"
+}

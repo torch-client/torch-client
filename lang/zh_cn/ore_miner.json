@@ -1,0 +1,21 @@
+{
+  "ore_miner.end.done": "矿石挖掘：已完成；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.done.back": "矿石挖掘：已完成；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个，已返回起点",
+  "ore_miner.end.done.failed": "矿石挖掘：已完成；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个，未能返回起点",
+  "ore_miner.end.done.home_elsewhere": "矿石挖掘：已完成；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个，起点位于其他世界",
+  "ore_miner.end.done.no_home": "矿石挖掘：已完成；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个，未设置起点",
+  "ore_miner.end.full": "矿石挖掘：已停止，背包已满；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.hazard": "矿石挖掘：已停止，下一处矿石后方有液体；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.need_esp": "矿石挖掘：已停止，请开启 Xray 或矿石透视，或将来源设为种子透视；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.need_seed": "矿石挖掘：已停止，此来源需开启种子透视并设置种子；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.no_blocks": "矿石挖掘：已停止，视距内没有 %s；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.no_kinds": "矿石挖掘：已停止，矿石列表中未启用任何矿种；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.no_ore": "矿石挖掘：范围内没有矿石；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.no_route": "矿石挖掘：已停止，没有通往矿石的路径；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.no_tool": "矿石挖掘：已停止，快捷栏中没有能获取 %s 掉落物的工具；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.end.stalled": "矿石挖掘：已停止，方块无法破坏；挖掘 %s 个，非矿石 %s 个，无法到达 %s 个",
+  "ore_miner.home_set": "起点已设置",
+  "ore_miner.home_set_at": "矿石挖掘：起点已设为 %s %s %s",
+  "ore_miner.no_seed_fallback": "矿石挖掘：种子透视没有种子，改用 Xray 或矿石透视提供矿石位置",
+  "ore_miner.no_tool": "矿石挖掘：快捷栏中没有能获取部分矿石掉落物的工具，已跳过这些矿石"
+}

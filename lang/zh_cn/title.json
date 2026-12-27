@@ -1,0 +1,22 @@
+{
+  "title.edit_profile": "编辑档案",
+  "title.disclaimer": "与 Mojang 或 Microsoft 无关。",
+  "title.open_credits": "（查看致谢）",
+  "title.update_available": "有新版本可用：%s",
+  "title.update_check.title": "检查更新？",
+  "title.update_check.message": "Torch Client 可每天访问一次 github.com 以提示新版本。\n在「管理存储」中重置更新检查器可再次询问。",
+  "title.import_prompt.title": "部分资源未下载成功",
+  "title.import_prompt.message": "缺失：%s\n \n本地 HTML 文件无法下载这些资源。请从 Torch 资源包（.mcasset）导入。\n \n可从 Discord/Matrix 社区或 torchclient.com/play 的玩家处获取，对方可在「管理存储」中通过「导出资源」生成。\n \n此提示仅显示一次，可在「管理存储」中重新唤出。",
+  "title.import_prompt.import": "导入文件",
+  "title.import_prompt.socials": "打开社区链接",
+  "title.import_prompt.not_now": "暂不",
+  "title.import_prompt.imported": "资源已导入",
+  "title.import_prompt.reload": "重新加载",
+  "title.import_prompt.later": "稍后",
+  "title.fullscreen": "全屏",
+  "title.exit_fullscreen": "退出全屏",
+  "title.eagler_mode": "Eagler 模式（已启用 wss://）",
+  "title.singleplayer_tip": "实验性 - SteelMC - 功能尚不完整",
+  "title.singleplayer_soon": "单人游戏（即将推出）",
+  "title.singleplayer_feature_tip": "需启用 cargo 特性 \"singleplayer\" 抢先体验"
+}

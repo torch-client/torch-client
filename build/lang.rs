@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 const ENGLISH: &str = "en_us";
 const RUSSIAN: &str = "ru_ru";
+const CHINESE: &str = "zh_cn";
 
 pub(crate) fn run() {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is unset");
@@ -48,6 +49,34 @@ pub(crate) fn generate(dir: &Path, russian: bool) -> String {
                 }),
         );
     }
+    let chinese_table = read_language(&dir.join(CHINESE), false);
+    check_plurals(&chinese_table);
+    for (key, (_, file)) in &chinese_table {
+        if !english.contains_key(key) {
+            panic!("{}: `{key}` is not in lang/{ENGLISH}", file.display());
+        }
+    }
+    let mut zh = BTreeMap::new();
+    for (key, (text, _)) in &english {
+        let value = chinese_table
+            .get(key)
+            .map(|(t, _)| t.as_str())
+            .filter(|t| !t.is_empty())
+            .unwrap_or(text.as_str());
+        zh.insert(key.clone(), value.to_owned());
+    }
+    // Chinese has no plural inflection: reuse the `.one` wording for all count forms.
+    let one_keys: Vec<String> = zh.keys().filter(|k| k.ends_with(".one")).cloned().collect();
+    for one in one_keys {
+        let base = &one[..one.len() - 4];
+        let text = zh[&one].clone();
+        for form in ["few", "many"] {
+            if let Some(v) = zh.get_mut(&format!("{base}.{form}")) {
+                *v = text.clone();
+            }
+        }
+    }
+    emit(&mut out, "ZH", english.keys().map(|key| zh[key].as_str()));
     out
 }
 

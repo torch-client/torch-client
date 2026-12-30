@@ -21,6 +21,7 @@ default = [
     "microsoft_web",
     "render_scale",
     "animated_textures",
+    "multi_language",
 ]
 
 desktop = [

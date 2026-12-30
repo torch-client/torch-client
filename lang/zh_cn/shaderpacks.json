@@ -1,0 +1,19 @@
+{
+  "shaderpacks.title": "光影包",
+  "shaderpacks.open_button": "光影包…",
+  "shaderpacks.none_row": "（无）",
+  "shaderpacks.no_packs": "shaders 文件夹中没有光影包",
+  "shaderpacks.no_packs_web": "将光影包拖到页面上，或在下方选择",
+  "shaderpacks.runs_without": "%s：无需 %s 即可运行",
+  "shaderpacks.open_folder": "打开光影包文件夹",
+  "shaderpacks.done": "完成",
+  "shaderpacks.reset": "重置",
+  "shaderpacks.profile": "配置：%s",
+  "shaderpacks.custom": "自定义",
+  "shaderpacks.on": "开",
+  "shaderpacks.off": "关",
+  "shaderpacks.toast.title": "光影包",
+  "shaderpacks.toast.loading": "正在加载 %s…",
+  "shaderpacks.toast.loaded": "%s 已加载",
+  "shaderpacks.toast.failed": "%s 加载失败；详情见日志"
+}

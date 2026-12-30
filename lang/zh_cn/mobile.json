@@ -1,0 +1,19 @@
+{
+  "mobile.pad.sneak": "潜行",
+  "mobile.pad.sprint": "疾跑",
+  "mobile.pad.jump": "跳跃",
+  "mobile.pad.inventory": "背包",
+  "mobile.pad.pause": "菜单",
+  "mobile.jump": "跳",
+  "mobile.use": "使用",
+  "mobile.attack": "攻击",
+  "mobile.chat": "聊天",
+  "mobile.mod": "模组",
+  "mobile.swap": "切换",
+  "mobile.choice.title": "Choose your touch controls",
+  "mobile.choice.crosshair": "Crosshair: taps act on what the crosshair points at.",
+  "mobile.choice.bedrock": "Bedrock: taps act where your finger is, with the Bedrock D-Pad. Its button art is downloaded from Mojang.",
+  "mobile.choice.warning": "On multiplayer servers an anticheat may flag Bedrock taps, because they click blocks the crosshair is not on.",
+  "mobile.choice.later": "Both can be changed in Options, Controls.",
+  "mobile.choice.pick_bedrock": "Bedrock"
+}

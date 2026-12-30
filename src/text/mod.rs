@@ -462,6 +462,106 @@ fn font_ids(assets: &Path) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+fn ingest_hex_line(
+    line: &str,
+    overrides: &[(u32, u32, u32, u32)],
+    seen: &mut std::collections::HashSet<char>,
+    out: &mut Vec<(char, u32, Vec<u8>, Option<(u32, u32)>)>,
+) {
+    let Some((cp_hex, data_hex)) = line.split_once(':') else {
+        return;
+    };
+    let Ok(cp) = u32::from_str_radix(cp_hex.trim(), 16) else {
+        return;
+    };
+    let Some(c) = char::from_u32(cp) else {
+        return;
+    };
+    if !seen.insert(c) {
+        return;
+    }
+    let Some(raw) = hex_decode(data_hex.trim()) else {
+        return;
+    };
+    if raw.len() != 16 && raw.len() != 32 {
+        return;
+    }
+    let size = overrides
+        .iter()
+        .find(|(from, to, _, _)| (*from..=*to).contains(&cp))
+        .map(|&(_, _, left, right)| (left, right));
+    out.push((c, if raw.len() == 16 { 8 } else { 16 }, raw, size));
+}
+
+fn builtin_hex_glyphs() -> Vec<(char, u32, Vec<u8>, Option<(u32, u32)>)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in include_str!("zh_glyphs.hex").lines() {
+        ingest_hex_line(line, &[], &mut seen, &mut out);
+    }
+    out
+}
+
+fn build_unihex_atlas(
+    glyphs: &[(char, u32, Vec<u8>, Option<(u32, u32)>)],
+) -> (Vec<u8>, HashMap<char, Glyph>, (u32, u32)) {
+    const UNIHEX_COLS: u32 = UNIHEX_LAYER_SIDE / 16;
+    let (unihex_w, unihex_h) = if glyphs.is_empty() {
+        (0, 0)
+    } else {
+        let rows = (glyphs.len() as u32).div_ceil(UNIHEX_COLS);
+        let layers = (rows * 16)
+            .div_ceil(UNIHEX_LAYER_SIDE)
+            .max(UNIHEX_MIN_LAYERS);
+        let layers = if layers % 6 == 0 { layers + 1 } else { layers };
+        (UNIHEX_LAYER_SIDE, layers * UNIHEX_LAYER_SIDE)
+    };
+    let mut unihex_image = vec![0u8; unihex_w as usize * unihex_h as usize];
+    let mut unihex_rects: HashMap<char, ([u32; 4], f32)> = HashMap::new();
+    for (i, (c, width, raw, size)) in glyphs.iter().enumerate() {
+        let cx = (i as u32 % UNIHEX_COLS) * 16;
+        let cy = (i as u32 / UNIHEX_COLS) * 16;
+        let mut mask = 0u32;
+        for ry in 0..16u32 {
+            let row_bits: u32 = if *width == 8 {
+                (raw[ry as usize] as u32) << 8
+            } else {
+                ((raw[ry as usize * 2] as u32) << 8) | raw[ry as usize * 2 + 1] as u32
+            };
+            mask |= row_bits;
+            for rx in 0..*width {
+                if row_bits & (0x8000 >> rx) != 0 {
+                    unihex_image[((cy + ry) * unihex_w + (cx + rx)) as usize] = 255;
+                }
+            }
+        }
+        let (left, right) = size.unwrap_or(if mask == 0 {
+            (0, *width)
+        } else {
+            (mask.leading_zeros() - 16, 15 - mask.trailing_zeros())
+        });
+        let glyph_w = right - left + 1;
+        let advance = (glyph_w / 2 + 1) as f32;
+        let x0 = cx + left.min(16);
+        let drawn_w = glyph_w.min(16 - left.min(16));
+        unihex_rects.insert(*c, ([x0, cy, drawn_w, 16], advance));
+    }
+    let mut out: HashMap<char, Glyph> = HashMap::new();
+    for (c, ([x0, y0, w, h], advance)) in &unihex_rects {
+        out.insert(
+            *c,
+            Glyph {
+                rect: [*x0, *y0, *w, *h],
+                draw_w: *w as f32 * 0.5,
+                draw_h: *h as f32 * 0.5,
+                y_off: 0.0,
+                advance: *advance,
+            },
+        );
+    }
+    (unihex_image, out, (unihex_w, unihex_h))
+}
+
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
         return None;
@@ -752,32 +852,17 @@ impl Font {
                     continue;
                 };
                 for line in String::from_utf8_lossy(&bytes).lines() {
-                    let Some((cp_hex, data_hex)) = line.split_once(':') else {
-                        continue;
-                    };
-                    let Ok(cp) = u32::from_str_radix(cp_hex.trim(), 16) else {
-                        continue;
-                    };
-                    let Some(c) = char::from_u32(cp) else {
-                        continue;
-                    };
-                    if !unihex_seen.insert(c) {
-                        continue;
-                    }
-                    let Some(raw) = hex_decode(data_hex.trim()) else {
-                        continue;
-                    };
-                    if raw.len() != 16 && raw.len() != 32 {
-                        continue;
-                    }
-                    let size = overrides
-                        .iter()
-                        .find(|(from, to, _, _)| (*from..=*to).contains(&cp))
-                        .map(|&(_, _, left, right)| (left, right));
-                    unihex_glyphs.push((c, if raw.len() == 16 { 8 } else { 16 }, raw, size));
+                    ingest_hex_line(&line, overrides, &mut unihex_seen, &mut unihex_glyphs);
                 }
             }
         }
+        // Built-in Simplified Chinese glyphs: guarantee CJK client strings render even
+        // when Minecraft's unifont.zip cannot be downloaded (offline / blocked CDN).
+        // Downloaded glyphs take precedence via `unihex_seen`.
+        for line in include_str!("zh_glyphs.hex").lines() {
+            ingest_hex_line(line, &[], &mut unihex_seen, &mut unihex_glyphs);
+        }
+        let (unihex_image, unihex_glyphs_out, unihex_dims) = build_unihex_atlas(&unihex_glyphs);
 
         let column = || pages.iter().filter(|page| page.column);
         let total_w = column()
@@ -792,58 +877,6 @@ impl Font {
             }
         }
         let missing = missing_glyph(&mut image, column_h);
-
-        const UNIHEX_COLS: u32 = UNIHEX_LAYER_SIDE / 16;
-        let (unihex_w, unihex_h) = if unihex_glyphs.is_empty() {
-            (0, 0)
-        } else {
-            let rows = (unihex_glyphs.len() as u32).div_ceil(UNIHEX_COLS);
-            let layers = (rows * 16)
-                .div_ceil(UNIHEX_LAYER_SIDE)
-                .max(UNIHEX_MIN_LAYERS);
-            let layers = if layers % 6 == 0 { layers + 1 } else { layers };
-            (UNIHEX_LAYER_SIDE, layers * UNIHEX_LAYER_SIDE)
-        };
-        let mut unihex_image = vec![0u8; unihex_w as usize * unihex_h as usize];
-        let mut unihex_glyphs_out: HashMap<char, Glyph> = HashMap::new();
-        for (i, (c, width, raw, size)) in unihex_glyphs.iter().enumerate() {
-            let cx = (i as u32 % UNIHEX_COLS) * 16;
-            let cy = (i as u32 / UNIHEX_COLS) * 16;
-            let mut mask = 0u32;
-            for ry in 0..16u32 {
-                let row_bits: u32 = if *width == 8 {
-                    (raw[ry as usize] as u32) << 8
-                } else {
-                    ((raw[ry as usize * 2] as u32) << 8) | raw[ry as usize * 2 + 1] as u32
-                };
-                mask |= row_bits;
-                for rx in 0..*width {
-                    if row_bits & (0x8000 >> rx) != 0 {
-                        unihex_image[((cy + ry) * unihex_w + (cx + rx)) as usize] = 255;
-                    }
-                }
-            }
-            let (left, right) = size.unwrap_or(if mask == 0 {
-                (0, *width)
-            } else {
-                (mask.leading_zeros() - 16, 15 - mask.trailing_zeros())
-            });
-            let glyph_w = right - left + 1;
-            let advance = (glyph_w / 2 + 1) as f32;
-            let x0 = cx + left.min(16);
-            let drawn_w = glyph_w.min(16 - left.min(16));
-            let scale = 0.5;
-            unihex_glyphs_out.insert(
-                *c,
-                Glyph {
-                    rect: [x0, cy, drawn_w, 16],
-                    draw_w: drawn_w as f32 * scale,
-                    draw_h: 16.0 * scale,
-                    y_off: 0.0,
-                    advance,
-                },
-            );
-        }
 
         let mut faces = Vec::with_capacity(others.len());
         let mut by_id = HashMap::with_capacity(others.len());
@@ -887,7 +920,7 @@ impl Font {
             by_id,
             looked_up: [const { AtomicU16::new(FACE_NOT_ASKED) }; 256],
             unihex_glyphs: unihex_glyphs_out,
-            unihex_dims: (unihex_w, unihex_h),
+            unihex_dims,
             missing,
         };
         let pixels = FontPixels {
@@ -1443,20 +1476,22 @@ impl Font {
             }
         }
 
+        let (unihex_image, unihex_glyphs, unihex_dims) =
+            build_unihex_atlas(&builtin_hex_glyphs());
         let font = Font {
-            main: Face::new(glyphs, false),
+            main: Face::new(glyphs, true),
             faces: Vec::new(),
             missing_face: Face::new(HashMap::new(), false),
             by_id: HashMap::new(),
             looked_up: [const { AtomicU16::new(FACE_NOT_ASKED) }; 256],
-            unihex_glyphs: HashMap::new(),
-            unihex_dims: (0, 0),
+            unihex_glyphs,
+            unihex_dims,
             missing,
         };
         let pixels = FontPixels {
             pages: image,
             extra: Vec::new(),
-            unihex: Vec::new(),
+            unihex: unihex_image,
         };
         (font, pixels)
     }

@@ -1,0 +1,5 @@
+{
+  "renderer.shader_quality.fancy": "精美",
+  "renderer.shader_quality.fast": "快速",
+  "renderer.shader_quality.mobile": "移动端"
+}

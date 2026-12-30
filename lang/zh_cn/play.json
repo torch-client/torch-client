@@ -1,0 +1,18 @@
+{
+  "play.nbt.expected_open": "需要以 [ 开头列出组件，例如 [custom_name='Name',!lore]",
+  "play.nbt.expected_name": "位置 %s 处需要组件名称",
+  "play.nbt.unknown_component": "位置 %s 处的组件 %s 未知",
+  "play.nbt.named_twice": "组件 %s 被重复指定",
+  "play.nbt.expected_equals": "位置 %s 处 %s 后需要 =",
+  "play.nbt.malformed": "%s 格式错误：%s",
+  "play.nbt.expected_component": "位置 %s 处需要组件",
+  "play.nbt.expected_separator": "位置 %s 处需要 , 或 ]",
+  "play.nbt.trailing": "位置 %s 处 ] 后有多余内容",
+  "play.nbt.no_inventory": "暂无物品栏",
+  "play.nbt.copied": " 数据已复制",
+  "play.nbt.creative_only": "仅限创造模式。",
+  "play.nbt.hold_item": "主手中需持有物品。",
+  "play.nbt.count_set": "已将主手物品堆叠数量设为 %s。",
+  "play.nbt.over_max": "数量 %s 超过该物品的最大堆叠数 %s；服务器会忽略此修改",
+  "play.nbt.updated": "物品已更新"
+}

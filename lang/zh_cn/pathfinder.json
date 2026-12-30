@@ -1,0 +1,23 @@
+{
+  "pathfinder.already_following": "已在跟随 %s",
+  "pathfinder.arrived": "已到达",
+  "pathfinder.cancelled": "路径已取消",
+  "pathfinder.cancelled.mine": "路径已取消：有方块无法破坏",
+  "pathfinder.cancelled.place": "路径已取消：有方块无法放置",
+  "pathfinder.follow_who": "跟随谁？请输入玩家名",
+  "pathfinder.following": "正在跟随 %s",
+  "pathfinder.following_now": "现在开始跟随 %s",
+  "pathfinder.gave_up": "已放弃跟随 %s",
+  "pathfinder.gave_up_restarts": "已放弃：路径重算了 %s 次仍无法更接近目标",
+  "pathfinder.getting_away": "%s 快跑掉了",
+  "pathfinder.going_to": "正在前往 %s %s %s",
+  "pathfinder.lost": "已丢失目标 %s",
+  "pathfinder.no_route": "没有通往目标的路径",
+  "pathfinder.no_way": "找不到前往 %s 的路",
+  "pathfinder.self": "那是你自己",
+  "pathfinder.self.stopped": "那是你自己，已停止跟随 %s",
+  "pathfinder.stopped": "已停止",
+  "pathfinder.stopped_following": "已停止跟随 %s",
+  "pathfinder.unseen": "看不到 %s",
+  "pathfinder.unseen.stopped": "看不到 %s，已停止跟随 %s"
+}

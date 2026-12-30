@@ -14,6 +14,8 @@ pub(crate) mod executor;
 pub(crate) mod fullscreen;
 #[cfg(target_os = "android")]
 pub(crate) mod gamefiles;
+#[cfg(all(feature = "mobile_ui", target_os = "android"))]
+pub(crate) mod gyro;
 #[cfg(any(
     target_arch = "wasm32",
     feature = "asset_download",

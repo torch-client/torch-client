@@ -25,11 +25,38 @@ pub(in crate::modules) struct Shot {
 
 impl Shot {
     pub fn launch(&self, look: Look) -> [f64; 3] {
-        projectile::launch(view_vector(look), self.speed, self.shooter, self.on_ground)
+        self.launch_turned(look, 0.0)
+    }
+
+    pub fn launch_turned(&self, look: Look, degrees: f64) -> [f64; 3] {
+        let up = view_vector(Look {
+            yaw: look.yaw,
+            pitch: look.pitch - 90.0,
+        });
+        let dir = projectile::turned(view_vector(look), up, degrees);
+        projectile::launch(dir, self.speed, self.shooter, self.on_ground)
+    }
+
+    pub(super) fn ticks_over(&self, blocks: f64) -> f64 {
+        let ticks = blocks / self.speed.max(1e-6);
+        let drag = self.flight.drag;
+        if drag >= 1.0 {
+            return ticks;
+        }
+        let left = 1.0 - ticks * (1.0 - drag);
+        if left > 0.0 {
+            left.ln() / drag.ln()
+        } else {
+            f64::INFINITY
+        }
     }
 }
 
-pub(super) fn reach(shot: &Shot, look: Look, target: [f64; 3]) -> Option<[f64; 3]> {
+fn reach(shot: &Shot, look: Look, target: [f64; 3]) -> Option<[f64; 3]> {
+    arrival(shot, look, target).map(|(point, _)| point)
+}
+
+pub(super) fn arrival(shot: &Shot, look: Look, target: [f64; 3]) -> Option<([f64; 3], f64)> {
     let (dx, dz) = (target[0] - shot.origin[0], target[2] - shot.origin[2]);
     let distance = (dx * dx + dz * dz).sqrt();
     if distance < 1e-6 {
@@ -37,7 +64,7 @@ pub(super) fn reach(shot: &Shot, look: Look, target: [f64; 3]) -> Option<[f64; 3
     }
     let (ux, uz) = (dx / distance, dz / distance);
     let along = |p: [f64; 3]| (p[0] - shot.origin[0]) * ux + (p[2] - shot.origin[2]) * uz;
-    for (_, a, b) in shot.flight.segments(shot.origin, shot.launch(look)) {
+    for (k, a, b) in shot.flight.segments(shot.origin, shot.launch(look)) {
         let (ta, tb) = (along(a), along(b));
         if tb >= distance {
             let t = if tb > ta {
@@ -45,11 +72,12 @@ pub(super) fn reach(shot: &Shot, look: Look, target: [f64; 3]) -> Option<[f64; 3
             } else {
                 0.0
             };
-            return Some([
+            let point = [
                 a[0] + (b[0] - a[0]) * t,
                 a[1] + (b[1] - a[1]) * t,
                 a[2] + (b[2] - a[2]) * t,
-            ]);
+            ];
+            return Some((point, k as f64 + t));
         }
         if tb <= ta || b[1] < target[1] - FALL_LIMIT {
             return None;

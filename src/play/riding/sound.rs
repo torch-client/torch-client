@@ -7,7 +7,7 @@ use azalea_core::entity_id::MinecraftEntityId;
 use azalea_registry::builtin::EntityKind;
 
 use crate::audio::{LoopId, SoundCategory};
-use crate::entities::feed::is_minecart;
+use crate::entities::animation::is_minecart;
 use crate::session::SideMutex;
 use crate::util::block_model::{EyeFluid, eye_fluid_at};
 

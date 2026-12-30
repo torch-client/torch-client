@@ -198,6 +198,7 @@ fn wait(s: &Store) -> i64 {
 fn busy(bot: &Client, s: &Store) -> bool {
     super::pathfinder::driving()
         || super::ATTACK_HOLDERS.iter().any(|&id| s.enabled(id))
+        || super::auto_breed::drives_camera()
         || super::hands::holder(crate::client::tracking::client_ticks()).is_some()
         || crate::play::interaction::is_using_item()
         || bot.is_mining()

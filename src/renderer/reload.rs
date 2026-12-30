@@ -297,7 +297,7 @@ fn start(world: &mut World) {
         inputs.block_meshes = entities.block_mesh_keys();
     }
     inputs.particles = world
-        .get_resource::<crate::util::particles::ParticleAtlas>()
+        .get_resource::<crate::renderer::particles::ParticleAtlas>()
         .is_some_and(|a| a.is_built());
 
     BUILDING.store(true, Ordering::Release);
@@ -386,7 +386,7 @@ fn adopt(world: &mut World) {
         }
         if let (Some(built), Some(mut atlas)) = (
             particles,
-            world.get_resource_mut::<crate::util::particles::ParticleAtlas>(),
+            world.get_resource_mut::<crate::renderer::particles::ParticleAtlas>(),
         ) {
             atlas.adopt(built, &mut images);
         }

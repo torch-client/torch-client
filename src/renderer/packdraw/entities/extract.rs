@@ -36,7 +36,7 @@ pub(crate) fn extract_entity_draws(
                 &GlobalTransform,
                 &ViewVisibility,
             ),
-            With<crate::util::particles::ParticleBatch>,
+            With<crate::renderer::particles::ParticleBatch>,
         >,
     >,
     materials: Extract<Res<Assets<crate::renderer::entity_material::EntityMaterial>>>,

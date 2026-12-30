@@ -317,7 +317,7 @@ pub(crate) fn passenger_attachment(
             camel_body_anchor(index == 0, height, pose),
             (if riders > 1 && index > 0 { -0.7 } else { 0.5 }) + animal,
         ),
-        k if crate::entities::feed::is_minecart(k) => match p.kind {
+        k if crate::entities::animation::is_minecart(k) => match p.kind {
             K::Villager | K::WanderingTrader => Vec3::ZERO,
             _ => Vec3::new(0.0, 0.1875, 0.0),
         },

@@ -13,7 +13,7 @@ use crate::client::tracking::{
 use crate::client::{
     bossbar, chat_recv, chat_sign, cooldowns, packets, tablist, tick, viewwindow, worldsync,
 };
-use crate::play::{flight, no_fall};
+use crate::play::{flight, module_hooks::no_fall};
 use crate::{blockentities, lighting};
 
 static USERNAME: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
@@ -67,24 +67,25 @@ async fn run_client(
         .add_plugins(crate::client::tick_rate::TickRatePlugin)
         .add_plugins(flight::FlightPlugin)
         .add_plugins(crate::play::elytra::ElytraPlugin)
-        .add_plugins(crate::play::elytra_fly::ElytraFlyPlugin)
+        .add_plugins(crate::play::module_hooks::elytra_fly::ElytraFlyPlugin)
         .add_plugins(crate::play::riptide::RiptidePlugin)
         .add_plugins(crate::play::geyser::GeyserPlugin)
         .add_plugins(crate::play::push::PushPlugin)
-        .add_plugins(crate::play::reach::ReachPlugin)
-        .add_plugins(crate::play::crystals::CrystalsPlugin)
+        .add_plugins(crate::play::module_hooks::reach::ReachPlugin)
+        .add_plugins(crate::modules::crystal_aura::crystals::CrystalsPlugin)
         .add_plugins(crate::play::piston_push::PistonPushPlugin)
         .add_plugins(no_fall::NoFallPlugin)
-        .add_plugins(crate::play::criticals::CriticalsPlugin)
-        .add_plugins(crate::play::spear_kill::SpearKillPlugin)
-        .add_plugins(crate::play::god_reach::GodReachPlugin)
-        .add_plugins(crate::play::vclip::VClipPlugin)
-        .add_plugins(crate::play::dash::DashPlugin)
-        .add_plugins(crate::play::fly_follower::FlyFollowerPlugin)
+        .add_plugins(crate::play::module_hooks::anti_hunger::AntiHungerPlugin)
+        .add_plugins(crate::play::module_hooks::criticals::CriticalsPlugin)
+        .add_plugins(crate::play::module_hooks::spear_kill::SpearKillPlugin)
+        .add_plugins(crate::play::module_hooks::god_reach::GodReachPlugin)
+        .add_plugins(crate::play::module_hooks::vclip::VClipPlugin)
+        .add_plugins(crate::play::module_hooks::dash::DashPlugin)
+        .add_plugins(crate::play::module_hooks::fly_follower::FlyFollowerPlugin)
         .add_plugins(crate::play::riding::RidingPlugin)
-        .add_plugins(crate::play::speed::SpeedPlugin)
-        .add_plugins(crate::play::air_jump::AirJumpPlugin)
-        .add_plugins(crate::play::velocity::VelocityPlugin)
+        .add_plugins(crate::play::module_hooks::speed::SpeedPlugin)
+        .add_plugins(crate::play::module_hooks::air_jump::AirJumpPlugin)
+        .add_plugins(crate::play::module_hooks::velocity::VelocityPlugin)
         .add_plugins(|app: &mut azalea::app::App| {
             app.add_systems(
                 azalea_core::tick::GameTick,
@@ -1159,6 +1160,7 @@ fn reset_side_tables(blocking: bool) {
     crate::modules::locator_esp::disconnected();
     crate::modules::basefinder::disconnected();
     crate::modules::auto_totem::disconnected();
+    crate::modules::reader::disconnected();
     crate::modules::message_aura::disconnected();
     #[cfg(feature = "click_gui")]
     crate::modules::locate::disconnected();
@@ -1168,12 +1170,20 @@ fn reset_side_tables(blocking: bool) {
     crate::modules::world_download::disconnected();
     #[cfg(voice_chat)]
     crate::voice_chat::disconnected();
+    if let Some(q) = crate::CHUNK_Q.get() {
+        q.next_level();
+    }
     if blocking {
         reset_chunk_tracking();
     } else {
         reset_chunk_tracking_best_effort();
     }
-    worldsync::send_light(lighting::LightJob::Reset);
+    if let Some(q) = crate::CHUNK_Q.get() {
+        q.reset();
+    }
+    if !crate::client::mesh_worker::forward_reset_level() {
+        worldsync::send_light(lighting::LightJob::Reset);
+    }
 
     clear(current_world(), blocking);
     clear(anim_states(), blocking);
@@ -1201,7 +1211,7 @@ fn reset_side_tables(blocking: bool) {
         crate::play::tracking_emitter::reset();
         crate::play::item_use::reset();
         crate::play::arrow_particles::reset();
-        crate::play::entity_feed::reset_snapshots();
+        crate::play::entity_collect::reset_snapshots();
         #[cfg(feature = "audio")]
         crate::play::riding::sound::reset();
         #[cfg(feature = "audio")]
@@ -1217,6 +1227,7 @@ fn reset_side_tables(blocking: bool) {
     tablist::reset();
     bossbar::reset();
     cooldowns::reset();
+    crate::client::tracking::reset_maps();
     blockentities::feed::reset();
     crate::play::dialog::clear_tags();
     crate::client::recipes::clear_item_tags();

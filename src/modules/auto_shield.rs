@@ -18,6 +18,7 @@ use crate::util::mth::wrap_degrees;
 const SHORTEST: i64 = 8;
 const LONGEST: i64 = 30;
 const REST: i64 = 20;
+const LINGER: i64 = 3;
 const RETRY: i64 = 4;
 const COVERED: f32 = 70.0;
 
@@ -27,7 +28,9 @@ static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
 struct Run {
     up: Option<i64>,
+    dived: i64,
     next: i64,
+    retry: i64,
     aim: Option<[f64; 3]>,
     silent: SilentTurn,
     turn: f32,
@@ -37,12 +40,20 @@ struct Run {
 impl Run {
     const IDLE: Run = Run {
         up: None,
+        dived: i64::MIN / 2,
         next: 0,
+        retry: 0,
         aim: None,
         silent: SilentTurn::IDLE,
         turn: 0.0,
         restore: None,
     };
+}
+
+#[derive(Clone, Copy)]
+struct Danger {
+    from: [f64; 3],
+    dive: bool,
 }
 
 pub fn enabled() -> bool {
@@ -78,13 +89,19 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
     let run = &mut *guard;
     let threat = danger(bot, shared, s, now);
 
+    if threat.is_some_and(|t| t.dive) {
+        run.dived = now;
+    }
+
     if let Some(at) = run.up {
         let still = is_using_item();
-        let due = now - at < SHORTEST || (threat.is_some() && now - at < LONGEST);
+        let due = now - at < SHORTEST
+            || now - run.dived <= LINGER
+            || (threat.is_some() && now - at < LONGEST);
         if still && due {
             hold_off_repeat();
             hands::commit(Owner::Shield, now);
-            run.aim = threat.and_then(|t| turn_to(bot, s, t)).or(run.aim);
+            run.aim = threat.and_then(|t| turn_to(bot, s, t.from)).or(run.aim);
             return (true, false);
         }
         run.up = None;
@@ -95,10 +112,11 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
     if !is_using_item() {
         Restore::release(&mut run.restore, bot, now, true);
     }
-    let Some(from) = threat else {
+    let Some(Danger { from, dive }) = threat else {
         return hand;
     };
-    if now < run.next
+    if now < run.retry
+        || (now < run.next && !dive)
         || is_using_item()
         || crate::play::riding::hands_busy()
         || bot.is_mining()
@@ -129,11 +147,11 @@ pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -
         hands::commit(Owner::Shield, now);
         return (true, false);
     }
-    run.next = now + RETRY;
+    run.retry = now + RETRY;
     hand
 }
 
-fn danger(bot: &Client, shared: &SharedMutex, s: &Store, now: i64) -> Option<[f64; 3]> {
+fn danger(bot: &Client, shared: &SharedMutex, s: &Store, now: i64) -> Option<Danger> {
     let blasts = s.flag(setting::BLASTS);
     let kinds = Kinds {
         carts: blasts,
@@ -141,6 +159,7 @@ fn danger(bot: &Client, shared: &SharedMutex, s: &Store, now: i64) -> Option<[f6
         anchors: blasts,
         arrows: s.flag(setting::ARROWS),
         own: false,
+        dives: s.flag(setting::DIVES),
     };
     let threats = threats::now(bot, shared)?;
     if threats.quiet(kinds) {
@@ -153,12 +172,33 @@ fn danger(bot: &Client, shared: &SharedMutex, s: &Store, now: i64) -> Option<[f6
         None
     };
     let body = super::auto_web::corners(&bot.component::<Physics>().ok()?.bounding_box);
+    let selected = bot.selected_hotbar_slot().ok()?;
+    let totem = matches!(
+        throws::find(bot, selected, ItemKind::TotemOfUndying),
+        Some((None, _))
+    );
     let world = bot.world().ok()?;
     let w = world.read();
-    if way.is_some_and(|way| threats.expected(&w, kinds, &way, 0.0) < min) {
+    if way
+        .as_ref()
+        .is_some_and(|way| threats.expected(&w, kinds, way, 0.0) < min)
+    {
         return None;
     }
-    threats.worst(&w, kinds, &body, min)
+    let dive = threats.dive(
+        kinds,
+        way.as_deref().unwrap_or(std::slice::from_ref(&body)),
+        min,
+    );
+    if let Some(dive) = dive.filter(|d| !(d.axe && totem)) {
+        return Some(Danger {
+            from: dive.from,
+            dive: true,
+        });
+    }
+    threats
+        .worst(&w, kinds, &body, min)
+        .map(|from| Danger { from, dive: false })
 }
 
 fn turn_to(bot: &Client, s: &Store, from: [f64; 3]) -> Option<[f64; 3]> {

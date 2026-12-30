@@ -13,13 +13,14 @@ use azalea_core::position::{BlockPos, Vec3};
 use azalea_registry::builtin::{BlockKind, ItemKind};
 use azalea_world::World;
 
+use super::crystal_aura;
 use super::hands::{self, Owner};
 use super::hotbar::{Restore, held_or_first};
 use super::registry::{Id, safe_anchor as setting};
-use super::sent::{Look, distance, outline_trace, sent_view, view_vector};
-use super::turn::SilentTurn;
+use super::sent::{Look, alignment, distance, look_at, outline_trace, sent_view, view_vector};
+use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, roll_range, store};
-use crate::play::interaction::{module_place, module_use_on};
+use crate::play::interaction::{module_place, module_use_anchor};
 use crate::play::placement::{has_use_interaction, replaceable};
 use crate::session::{CameraAim, InteractionHand, SharedMutex};
 
@@ -39,7 +40,16 @@ struct Run {
     published: bool,
     restore: Option<Restore>,
     fence: Vec<BlockPos>,
-    charged: Vec<BlockPos>,
+    held: bool,
+    placed_at: [f64; 3],
+    home: Option<Home>,
+}
+
+#[derive(Clone, Copy)]
+struct Home {
+    anchor: BlockPos,
+    point: [f64; 3],
+    until: i64,
 }
 
 impl Run {
@@ -52,7 +62,9 @@ impl Run {
         published: false,
         restore: None,
         fence: Vec::new(),
-        charged: Vec::new(),
+        held: false,
+        placed_at: [0.0; 3],
+        home: None,
     };
 }
 
@@ -67,6 +79,7 @@ struct Job {
 enum Stage {
     Charge,
     Shield,
+    Return,
 }
 
 enum Act {
@@ -84,11 +97,38 @@ pub fn drives_camera() -> bool {
     enabled() && !store().flag(setting::SILENT)
 }
 
+pub fn hides_blown() -> bool {
+    let s = store();
+    (enabled() && s.flag(setting::HIDE)
+        || super::auto_anchor::enabled() && s.flag(super::registry::auto_anchor::HIDE))
+        && !in_nether()
+}
+
+fn in_nether() -> bool {
+    use crate::renderer::dimension::{Dimension, current};
+    current() == Dimension::Nether
+}
+
 pub(crate) fn note_hand_place(bot: &Client, pos: BlockPos) {
     if !enabled() || !is_anchor(bot, pos) {
         return;
     }
-    RUN.lock().unwrap().pending = Some(pos);
+    let view = sent_view(bot);
+    let mut run = RUN.lock().unwrap();
+    run.pending = Some(pos);
+    run.home = None;
+    if let Some((eye, look)) = view {
+        run.placed_at = far_side(eye, view_vector(look), pos);
+    }
+}
+
+fn far_side(eye: [f64; 3], dir: [f64; 3], pos: BlockPos) -> [f64; 3] {
+    let lo = [f64::from(pos.x), f64::from(pos.y), f64::from(pos.z)];
+    let t = (0..3)
+        .filter(|&i| dir[i] != 0.0)
+        .map(|i| (lo[i] + if dir[i] > 0.0 { 1.0 } else { 0.0 } - eye[i]) / dir[i])
+        .fold(f64::INFINITY, f64::min);
+    std::array::from_fn(|i| eye[i] + dir[i] * (t + 0.05))
 }
 
 pub fn use_gate(
@@ -102,17 +142,22 @@ pub fn use_gate(
         return (use_held, use_clicked);
     }
     let mut run = RUN.lock().unwrap();
+    run.held = use_held;
     if run.pending.is_some() || run.job.is_some() || run.restore.is_some() {
         return (false, false);
     }
     if (use_clicked && !repeated) || !use_held {
         run.fence.clear();
+        run.home = None;
         return (use_held, use_clicked);
+    }
+    if run.home.is_some_and(|home| !is_anchor(bot, home.anchor)) {
+        return (false, false);
     }
     let Some(hit) = hit else {
         return (use_held, use_clicked);
     };
-    if store().flag(setting::HOLD) && detonates(bot, &run.charged, hit.block_pos) {
+    if store().flag(setting::HOLD) && detonates(bot, hit.block_pos) {
         run.fence.clear();
         return (use_held, use_clicked);
     }
@@ -127,17 +172,16 @@ pub fn use_gate(
     (use_held, use_clicked)
 }
 
-fn detonates(bot: &Client, charged: &[BlockPos], pos: BlockPos) -> bool {
+fn detonates(bot: &Client, pos: BlockPos) -> bool {
     let Some(state) = bot.world().ok().and_then(|w| w.read().get_block_state(pos)) else {
         return false;
     };
     if BlockKind::from(state) != BlockKind::RespawnAnchor {
         return false;
     }
-    let has_charge = charged.contains(&pos)
-        || state
-            .property::<Charges>()
-            .is_some_and(|c| c != Charges::_0);
+    let has_charge = state
+        .property::<Charges>()
+        .is_some_and(|c| c != Charges::_0);
     let glowstone_held = bot
         .component::<Inventory>()
         .is_ok_and(|inv| inv.held_item().kind() == ItemKind::Glowstone);
@@ -152,13 +196,14 @@ pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32,
         return None;
     }
     let (aim, rate) = (run.aim, run.turn);
-    run.silent.toward(
+    run.silent.toward_shaped(
         bot,
         Look { yaw, pitch },
         flags,
         aim,
         rate,
         s.flag(setting::MOVE_FIX),
+        Shape::Capped,
     )
 }
 
@@ -178,9 +223,6 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 
     let mut run = RUN.lock().unwrap();
     let now = crate::client::tracking::client_ticks();
-    if !run.charged.is_empty() {
-        run.charged.retain(|&p| is_anchor(bot, p));
-    }
     if let Some(pos) = run.pending.take()
         && is_anchor(bot, pos)
     {
@@ -206,11 +248,22 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
         _ => false,
     };
     if !busy {
-        run.job = None;
-        run.aim = None;
+        if let Some(job) = run.job.take()
+            && run.held
+            && s.flag(setting::HOLD)
+            && !s.flag(setting::SILENT)
+            && !in_nether()
+        {
+            run.home = Some(Home {
+                anchor: job.anchor,
+                point: run.placed_at,
+                until: now + TIMEOUT,
+            });
+        }
+        run.aim = go_home(bot, &mut run, now);
     }
 
-    if !busy {
+    if !busy || run.job.is_some_and(|job| job.stage == Stage::Return) {
         Restore::release(&mut run.restore, bot, now, s.flag(setting::SWAP_BACK));
     }
 
@@ -226,6 +279,26 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             turn: run.turn,
         });
     }
+}
+
+fn go_home(bot: &Client, run: &mut Run, now: i64) -> Option<[f64; 3]> {
+    let home = run.home?;
+    if now >= home.until {
+        run.home = None;
+        return None;
+    }
+    if is_anchor(bot, home.anchor) {
+        return None;
+    }
+    let (eye, look) = sent_view(bot)?;
+    let there = trace(&bot.world().ok()?.read(), eye, look).is_some_and(|h| {
+        h.block_pos == home.anchor || h.block_pos.offset_with_direction(h.direction) == home.anchor
+    });
+    if there {
+        run.home = None;
+        return None;
+    }
+    Some(home.point)
 }
 
 fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i64) -> bool {
@@ -284,7 +357,18 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i6
                     }
                 }
             }
-            Stage::Shield => match shield_support(&w, eye, &body, job.anchor) {
+            Stage::Return if !run.held => Act::Done,
+            Stage::Return => match trace(&w, eye, look) {
+                Some(hit) if hit.block_pos == job.anchor => Act::Done,
+                _ => match crystal_aura::face_point(&w, eye, job.anchor, REACH) {
+                    Some(aim) => {
+                        run.aim = Some(aim);
+                        Act::Wait
+                    }
+                    None => Act::Done,
+                },
+            },
+            Stage::Shield => match shield_support(&w, eye, look, &body, job.anchor) {
                 None => Act::Done,
                 Some(_) if hotbar.is_none() => Act::Done,
                 Some((support, face, aim)) => {
@@ -315,10 +399,7 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i6
                 }
                 None => return false,
             };
-            module_use_on(bot, shared, &hit, hand);
-            if !run.charged.contains(&job.anchor) {
-                run.charged.push(job.anchor);
-            }
+            module_use_anchor(bot, shared, &hit, hand);
             run.aim = None;
             if !shield {
                 return false;
@@ -338,7 +419,14 @@ fn step(bot: &Client, shared: &SharedMutex, run: &mut Run, mut job: Job, now: i6
             run.fence.push(hit.block_pos);
             run.fence
                 .push(hit.block_pos.offset_with_direction(hit.direction));
-            false
+            let s = store();
+            if !run.held || !s.flag(setting::HOLD) || s.flag(setting::SILENT) || in_nether() {
+                return false;
+            }
+            run.aim = None;
+            job.stage = Stage::Return;
+            run.job = Some(job);
+            true
         }
     }
 }
@@ -354,6 +442,7 @@ fn is_anchor(bot: &Client, pos: BlockPos) -> bool {
 fn shield_support(
     w: &World,
     eye: [f64; 3],
+    look: Look,
     body: &Aabb,
     anchor: BlockPos,
 ) -> Option<(BlockPos, Direction, [f64; 3])> {
@@ -400,29 +489,43 @@ fn shield_support(
             return None;
         }
         let face = d.opposite();
-        let aim = face_centre(support, face);
-        let to = [
-            eye[0] + (aim[0] - eye[0]) * 1.2,
-            eye[1] + (aim[1] - eye[1]) * 1.2,
-            eye[2] + (aim[2] - eye[2]) * 1.2,
-        ];
-        let hit = outline_trace(w, eye, to);
-        let at = hit.location;
-        (!hit.miss
-            && hit.block_pos == support
-            && hit.direction == face
-            && distance(eye, [at.x, at.y, at.z]) <= REACH)
-            .then_some((support, face, aim))
+        let lands = |aim: &[f64; 3]| {
+            let hit = outline_trace(
+                w,
+                eye,
+                std::array::from_fn(|i| eye[i] + (aim[i] - eye[i]) * 1.2),
+            );
+            let at = hit.location;
+            !hit.miss
+                && hit.block_pos == support
+                && hit.direction == face
+                && distance(eye, [at.x, at.y, at.z]) <= REACH
+        };
+        let near = |aim: &[f64; 3]| alignment(look, look_at(eye, *aim));
+        face_points(support, face)
+            .filter(lands)
+            .max_by(|a, b| near(a).total_cmp(&near(b)))
+            .map(|aim| (support, face, aim))
     })
 }
 
-fn face_centre(pos: BlockPos, face: Direction) -> [f64; 3] {
+fn face_points(pos: BlockPos, face: Direction) -> impl Iterator<Item = [f64; 3]> {
     let n = face.normal();
-    [
-        pos.x as f64 + 0.5 + n.x as f64 * 0.45,
-        pos.y as f64 + 0.5 + n.y as f64 * 0.45,
-        pos.z as f64 + 0.5 + n.z as f64 * 0.45,
-    ]
+    let normal = [n.x, n.y, n.z];
+    let base = [pos.x, pos.y, pos.z];
+    [-0.3, 0.0, 0.3].into_iter().flat_map(move |a| {
+        [-0.3, 0.0, 0.3].into_iter().map(move |b| {
+            let mut across = [a, b].into_iter();
+            std::array::from_fn(|i| {
+                let off = if normal[i] != 0 {
+                    normal[i] as f64 * 0.45
+                } else {
+                    across.next().unwrap_or(0.0)
+                };
+                base[i] as f64 + 0.5 + off
+            })
+        })
+    })
 }
 
 fn face_point(eye: [f64; 3], anchor: BlockPos) -> [f64; 3] {

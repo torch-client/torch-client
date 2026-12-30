@@ -8,8 +8,8 @@ use azalea_inventory::bundle::{
 
 use azalea_registry::builtin::DataComponentKind;
 
-use crate::generated_items::{Rarity, item};
 use crate::gui::painter::Painter;
+use crate::items::generated::{Rarity, item};
 use crate::items::potions;
 use crate::items::tips::{self, TipAt};
 use crate::modules::better_tooltips::{self, FoodRows, Opts, Preview};

@@ -4,7 +4,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::{Mesh, Quat, Transform, Vec3};
 
 use crate::entities::TexturePath;
-use crate::entities::feed::DRAGON_DEATH_TICKS;
+use crate::entities::animation::DRAGON_DEATH_TICKS;
 use crate::entities::models::monsters::dragon;
 use crate::entities::registry::Registry;
 use crate::entities::state::{DragonPose, EntityState};

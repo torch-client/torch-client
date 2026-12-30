@@ -94,10 +94,6 @@ pub(crate) struct ScenePost(pub(crate) Option<BindGroup>);
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct GuiPlanSystems;
 
-#[cfg_attr(
-    target_arch = "wasm32",
-    allow(dead_code, reason = "renderer::scene_pass is native only")
-)]
 pub(crate) fn sample_scene_main_texture(app: &mut App) {
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app
@@ -613,6 +609,10 @@ fn plan_gui_passes(
             );
             blit_group.image = Some((id, group));
         }
+    }
+    if bench_image.is_none() && scene.as_ref().is_none_or(|s| s.0.is_none()) {
+        blit_group.image = None;
+        blit_group.main.clear();
     }
     let blur_wanted = bench_image.is_none() && menu_blur.is_some_and(|b| b.0);
     if blur_wanted && let Some(image) = scene_image {

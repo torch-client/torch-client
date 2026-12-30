@@ -628,7 +628,7 @@ impl Fake {
         };
 
         let (min, max) = self.bounds();
-        let moved = crate::play::entity_feed::collide_box(world, min, max, self.vel);
+        let moved = crate::play::entity_collect::collide_box(world, min, max, self.vel);
         for i in 0..3 {
             self.pos[i] += moved[i];
         }
@@ -1011,7 +1011,7 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex) {
         let min = [feet[0] - w, feet[1], feet[2] - w];
         let max = [feet[0] + w, feet[1] + HEIGHT, feet[2] + w];
         let go = [d[0] * NEAR, 0.0, d[2] * NEAR];
-        let moved = crate::play::entity_feed::collide_box(&world.read(), min, max, go);
+        let moved = crate::play::entity_collect::collide_box(&world.read(), min, max, go);
         [feet[0] + moved[0], feet[1], feet[2] + moved[2]]
     };
     for i in gone {
@@ -1231,7 +1231,8 @@ fn closer_spot(
                 continue;
             }
             let (min, max) = ([x - w, y, z - w], [x + w, y + HEIGHT, z + w]);
-            let drop = crate::play::entity_feed::collide_box(world, min, max, [0.0, -1.0, 0.0])[1];
+            let drop =
+                crate::play::entity_collect::collide_box(world, min, max, [0.0, -1.0, 0.0])[1];
             if drop > -1.0 {
                 return Some([x, y + drop, z]);
             }

@@ -185,6 +185,7 @@ pub(crate) fn save_on_session_end() {
     crate::modules::builder::reset();
     crate::modules::farmer::reset();
     crate::modules::villager_roller::reset();
+    crate::modules::auto_breed::reset();
     crate::modules::save();
     #[cfg(feature = "click_gui")]
     crate::gui::clickgui::flush_look();
@@ -672,7 +673,15 @@ pub(super) fn mouse_look(
         let hand = if state.screen.is_open() || !crate::platform::pointer::is_locked() {
             Vec2::ZERO
         } else {
-            hand_turn(motion.delta, &state.options)
+            #[cfg(feature = "click_gui")]
+            let taken = crate::modules::radial_menu::steer(motion.delta);
+            #[cfg(not(feature = "click_gui"))]
+            let taken = false;
+            if taken {
+                Vec2::ZERO
+            } else {
+                hand_turn(motion.delta, &state.options)
+            }
         };
         let hand = hand
             + crate::modules::inventory_move::arrows(
@@ -1029,6 +1038,9 @@ pub(super) fn track_lifecycle(
         match event {
             bevy::window::AppLifecycle::Suspended => {
                 crate::platform::notify::suspended();
+                if let Some(q) = crate::CHUNK_Q.get() {
+                    q.set_paused(true);
+                }
                 crate::client::bot::start_in_background();
                 #[cfg(all(feature = "render_lod", not(target_arch = "wasm32")))]
                 crate::client::lod_disk::flush();
@@ -1039,12 +1051,21 @@ pub(super) fn track_lifecycle(
             }
             bevy::window::AppLifecycle::Running => {
                 crate::platform::notify::resumed();
+                if let Some(q) = crate::CHUNK_Q.get() {
+                    q.set_paused(false);
+                }
                 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
                 crate::audio::devices::set_suspended(false);
             }
             _ => {}
         }
     }
+}
+
+pub(super) fn drop_world_caches(#[cfg(resource_packs)] mut state: ResMut<crate::gui::GuiState>) {
+    super::maps::clear();
+    #[cfg(resource_packs)]
+    state.resourcepacks.forget_server();
 }
 
 pub(super) fn web_pointer_lock(
@@ -1298,6 +1319,23 @@ pub(super) fn poll_module_binds(
             crate::modules::commands::key_toggled(&shared.0, id);
         }
     }
+}
+
+#[cfg(feature = "click_gui")]
+pub(super) fn poll_radial_menu(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    shared: Res<Shared>,
+    state: Res<crate::gui::GuiState>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    let focused = windows
+        .single()
+        .is_ok_and(|w| crate::platform::keyboard::window_active(w.focused));
+    #[cfg(feature = "mobile_ui")]
+    let focused = focused && crate::mobile::mouse::active();
+    let free = focused && !state.screen.is_open() && !crate::gui::keyboard_elsewhere();
+    crate::modules::radial_menu::poll_key(&keys, &buttons, &shared.0, free);
 }
 
 pub(super) fn toggle_third_person(
@@ -1887,6 +1925,8 @@ pub(super) fn toggle_screen(
                     Screen::MouseSettings => Screen::Controls,
                     #[cfg(feature = "gamepad")]
                     Screen::GamepadSettings => Screen::Controls,
+                    #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+                    Screen::GyroSettings => Screen::Controls,
                     #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
                     Screen::ExportAssets => Screen::ManageStorage,
                     Screen::ExportLog => Screen::ManageStorage,

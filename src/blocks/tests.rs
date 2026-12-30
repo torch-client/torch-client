@@ -623,7 +623,7 @@ fn a_blockstate_keeps_a_foreign_namespace() {
 }
 
 #[test]
-fn a_tinted_block_tints_the_foreign_sprites_it_colours() {
+fn a_tinted_block_tints_the_sprites_it_colours() {
     let sprites = |particle: &str, particles: bool| {
         let model = resolve_inline(&format!(
             r##"{{
@@ -636,14 +636,20 @@ fn a_tinted_block_tints_the_foreign_sprites_it_colours() {
               }}}}]
             }}"##
         ));
-        super::tinted_foreign_sprites(&model, particles)
+        super::tinted_sprites(&model, particles)
     };
-    assert_eq!(sprites("mypack:block/side", true), ["mypack:block/top"]);
+    assert_eq!(
+        sprites("mypack:block/side", true),
+        ["mypack:block/top", "stone"]
+    );
     assert_eq!(
         sprites("mypack:block/crumb", true),
-        ["mypack:block/top", "mypack:block/crumb"]
+        ["mypack:block/top", "stone", "mypack:block/crumb"]
     );
-    assert_eq!(sprites("mypack:block/crumb", false), ["mypack:block/top"]);
+    assert_eq!(
+        sprites("mypack:block/crumb", false),
+        ["mypack:block/top", "stone"]
+    );
 }
 
 #[test]

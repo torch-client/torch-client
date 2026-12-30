@@ -18,10 +18,37 @@ pub(crate) fn dir() -> std::path::PathBuf {
     crate::platform::storage::dir().join("replays")
 }
 
-static MEMORY: Mutex<Vec<(String, Arc<[u8]>)>> = Mutex::new(Vec::new());
+struct Held {
+    name: String,
+    bytes: Arc<[u8]>,
+    opened: bool,
+}
 
-fn memory() -> std::sync::MutexGuard<'static, Vec<(String, Arc<[u8]>)>> {
+static MEMORY: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+const MEMORY_LIMIT: usize = 64 << 20;
+
+fn memory() -> std::sync::MutexGuard<'static, Vec<Held>> {
     MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn hold(name: String, bytes: Vec<u8>, opened: bool) {
+    let mut mem = memory();
+    mem.retain(|held| held.name != name);
+    let mut total = bytes.len() + mem.iter().map(|held| held.bytes.len()).sum::<usize>();
+    mem.retain(|held| {
+        let drop = total > MEMORY_LIMIT && held.opened;
+        if drop {
+            total -= held.bytes.len();
+            crate::log_info!("replay", "dropped {} from memory to make room", held.name);
+        }
+        !drop
+    });
+    mem.push(Held {
+        name,
+        bytes: bytes.into(),
+        opened,
+    });
 }
 
 fn kind_of(name: &str) -> Option<(Kind, bool)> {
@@ -47,7 +74,7 @@ pub(crate) fn scan() -> Vec<Entry> {
             out.push(describe(name, kind, part, size, Backing::File(item.path())));
         }
     }
-    for (name, bytes) in memory().iter() {
+    for Held { name, bytes, .. } in memory().iter() {
         let Some((kind, part)) = kind_of(name) else {
             continue;
         };
@@ -83,8 +110,8 @@ fn describe(name: String, kind: Kind, part: bool, size: u64, backing: Backing) -
 }
 
 fn backing(name: &str) -> Option<Backing> {
-    if let Some((_, bytes)) = memory().iter().find(|(n, _)| n == name) {
-        return Some(Backing::Memory(Arc::clone(bytes)));
+    if let Some(held) = memory().iter().find(|held| held.name == name) {
+        return Some(Backing::Memory(Arc::clone(&held.bytes)));
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -104,7 +131,7 @@ pub(crate) fn play(name: &str) -> Result<(), String> {
 
 pub(crate) fn delete(name: &str) -> Result<(), String> {
     let mut mem = memory();
-    if let Some(at) = mem.iter().position(|(n, _)| n == name) {
+    if let Some(at) = mem.iter().position(|held| held.name == name) {
         mem.remove(at);
         return Ok(());
     }
@@ -144,8 +171,8 @@ pub(crate) fn rename(name: &str, new: &str) -> Result<String, String> {
         return Err(format!("{target} already exists"));
     }
     let mut mem = memory();
-    if let Some(entry) = mem.iter_mut().find(|(n, _)| n == name) {
-        entry.0 = target.clone();
+    if let Some(held) = mem.iter_mut().find(|held| held.name == name) {
+        held.name = target.clone();
         return Ok(target);
     }
     drop(mem);
@@ -164,7 +191,7 @@ pub(crate) fn keep(name: &str, bytes: Vec<u8>) {
     if let Err(e) = crate::platform::download::save(name, &bytes, "application/octet-stream") {
         crate::log_warn!("replay", "could not offer {name} for download: {e}");
     }
-    memory().push((name.to_owned(), bytes.into()));
+    hold(name.to_owned(), bytes, false);
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -172,8 +199,6 @@ pub(crate) fn add_opened(name: String, bytes: Vec<u8>) -> Result<(), String> {
     if kind_of(&name).is_none() {
         return Err(format!("{name} is not a .mcpr or .torchreplay file"));
     }
-    let mut mem = memory();
-    mem.retain(|(n, _)| *n != name);
-    mem.push((name, bytes.into()));
+    hold(name, bytes, true);
     Ok(())
 }

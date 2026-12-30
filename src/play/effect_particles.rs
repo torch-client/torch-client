@@ -39,7 +39,7 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
 
     let mut state = STATE.lock().unwrap();
     let State { query, rng } = &mut *state;
-    let query = crate::play::entity_feed::cached_query(bot, query);
+    let query = crate::play::entity_collect::cached_query(bot, query);
     let rng = rng.get_or_insert_with(JavaRandom::time_seeded);
 
     let ecs = bot.ecs.read();

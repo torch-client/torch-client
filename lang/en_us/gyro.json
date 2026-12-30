@@ -1,0 +1,14 @@
+{
+  "gyro.title": "Gyroscope Settings",
+  "gyro.open": "Gyroscope...",
+  "gyro.none": "No Gyroscope",
+  "gyro.name": "Gyroscope",
+  "gyro.sensitivity_x": "Sensitivity X",
+  "gyro.sensitivity_y": "Sensitivity Y",
+  "gyro.invert_x": "Invert X",
+  "gyro.invert_y": "Invert Y",
+  "gyro.dead_zone": "Dead Zone",
+  "gyro.smoothing": "Smoothing",
+  "gyro.degrees_per_second": "%s°/s",
+  "gyro.milliseconds": "%s ms"
+}

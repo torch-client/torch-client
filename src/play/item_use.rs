@@ -108,7 +108,7 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
     let mut state = STATE.lock().unwrap();
     let State { query, uses, tick } = &mut *state;
     *tick = tick.wrapping_add(1);
-    let query = crate::play::entity_feed::cached_query(bot, query);
+    let query = crate::play::entity_collect::cached_query(bot, query);
     let uses = uses.get_or_insert_with(HashMap::new);
 
     let equipment = equipment().lock().unwrap();

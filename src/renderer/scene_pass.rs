@@ -30,9 +30,11 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 
 use crate::renderer::ssaa::{MenuBlur, SceneImage};
 
+const ALWAYS: bool = cfg!(target_arch = "wasm32");
+
 pub fn build(app: &mut App) {
-    let merged = crate::platform::env::flag("MC_MERGED_PASS");
-    let skip_copy = crate::platform::env::flag("MC_SKIP_SCENE_COPY");
+    let merged = ALWAYS || crate::platform::env::flag("MC_MERGED_PASS");
+    let skip_copy = ALWAYS || crate::platform::env::flag("MC_SKIP_SCENE_COPY");
     let state = |on: bool| if on { "on" } else { "off" };
     crate::log_info!(
         "render",
@@ -220,6 +222,17 @@ fn merged_main_pass(
         draw_transparent(&mut pass, world, view_entity, phase);
     }
     span.end(&mut pass);
+    drop(pass);
+
+    #[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+    if camera.viewport.is_some() {
+        ctx.command_encoder()
+            .begin_render_pass(&RenderPassDescriptor {
+                label: Some("reset_viewport_pass_3d"),
+                color_attachments: &[Some(target.get_color_attachment())],
+                ..Default::default()
+            });
+    }
 }
 
 fn depth_store(depth: &ViewDepthTexture) -> StoreOp {

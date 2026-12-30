@@ -1,8 +1,8 @@
 use bevy::math::Vec3;
 
+use crate::renderer::particles::{Emitter, rel, spawn_block_break};
 use crate::session::LevelEventEmit;
 use crate::util::block_centre;
-use crate::util::particles::{Emitter, rel, spawn_block_break};
 use azalea::entity::particle::Particle as P;
 use azalea::entity::particle::{BlockParticle, ItemParticle, PowerParticle, SpellParticle};
 use azalea_inventory::ItemStack;
@@ -244,7 +244,7 @@ fn effects(event: &LevelEventEmit, ctx: &mut Emitter) {
         }
         2019 | 2020 => {
             let Some(state) =
-                crate::util::particles::block_at(ctx.world, cell).filter(|s| !s.is_air())
+                crate::renderer::particles::block_at(ctx.world, cell).filter(|s| !s.is_air())
             else {
                 return;
             };
@@ -397,7 +397,8 @@ fn effects(event: &LevelEventEmit, ctx: &mut Emitter) {
         2013 => {
             let count = data.min(MAX_EVENT_COUNT);
             let smashed = P::DustPillar(BlockParticle {
-                block_state: crate::util::particles::block_at(ctx.world, cell).unwrap_or_default(),
+                block_state: crate::renderer::particles::block_at(ctx.world, cell)
+                    .unwrap_or_default(),
             });
             for _ in 0..count.div_ceil(3) {
                 let x = ctx.rng.next_gaussian() as f32 / 2.0;

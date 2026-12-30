@@ -341,7 +341,7 @@ fn read_target(bot: &Client, e: AzEntity) -> Target {
     let Ok(kind) = bot.entity_component::<EntityKindComponent>(e).map(|k| **k) else {
         return Target::default();
     };
-    let living = crate::play::entity_feed::is_living(kind);
+    let living = crate::play::entity_collect::is_living(kind);
     let id = bot
         .entity_component::<MinecraftEntityId>(e)
         .ok()
@@ -380,7 +380,9 @@ fn read_target(bot: &Client, e: AzEntity) -> Target {
             0.0
         },
         blocking: living
-            && id.is_some_and(|id| crate::play::criticals::shield_raised(id, using, off_hand)),
+            && id.is_some_and(|id| {
+                crate::play::module_hooks::criticals::shield_raised(id, using, off_hand)
+            }),
     }
 }
 

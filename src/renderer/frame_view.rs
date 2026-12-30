@@ -4,7 +4,7 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 
 use crate::blocks::direction::Direction;
-use crate::entities::feed::EntityAnim;
+use crate::entities::animation::EntityAnim;
 use crate::renderer::anim::AnimSample;
 use crate::renderer::environment::BiomeLayer;
 use crate::session::{BreakingBlock, Gamemode, SharedState, TargetedBlock};

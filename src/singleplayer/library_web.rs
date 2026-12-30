@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
 
+use super::backend::LanStatus;
 use super::js;
 use crate::client::mesh_worker::{error_text, page_url, to_buffer};
 use crate::platform::describe_js;
@@ -344,6 +345,18 @@ impl World {
     pub(crate) fn error(&self) -> String {
         self.with(|h| h.seen.borrow().error.clone())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn lan_open(&self, _port: u16) -> Result<u16, i32> {
+        Err(-1)
+    }
+
+    pub(crate) fn lan_close(&self) {}
+
+    pub(crate) fn lan_set(&self, _guest_commands: bool, _force_game_mode: bool) {}
+
+    pub(crate) fn lan_status(&self) -> LanStatus {
+        LanStatus::CLOSED
     }
 }
 

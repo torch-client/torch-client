@@ -843,7 +843,14 @@ pub(crate) fn collect_input(
 
     let shortcut = !elsewhere && input.edit_ctrl && !input.shift && !input.alt;
     input.copy = shortcut && keys.just_pressed(KeyCode::KeyC);
-    input.paste = shortcut && keys.just_pressed(KeyCode::KeyV);
+    #[cfg(target_arch = "wasm32")]
+    {
+        input.paste = crate::platform::clipboard::pasted() && !elsewhere;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        input.paste = shortcut && keys.just_pressed(KeyCode::KeyV);
+    }
     input.cut = shortcut && keys.just_pressed(KeyCode::KeyX);
     input.select_all = shortcut && keys.just_pressed(KeyCode::KeyA);
     input.edit_shortcut = shortcut && keys.just_pressed(KeyCode::KeyE);

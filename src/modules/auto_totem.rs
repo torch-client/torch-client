@@ -77,6 +77,10 @@ pub(super) fn standing() -> bool {
     enabled() && STILL.load(Relaxed)
 }
 
+pub(super) fn moving() -> bool {
+    enabled() && SENT.lock().unwrap().is_some()
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Screen {
     Hand,
@@ -283,7 +287,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
             if s.flag(setting::MAINHAND)
                 && backup_click
                 && let Some(slot) = h.spare
-                && in_danger(bot, health)
+                && in_danger(bot, shared, health)
             {
                 click(bot, h.window, slot, h.selected);
                 BACKUP.store(h.selected as i32, Relaxed);
@@ -303,7 +307,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
     }
 
     let backup = h.held && BACKUP.load(Relaxed) == h.selected as i32;
-    if !backup && s.choice(setting::MODE) == TotemMode::Smart && !in_danger(bot, health) {
+    if !backup && s.choice(setting::MODE) == TotemMode::Smart && !in_danger(bot, shared, health) {
         return;
     }
 
@@ -436,7 +440,7 @@ fn is_totem(stack: &ItemStack) -> bool {
     matches!(stack, ItemStack::Present(d) if d.kind == ItemKind::TotemOfUndying)
 }
 
-fn in_danger(bot: &Client, health: f32) -> bool {
+fn in_danger(bot: &Client, shared: &SharedMutex, health: f32) -> bool {
     let s = store();
     if health <= s.num(setting::HEALTH) {
         return true;
@@ -447,7 +451,69 @@ fn in_danger(bot: &Client, health: f32) -> bool {
     if s.flag(setting::FALL) && fall_damage(bot) >= health {
         return true;
     }
-    s.flag(setting::EXPLOSION) && explosion_damage(bot) >= health
+    if s.flag(setting::EXPLOSION) && explosion_damage(bot) >= health {
+        return true;
+    }
+    s.flag(setting::DIVE) && dive_kills(bot, shared, health)
+}
+
+fn dive_kills(bot: &Client, shared: &SharedMutex, health: f32) -> bool {
+    let Some(dives) = super::threats::dives(bot, shared) else {
+        return false;
+    };
+    let Some(body) = bot
+        .component::<Physics>()
+        .ok()
+        .map(|p| super::auto_web::corners(&p.bounding_box))
+    else {
+        return false;
+    };
+    let shield = offhand_shield(bot, shared);
+    dives
+        .strikes(std::slice::from_ref(&body), usize::MAX)
+        .any(|s| s.damage >= health && !shield.is_some_and(|shield| shield_holds(&s, shield)))
+}
+
+#[derive(Clone, Copy)]
+struct Shield {
+    up: Option<i32>,
+    min: f32,
+}
+
+fn offhand_shield(bot: &Client, shared: &SharedMutex) -> Option<Shield> {
+    use super::registry::auto_shield;
+    use crate::play::interaction::{is_using_item, use_ticks, using_hand};
+
+    let s = store();
+    if !super::auto_shield::enabled()
+        || !s.flag(auto_shield::DIVES)
+        || super::hands_off(&shared.lock().unwrap())
+    {
+        return None;
+    }
+    let selected = bot.selected_hotbar_slot().ok()?;
+    let Some((None, false)) = super::throws::find(bot, selected, ItemKind::Shield) else {
+        return None;
+    };
+    let up = use_ticks(ItemKind::Shield).filter(|_| using_hand() == Some(InteractionHand::Off));
+    if up.is_none() && is_using_item() {
+        return None;
+    }
+    Some(Shield {
+        up,
+        min: s.num(auto_shield::MIN_DAMAGE),
+    })
+}
+
+fn shield_holds(strike: &super::threats::Strike, shield: Shield) -> bool {
+    use super::reader::SHIELD_UP;
+    use super::threats::RAISE;
+
+    !strike.axe
+        && match shield.up {
+            Some(up) => i64::from(up) + strike.first as i64 >= SHIELD_UP,
+            None => strike.first > RAISE && strike.damage >= shield.min,
+        }
 }
 
 fn fall_damage(bot: &Client) -> f32 {
@@ -547,6 +613,41 @@ fn explosion_damage(bot: &Client) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shield_in_time_saves_the_totem() {
+        use super::super::threats::{RAISE, Strike};
+
+        let strike = |first: usize| Strike {
+            id: 1,
+            first,
+            from: [0.0; 3],
+            damage: 30.0,
+            share: 30.0,
+            axe: false,
+        };
+        let down = Shield { up: None, min: 4.0 };
+        assert!(shield_holds(&strike(RAISE + 1), down));
+        assert!(!shield_holds(&strike(RAISE), down));
+        assert!(!shield_holds(
+            &strike(RAISE + 1),
+            Shield { min: 40.0, ..down }
+        ));
+        let up = |ticks: i32| Shield {
+            up: Some(ticks),
+            min: 4.0,
+        };
+        assert!(shield_holds(&strike(RAISE), up(0)));
+        assert!(shield_holds(&strike(1), up(4)));
+        assert!(!shield_holds(&strike(1), up(3)));
+        assert!(!shield_holds(
+            &Strike {
+                axe: true,
+                ..strike(1)
+            },
+            up(20)
+        ));
+    }
 
     #[test]
     fn fall_damage_starts_past_three_blocks() {

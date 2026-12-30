@@ -206,7 +206,7 @@ pub(crate) fn slot_stack_nbt(item: &simdnbt::owned::NbtCompound) -> Option<SlotS
     }
 
     let raw = item.string("id")?.to_str();
-    let id = crate::generated_items::item(strip_namespace(&raw))?.id;
+    let id = crate::items::generated::item(strip_namespace(&raw))?.id;
     let components = item.compound("components");
     let spans = |tag: Option<&NbtTag>| -> Option<Vec<crate::text::Span>> {
         let text = chat_text::from_nbt_tag(tag?)?;

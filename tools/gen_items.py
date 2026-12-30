@@ -5,7 +5,7 @@
     --assets <crate>/reference/minecraft-26.3/assets/minecraft
     --source <crate>/reference/minecraft-26.3/net/minecraft
     --azalea <crate>/vendor/azalea
-    --output <crate>/src/generated_items.rs
+    --output <crate>/src/items/generated.rs
     item id list      <assets>/items/*.json
     display names     <assets>/lang/en_us.json
     is_block          <assets>/blockstates/<id>.json
@@ -640,7 +640,7 @@ def main():
                         help='Path to the net/minecraft Java source root')
     parser.add_argument('--azalea', default=str(CRATE_ROOT / 'vendor' / 'azalea'),
                         help='Path to the vendored azalea checkout')
-    parser.add_argument('--output', default=str(CRATE_ROOT / 'src' / 'generated_items.rs'),
+    parser.add_argument('--output', default=str(CRATE_ROOT / 'src' / 'items' / 'generated.rs'),
                         help='Output Rust file path')
     args = parser.parse_args()
 

@@ -33,11 +33,16 @@ fn on_render_error(
 ) -> RenderErrorPolicy {
     let quit = |main_world: &mut World, why: &str| {
         crate::log_error!("render", "quitting: {why}");
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::diag::panic_report::record_quit(why);
         main_world.write_message(AppExit::error());
         RenderErrorPolicy::StopRendering
     };
     if !matches!(error.ty, ErrorType::Validation) {
-        return quit(main_world, &format!("{:?} render error", error.ty));
+        return quit(
+            main_world,
+            &format!("{:?} render error: {}", error.ty, error.description),
+        );
     }
     if cfg!(feature = "opengl") {
         crate::log_warn_once!(

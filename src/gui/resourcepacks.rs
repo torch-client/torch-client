@@ -169,6 +169,11 @@ impl State {
         }
     }
 
+    pub(crate) fn forget_server(&mut self) {
+        self.server = Vec::new();
+        self.server_generation = None;
+    }
+
     pub fn apply(&mut self) {
         let chosen = self.selected_names();
         if chosen != self.saved {

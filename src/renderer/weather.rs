@@ -10,8 +10,8 @@ use azalea_core::position::ChunkPos;
 use super::AppState;
 use super::environment::{Precipitation, precipitation_at};
 use super::scene_layer::{LayerKind, SceneLayer};
+use crate::renderer::particles::{Emitter, ParticleStatus};
 use crate::util::javarandom::JavaRandom;
-use crate::util::particles::{Emitter, ParticleStatus};
 
 pub const RADIUS: i32 = 10;
 const RAIN_PARTICLES_PER_BLOCK: f32 = 0.225;
@@ -364,7 +364,7 @@ fn scan(camera: IVec3) -> Vec<Column> {
             }
             let at = [x, camera.y.max(terrain), z];
             let (mut block, mut sky) = super::lightmap::levels_in(&light, at);
-            if let Some(state) = crate::util::particles::block_at(&world, at) {
+            if let Some(state) = crate::renderer::particles::block_at(&world, at) {
                 block = block.max(crate::lighting::props::of(state).emission);
             }
             let snow = precipitation == Precipitation::Snow;
@@ -606,7 +606,7 @@ fn fluid_top(world: &azalea_world::World, state: azalea::block::BlockState, cell
     if fluid.is_empty() {
         return 0.0;
     }
-    let above = crate::util::particles::block_at(world, [cell[0], cell[1] + 1, cell[2]])
+    let above = crate::renderer::particles::block_at(world, [cell[0], cell[1] + 1, cell[2]])
         .map(FluidState::from)
         .unwrap_or_default();
     fluid.height_under(&above)

@@ -150,6 +150,8 @@ fn the_tree_completes_commands_modules_settings_and_options() {
     let (t, _) = Table::with_scripts(Vec::new());
     assert!(complete(&t, ".to").contains(&"toggle".to_string()));
     assert!(complete(&t, ".toggle aim").contains(&"aimassist".to_string()));
+    assert!(complete(&t, ".t al").contains(&"all".to_string()));
+    assert_eq!(complete(&t, ".t all "), ["off"]);
     assert_eq!(complete(&t, ".set nametags si"), ["sizing"]);
     let sizing = complete(&t, ".set nametags sizing ");
     assert!(

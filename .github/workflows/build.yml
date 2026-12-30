@@ -198,9 +198,17 @@ jobs:
           cargo install wasm-bindgen-cli --version "$version" --locked
 
       - env:
+          BINARYEN: version_132
+        run: |
+          mkdir "$RUNNER_TEMP/binaryen"
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz" | tar -xz -C "$RUNNER_TEMP/binaryen" --strip-components=1
+          "$RUNNER_TEMP/binaryen/bin/wasm-opt" --version
+          echo "$RUNNER_TEMP/binaryen/bin" >> "$GITHUB_PATH"
+
+      - env:
           NAME: ${{ matrix.preset }}
         run: |
-          tools/build_web.sh --harden --features "$NAME"
+          tools/build_web.sh --harden --opt --features "$NAME"
           python3 tools/pack_single_html.py "web-output/$NAME/site"
 
       - uses: actions/upload-artifact@v4

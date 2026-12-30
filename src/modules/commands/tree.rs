@@ -158,6 +158,8 @@ fn builtin_children(b: &mut B, shape: Shape, table: &Table) -> (bool, Vec<usize>
             for m in &modules {
                 out.extend(b.named(m.name, m.label(), true, &[]));
             }
+            let off = b.lits(["off"], true, &[]);
+            out.push(b.lit("all", false, off));
             (false, out)
         }
         Shape::Set | Shape::Get => {

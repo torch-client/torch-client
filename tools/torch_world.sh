@@ -1,5 +1,5 @@
 TORCH_WORLD_URL="https://github.com/torch-client/torch-world"
-TORCH_WORLD_REV="c755bfaae3d6c5206cc47a72baa44b3cead8b67f"
+TORCH_WORLD_REV="ea595720024bde54e74dc49d245048f8914fffbe"
 
 find_torch_world() {
   local target="$1"

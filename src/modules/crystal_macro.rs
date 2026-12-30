@@ -11,6 +11,7 @@ use azalea_core::hit_result::{BlockHitResult, HitResult};
 use azalea_core::position::{BlockPos, Vec3};
 use azalea_registry::builtin::{BlockKind, EntityKind};
 
+use super::crystal_aura::crystals;
 use super::crystal_aura::{
     BLOCK_REACH, CrystalReplace, ENTITY_REACH, aim_in_reach, click_on, sees_box,
 };
@@ -18,7 +19,6 @@ use super::registry::{Id, crystal_macro as setting};
 use super::sent::{Look, box_distance, sent_view};
 use super::turn::SilentTurn;
 use super::{Edge, Phase, delay_ticks, roll_range, store};
-use crate::play::crystals;
 use crate::play::interaction::{is_using_item, module_use_on};
 use crate::session::{InteractionHand, SharedMutex};
 

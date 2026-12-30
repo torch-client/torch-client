@@ -6,10 +6,12 @@ use azalea_world::World;
 
 type Box3 = ([f64; 3], [f64; 3]);
 
-const SPAN: usize = 4;
+pub(crate) const PLAYER_INTERVAL: usize = 2;
+pub(crate) const MOB_INTERVAL: usize = 3;
+const SPAN: usize = 2 * MOB_INTERVAL;
 const TELEPORT: f64 = 2.0;
-const STILL: f64 = 0.03;
-const GRAVITY: f64 = 0.08;
+pub(crate) const STILL: f64 = 0.03;
+pub(crate) const GRAVITY: f64 = 0.08;
 const DRAG: f64 = 0.98;
 const STEP: f64 = 0.6;
 const SKIN: f64 = 1.0e-3;
@@ -35,14 +37,20 @@ pub(crate) struct Track {
     pub id: i32,
     feet: [[f64; 3]; SPAN + 1],
     len: usize,
+    interval: usize,
 }
 
 impl Track {
     pub fn new(id: i32, feet: [f64; 3]) -> Track {
+        Track::sent_every(PLAYER_INTERVAL, id, feet)
+    }
+
+    pub fn sent_every(interval: usize, id: i32, feet: [f64; 3]) -> Track {
         Track {
             id,
             feet: [feet; SPAN + 1],
             len: 1,
+            interval: interval.clamp(1, MOB_INTERVAL),
         }
     }
 
@@ -52,7 +60,7 @@ impl Track {
 
     pub fn then_within(mut self, feet: [f64; 3], teleport: f64) -> Track {
         if distance(self.feet[0], feet) > teleport {
-            return Track::new(self.id, feet);
+            return Track::sent_every(self.interval, self.id, feet);
         }
         self.feet.rotate_right(1);
         self.feet[0] = feet;
@@ -61,12 +69,25 @@ impl Track {
     }
 
     pub fn speed(&self) -> [f64; 3] {
-        let span = (self.len - 1) & !1;
+        let span = (self.len - 1).min(2 * self.interval) / self.interval * self.interval;
         if span == 0 {
             return [0.0; 3];
         }
         let over = |i: usize, n: usize| (self.feet[0][i] - self.feet[n][i]) / n as f64;
-        [over(0, span), over(1, 2), over(2, span)]
+        [over(0, span), over(1, self.interval), over(2, span)]
+    }
+
+    pub fn measured(&self) -> bool {
+        self.len > self.interval
+    }
+
+    pub fn level(&self) -> bool {
+        let span = 2 * self.interval;
+        self.len > span && self.feet[1..=span].iter().all(|f| f[1] == self.feet[0][1])
+    }
+
+    pub fn interval(&self) -> usize {
+        self.interval
     }
 }
 
@@ -112,7 +133,13 @@ pub(crate) fn forecast(
         .collect()
 }
 
-fn walk(w: &World, body: Box3, speed: [f64; 3], on_ground: bool, ticks: usize) -> Vec<Box3> {
+pub(crate) fn walk(
+    w: &World,
+    body: Box3,
+    speed: [f64; 3],
+    on_ground: bool,
+    ticks: usize,
+) -> Vec<Box3> {
     let mut at = body;
     let mut v = speed;
     let mut grounded = on_ground;
@@ -336,6 +363,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_speed_is_steady_under_three_tick_updates() {
+        let mut track = Track::sent_every(MOB_INTERVAL, 1, [0.0, 64.0, 0.0]);
+        for tick in 1..20 {
+            track = track.then([f64::from(tick / 3 * 3) * 0.2, 64.0, 0.0]);
+            if tick >= 7 {
+                assert!(
+                    (track.speed()[0] - 0.2).abs() < 1e-9,
+                    "tick {tick}: {:?}",
+                    track.speed()
+                );
+            }
+        }
+        assert!(track.level());
     }
 
     #[test]

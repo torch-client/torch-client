@@ -35,7 +35,7 @@ pub(crate) fn tick(bot: &Client, shared: &SharedMutex, world_tick: &WorldTick) {
     };
 
     let mut cache = QUERY.lock().unwrap();
-    let query = crate::play::entity_feed::cached_query(bot, &mut *cache);
+    let query = crate::play::entity_collect::cached_query(bot, &mut *cache);
     let ecs = bot.ecs.read();
     let mut emits = Vec::new();
     for (name, pos, radius, waiting, particle, id) in query.iter(&ecs) {

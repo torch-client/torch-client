@@ -17,10 +17,10 @@ use super::hotbar::{Restore, held_or_first};
 use super::outline::{Outline, block_box};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, auto_anchor as setting};
-use super::sent::{Look, distance, outline_trace, sent_view, view_vector};
-use super::turn::SilentTurn;
+use super::sent::{Look, alignment, distance, outline_trace, sent_view, view_vector};
+use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, Store, delay_ticks, roll_range, store};
-use crate::play::interaction::{is_using_item, module_click_block, module_use_on};
+use crate::play::interaction::{is_using_item, module_use_anchor};
 use crate::play::placement::replaceable;
 use crate::session::{InteractionHand, SharedMutex};
 use crate::util::combat::ANCHOR_POWER;
@@ -28,7 +28,7 @@ use crate::util::combat::ANCHOR_POWER;
 pub(super) const REACH: f64 = 4.5;
 const HALF_DIAGONAL: f64 = 0.87;
 pub(super) const WEIGHS: usize = 24;
-const CHARGE_TICKS: i64 = 20;
+const GONE_TICKS: i64 = 20;
 const OWNER: &str = "auto_anchor";
 const BOX_ARGB: u32 = 0x2D0F_FFD3;
 
@@ -45,7 +45,7 @@ struct Run {
     next_charge: i64,
     next_detonate: i64,
     restore: Option<Restore>,
-    charged: Vec<(BlockPos, i64)>,
+    spent: Option<BlockPos>,
     gone: Vec<(BlockPos, i64)>,
     outline: Outline,
     feedback: super::feedback::Feedback,
@@ -61,7 +61,7 @@ impl Run {
         next_charge: 0,
         next_detonate: 0,
         restore: None,
-        charged: Vec::new(),
+        spent: None,
         gone: Vec::new(),
         outline: Outline::new(OWNER, false),
         feedback: super::feedback::Feedback::NEW,
@@ -72,12 +72,14 @@ impl Run {
         self.cell = None;
     }
 
-    fn face(&mut self, s: &Store, cell: BlockPos, aim: [f64; 3]) {
+    fn face(&mut self, s: &Store, cell: BlockPos, aim: [f64; 3], lands: bool) {
         if self.cell != Some(cell) {
             self.turn = roll_range(s.range(setting::TURN));
             self.cell = Some(cell);
         }
-        self.aim = Some(aim);
+        if !lands || self.aim.is_none() {
+            self.aim = Some(aim);
+        }
     }
 }
 
@@ -92,13 +94,14 @@ pub fn masks_use() -> bool {
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
     let mut run = RUN.lock().unwrap();
     let (aim, rate) = (run.aim, run.turn);
-    run.silent.toward(
+    run.silent.toward_shaped(
         bot,
         Look { yaw, pitch },
         flags,
         aim,
         rate,
         store().flag(setting::MOVE_FIX),
+        Shape::Capped,
     )
 }
 
@@ -232,20 +235,17 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     let shift = bot.component::<LastSentInput>().is_ok_and(|i| i.0.shift);
     let view = sent_view(bot);
 
-    run.charged.retain(|&(_, at)| now - at < CHARGE_TICKS);
     let plan = {
         let Ok(world) = bot.world() else {
             return false;
         };
         let w = world.read();
         run.gone.retain(|&(p, at)| {
-            now - at < CHARGE_TICKS
+            now - at < GONE_TICKS
                 && w.get_block_state(p)
                     .is_some_and(|b| BlockKind::from(b) == BlockKind::RespawnAnchor)
         });
-        let placing = anchors
-            .as_ref()
-            .filter(|_| now >= run.next_place && stock.glowstone.is_some());
+        let placing = anchors.as_ref().filter(|_| stock.glowstone.is_some());
         choose(&w, &scene, &me, &rules, &stock, placing, run, view, shift)
     };
 
@@ -260,11 +260,10 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
     };
     if let Some((cell, done)) = work {
         let worth = hands::worth(scene.bound(&rules, middle(cell)), 0.0, &clicks[done..]);
-        let spent = run.charged.iter().any(|&(p, _)| p == cell);
         hands::claim(
             Owner::Anchor,
             now,
-            if spent {
+            if run.spent == Some(cell) {
                 Hold::Committed
             } else {
                 Hold::Working
@@ -278,8 +277,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
 
     match plan {
         Plan::Idle => {
-            if feedback && now >= run.next_place && (anchors.is_none() || stock.glowstone.is_none())
-            {
+            if feedback && (anchors.is_none() || stock.glowstone.is_none()) {
                 run.feedback
                     .status(shared, now, crate::lang::tr!("modmsg.auto_anchor.missing"));
             }
@@ -291,7 +289,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             aim,
             hit,
         } => {
-            run.face(s, cell, aim);
+            run.face(s, cell, aim, hit.is_some());
             let (slot, next) = if charged {
                 (stock.spare, run.next_detonate)
             } else {
@@ -307,20 +305,19 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
                 Restore::take(&mut run.restore, bot, me.selected, slot, now);
             }
             hands::acted(Owner::Anchor);
+            module_use_anchor(bot, shared, &hit, InteractionHand::Main);
             if charged {
-                module_click_block(bot, shared, &hit);
-                run.charged.retain(|&(p, _)| p != cell);
+                run.spent = None;
                 run.gone.push((cell, now));
             } else {
-                module_use_on(bot, shared, &hit, InteractionHand::Main);
-                run.charged.push((cell, now));
+                run.spent = Some(cell);
                 run.next_detonate = now + delay_ticks(s.range(setting::DETONATE_DELAY));
             }
             true
         }
         Plan::Place { cell, aim, ready } => {
-            run.face(s, cell, aim);
-            let Some(slot) = stock.anchor.filter(|_| ready) else {
+            run.face(s, cell, aim, ready);
+            let Some(slot) = stock.anchor.filter(|_| ready && now >= run.next_place) else {
                 return true;
             };
             if slot != me.selected {
@@ -328,6 +325,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             }
             if place::fire(bot, shared, &Want { cell, state: None }, REACH) == Fired::Placed {
                 hands::acted(Owner::Anchor);
+                run.spent = None;
                 run.next_place = now + delay_ticks(s.range(setting::PLACE_DELAY));
                 run.next_charge = now + delay_ticks(s.range(setting::CHARGE_DELAY));
             }
@@ -358,7 +356,7 @@ fn choose(
             if run.gone.iter().any(|&(p, _)| p == cell) {
                 continue;
             }
-            let charged = has_charge(state) || run.charged.iter().any(|&(p, _)| p == cell);
+            let charged = has_charge(state);
             if (if charged {
                 stock.spare
             } else {
@@ -428,7 +426,12 @@ fn choose(
     }
     match best {
         Some((_, cell, clicks)) => {
-            let at = clicks[0].hit.location;
+            let near = |c: &Click| view.map_or(0.0, |(_, look)| alignment(look, c.look));
+            let click = clicks
+                .iter()
+                .max_by(|a, b| near(a).total_cmp(&near(b)))
+                .unwrap_or(&clicks[0]);
+            let at = click.hit.location;
             Plan::Place {
                 cell,
                 aim: [at.x, at.y, at.z],

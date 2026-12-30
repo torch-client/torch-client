@@ -871,6 +871,7 @@ impl Api {
         torch.raw_set("fs", super::fs::table(&lua, &ctx)?)?;
         torch.raw_set("json", super::json::table(&lua)?)?;
         torch.raw_set("render", super::render::table(&lua, &ctx)?)?;
+        torch.raw_set("anim", super::anim::table(&lua, &ctx)?)?;
         torch.raw_set("nbt", super::nbt::table(&lua, &ctx)?)?;
         torch.raw_set("http", super::web::table(&lua, &ctx)?)?;
         torch.raw_set("net", super::packets::table(&lua, &ctx)?)?;

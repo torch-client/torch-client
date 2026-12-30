@@ -17,11 +17,11 @@ use crate::client::tracking::{
     overworld_clock, passengers, record_velocity, set_on_ground,
 };
 use crate::client::{viewwindow, worldsync};
-use crate::entities::feed::EntityAnim;
+use crate::entities::animation::EntityAnim;
 use crate::lighting::ServerLight;
 use crate::lighting::data_layer::{DataLayer, SIZE as LAYER_SIZE};
 use crate::play::commands;
-use crate::play::entity_feed::{METADATA_INDEX_18, entity_event};
+use crate::play::entity_collect::{METADATA_INDEX_18, entity_event};
 use crate::renderer::HumanoidAnim;
 use crate::renderer::environment;
 use crate::session::{
@@ -57,6 +57,8 @@ pub(crate) fn handle_packet(
     #[cfg(lua_mods)]
     crate::modules::script::packet(packet);
     crate::modules::sound_esp::packet(packet);
+    crate::modules::reader::packet(world, packet);
+    crate::modules::auto_clutch::packet(packet);
     crate::modules::new_chunks::packet(world, packet);
     crate::modules::coord_logger::packet(shared, packet);
     #[cfg(voice_chat)]
@@ -448,7 +450,7 @@ fn block_item_state(stack: &azalea_inventory::ItemStack) -> Option<u32> {
             let _ = block.set_property(name, value);
         }
     }
-    crate::play::entity_feed::block_state_id(block.as_block_state())
+    crate::play::entity_collect::block_state_id(block.as_block_state())
 }
 
 fn enchantment_id(world: &WorldHolder, clue: i16) -> Option<Box<str>> {
@@ -458,7 +460,7 @@ fn enchantment_id(world: &WorldHolder, clue: i16) -> Option<Box<str>> {
     registry_path::<azalea_registry::data::Enchantment>(world, clue as u32)
 }
 
-fn registry_path<R: azalea_registry::DataRegistry>(
+pub(crate) fn registry_path<R: azalea_registry::DataRegistry>(
     world: &WorldHolder,
     id: u32,
 ) -> Option<Box<str>> {
@@ -505,7 +507,7 @@ fn merchant_offers(
             let mut cost_a = stack(&azalea_inventory::ItemStack::Present(
                 o.base_cost_a.clone().into_item_stack(),
             ));
-            let max_stack = crate::generated_items::item(cost_a.item).map_or(64, |d| d.max_stack);
+            let max_stack = crate::items::generated::item(cost_a.item).map_or(64, |d| d.max_stack);
             cost_a.count = charged.clamp(1, max_stack.max(1) as i32) as u8;
             let mut base_cost_a = cost_a.clone();
             base_cost_a.count = base.clamp(1, 255) as u8;
@@ -790,6 +792,9 @@ fn animations(packet: &ClientboundGamePacket) {
         }
         ClientboundGamePacket::EntityEvent(p) if p.event_id == entity_event::ARROW_POOF => {
             crate::play::arrow_particles::poof(p.entity_id.0);
+        }
+        ClientboundGamePacket::EntityEvent(p) if p.event_id == entity_event::IN_LOVE_HEARTS => {
+            crate::modules::auto_breed::hearts(p.entity_id.0);
         }
         ClientboundGamePacket::EntityEvent(p) => {
             if let Some(anim) = entity_anims().lock().unwrap().get_mut(&p.entity_id.0) {

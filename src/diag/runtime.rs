@@ -160,6 +160,18 @@ fn rss_anon_bytes() -> u64 {
     return proc_kb_field("/proc/self/status", "RssAnon:");
 }
 
+#[cfg(target_os = "android")]
+pub(super) fn log_memory() {
+    let mb = |bytes: u64| bytes >> 20;
+    crate::log_info!(
+        "memory",
+        "{} MB resident, {} MB of it heap; {} MB available on the device",
+        mb(rss_bytes()),
+        mb(rss_anon_bytes()),
+        mb(proc_kb_field("/proc/meminfo", "MemAvailable:"))
+    );
+}
+
 fn cpu_ticks() -> u64 {
     #[cfg(target_arch = "wasm32")]
     return 0;

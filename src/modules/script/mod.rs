@@ -10,6 +10,7 @@ use super::{Store, registry, store};
 use crate::session::SharedMutex;
 use crate::text::Span;
 
+mod anim;
 mod api;
 mod author;
 mod blocks;
@@ -372,6 +373,7 @@ fn drop_held() {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
+    crate::renderer::hand_clips::clear();
     render::clear();
     ghost::clear();
     build::clear();

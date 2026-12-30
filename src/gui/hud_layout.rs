@@ -122,11 +122,12 @@ elements! {
     ModPanel18 = "mod_panel_18", Key::of("hud_editor.element.mod_panel"), Extras;
     ModPanel19 = "mod_panel_19", Key::of("hud_editor.element.mod_panel"), Extras;
     ModPanel20 = "mod_panel_20", Key::of("hud_editor.element.mod_panel"), Extras;
+    ModPanel21 = "mod_panel_21", Key::of("hud_editor.element.mod_panel"), Extras;
 }
 
-pub const MOD_PANELS: usize = 21;
+pub const MOD_PANELS: usize = 22;
 const _: () =
-    assert!(ElementId::ModPanel20 as usize + 1 == ElementId::ModPanel0 as usize + MOD_PANELS);
+    assert!(ElementId::ModPanel21 as usize + 1 == ElementId::ModPanel0 as usize + MOD_PANELS);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ModPanel {

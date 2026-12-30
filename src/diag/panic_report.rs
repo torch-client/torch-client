@@ -99,6 +99,15 @@ pub(crate) fn record_adapter(info: bevy::prelude::Res<bevy::render::renderer::Re
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn record_quit(why: &str) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let gpu = adapter().unwrap_or_else(|| String::from("not created yet"));
+        write_crash_log(&format!("the client quit: {why}\ngpu    : {gpu}\n"));
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn write_crash_log(report: &str) {
     use std::io::Write as _;
     let dir = crate::platform::storage::logs_dir();

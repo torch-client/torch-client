@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
-use crate::generated_items::{CREATIVE_TABS, TabRow, item};
 use crate::gui::container::LABEL_COLOR;
 use crate::gui::painter::Painter;
 use crate::gui::render::EditKey;
@@ -10,6 +9,7 @@ use crate::gui::slots::{self, Drag, Layout, MenuModel, Mode, SlotClick, SlotStat
 use crate::gui::tooltip::label;
 use crate::gui::widgets::TextBox;
 use crate::gui::{ScreenCtx, Snapshot};
+use crate::items::generated::{CREATIVE_TABS, TabRow, item};
 use crate::items::potions;
 use crate::session::{GAME_MASTER_LEVEL, InvAction, SlotStack};
 

@@ -26,7 +26,6 @@ compile_error!("`opengl` is an Android build option: use it with --features andr
 mod entities;
 #[cfg(feature = "gamepad")]
 mod gamepad;
-mod generated_items;
 mod gui;
 mod items;
 mod lang;

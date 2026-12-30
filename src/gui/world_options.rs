@@ -1,6 +1,6 @@
 use crate::gui::focus;
 use crate::gui::menu;
-use crate::gui::op_blocks::{cycle, on_off, step};
+use crate::gui::op_blocks::{cycle, step};
 use crate::gui::options::{LAYOUT, draw_scrollbar, draw_title, generic_value, scroll_masked};
 use crate::gui::painter::Painter;
 use crate::gui::tooltip::{label, translate};
@@ -8,6 +8,9 @@ use crate::gui::widgets::{self, Button, FOOTER_GAP, FOOTER_W, WIDGET_HEIGHT, cen
 use crate::gui::{GuiState, Screen, ScreenCtx};
 use crate::session::{GAME_MASTER_LEVEL, SharedMutex};
 use crate::text::{Span, Style};
+
+#[cfg(singleplayer)]
+mod lan;
 
 const WIDGET_W: f32 = 150.0;
 #[cfg(singleplayer)]
@@ -36,7 +39,7 @@ pub struct State {
     gamemaster: bool,
     lock_prompt: bool,
     #[cfg(singleplayer)]
-    port_box: widgets::TextBox,
+    lan: lan::State,
     scroll: f32,
     scroll_drag: Option<f32>,
 }
@@ -48,6 +51,8 @@ struct World {
     gamemaster: bool,
     #[cfg(singleplayer)]
     host: Option<(crate::singleplayer::store::GameMode, bool)>,
+    #[cfg(singleplayer)]
+    lan: crate::singleplayer::backend::LanStatus,
     #[cfg(singleplayer)]
     gamemode: crate::session::Gamemode,
 }
@@ -76,6 +81,8 @@ impl World {
             #[cfg(singleplayer)]
             host: crate::singleplayer::backend::host_settings(),
             #[cfg(singleplayer)]
+            lan: crate::singleplayer::backend::lan_status(),
+            #[cfg(singleplayer)]
             gamemode,
         }
     }
@@ -87,16 +94,17 @@ impl World {
         false
     }
 
+    #[cfg(singleplayer)]
+    fn allow_commands(&self) -> bool {
+        self.host.is_some_and(|(_, allow_commands)| allow_commands)
+    }
+
     fn difficulty_locked(&self) -> bool {
         self.locked || self.hardcore
     }
 }
 
 impl State {
-    #[allow(
-        dead_code,
-        reason = "nothing opens the screen yet; see the module docs"
-    )]
     pub fn open(&mut self, parent: Screen) {
         self.opened = false;
         self.parent = parent;
@@ -113,7 +121,11 @@ impl State {
             wanted_locked: world.difficulty_locked(),
             gamemaster: world.gamemaster,
             #[cfg(singleplayer)]
-            port_box: widgets::TextBox::bordered(32, &translate("lanServer.port", &[])).plain(),
+            lan: if world.is_host() {
+                lan::State::new(world)
+            } else {
+                lan::State::default()
+            },
             ..State::default()
         };
     }
@@ -129,8 +141,11 @@ impl State {
     }
 
     fn has_changes(&self) -> bool {
-        self.wanted_difficulty != self.initial_difficulty
-            || self.wanted_locked != self.initial_locked
+        let changed = self.wanted_difficulty != self.initial_difficulty
+            || self.wanted_locked != self.initial_locked;
+        #[cfg(singleplayer)]
+        let changed = (changed || self.lan.changed()) && self.lan.port_ok();
+        changed
     }
 }
 
@@ -324,18 +339,9 @@ pub fn draw(
     #[cfg(singleplayer)]
     if host {
         y += -ROW_GAP + CELL_PADDING + CONTENT_SPACING + CELL_PADDING;
-        multiplayer_rows(
-            p,
-            &list,
-            &mut tip,
-            gx,
-            y,
-            &world,
-            &mut state.world_options.port_box,
-        );
+        st.lan.draw(p, &list, &mut tip, gx, y, &world);
     }
     p.pop_clip(clip);
-    let st = &mut state.world_options;
     draw_scrollbar(p, st.scroll, left, content_w, ly, lh, content_h);
 
     let footer_x = centered_row_x(ctx.vw, 2.0 * FOOTER_W + FOOTER_GAP);
@@ -401,6 +407,7 @@ fn host_rows(
     game_mode: crate::singleplayer::store::GameMode,
     allow_commands: bool,
 ) {
+    use crate::gui::op_blocks::on_off;
     use crate::session::Gamemode;
     use crate::singleplayer::store::GameMode;
 
@@ -450,70 +457,6 @@ fn host_rows(
     }
 }
 
-#[cfg(singleplayer)]
-fn multiplayer_rows(
-    p: &mut Painter,
-    ctx: &ScreenCtx,
-    tip: &mut Option<String>,
-    gx: f32,
-    mut y: f32,
-    world: &World,
-    port_box: &mut widgets::TextBox,
-) {
-    category_header(p, label!("options.worldOptions.multiplayer.title"), gx, y);
-    y += HEADER_H + ROW_GAP;
-    let right = gx + WIDGET_W + COLUMN_GAP;
-
-    let text = generic_value(label!("menu.multiplayerOptions.lan"), on_off(false));
-    Button {
-        active: false,
-        ..Button::new(gx, y, WIDGET_W, WIDGET_HEIGHT, &text)
-    }
-    .draw(p, ctx);
-    if ctx.hovering(gx, y, WIDGET_W, WIDGET_HEIGHT) {
-        *tip = Some(crate::gui::worlds::unsupported_text());
-    }
-    focus::next(false);
-    port_box.draw(p, right, y, WIDGET_W, WIDGET_HEIGHT);
-    if ctx.hovering(right, y, WIDGET_W, WIDGET_HEIGHT) {
-        *tip = Some(translate("lanServer.port", &[]));
-    }
-    y += WIDGET_HEIGHT + ROW_GAP;
-
-    let text = generic_value(
-        label!("options.worldOptions.guest.command_access"),
-        on_off(false),
-    );
-    Button {
-        active: false,
-        ..Button::new(gx, y, WIDGET_W, WIDGET_HEIGHT, &text)
-    }
-    .draw(p, ctx);
-    if ctx.hovering(gx, y, WIDGET_W, WIDGET_HEIGHT) {
-        *tip = Some(translate(
-            "options.worldOptions.guest.command_access.disabled.scope.tooltip",
-            &[],
-        ));
-    }
-    let text = generic_value(
-        label!("options.worldOptions.guest.force_game_mode"),
-        on_off(true),
-    );
-    Button {
-        active: false,
-        ..Button::new(right, y, WIDGET_W, WIDGET_HEIGHT, &text)
-    }
-    .draw(p, ctx);
-    if ctx.hovering(right, y, WIDGET_W, WIDGET_HEIGHT) {
-        let key = if world.hardcore {
-            "options.worldOptions.guest.force_game_mode.off.hardcore.tooltip"
-        } else {
-            "options.worldOptions.guest.force_game_mode.off.scope.tooltip"
-        };
-        *tip = Some(translate(key, &[]));
-    }
-}
-
 fn lock_prompt(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &SharedMutex) {
     let st = &mut state.world_options;
     let buttons = [translate("gui.yes", &[]), translate("gui.no", &[])];
@@ -544,13 +487,17 @@ fn lock_prompt(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx, shared: &
 }
 
 fn apply_changes(st: &State, shared: &SharedMutex) {
-    let mut s = shared.lock().unwrap();
-    if st.wanted_difficulty != st.initial_difficulty {
-        s.session.difficulty_request = Some(st.wanted_difficulty);
+    {
+        let mut s = shared.lock().unwrap();
+        if st.wanted_difficulty != st.initial_difficulty {
+            s.session.difficulty_request = Some(st.wanted_difficulty);
+        }
+        if st.wanted_locked != st.initial_locked {
+            s.session.lock_difficulty_request = true;
+        }
     }
-    if st.wanted_locked != st.initial_locked {
-        s.session.lock_difficulty_request = true;
-    }
+    #[cfg(singleplayer)]
+    st.lan.apply(shared);
 }
 
 fn cell(gx: f32, y: &mut f32, column: &mut usize) -> (f32, f32) {

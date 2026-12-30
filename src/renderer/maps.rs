@@ -139,6 +139,10 @@ impl MapTextures {
     }
 }
 
+pub(super) fn clear() {
+    entries().lock().unwrap().clear();
+}
+
 pub fn gui_map(id: i32) -> Option<(Arc<Vec<MapDecoration>>, u32)> {
     let entries = entries().lock().unwrap();
     let entry = entries.get(&id)?;

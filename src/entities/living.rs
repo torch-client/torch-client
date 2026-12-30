@@ -7,6 +7,7 @@ pub enum SwingKind {
     #[default]
     Whack,
     Stab,
+    Clip(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,6 +377,7 @@ impl LivingCore {
     pub fn follow_held_swing(&mut self, held: [SwingAnimation; 2], main_arm_left: bool) {
         if self.swing_26_2
             && let Some(swing) = self.swing.as_mut()
+            && !matches!(swing.animation.kind, SwingKind::Clip(_))
         {
             swing.animation = held[usize::from(swing.left_arm != main_arm_left)];
             swing.duration_ticks = swing.animation.duration + self.swing_effect;

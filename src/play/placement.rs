@@ -132,7 +132,9 @@ pub fn predict_placed(
     let (pos, replacing_clicked) = if replaceable_by(clicked_state, block, hit, true)? {
         (hit.block_pos, true)
     } else {
-        if !secondary_use && has_use_interaction(clicked_state) {
+        let passes =
+            || anchor_click(clicked_state, true, Some(item.kind), None) == Some(AnchorClick::Pass);
+        if !secondary_use && has_use_interaction(clicked_state) && !passes() {
             return None;
         }
         (hit.block_pos + hit.direction.normal(), false)
@@ -414,6 +416,39 @@ pub(crate) fn has_use_interaction(state: BlockState) -> bool {
         Some(slot) => *slot.get_or_init(|| block_has_use_interaction(state)),
         None => block_has_use_interaction(state),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AnchorClick {
+    Charge(BlockState),
+    Detonate,
+    Pass,
+}
+
+pub(crate) fn anchor_click(
+    state: BlockState,
+    main_hand: bool,
+    held: Option<ItemKind>,
+    offhand: Option<ItemKind>,
+) -> Option<AnchorClick> {
+    if state.as_block_kind() != BlockKind::RespawnAnchor {
+        return None;
+    }
+    let mut block = Box::<dyn BlockTrait>::from(state);
+    let charges: u8 = block.get_property("charges")?.parse().ok()?;
+    let fuel = Some(ItemKind::Glowstone);
+    if held == fuel && charges < 4 {
+        block
+            .set_property("charges", &(charges + 1).to_string())
+            .ok()?;
+        return Some(AnchorClick::Charge(block.as_block_state()));
+    }
+    let detonates = main_hand && charges > 0 && !(offhand == fuel && charges < 4);
+    Some(if detonates {
+        AnchorClick::Detonate
+    } else {
+        AnchorClick::Pass
+    })
 }
 
 static USE_INTERACTION: LazyLock<Box<[OnceLock<bool>]>> = LazyLock::new(|| {
@@ -1570,6 +1605,63 @@ mod tests {
                 "{block:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_anchor_charges_detonates_and_passes() {
+        let glowstone = Some(ItemKind::Glowstone);
+        let sword = Some(ItemKind::NetheriteSword);
+        let mut state = BlockState::from(BlockKind::RespawnAnchor);
+        assert_eq!(
+            anchor_click(state, true, sword, None),
+            Some(AnchorClick::Pass)
+        );
+        assert!(
+            place(
+                ItemKind::Stone,
+                Direction::Up,
+                1.0,
+                0.0,
+                BlockKind::RespawnAnchor
+            )
+            .is_some()
+        );
+        for _ in 0..4 {
+            let Some(AnchorClick::Charge(next)) = anchor_click(state, true, glowstone, None) else {
+                panic!("{state:?} takes a charge");
+            };
+            assert_ne!(next, state);
+            state = next;
+            assert_eq!(
+                anchor_click(state, true, sword, None),
+                Some(AnchorClick::Detonate)
+            );
+            assert_eq!(
+                anchor_click(state, false, sword, sword),
+                Some(AnchorClick::Pass)
+            );
+        }
+        assert_eq!(
+            anchor_click(state, true, glowstone, None),
+            Some(AnchorClick::Detonate)
+        );
+        let one = match anchor_click(
+            BlockState::from(BlockKind::RespawnAnchor),
+            false,
+            glowstone,
+            glowstone,
+        ) {
+            Some(AnchorClick::Charge(s)) => s,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            anchor_click(one, true, sword, glowstone),
+            Some(AnchorClick::Pass)
+        );
+        assert_eq!(
+            anchor_click(BlockState::from(BlockKind::Stone), true, sword, None),
+            None
+        );
     }
 
     fn place(

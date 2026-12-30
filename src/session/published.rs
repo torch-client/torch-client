@@ -666,8 +666,9 @@ impl MerchantOffers {
         };
         let (mut buy_a, mut buy_b, mut result) = (buy_a.clone(), buy_b.clone(), result.clone());
         let mut inventory: Vec<SlotStack> = slots.get(3..39).map_or_else(Vec::new, <[_]>::to_vec);
-        let max_stack =
-            |s: &SlotStack| crate::generated_items::item(s.item).map_or(64, |d| d.max_stack.max(1));
+        let max_stack = |s: &SlotStack| {
+            crate::items::generated::item(s.item).map_or(64, |d| d.max_stack.max(1))
+        };
         let mut trades = 0;
         for _ in 0..256 {
             if result.is_empty() {

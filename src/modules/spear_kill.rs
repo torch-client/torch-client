@@ -563,6 +563,7 @@ mod tests {
     fn a_target_inside_the_ray_start_is_too_close() {
         let at = |z: f64| Target {
             id: 1,
+            gait: Default::default(),
             bounds: ([-0.3, 0.0, z - 0.3], [0.3, 1.8, z + 0.3]),
         };
         assert!(too_close([0.0, 1.62, 0.0], &at(1.0)));

@@ -360,7 +360,7 @@ fn player_core(pos: [f64; 3], discrete: bool) -> Core {
     Core::around(pos, d.width, d.height, d.eye_height)
 }
 
-fn entity_core(e: &crate::entities::feed::EntityAnim) -> Core {
+fn entity_core(e: &crate::entities::animation::EntityAnim) -> Core {
     Core::around(
         e.position(1.0),
         e.bounding_box_width(),

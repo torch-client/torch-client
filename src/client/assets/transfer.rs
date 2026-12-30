@@ -105,8 +105,8 @@ fn words(parts: u8, sep: &str) -> String {
 }
 
 pub(super) fn current_entries() -> Vec<(String, Vec<u8>)> {
-    if let Some(built) = store::INSTALLED.lock().unwrap().as_deref()
-        && let Ok(entries) = read(built)
+    if let Some(built) = store::INSTALLED.lock().unwrap().as_ref()
+        && let Ok(entries) = read(&built.bytes)
     {
         return entries;
     }

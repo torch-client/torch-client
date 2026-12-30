@@ -30,4 +30,6 @@ pub(crate) const fn is_backed(c: Control) -> bool {
             | Control::Recreate
             | Control::ResetIcon
     ) || (matches!(c, Control::Backup) && !cfg!(target_arch = "wasm32"))
+        || (matches!(c, Control::OpenToLan)
+            && !cfg!(any(target_arch = "wasm32", target_os = "android")))
 }

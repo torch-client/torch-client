@@ -5,6 +5,7 @@ use azalea::Client;
 use azalea::block::{BlockState, BlockTrait};
 use azalea::entity::inventory::Inventory;
 use azalea::entity::{LookDirection, Physics};
+use azalea::interact::BlockStatePredictionHandler;
 use azalea::movement::{LastSentInput, LastSentLookDirection};
 use azalea::physics::collision::BlockWithShape;
 use azalea_core::direction::Direction;
@@ -18,7 +19,7 @@ use azalea_registry::builtin::BlockKind;
 use crate::modules::scaffold::aim::{WorldCells, face_click};
 use crate::modules::sent::{self, Look, look_at};
 use crate::play::interaction;
-use crate::play::placement::{Placed, has_use_interaction, predict_placed};
+use crate::play::placement::{Placed, has_use_interaction, is_unobstructed, predict_placed};
 use crate::session::SharedMutex;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -505,45 +506,104 @@ pub enum Fired {
 }
 
 pub fn fire(bot: &Client, shared: &SharedMutex, want: &Want, reach: f64) -> Fired {
-    let Some((eye, look)) = sent::sent_view(bot) else {
-        return Fired::NotAimed;
+    let s = match solve(bot, want, reach) {
+        Ok(s) => s,
+        Err(why) => return why,
     };
-    let secondary_use = bot.component::<LastSentInput>().is_ok_and(|i| i.0.shift);
-    let Some(held) = held_item(bot) else {
-        return Fired::Declined;
-    };
-    let Ok(world) = bot.world() else {
-        return Fired::NotAimed;
-    };
-    let hit = {
-        let world = world.read();
-        let tracer = WorldCells {
-            world: &world,
-            item: BlockKind::Air,
-        };
-        let Some(hit) = tracer.trace(eye, look, reach) else {
-            return Fired::NotAimed;
-        };
-        let hit = face_click(&hit);
-        match placed_by(&world, &held, &hit, look, secondary_use) {
-            Some(p) if meets(want, p.pos, p.state) => (hit, p),
-            Some(_) => return Fired::NotAimed,
-            None => {
-                let onto = hit.block_pos == want.cell
-                    || hit.block_pos + hit.direction.normal() == want.cell;
-                return if onto {
-                    Fired::Declined
-                } else {
-                    Fired::NotAimed
-                };
-            }
-        }
-    };
-    let (hit, placed) = hit;
-    if send(bot, shared, &hit, look, secondary_use, &placed) {
+    if send(bot, shared, &s.hit, s.look, s.secondary_use, &s.placed) {
         Fired::Placed
     } else {
         Fired::Declined
+    }
+}
+
+pub fn fire_shown(bot: &Client, shared: &SharedMutex, want: &Want, reach: f64) -> Fired {
+    let s = match solve(bot, want, reach) {
+        Ok(s) => s,
+        Err(why) => return why,
+    };
+    let Some(partner) = s.placed.partner else {
+        return if send(bot, shared, &s.hit, s.look, s.secondary_use, &s.placed) {
+            Fired::Placed
+        } else {
+            Fired::Declined
+        };
+    };
+    let own = (s.placed.pos, s.placed.state);
+    let Some(body) = bot.component::<Physics>().ok().map(|p| p.bounding_box) else {
+        return Fired::Declined;
+    };
+    if !is_unobstructed(own.1, own.0, &[body]) {
+        return Fired::Declined;
+    }
+    interaction::module_use_on(bot, shared, &s.hit, crate::session::InteractionHand::Main);
+    show(bot, &[own, partner]);
+    Fired::Placed
+}
+
+fn show(bot: &Client, blocks: &[(BlockPos, BlockState)]) {
+    let (Ok(world), Ok(at)) = (bot.world(), bot.position()) else {
+        return;
+    };
+    for &(pos, state) in blocks {
+        let Some(old) = world.read().get_block_state(pos) else {
+            continue;
+        };
+        {
+            let mut ecs = bot.ecs.write();
+            let Some(mut handler) = ecs.get_mut::<BlockStatePredictionHandler>(bot.entity) else {
+                return;
+            };
+            handler.retain_known_server_state(pos, old, at);
+        }
+        world.read().set_block_state(pos, state);
+    }
+}
+
+struct Solved {
+    hit: BlockHitResult,
+    look: Look,
+    secondary_use: bool,
+    placed: Placed,
+}
+
+fn solve(bot: &Client, want: &Want, reach: f64) -> Result<Solved, Fired> {
+    let Some((eye, look)) = sent::sent_view(bot) else {
+        return Err(Fired::NotAimed);
+    };
+    let secondary_use = bot.component::<LastSentInput>().is_ok_and(|i| i.0.shift);
+    let Some(held) = held_item(bot) else {
+        return Err(Fired::Declined);
+    };
+    let Ok(world) = bot.world() else {
+        return Err(Fired::NotAimed);
+    };
+    let world = world.read();
+    let tracer = WorldCells {
+        world: &world,
+        item: BlockKind::Air,
+    };
+    let Some(hit) = tracer.trace(eye, look, reach) else {
+        return Err(Fired::NotAimed);
+    };
+    let hit = face_click(&hit);
+    match placed_by(&world, &held, &hit, look, secondary_use) {
+        Some(placed) if meets(want, placed.pos, placed.state) => Ok(Solved {
+            hit,
+            look,
+            secondary_use,
+            placed,
+        }),
+        Some(_) => Err(Fired::NotAimed),
+        None => {
+            let onto =
+                hit.block_pos == want.cell || hit.block_pos + hit.direction.normal() == want.cell;
+            Err(if onto {
+                Fired::Declined
+            } else {
+                Fired::NotAimed
+            })
+        }
     }
 }
 

@@ -129,7 +129,7 @@ impl Scene {
                         id: e.id,
                         entity: e.entity,
                         body,
-                        hidden: crate::play::crystals::hidden(e.world, e.entity),
+                        hidden: super::crystals::hidden(e.world, e.entity),
                     });
                 }
                 return;

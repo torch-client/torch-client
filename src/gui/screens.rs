@@ -134,6 +134,7 @@ pub fn draw(
             sidebar: s.session.sidebar.clone(),
             boss_bars: s.session.boss_bars.clone(),
             tab_list: if state.tab_list_held
+                || s.session.gamemode == crate::session::Gamemode::Spectator
                 || (cfg!(feature = "mobile_ui") && state.screen == Screen::Pause)
             {
                 s.session.tab_list.clone()
@@ -423,6 +424,11 @@ pub fn draw(
         );
     }
 
+    #[cfg(feature = "click_gui")]
+    if !in_menu {
+        crate::modules::radial_menu::draw(p, ctx.vw, ctx.vh, state.clickgui.look(), ctx.input.time);
+    }
+
     focus::begin(
         state.screen.tab_navigates(),
         match (ctx.input.tab, ctx.input.shift) {
@@ -528,6 +534,11 @@ pub fn draw(
         Screen::GamepadSettings => {
             backdrop(p, state, &ctx);
             crate::gui::gamepad_menu::draw(p, state, &ctx);
+        }
+        #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+        Screen::GyroSettings => {
+            backdrop(p, state, &ctx);
+            crate::gui::gyro_menu::draw(p, state, &ctx);
         }
         #[cfg(feature = "mobile_ui")]
         Screen::TouchLayout => {
@@ -1016,7 +1027,7 @@ fn local_stack(stack: &SlotStack) -> SlotStack {
     if stack.raw.is_some() {
         return stack.clone();
     }
-    let max_damage = crate::generated_items::item(stack.item)
+    let max_damage = crate::items::generated::item(stack.item)
         .map(|d| d.max_damage)
         .unwrap_or(0);
     SlotStack {

@@ -131,6 +131,9 @@ pub fn update_entity_chunk_positions(
 
                 if let Some(entities) = world.entities_by_chunk.get_mut(&old_chunk) {
                     entities.remove(&entity);
+                    if entities.is_empty() {
+                        world.entities_by_chunk.remove(&old_chunk);
+                    }
                 }
                 world
                     .entities_by_chunk

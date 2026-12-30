@@ -5,7 +5,7 @@ use bevy::color::{LinearRgba, Srgba};
 use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 
-use crate::entities::feed::EntityAnim;
+use crate::entities::animation::EntityAnim;
 use crate::entities::state::{EntityState, Pose};
 use crate::lighting::level::LightMap;
 use crate::renderer::anim::AnimSample;

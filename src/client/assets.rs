@@ -191,13 +191,23 @@ mod store {
     mod web {
         use std::sync::Mutex;
 
-        pub(in crate::client::assets) static INSTALLED: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+        pub(in crate::client::assets) struct Installed {
+            pub(in crate::client::assets) bytes: Vec<u8>,
+            pub(in crate::client::assets) taken: bool,
+            pub(in crate::client::assets) mounted: bool,
+        }
+
+        pub(in crate::client::assets) static INSTALLED: Mutex<Option<Installed>> = Mutex::new(None);
 
         pub(in crate::client::assets) fn save_version(
             _version: &str,
             bytes: &[u8],
         ) -> Result<(), String> {
-            *INSTALLED.lock().unwrap() = Some(bytes.to_vec());
+            *INSTALLED.lock().unwrap() = Some(Installed {
+                bytes: bytes.to_vec(),
+                taken: false,
+                mounted: false,
+            });
             crate::log_info!("assets", "archive built, {} bytes", bytes.len());
             Ok(())
         }
@@ -209,7 +219,11 @@ mod store {
         }
 
         pub(in crate::client::assets) fn load_version(_version: &str) -> Option<Vec<u8>> {
-            INSTALLED.lock().unwrap().clone()
+            INSTALLED
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|installed| installed.bytes.clone())
         }
 
         pub(in crate::client::assets) fn load_index(_id: &str) -> Option<Vec<u8>> {
@@ -248,7 +262,26 @@ pub(crate) fn keep_and_reload() {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn take_installed() -> Option<Vec<u8>> {
-    store::INSTALLED.lock().unwrap().clone()
+    let mut slot = store::INSTALLED.lock().unwrap();
+    let installed = slot.as_mut()?;
+    installed.taken = true;
+    if installed.mounted {
+        return slot.take().map(|installed| installed.bytes);
+    }
+    Some(installed.bytes.clone())
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
+pub(crate) fn installed_mounted(read: impl FnOnce(&[u8])) {
+    let mut slot = store::INSTALLED.lock().unwrap();
+    let Some(installed) = slot.as_mut() else {
+        return;
+    };
+    read(&installed.bytes);
+    installed.mounted = true;
+    if installed.taken {
+        *slot = None;
+    }
 }
 
 pub(crate) fn mount() -> bool {

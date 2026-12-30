@@ -80,11 +80,61 @@ struct Job {
 }
 
 #[derive(Clone, Copy)]
-struct Poured {
+pub(super) struct Poured {
     cell: BlockPos,
     at: i64,
     seen: bool,
     scoop_at: i64,
+}
+
+impl Poured {
+    pub fn new(cell: BlockPos, now: i64) -> Poured {
+        Poured {
+            cell,
+            at: now,
+            seen: false,
+            scoop_at: now,
+        }
+    }
+
+    pub fn age(&self, now: i64) -> i64 {
+        now - self.at
+    }
+
+    pub fn find(&mut self, bot: &Client) -> Option<(bool, Option<Look>)> {
+        let (Ok(eye), Ok(world)) = (bot.eye_position(), bot.world()) else {
+            return None;
+        };
+        let w = world.read();
+        let source = w
+            .get_block_state(self.cell)
+            .map(FluidState::from)
+            .is_some_and(|f| f.kind == FluidKind::Water && f.is_source());
+        self.seen |= source;
+        let aim = if source {
+            bucket::drain_candidates(&w, [eye.x, eye.y, eye.z], REACH, self.cell)
+                .first()
+                .map(|click| click.look)
+        } else {
+            None
+        };
+        Some((source, aim))
+    }
+
+    pub fn expected(&self, now: i64) -> bool {
+        !self.seen && self.age(now) < ARRIVE_TICKS
+    }
+
+    pub fn scoop(&mut self, bot: &Client, shared: &SharedMutex, now: i64) {
+        if now >= self.scoop_at && bucket::fire_drain(bot, self.cell, REACH) == Fired::Placed {
+            crate::play::interaction::swing_hand(
+                bot,
+                shared,
+                crate::session::InteractionHand::Main,
+            );
+            self.scoop_at = now + RETRY_TICKS;
+        }
+    }
 }
 
 pub fn enabled() -> bool {
@@ -302,12 +352,7 @@ fn fill(
         && bucket::fire_pour(bot, &Want { cell, state: None }, REACH) == Fired::Placed
     {
         crate::play::interaction::swing_hand(bot, shared, crate::session::InteractionHand::Main);
-        job.poured = Some(Poured {
-            cell,
-            at: now,
-            seen: false,
-            scoop_at: now,
-        });
+        job.poured = Some(Poured::new(cell, now));
     }
     true
 }
@@ -321,30 +366,15 @@ fn scoop(
     mut poured: Poured,
     now: i64,
 ) -> bool {
-    let (Some(body), Ok(eye), Ok(world)) = (body(bot), bot.eye_position(), bot.world()) else {
+    let (Some(body), Ok(world), Some((source, aim))) = (body(bot), bot.world(), poured.find(bot))
+    else {
         return false;
     };
-    let cell = poured.cell;
-    let (source, webbed, aim) = {
-        let w = world.read();
-        let source = w
-            .get_block_state(cell)
-            .map(FluidState::from)
-            .is_some_and(|f| f.kind == FluidKind::Water && f.is_source());
-        let aim = if source {
-            bucket::drain_candidates(&w, [eye.x, eye.y, eye.z], REACH, cell)
-                .first()
-                .map(|click| click.look)
-        } else {
-            None
-        };
-        (source, !webs(&w, &body).is_empty(), aim)
-    };
-    let waited = now - poured.at;
+    let webbed = !webs(&world.read(), &body).is_empty();
+    let waited = poured.age(now);
     if !source {
-        return !poured.seen && waited < ARRIVE_TICKS;
+        return poured.expected(now);
     }
-    poured.seen = true;
     job.poured = Some(poured);
     let flowed = !webbed || waited >= FLOW_TICKS;
     if !s.flag(setting::RESCOOP) {
@@ -358,9 +388,8 @@ fn scoop(
         return false;
     }
     run.want = aim;
-    if flowed && now >= poured.scoop_at && bucket::fire_drain(bot, cell, REACH) == Fired::Placed {
-        crate::play::interaction::swing_hand(bot, shared, crate::session::InteractionHand::Main);
-        poured.scoop_at = now + RETRY_TICKS;
+    if flowed {
+        poured.scoop(bot, shared, now);
         job.poured = Some(poured);
     }
     true

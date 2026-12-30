@@ -198,7 +198,7 @@ pub(crate) fn swing(off_hand: bool, animation: crate::entities::living::SwingAni
         animation: SwingAnimation {
             kind: match animation.kind {
                 SwingKind::None => SwingAnimationKind::None,
-                SwingKind::Whack => SwingAnimationKind::Whack,
+                SwingKind::Whack | SwingKind::Clip(_) => SwingAnimationKind::Whack,
                 SwingKind::Stab => SwingAnimationKind::Stab,
             },
             duration: animation.duration,

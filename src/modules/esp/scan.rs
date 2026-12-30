@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use azalea::block::BlockState;
 use azalea::physics::collision::BlockWithShape;
@@ -10,7 +9,7 @@ use super::table::{Merged, NONE_ENTRY, row_of, slot_of};
 use crate::modules::auto_mine::shared::is_fluid;
 use crate::modules::list::NO_ROW;
 
-const SWAR_MAX: u32 = 4;
+const SWAR_MAX: usize = 4;
 
 const SECTION: usize = 4096;
 
@@ -48,36 +47,12 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn of(storage: &azalea_world::BitStorage) -> Option<Layout> {
-        static VERIFIED: AtomicU64 = AtomicU64::new(u64::MAX);
-
-        let (size, words) = (storage.size(), storage.data.len());
-        if size == 0 || words == 0 {
-            return None;
-        }
-        for bits in 1..=32u32 {
-            let per_word = 64 / bits as usize;
-            if size.div_ceil(per_word) != words {
-                continue;
-            }
-            let seen = (size as u64) << 40 | (words as u64) << 8 | bits as u64;
-            if VERIFIED.load(Relaxed) == seen {
-                return Some(Layout { bits, per_word });
-            }
-            let mask = (1u64 << bits) - 1;
-            let ok = [0usize, 1, per_word - 1, per_word]
-                .into_iter()
-                .filter(|&i| i < size)
-                .all(|i| {
-                    let (w, j) = (i / per_word, i % per_word);
-                    (storage.data[w] >> (j as u32 * bits)) & mask == storage.get(i)
-                });
-            if ok {
-                VERIFIED.store(seen, Relaxed);
-                return Some(Layout { bits, per_word });
-            }
-        }
-        None
+    fn of(bits_per_entry: u8) -> Option<Layout> {
+        let bits = u32::from(bits_per_entry);
+        (1..=32).contains(&bits).then(|| Layout {
+            bits,
+            per_word: 64 / bits as usize,
+        })
     }
 
     fn ones(&self) -> u64 {
@@ -140,6 +115,7 @@ pub fn scan(
     let range = table.max_range;
     let mut full = false;
     let mut pending: Vec<(usize, u8)> = Vec::new();
+    let mut entries: Vec<u32> = Vec::with_capacity(256);
 
     for (pos, chunk) in chunks {
         let chunk = chunk.read();
@@ -160,25 +136,20 @@ pub fn scan(
             }
             let states = &section.states;
 
-            let mut entries = [NONE_ENTRY; 64];
-            let (mask, wide) = match &states.palette {
+            entries.clear();
+            let global = match &states.palette {
                 Palette::SingleValue(v) => {
-                    entries[0] = table.entry(v.id() as u32);
-                    ((entries[0] != NONE_ENTRY) as u64, false)
+                    entries.push(table.entry(v.id() as u32));
+                    false
                 }
-                Palette::Linear(v) | Palette::Hashmap(v) if v.len() <= 64 => {
-                    let mut m = 0u64;
-                    for (i, st) in v.iter().enumerate() {
-                        entries[i] = table.entry(st.id() as u32);
-                        if entries[i] != NONE_ENTRY {
-                            m |= 1 << i;
-                        }
-                    }
-                    (m, false)
+                Palette::Linear(v) | Palette::Hashmap(v) => {
+                    entries.extend(v.iter().map(|st| table.entry(st.id() as u32)));
+                    false
                 }
-                _ => (u64::MAX, true),
+                Palette::Global => true,
             };
-            if mask == 0 {
+            let drawn = entries.iter().filter(|&&e| e != NONE_ENTRY).count();
+            if !global && drawn == 0 {
                 continue;
             }
 
@@ -206,19 +177,26 @@ pub fn scan(
             };
 
             let storage = &states.storage;
-            let Some(lay) = Layout::of(storage) else {
-                if mask & 1 != 0 {
+            let Some(lay) = Layout::of(states.bits_per_entry) else {
+                if let Some(&e) = entries.first()
+                    && e != NONE_ENTRY
+                {
                     for i in 0..SECTION {
-                        emit(i, entries[0]);
+                        emit(i, e);
                     }
                 }
                 continue;
             };
 
             let entry_mask = (1u64 << lay.bits) - 1;
-            let ones = lay.ones();
 
-            if !wide && mask.count_ones() <= SWAR_MAX {
+            if !global && drawn <= SWAR_MAX && entries.len() <= 64 {
+                let ones = lay.ones();
+                let mask = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &e)| e != NONE_ENTRY)
+                    .fold(0u64, |m, (i, _)| m | 1 << i);
                 for (w, &word) in storage.data.iter().enumerate() {
                     swar_word(word, &lay, ones, mask, w * lay.per_word, &mut |i, v| {
                         emit(i, entries[v as usize])
@@ -236,12 +214,10 @@ pub fn scan(
                             break;
                         }
                         let v = (word >> (j as u32 * lay.bits)) & entry_mask;
-                        let e = if wide {
+                        let e = if global {
                             table.entry(v as u32)
-                        } else if v < 64 && mask >> v & 1 != 0 {
-                            entries[v as usize]
                         } else {
-                            NONE_ENTRY
+                            entries.get(v as usize).copied().unwrap_or(NONE_ENTRY)
                         };
                         if e != NONE_ENTRY {
                             emit(i, e);
@@ -504,6 +480,44 @@ mod tests {
             word |= 1 << (j * 5);
         }
         assert_eq!(swar(word, 5, 1), vec![(0, 0)]);
+    }
+
+    #[test]
+    fn a_chest_is_found_in_every_palette() {
+        use azalea_registry::builtin::BlockKind;
+        let chest = BlockState::from(BlockKind::Chest);
+        let table = Merged::of_groups(1, |st| {
+            (st.as_block_kind() == BlockKind::Chest).then_some(0)
+        });
+        let others: Vec<BlockState> = (1..=BlockState::MAX_STATE)
+            .filter_map(|id| BlockState::try_from(id).ok())
+            .filter(|st| st.as_block_kind() != BlockKind::Chest)
+            .collect();
+        for distinct in [3usize, 100, 200, 400] {
+            let mut chunk = azalea_world::Chunk::default();
+            for (i, &st) in others.iter().take(distinct).enumerate() {
+                let at =
+                    ChunkBlockPos::new((i % 16) as u8, 1 + (i / 256) as i32, (i / 16 % 16) as u8);
+                chunk.set_block_state(&at, st, 0);
+            }
+            chunk.set_block_state(&ChunkBlockPos::new(5, 9, 7), chest, 0);
+            let chunks = [(
+                ChunkPos::new(0, 0),
+                std::sync::Arc::new(parking_lot::RwLock::new(chunk)),
+            )];
+            let mut out = Vec::new();
+            scan(
+                &chunks,
+                &table,
+                0,
+                [8, 8, 8],
+                100,
+                &mut Scratch::default(),
+                &mut out,
+            );
+            let at: Vec<_> = out.iter().map(|f| [f.x, f.y, f.z]).collect();
+            assert_eq!(at, [[5, 9, 7]], "{distinct} other states");
+        }
     }
 
     fn found(x: i32, y: i32, z: i32) -> Found {

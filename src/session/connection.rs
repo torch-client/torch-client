@@ -156,11 +156,13 @@ pub struct SessionState {
     pub pearl_catch: Option<CameraAim>,
     pub auto_potion: Option<CameraAim>,
     pub escape_web: Option<CameraAim>,
+    pub auto_clutch: Option<CameraAim>,
     pub route_look: Option<CameraAim>,
     pub ore_miner_look: Option<CameraAim>,
     pub builder_look: Option<CameraAim>,
     pub farmer_look: Option<CameraAim>,
     pub villager_roller: Option<CameraAim>,
+    pub auto_breed: Option<CameraAim>,
     pub attack_strength: f32,
     pub attack_delay: f32,
     pub item_swap: f32,
@@ -215,7 +217,7 @@ pub struct SessionState {
     pub boss_bars: std::sync::Arc<Vec<crate::client::bossbar::BossBar>>,
     pub esp: std::sync::Arc<crate::modules::esp::EspFrame>,
     pub custom_completions: Vec<String>,
-    pub entities: std::sync::Arc<Vec<crate::entities::feed::EntityAnim>>,
+    pub entities: std::sync::Arc<Vec<crate::entities::animation::EntityAnim>>,
     pub day_clock: WorldClock,
     pub end_clock: crate::renderer::endflash::EndClock,
     pub env: Option<crate::renderer::environment::BiomeLayer>,
@@ -421,7 +423,7 @@ pub struct Spectate {
 #[derive(Clone)]
 pub enum SpectateTarget {
     Player(Box<HumanoidAnim>),
-    Entity(Box<crate::entities::feed::EntityAnim>),
+    Entity(Box<crate::entities::animation::EntityAnim>),
 }
 
 #[derive(Clone, Copy, Debug)]

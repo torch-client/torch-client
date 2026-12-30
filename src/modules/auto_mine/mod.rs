@@ -127,7 +127,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
-            if super::stop_if_incompatible(shared, Id::AutoMine, &super::ATTACK_HOLDERS) {
+            if super::stop_if_incompatible(shared, Id::AutoMine, &super::CAMERA_HOLDERS) {
                 return false;
             }
             *RUN.lock().unwrap() = None;

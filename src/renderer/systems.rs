@@ -42,6 +42,49 @@ use super::{AppState, PendingSection};
 use crate::session::SharedMutex;
 use crate::session::SharedState;
 
+mod camera;
+mod pacing;
+mod profiling;
+mod setup;
+
+pub(crate) use camera::modify_fov_for_death_or_fluid;
+#[cfg(test)]
+use camera::spinning_warp;
+pub use camera::{CameraStart, scene_camera, session_eye_height};
+use camera::{apply_fov, place_camera, refresh_frame_view};
+pub use pacing::FrameGate;
+#[cfg(test)]
+use pacing::frame_gate_decision;
+#[cfg(not(target_arch = "wasm32"))]
+use pacing::sync_vsync;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use pacing::{DESKTOP_FRAME_LATENCY, frame_latency_override};
+#[cfg(target_arch = "wasm32")]
+use pacing::{GatedCameras, gate_cameras, ungate_cameras, web_frame_gate, web_visibility_pacing};
+use pacing::{limit_framerate, unfocused_update_mode};
+pub(crate) use profiling::ProfVisible;
+#[cfg(feature = "budget")]
+pub(crate) use profiling::budget_post_end;
+#[cfg(target_os = "android")]
+use profiling::log_frame_rate;
+#[cfg(feature = "budget")]
+use profiling::{
+    BudgetBoundary, budget_count_render_work, budget_frame_end, budget_frame_start,
+    budget_mark_acquire, budget_mark_graph, budget_mark_prepare, budget_mark_present,
+    budget_mark_submit, budget_mark_upload, budget_mark_views, budget_mark_views_after,
+    budget_post_start, budget_render_begin, budget_render_end, report_render_spans,
+};
+use profiling::{
+    FPS_WINDOW_MS, FpsWindow, MEMORY_SAMPLE_WINDOW, auto_harness, dump_flamegraph, measure_memory,
+    select_debug_page, toggle_prof_overlay, trace_reextracted_meshes,
+};
+#[cfg(all(feature = "budget", not(target_arch = "wasm32")))]
+use profiling::{budget_frame_first, budget_render_handoff};
+#[cfg(feature = "builtin_shaders")]
+use setup::disable_gpu_clustering;
+pub(crate) use setup::{RendererSetup, no_indirect_drawing, skip_redundant_blits};
+use setup::{backends, constrained_limits, instance_flags, setup, withheld_features};
+
 #[derive(Resource)]
 pub struct Shared(pub Arc<SharedMutex>);
 
@@ -423,210 +466,6 @@ pub struct BlockAtlasHandle(pub Handle<Image>);
 #[derive(Resource)]
 struct PendingAtlas(Image);
 
-#[derive(Resource, Default)]
-pub(crate) struct ProfVisible {
-    shown: bool,
-    used_as_modifier: bool,
-    page: crate::gui::hud::DebugPage,
-}
-
-const FPS_WINDOW_MS: f32 = 500.0;
-
-#[derive(Default)]
-struct FpsWindow {
-    ms: f32,
-    frames: u32,
-    shown: f32,
-}
-
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RendererSetup;
-
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut cursor_opts: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    mut pending_atlas: ResMut<PendingAtlas>,
-    start_screen: Res<crate::gui::render::StartScreen>,
-) {
-    let atlas = images.add(std::mem::take(&mut pending_atlas.0));
-    commands.remove_resource::<PendingAtlas>();
-    commands.insert_resource(BlockAtlasHandle(atlas.clone()));
-
-    let lightmap = images.add(super::terrain::new_lightmap_image());
-    commands.insert_resource(super::terrain_pool::TerrainParams {
-        cutoff: if no_cutout() { 0.0 } else { 0.1 },
-        ..default()
-    });
-    commands.insert_resource(super::terrain::LightmapPixels {
-        image: lightmap.clone(),
-        data: Vec::new(),
-    });
-    commands.insert_resource(super::terrain_pool::TerrainTextures {
-        atlas: atlas.clone(),
-        lightmap,
-    });
-
-    let mut cracks = SceneLayer::new(LayerKind::Cracks, None);
-    cracks.textures[0] = Some(atlas.clone());
-    let (entity, mesh) = spawn_overlay(
-        &mut commands,
-        &mut meshes,
-        crumbling_mesh(
-            &[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]],
-            super::atlas::SpriteTile::PLACEHOLDER.uv_rect(super::AtlasGrid { cols: 1, rows: 1 }),
-        ),
-        cracks.clone(),
-        BreakOverlayMarker,
-    );
-    commands.insert_resource(BreakOverlay {
-        pool: vec![(entity, mesh)],
-        layer: cracks,
-        shown: None,
-    });
-
-    let (entity, mesh) = spawn_overlay(
-        &mut commands,
-        &mut meshes,
-        outline_mesh(&[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]),
-        flat_layer(LinearRgba::new(0.0, 0.0, 0.0, 0.4)),
-        BlockOutlineMarker,
-    );
-    commands.insert_resource(BlockOutline {
-        entity,
-        mesh,
-        shown: None,
-    });
-
-    let (entity, mesh) = spawn_overlay(
-        &mut commands,
-        &mut meshes,
-        chunk_border_mesh(-64.0, 320.0, -64.0),
-        flat_layer(LinearRgba::WHITE),
-        ChunkBorderMarker,
-    );
-    commands.insert_resource(ChunkBorderOverlay {
-        entity,
-        mesh,
-        shown: None,
-    });
-
-    #[cfg(feature = "click_gui")]
-    {
-        let (entity, mesh) = spawn_esp(
-            &mut commands,
-            &mut meshes,
-            super::overlays::empty_esp_mesh(),
-            true,
-            super::overlays::EspMarker,
-        );
-        commands.insert_resource(super::overlays::EspOverlay {
-            entity,
-            mesh,
-            shown: None,
-        });
-    }
-    #[cfg(feature = "click_gui")]
-    {
-        let mut spawn = |through: bool| {
-            spawn_esp(
-                &mut commands,
-                &mut meshes,
-                super::overlays::empty_esp_mesh(),
-                through,
-                super::overlays::WorldDrawMarker,
-            )
-        };
-        let tested = spawn(false);
-        let through = spawn(true);
-        let path = (spawn(false), spawn(true));
-        commands.insert_resource(super::overlays::WorldDrawOverlay {
-            tested,
-            through,
-            shown: None,
-        });
-        commands.insert_resource(super::overlays::TrajectoryOverlay {
-            tested: path.0,
-            through: path.1,
-            shown: false,
-        });
-    }
-    #[cfg(feature = "click_gui")]
-    {
-        let boxes = spawn_esp(
-            &mut commands,
-            &mut meshes,
-            super::overlays::empty_esp_mesh(),
-            true,
-            super::overlays::PlayerEspMarker,
-        );
-        let tracers = spawn_esp(
-            &mut commands,
-            &mut meshes,
-            super::overlays::empty_esp_lines(),
-            true,
-            super::overlays::PlayerEspMarker,
-        );
-        commands.insert_resource(super::overlays::PlayerEspOverlay {
-            boxes,
-            tracers,
-            shown: false,
-            empty: false,
-        });
-    }
-    #[cfg(lua_mods)]
-    commands.insert_resource(super::ghosts::Ghosts::default());
-
-    if let Ok(opts) = cursor_opts.single_mut() {
-        let open = start_screen.0.is_open();
-        let (grab, visible) = world_cursor();
-        apply_cursor(
-            opts,
-            if open { CursorGrabMode::None } else { grab },
-            open || visible,
-        );
-    }
-
-    commands.spawn((
-        WorldCamera,
-        super::terrain_pool::TerrainView,
-        Camera3d::default(),
-        #[cfg(feature = "builtin_shaders")]
-        ClusterConfig::None,
-        Camera {
-            clear_color: ClearColorConfig::Custom(SKY_COLOR),
-            ..default()
-        },
-        Msaa::Off,
-        Tonemapping::None,
-        #[cfg(all(
-            any(
-                all(target_arch = "wasm32", not(feature = "webgpu")),
-                target_os = "android"
-            ),
-            not(feature = "builtin_shaders")
-        ))]
-        DebandDither::Disabled,
-        RenderLayers::from_layers(&[0, super::hand::HAND_LAYER]),
-        Projection::Perspective(PerspectiveProjection {
-            fov: VANILLA_FOV_DEGREES.to_radians(),
-            near: WORLD_NEAR,
-            #[cfg(feature = "render_lod")]
-            far: 8192.0,
-            ..default()
-        }),
-        super::fog::WorldFog {
-            color: SKY_COLOR,
-            environmental: (0.0, 0.0),
-            render: (96.0, 160.0),
-            edge: 0.0,
-        },
-        Transform::from_xyz(0.0, 64.0, 0.0),
-        no_indirect_drawing(),
-    ));
-}
-
 fn take_budgeted(
     queue: &mut std::collections::VecDeque<PendingSection>,
     verts: &mut usize,
@@ -752,140 +591,6 @@ fn mesh_on_render_thread(mut scratch: Local<crate::client::worker::Scratch>) {
     #[cfg(feature = "budget")]
     let _t = crate::diag::budget::timed(crate::diag::budget::Slot::Mesh);
     crate::client::worker::drain_on_caller(queue, &mut scratch);
-}
-
-fn place_camera(
-    view: &FrameView,
-    camera: &CameraView,
-    angles: &CameraAngles,
-    origin: &mut super::RenderOrigin,
-    transform: &mut Transform,
-    last_zoom: &mut f32,
-) {
-    if camera.free() {
-        let eye = camera.free_eye();
-        crate::modules::freecam::publish_eye(eye.to_array(), angles.yaw, angles.pitch);
-        origin.follow(eye);
-        transform.translation = origin.to_render(eye);
-        transform.rotation = angles.rotation();
-        return;
-    }
-    let spectated_angles = view.spectate.map(|s| {
-        let (yaw, pitch) = crate::modules::sent::Look {
-            yaw: s.y_rot,
-            pitch: s.x_rot,
-        }
-        .camera();
-        CameraAngles::of(yaw, pitch)
-    });
-    let angles = &spectated_angles.unwrap_or_else(|| angles.drawn());
-    let (feet, sleeping, bed_orientation, camera_distance) = match view.spectate {
-        Some(s) => (s.feet, s.sleeping, s.bed_orientation, s.camera_distance),
-        None => (
-            local_camera_feet(view),
-            view.sleeping,
-            view.bed_orientation,
-            view.camera_distance,
-        ),
-    };
-    let [ix, iy, iz] = feet;
-    let eye_world = DVec3::new(ix, iy + f64::from(view.camera_eye_height), iz);
-    origin.follow(eye_world);
-    let eye = origin.to_render(eye_world);
-    if camera.third_person() {
-        let rotation = if camera.mirrored() {
-            Quat::from_rotation_y((angles.yaw + 180.0).to_radians())
-                * Quat::from_rotation_x((-angles.pitch).to_radians())
-        } else {
-            angles.rotation()
-        };
-        let back = -(rotation * Vec3::NEG_Z);
-        let entity = match view.spectate {
-            Some(s) => azalea::physics::clip::ClipEntity {
-                bottom: s.feet[1],
-                descending: false,
-            },
-            None => azalea::physics::clip::ClipEntity {
-                bottom: view.player_pos[1],
-                descending: view.descending,
-            },
-        };
-        if let Some(zoom) = max_zoom(eye_world, back.as_dvec3(), camera_distance, entity) {
-            *last_zoom = zoom;
-        }
-        let zoom = last_zoom.min(camera_distance);
-        transform.translation = eye + back * zoom;
-        transform.rotation = rotation;
-    } else if sleeping {
-        let mc_yaw = match bed_orientation {
-            Some(dir) => dir.to_y_rot() - 180.0,
-            None => 0.0,
-        };
-        let bevy_yaw = -mc_yaw - 180.0;
-        transform.translation = eye + Vec3::Y * SLEEPING_CAMERA_NUDGE;
-        transform.rotation = Quat::from_rotation_y(bevy_yaw.to_radians());
-    } else {
-        transform.translation = eye;
-        transform.rotation = angles.rotation();
-    }
-}
-
-fn local_camera_feet(view: &FrameView) -> [f64; 3] {
-    if view.cart_camera
-        && let Some(ride) = &view.cart_ride
-        && let Some(at) = ride.view.sample(view.partial)
-    {
-        return std::array::from_fn(|i| at.pos[i] + (view.player_pos[i] - ride.pos[i]));
-    }
-    view.player_lerp
-}
-
-const CAMERA_CLIP_SPREAD: f64 = 0.1;
-
-fn max_zoom(
-    eye: DVec3,
-    back: DVec3,
-    max: f32,
-    entity: azalea::physics::clip::ClipEntity,
-) -> Option<f32> {
-    use azalea::physics::clip::{BlockShapeType, ClipContext, FluidPickType, clip};
-    use azalea_core::position::Vec3 as AzVec3;
-
-    let world = crate::client::tracking::current_world()
-        .lock()
-        .unwrap()
-        .clone()?;
-    let world = world.try_read()?;
-    let az = |p: DVec3| AzVec3 {
-        x: p.x,
-        y: p.y,
-        z: p.z,
-    };
-    let mut zoom = max;
-    for i in 0..8u32 {
-        let corner = |bit: u32| f64::from((i >> bit) & 1) * 2.0 - 1.0;
-        let from = eye + DVec3::new(corner(0), corner(1), corner(2)) * CAMERA_CLIP_SPREAD;
-        let to = from + back * f64::from(zoom);
-        let hit = clip(
-            &world.chunks,
-            ClipContext {
-                from: az(from),
-                to: az(to),
-                block_shape_type: BlockShapeType::Visual,
-                fluid_pick_type: FluidPickType::None,
-                held_item: azalea_registry::builtin::ItemKind::Air,
-                entity: Some(entity),
-            },
-        );
-        if !hit.miss {
-            let at = DVec3::new(hit.location.x, hit.location.y, hit.location.z);
-            let dist = at.distance(eye) as f32;
-            if dist < zoom {
-                zoom = dist;
-            }
-        }
-    }
-    Some(zoom)
 }
 
 fn poll_shared_state(
@@ -1083,17 +788,6 @@ fn poll_shared_state(
     *last_poll_ms = poll_start.elapsed().as_secs_f32() * 1000.0;
 }
 
-fn refresh_frame_view(
-    shared: Res<Shared>,
-    gui: Res<crate::gui::GuiState>,
-    camera: Res<CameraView>,
-    mut view: ResMut<FrameView>,
-) {
-    let mut state = shared.0.lock().unwrap();
-    sync_bot_options(&mut state, &gui, &camera);
-    view.fill(&state, false);
-}
-
 fn env_budget(lock: &'static OnceLock<usize>, name: &str, default: usize) -> usize {
     *lock.get_or_init(|| {
         std::env::var(name)
@@ -1162,84 +856,6 @@ fn spawn_esp<K: Component>(
         SceneLayer::new(LayerKind::Esp { through }, None),
         marker,
     )
-}
-
-pub enum CameraStart {
-    #[allow(dead_code)]
-    Active,
-    Inactive,
-}
-
-pub fn scene_camera(
-    order: isize,
-    clear_color: ClearColorConfig,
-    start: CameraStart,
-    layer: usize,
-) -> impl Bundle {
-    (
-        Camera3d::default(),
-        Msaa::Off,
-        #[cfg(feature = "builtin_shaders")]
-        ClusterConfig::None,
-        Camera {
-            order,
-            clear_color,
-            is_active: matches!(start, CameraStart::Active),
-            ..default()
-        },
-        Tonemapping::None,
-        DebandDither::Disabled,
-        RenderLayers::layer(layer),
-    )
-}
-
-pub(crate) fn skip_redundant_blits(
-    primary_window: Query<Entity, With<PrimaryWindow>>,
-    mut cameras: Query<(&mut Camera, &bevy::camera::RenderTarget)>,
-    mut last: Local<HashMap<bevy::camera::NormalizedRenderTarget, isize>>,
-) {
-    use bevy::camera::CameraOutputMode;
-
-    let primary = primary_window.single().ok();
-    last.clear();
-    for (camera, target) in cameras.iter() {
-        if !camera.is_active {
-            continue;
-        }
-        let Some(target) = target.normalize(primary) else {
-            continue;
-        };
-        let order = camera.order;
-        last.entry(target)
-            .and_modify(|best| *best = (*best).max(order))
-            .or_insert(order);
-    }
-
-    for (mut camera, target) in cameras.iter_mut() {
-        let writes = camera.is_active
-            && target
-                .normalize(primary)
-                .is_some_and(|t| last.get(&t) == Some(&camera.order));
-        let skips = matches!(camera.output_mode, CameraOutputMode::Skip);
-        if writes == skips {
-            camera.output_mode = if writes {
-                CameraOutputMode::default()
-            } else {
-                CameraOutputMode::Skip
-            };
-        }
-    }
-}
-
-fn no_cutout() -> bool {
-    static OFF: OnceLock<bool> = OnceLock::new();
-    *OFF.get_or_init(|| crate::platform::env::flag("MC_NO_CUTOUT"))
-}
-
-const SLEEPING_CAMERA_NUDGE: f32 = 0.3;
-
-pub fn session_eye_height(session: &crate::session::SessionState) -> f32 {
-    session.local_body.eye_height
 }
 
 const NAME_TAG_SCALE: f32 = 0.025;
@@ -1470,7 +1086,7 @@ fn name_tag_attachment(kind: azalea_registry::builtin::EntityKind, height: f32) 
 }
 
 fn collect_nametags(
-    entities: &[crate::entities::feed::EntityAnim],
+    entities: &[crate::entities::animation::EntityAnim],
     crosshair_entity: Option<i32>,
     viewer: crate::session::Gamemode,
     partial: f32,
@@ -1781,99 +1397,6 @@ fn collect_hud_info(
     };
 }
 
-const MEMORY_SAMPLE_WINDOW: Duration = Duration::from_millis(500);
-
-fn measure_memory(
-    terrain: &super::terrain_pool::TerrainStats,
-    rig_nodes: &Query<(), With<crate::entities::EntityRigNode>>,
-    rigs: &crate::entities::EntityRigs,
-    block_entity_rigs: &crate::blockentities::BeRigs,
-    images: &Assets<Image>,
-) -> crate::gui::hud::MemoryUse {
-    let terrain_bytes = terrain.0.used_bytes.load(AtomicOrdering::Relaxed);
-    let sections = terrain.0.live_slots.load(AtomicOrdering::Relaxed);
-
-    let (world_bytes, world_chunks) = measure_world_bytes();
-    let (light_bytes, light_sections) = crate::client::worldsync::light_map().read().bytes();
-
-    let mut texture_bytes = 0u64;
-    let mut textures = 0usize;
-    for (_, image) in images.iter() {
-        let size = image.texture_descriptor.size;
-        let texel = image
-            .texture_descriptor
-            .format
-            .block_copy_size(None)
-            .unwrap_or(0) as u64;
-        texture_bytes +=
-            size.width as u64 * size.height as u64 * size.depth_or_array_layers as u64 * texel;
-        textures += 1;
-    }
-
-    let (light_engine_bytes, light_engine_sections) = crate::lighting::level::engine_bytes();
-    let (baked_bytes, baked_states, baked_models) = crate::blocks::cache_bytes();
-
-    crate::gui::hud::MemoryUse {
-        terrain_bytes,
-        sections,
-        world_bytes,
-        world_chunks,
-        light_bytes,
-        light_sections,
-        light_engine_bytes,
-        light_engine_sections,
-        baked_bytes,
-        baked_states,
-        baked_models,
-        texture_bytes,
-        textures,
-        entities: rigs.len(),
-        entity_nodes: rig_nodes.iter().count() + rigs.displays.len(),
-        block_entities: block_entity_rigs.len(),
-    }
-}
-
-fn measure_world_bytes() -> (u64, usize) {
-    let last = || {
-        (
-            LAST_WORLD_BYTES.load(AtomicOrdering::Relaxed),
-            LAST_WORLD_CHUNKS.load(AtomicOrdering::Relaxed) as usize,
-        )
-    };
-    let Some(world) = crate::client::tracking::current_world()
-        .lock()
-        .unwrap()
-        .clone()
-    else {
-        return (0, 0);
-    };
-    let Some(world) = world.try_read() else {
-        return last();
-    };
-    let mut bytes = 0u64;
-    let mut chunk_count = 0usize;
-    for pos in world.chunks.chunks().iter() {
-        let Some(chunk) = world.chunks.get(pos) else {
-            continue;
-        };
-        let Some(chunk) = chunk.try_read() else {
-            return last();
-        };
-        for section in chunk.sections.iter() {
-            bytes += (section.states.storage.data.len() * 8) as u64;
-            bytes += (section.biomes.storage.data.len() * 8) as u64;
-        }
-        chunk_count += 1;
-    }
-
-    LAST_WORLD_BYTES.store(bytes, AtomicOrdering::Relaxed);
-    LAST_WORLD_CHUNKS.store(chunk_count as u64, AtomicOrdering::Relaxed);
-    (bytes, chunk_count)
-}
-
-static LAST_WORLD_BYTES: AtomicU64 = AtomicU64::new(0);
-static LAST_WORLD_CHUNKS: AtomicU64 = AtomicU64::new(0);
-
 #[cfg(target_os = "android")]
 fn track_native_window_size(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
     let Some(native) = bevy::android::ANDROID_APP
@@ -1892,135 +1415,6 @@ fn track_native_window_size(mut windows: Query<&mut Window, With<PrimaryWindow>>
     if window.physical_width() != w || window.physical_height() != h {
         window.resolution.set_physical_resolution(w, h);
     }
-}
-
-#[cfg(target_os = "android")]
-fn log_frame_rate(
-    time: Res<Time>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    index: Res<ChunkIndex>,
-    terrain_stats: Res<super::terrain_pool::TerrainStats>,
-    gui: Res<crate::gui::GuiState>,
-    view: Res<FrameView>,
-    tracker: Res<super::framerate::FramerateLimitTracker>,
-    device: Res<bevy::render::renderer::RenderDevice>,
-    #[cfg(feature = "shader_support")] adapter: Res<bevy::render::renderer::RenderAdapter>,
-    mut frames: Local<u32>,
-    mut since: Local<f32>,
-    mut limits_logged: Local<bool>,
-) {
-    if !crate::diag::debug_on("render") {
-        return;
-    }
-    const REPORT_EVERY: f32 = 5.0;
-    *frames += 1;
-    *since += time.delta_secs();
-    if *since < REPORT_EVERY {
-        return;
-    }
-    if !*limits_logged {
-        *limits_logged = true;
-        let limits = device.limits();
-        crate::log_info!(
-            "render",
-            "gpu limits: texture 2d {}, texture layers {}, uniform binding {}, storage binding \
-             {}, buffer {}, vertex buffers {}, vertex attributes {}",
-            limits.max_texture_dimension_2d,
-            limits.max_texture_array_layers,
-            limits.max_uniform_buffer_binding_size,
-            limits.max_storage_buffer_binding_size,
-            limits.max_buffer_size,
-            limits.max_vertex_buffers,
-            limits.max_vertex_attributes,
-        );
-        use bevy::render::settings::WgpuFeatures;
-        let features = device.features();
-        let has = |feature: WgpuFeatures| features.contains(feature);
-        #[cfg(feature = "shader_support")]
-        let driver = {
-            let vulkan = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }.map(|hal| {
-                let raw = hal.shared_instance().raw_instance();
-                let supported =
-                    unsafe { raw.get_physical_device_features(hal.raw_physical_device()) };
-                let limits = hal.physical_device_capabilities().properties().limits;
-                (
-                    supported.multi_draw_indirect != 0,
-                    limits.max_draw_indirect_count,
-                )
-            });
-            match vulkan {
-                Some((multi_draw, max_count)) => format!(
-                    ", vulkan multiDrawIndirect {multi_draw}, maxDrawIndirectCount {max_count}"
-                ),
-                None => ", vulkan n/a".to_string(),
-            }
-        };
-        #[cfg(not(feature = "shader_support"))]
-        let driver = "";
-        crate::log_info!(
-            "render",
-            "gpu features: multi_draw_indirect_count {}, indirect_first_instance {}, shader_f16 {}, \
-             timestamp_query {}, timestamp_query_inside_passes {}, texture_compression_astc {}{}",
-            has(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT),
-            has(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
-            has(WgpuFeatures::SHADER_F16),
-            has(WgpuFeatures::TIMESTAMP_QUERY),
-            has(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_PASSES),
-            has(WgpuFeatures::TEXTURE_COMPRESSION_ASTC),
-            driver,
-        );
-    }
-    let focused = windows.single().map(|w| w.focused).unwrap_or(false);
-    let drawn = terrain_stats.0.drawn.load(AtomicOrdering::Relaxed);
-    let live = terrain_stats.0.live_slots.load(AtomicOrdering::Relaxed);
-    let draws = terrain_stats.0.draws.load(AtomicOrdering::Relaxed);
-    crate::log_info!(
-        "render",
-        "{:.1} fps ({:.1} ms a frame) over {:.0}s, focused {focused}, {} sections indexed, \
-         {drawn}/{live} slots drawn in {draws} draws",
-        *frames as f32 / *since,
-        *since * 1000.0 / *frames as f32,
-        *since,
-        index.len(),
-    );
-    let c = crate::diag::counts();
-    let cap = tracker.limit(&gui, view.in_world);
-    crate::log_info!(
-        "render",
-        "render distance {} chunks, supersampling {}, frame cap {}",
-        gui.options.render_distance,
-        if gui.options.antialiasing {
-            "on"
-        } else {
-            "off"
-        },
-        if cap >= crate::gui::MAX_FPS_UNLIMITED {
-            "unlimited".to_string()
-        } else {
-            format!("{cap} fps")
-        },
-    );
-    crate::log_info!(
-        "render",
-        "pipeline: {} packets, {} columns received ({} with undecodable sections, {} swept), \
-         {} lit ({} light jobs dropped), {} mesh jobs, {} sections meshed ({} panicked, {} \
-         columns queued again, {} left unbuilt, {} meshed before a neighbour), {} uploaded",
-        c[crate::diag::Stat::ChunkPacketsSeen],
-        c[crate::diag::Stat::ChunksReceived],
-        c[crate::diag::Stat::ChunkDecodeFailed],
-        c[crate::diag::Stat::ChunksSwept],
-        c[crate::diag::Stat::ColumnsLit],
-        c[crate::diag::Stat::LightJobsDropped],
-        c[crate::diag::Stat::MeshJobs],
-        c[crate::diag::Stat::SectionsMeshed],
-        c[crate::diag::Stat::MeshPanics],
-        c[crate::diag::Stat::MeshRequeued],
-        c[crate::diag::Stat::MeshGaveUp],
-        c[crate::diag::Stat::MeshedWithoutNeighbours],
-        c[crate::diag::Stat::SectionsUploaded],
-    );
-    *frames = 0;
-    *since = 0.0;
 }
 
 fn log_window_geometry(
@@ -2221,314 +1615,6 @@ pub(super) fn enter_screen(
     }
 }
 
-fn limit_framerate(
-    gui: Res<crate::gui::GuiState>,
-    view: Res<FrameView>,
-    tracker: Res<super::framerate::FramerateLimitTracker>,
-    mut next_frame: Local<Option<Instant>>,
-) {
-    if cfg!(target_arch = "wasm32") {
-        return;
-    }
-    let target = tracker.limit(&gui, view.in_world);
-    let now = Instant::now();
-    if target >= crate::gui::MAX_FPS_UNLIMITED {
-        *next_frame = None;
-        return;
-    }
-    let period = Duration::from_secs_f64(1.0 / target as f64);
-    match next_frame.map(|deadline| deadline.min(now + period)) {
-        Some(deadline) if deadline > now => {
-            std::thread::sleep(deadline - now);
-            *next_frame = Some(deadline + period);
-        }
-        Some(deadline) => {
-            *next_frame = Some((deadline + period).max(now));
-        }
-        None => *next_frame = Some(now + period),
-    }
-}
-
-#[derive(Resource)]
-pub struct FrameGate {
-    pub render: bool,
-}
-
-impl Default for FrameGate {
-    fn default() -> Self {
-        FrameGate { render: true }
-    }
-}
-
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn frame_gate_decision(
-    now: Instant,
-    deadline: Option<Instant>,
-    period: Duration,
-) -> (bool, Option<Instant>) {
-    let tolerance = period / 4;
-    match deadline {
-        Some(deadline) if now + tolerance < deadline => (false, Some(deadline)),
-        Some(deadline) => (true, Some((deadline + period).max(now))),
-        None => (true, Some(now + period)),
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn web_frame_gate(
-    gui: Res<crate::gui::GuiState>,
-    mut gate: ResMut<FrameGate>,
-    mut next_frame: Local<Option<Instant>>,
-) {
-    let target = gui.options.max_fps;
-    if target >= crate::gui::MAX_FPS_UNLIMITED || gui.benchmark_running() {
-        *next_frame = None;
-        gate.render = true;
-        return;
-    }
-    let period = Duration::from_secs_f64(1.0 / target as f64);
-    let (render, next) = frame_gate_decision(Instant::now(), *next_frame, period);
-    *next_frame = next;
-    gate.render = render;
-}
-
-fn unfocused_update_mode() -> bevy::winit::UpdateMode {
-    bevy::winit::UpdateMode::reactive_low_power(std::time::Duration::from_secs_f64(1. / 30.))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn web_visibility_pacing(
-    mut settings: ResMut<bevy::winit::WinitSettings>,
-    mut overridden: Local<bool>,
-) {
-    let held = web_sys::window()
-        .and_then(|w| w.document())
-        .is_some_and(|d| !d.hidden());
-    if held == *overridden {
-        return;
-    }
-    *overridden = held;
-    settings.unfocused_mode = if held {
-        settings.focused_mode
-    } else {
-        unfocused_update_mode()
-    };
-}
-
-#[cfg(target_arch = "wasm32")]
-#[derive(Resource, Default)]
-struct GatedCameras(Vec<Entity>);
-
-#[cfg(target_arch = "wasm32")]
-fn ungate_cameras(mut gated: ResMut<GatedCameras>, mut cameras: Query<&mut Camera>) {
-    for entity in gated.0.drain(..) {
-        if let Ok(mut camera) = cameras.get_mut(entity)
-            && !camera.is_active
-        {
-            camera.is_active = true;
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn gate_cameras(
-    gate: Res<FrameGate>,
-    mut gated: ResMut<GatedCameras>,
-    mut cameras: Query<(Entity, &mut Camera)>,
-) {
-    if gate.render {
-        return;
-    }
-    for (entity, mut camera) in &mut cameras {
-        if camera.is_active {
-            camera.is_active = false;
-            gated.0.push(entity);
-        }
-    }
-}
-
-#[cfg(all(feature = "budget", not(target_arch = "wasm32")))]
-fn budget_frame_first() {
-    crate::diag::budget::frame_first();
-}
-
-#[cfg(feature = "budget")]
-fn budget_frame_start(
-    gui: Res<crate::gui::GuiState>,
-    view: Res<FrameView>,
-    tracker: Res<super::framerate::FramerateLimitTracker>,
-) {
-    crate::diag::budget::frame_start();
-    let cap = tracker.limit(&gui, view.in_world);
-    let period = if cap == 0 || cap >= crate::gui::MAX_FPS_UNLIMITED {
-        0
-    } else {
-        1_000_000 / u64::from(cap)
-    };
-    crate::diag::budget::set_frame_period(period);
-}
-
-#[cfg(feature = "budget")]
-#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum BudgetBoundary {
-    PreUpdate,
-    Fixed,
-    Update,
-    PostUpdate,
-    Last,
-}
-
-#[cfg(feature = "budget")]
-fn budget_frame_end(gate: Res<FrameGate>) {
-    crate::diag::budget::frame_end(gate.render);
-}
-
-#[cfg(all(feature = "budget", not(target_arch = "wasm32")))]
-fn budget_render_handoff() {
-    crate::diag::budget::render_handoff();
-}
-
-#[cfg(feature = "budget")]
-fn report_render_spans(
-    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
-    mut last: Local<Option<Instant>>,
-) {
-    let now = Instant::now();
-    if last.is_some_and(|at| now.duration_since(at) < Duration::from_secs(1)) {
-        return;
-    }
-    *last = Some(now);
-
-    for (suffix, label) in [("/elapsed_cpu", "cpu"), ("/elapsed_gpu", "gpu")] {
-        let mut spans: Vec<(String, f64)> = diagnostics
-            .iter()
-            .filter_map(|diagnostic| {
-                let path = diagnostic.path().as_str();
-                let node = path.strip_prefix("render/")?.strip_suffix(suffix)?;
-                Some((node.to_owned(), diagnostic.smoothed()?))
-            })
-            .collect();
-        if spans.is_empty() {
-            continue;
-        }
-        let total: f64 = spans.iter().map(|(_, ms)| ms).sum();
-        spans.sort_by(|a, b| b.1.total_cmp(&a.1));
-        spans.truncate(8);
-        let line = spans
-            .iter()
-            .map(|(node, ms)| format!("{node} {ms:.3}"))
-            .collect::<Vec<_>>()
-            .join("  ");
-        crate::log_info!("render", "graph {label} total {total:.2} ms | {line}");
-    }
-}
-
-#[cfg(feature = "budget")]
-fn budget_post_start() {
-    crate::diag::budget::post_start();
-}
-
-#[cfg(feature = "budget")]
-pub(crate) fn budget_post_end() {
-    crate::diag::budget::post_end();
-}
-
-#[cfg(feature = "budget")]
-fn budget_render_begin() {
-    crate::diag::budget::render_begin();
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_upload() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Upload);
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_views() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Views);
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_views_after() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Views);
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_acquire() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Acquire);
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_prepare() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Prepare);
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_graph() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Graph);
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_submit() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Submit);
-}
-
-#[cfg(feature = "budget")]
-fn budget_mark_present() {
-    crate::diag::budget::render_mark(crate::diag::budget::Phase::Present);
-}
-
-#[cfg(feature = "budget")]
-fn budget_render_end() {
-    crate::diag::budget::render_end();
-}
-
-#[cfg(feature = "budget")]
-fn budget_count_render_work(
-    opaque: Res<
-        bevy::render::render_phase::ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::Opaque3d>,
-    >,
-    alpha_mask: Res<
-        bevy::render::render_phase::ViewBinnedRenderPhases<
-            bevy::core_pipeline::core_3d::AlphaMask3d,
-        >,
-    >,
-    transparent: Res<
-        bevy::render::render_phase::ViewSortedRenderPhases<
-            bevy::core_pipeline::core_3d::Transparent3d,
-        >,
-    >,
-) {
-    fn binned<I: bevy::render::render_phase::BinnedPhaseItem>(
-        phases: &bevy::render::render_phase::ViewBinnedRenderPhases<I>,
-    ) -> usize {
-        phases
-            .values()
-            .map(|phase| {
-                phase.batchable_meshes.len()
-                    + phase
-                        .unbatchable_meshes
-                        .values()
-                        .map(|bin| bin.entities.len())
-                        .sum::<usize>()
-                    + phase
-                        .non_mesh_items
-                        .values()
-                        .map(|bin| bin.entities.len())
-                        .sum::<usize>()
-            })
-            .sum()
-    }
-
-    let items = binned(&opaque)
-        + binned(&alpha_mask)
-        + transparent
-            .values()
-            .map(|phase| phase.items.len())
-            .sum::<usize>();
-    crate::diag::budget::note_render_work(opaque.len(), items);
-}
-
 fn note_frame() {
     crate::diag::note_frame();
 }
@@ -2545,149 +1631,6 @@ fn sync_app_state(
     };
     if *current.get() != wanted {
         next.set(wanted);
-    }
-}
-
-#[derive(Default)]
-struct ZoomEase(f32);
-
-fn apply_fov(
-    #[cfg(not(feature = "click_gui"))] keys: Res<ButtonInput<KeyCode>>,
-    #[cfg(not(feature = "click_gui"))] buttons: Res<ButtonInput<MouseButton>>,
-    state: Res<crate::gui::GuiState>,
-    view: Res<FrameView>,
-    time: Res<Time>,
-    mut ease: Local<ZoomEase>,
-    mut camera: Query<&mut Projection, With<WorldCamera>>,
-) {
-    let Ok(mut projection) = camera.single_mut() else {
-        return;
-    };
-    if let Projection::Perspective(perspective) = &*projection {
-        let modifier = view.fov_modifier;
-
-        let zoom = crate::modules::zoom::settings();
-        #[cfg(feature = "click_gui")]
-        let held = false;
-        #[cfg(not(feature = "click_gui"))]
-        let held = !state.screen.is_open()
-            && state
-                .keybinds
-                .down(crate::gui::keybinds::Action::Zoom, &keys, &buttons);
-        let (target_fov, target) = (zoom.fov, if zoom.on || held { 1.0 } else { 0.0 });
-        let step = time.delta_secs() / zoom.duration;
-        ease.0 = if ease.0 < target {
-            (ease.0 + step).min(target)
-        } else {
-            (ease.0 - step).max(target)
-        };
-
-        let base_fov = state.options.fov as f32 + (target_fov - state.options.fov as f32) * ease.0;
-        crate::modules::zoom::set_fov_ratio(base_fov / (state.options.fov as f32).max(1.0));
-        let fov = modify_fov_for_death_or_fluid(
-            base_fov * modifier,
-            &view,
-            state.options.fov_effects as f32 / 100.0,
-        )
-        .to_radians();
-        let warp = if super::terrain::pack_drawing() {
-            Mat4::IDENTITY
-        } else {
-            spinning_warp(
-                view.portal.max(view.nausea),
-                view.spin_degrees,
-                state.options.screen_effects,
-            )
-        };
-        if (perspective.fov != fov || perspective.view_warp != warp)
-            && let Projection::Perspective(perspective) = &mut *projection
-        {
-            perspective.fov = fov;
-            perspective.view_warp = warp;
-        }
-    }
-}
-
-fn spinning_warp(strength: f32, degrees: f32, screen_effects: u32) -> Mat4 {
-    let scale = crate::gui::screen_effects::screen_effect_scale(screen_effects);
-    let intensity = strength * scale * scale;
-    if intensity <= 0.0 {
-        return Mat4::IDENTITY;
-    }
-    let skew = 5.0 / (intensity * intensity + 5.0) - intensity * 0.04;
-    let skew = skew * skew;
-    let axis = Vec3::new(
-        0.0,
-        std::f32::consts::FRAC_1_SQRT_2,
-        std::f32::consts::FRAC_1_SQRT_2,
-    );
-    let angle = degrees.to_radians();
-    Mat4::from_axis_angle(axis, angle)
-        * Mat4::from_scale(Vec3::new(1.0 / skew, 1.0, 1.0))
-        * Mat4::from_axis_angle(axis, -angle)
-}
-
-pub(crate) fn modify_fov_for_death_or_fluid(
-    mut fov: f32,
-    view: &FrameView,
-    effect_scale: f32,
-) -> f32 {
-    if view.local.death_time > 0.0 {
-        let scale = view.local.death_time.min(20.0);
-        fov /= (1.0 - 500.0 / (scale + 500.0)) * 2.0 + 1.0;
-    }
-    let camera = view.camera_world;
-    if crate::util::block_model::eye_fluid_at(camera.x, camera.y, camera.z).is_some() {
-        fov *= 1.0 + (0.857_142_87 - 1.0) * effect_scale;
-    }
-    fov
-}
-
-fn trace_reextracted_meshes(
-    mut events: MessageReader<AssetEvent<Mesh>>,
-    meshes: Res<Assets<Mesh>>,
-    holders: Query<(
-        Entity,
-        AnyOf<(&Mesh3d, &crate::renderer::entity_material::EntityMesh)>,
-        Option<&Name>,
-    )>,
-    mut reported: Local<HashSet<AssetId<Mesh>>>,
-) {
-    for event in events.read() {
-        let (AssetEvent::Added { id } | AssetEvent::Modified { id }) = event else {
-            continue;
-        };
-        let Some(mesh) = meshes.get(*id) else {
-            continue;
-        };
-        if mesh.asset_usage != RenderAssetUsages::RENDER_WORLD {
-            continue;
-        }
-        if mesh.try_attribute_option(Mesh::ATTRIBUTE_POSITION).is_ok() {
-            continue;
-        }
-        if !reported.insert(*id) {
-            continue;
-        }
-        let held_by = holders
-            .iter()
-            .find(|(_, (bevys, ours), _)| {
-                bevys
-                    .map(|mesh| mesh.0.id())
-                    .or(ours.map(|mesh| mesh.0.id()))
-                    == Some(*id)
-            })
-            .map(|(entity, _, name)| {
-                format!("{entity:?} ({})", name.map_or("unnamed", |n| n.as_str()))
-            })
-            .unwrap_or_else(|| "no entity".to_string());
-        crate::log_warn!(
-            "render",
-            "mesh {:?} on {held_by} ({:?}) is being asked to extract twice; its data \
-             was already taken, so it will not be uploaded and has stopped drawing.",
-            id,
-            mesh.primitive_topology()
-        );
     }
 }
 
@@ -2856,335 +1799,6 @@ fn sync_chunk_fade(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn sync_vsync(
-    state: Res<crate::gui::GuiState>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut last: Local<Option<bool>>,
-) {
-    let wanted = state.options.vsync && !state.benchmark_running();
-    if *last == Some(wanted) {
-        return;
-    }
-    *last = Some(wanted);
-    if let Ok(mut window) = windows.single_mut() {
-        window.present_mode = present_override().unwrap_or(if wanted {
-            bevy::window::PresentMode::AutoVsync
-        } else {
-            bevy::window::PresentMode::AutoNoVsync
-        });
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn present_override() -> Option<bevy::window::PresentMode> {
-    use bevy::window::PresentMode;
-    let mode = match std::env::var("MC_PRESENT").ok()?.as_str() {
-        "immediate" => PresentMode::Immediate,
-        "mailbox" => PresentMode::Mailbox,
-        "fifo" => PresentMode::Fifo,
-        "fifo_relaxed" => PresentMode::FifoRelaxed,
-        other => {
-            crate::log_info!(
-                "render",
-                "MC_PRESENT={other} is not a present mode; ignored"
-            );
-            return None;
-        }
-    };
-    crate::log_info!("render", "present mode forced to {mode:?} by MC_PRESENT");
-    Some(mode)
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-const DESKTOP_FRAME_LATENCY: std::num::NonZeroU32 = std::num::NonZeroU32::new(3).unwrap();
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-fn frame_latency_override() -> Option<std::num::NonZeroU32> {
-    let latency = std::env::var("MC_FRAME_LATENCY").ok()?.parse().ok()?;
-    crate::log_info!(
-        "render",
-        "frame latency set to {latency} by MC_FRAME_LATENCY"
-    );
-    Some(latency)
-}
-
-fn auto_harness(
-    time: Res<Time<bevy::time::Real>>,
-    mut angles: ResMut<CameraAngles>,
-    shared: Res<Shared>,
-    mut cfg: Local<Option<(f32, Option<u64>)>>,
-    mut exit: bevy::ecs::message::MessageWriter<bevy::app::AppExit>,
-) {
-    let (look, quit_at) = *cfg.get_or_insert_with(|| {
-        (
-            std::env::var("MC_AUTO_LOOK")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0.0),
-            std::env::var("MC_EXIT_AFTER_MS")
-                .ok()
-                .and_then(|v| v.parse().ok()),
-        )
-    });
-    if let Some(q) = quit_at
-        && time.elapsed().as_millis() as u64 >= q
-    {
-        exit.write(bevy::app::AppExit::Success);
-    }
-    if look == 0.0 {
-        return;
-    }
-    angles.yaw += look * time.delta_secs();
-    let mut s = shared.0.lock().unwrap();
-    s.camera_yaw = angles.yaw;
-    s.camera_pitch = angles.pitch;
-}
-
-#[cfg_attr(
-    not(feature = "profiling"),
-    allow(
-        dead_code,
-        reason = "read only by dump_flamegraph's profiling-gated body"
-    )
-)]
-#[derive(Default)]
-struct AutoProf {
-    inited: bool,
-    at: Vec<u64>,
-    fired: usize,
-    tag: String,
-    pending: String,
-}
-
-fn dump_flamegraph(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut auto: Local<AutoProf>,
-    time: Res<Time<bevy::time::Real>>,
-) {
-    #[cfg(feature = "profiling")]
-    {
-        let mut path_owned = String::from("flamegraph.html");
-        if !auto.inited {
-            auto.inited = true;
-            auto.tag = std::env::var("MC_PROF_TAG").unwrap_or_else(|_| "cap".into());
-            if let Ok(v) = std::env::var("MC_PROF_AT") {
-                auto.at = v
-                    .split(',')
-                    .filter_map(|x| x.trim().parse::<u64>().ok())
-                    .collect();
-                auto.at.sort_unstable();
-            }
-        }
-        let elapsed_ms = time.elapsed().as_millis() as u64;
-        let mut auto_fire = false;
-        if auto.fired < auto.at.len() && elapsed_ms >= auto.at[auto.fired] {
-            let at = auto.at[auto.fired];
-            auto.fired += 1;
-            auto.pending = format!("flame_{}_{}.html", auto.tag, at);
-            auto_fire = true;
-        }
-        if !auto.pending.is_empty() {
-            path_owned = auto.pending.clone();
-        }
-        let path: &str = &path_owned;
-        if keys.just_pressed(KeyCode::F9) || auto_fire {
-            let window = crate::diag::profiling::window();
-            crate::diag::profiling::arm(window);
-            let _ = crate::diag::thread_cpu();
-            crate::log_info!("prof", "capturing {} ms", window.as_millis());
-        }
-        if crate::diag::profiling::capture_elapsed() {
-            let cpu = crate::diag::thread_cpu();
-            for t in cpu.iter().take(8) {
-                crate::log_info!("prof", "cpu {:>6.1}%  {}", t.percent, t.name);
-            }
-            match crate::diag::profiling::dump_html(path, &cpu) {
-                Ok(()) => crate::log_info!("prof", "wrote {path}"),
-                Err(e) => crate::log_error!("prof", "failed to write {path}: {e}"),
-            }
-            auto.pending.clear();
-        }
-    }
-    #[cfg(not(feature = "profiling"))]
-    let _ = (&mut *auto, &time);
-    #[cfg(not(feature = "profiling"))]
-    if keys.just_pressed(KeyCode::F9) {
-        crate::log_warn!(
-            "prof",
-            "F9 pressed but this build has no --features profiling"
-        );
-    }
-}
-
-fn instance_flags() -> bevy::render::settings::InstanceFlags {
-    use bevy::render::settings::InstanceFlags;
-    let flags = InstanceFlags::default().difference(InstanceFlags::VALIDATION_INDIRECT_CALL);
-    #[cfg(feature = "opengl")]
-    let flags = flags | InstanceFlags::VALIDATION;
-    flags.with_env()
-}
-
-fn backends() -> Option<bevy::render::settings::Backends> {
-    #[cfg(feature = "opengl")]
-    return Some(bevy::render::settings::Backends::GL);
-    #[cfg(not(feature = "opengl"))]
-    bevy::render::settings::WgpuSettings::default().backends
-}
-
-fn withheld_features() -> Option<bevy::render::settings::WgpuFeatures> {
-    use bevy::render::settings::WgpuFeatures;
-    let withheld = if cfg!(target_os = "android") {
-        WgpuFeatures::TEXTURE_BINDING_ARRAY
-    } else {
-        WgpuFeatures::empty()
-    };
-    let withheld = if cfg!(feature = "budget") {
-        withheld | WgpuFeatures::PIPELINE_STATISTICS_QUERY
-    } else {
-        withheld
-    };
-    (!withheld.is_empty()).then_some(withheld)
-}
-
-#[cfg(not(feature = "opengl"))]
-fn constrained_limits() -> Option<bevy::render::settings::WgpuLimits> {
-    None
-}
-
-#[cfg(feature = "opengl")]
-fn constrained_limits() -> Option<bevy::render::settings::WgpuLimits> {
-    const M: u32 = u32::MAX;
-    Some(bevy::render::settings::WgpuLimits {
-        max_texture_dimension_1d: M,
-        max_texture_dimension_2d: M,
-        max_texture_dimension_3d: M,
-        max_texture_array_layers: M,
-        max_bind_groups: M,
-        max_bindings_per_bind_group: M,
-        max_dynamic_uniform_buffers_per_pipeline_layout: M,
-        max_dynamic_storage_buffers_per_pipeline_layout: 0,
-        max_sampled_textures_per_shader_stage: M,
-        max_samplers_per_shader_stage: M,
-        max_storage_buffers_per_shader_stage: 0,
-        max_storage_textures_per_shader_stage: 0,
-        max_uniform_buffers_per_shader_stage: M,
-        max_binding_array_elements_per_shader_stage: M,
-        max_binding_array_acceleration_structure_elements_per_shader_stage: M,
-        max_binding_array_sampler_elements_per_shader_stage: M,
-        max_uniform_buffer_binding_size: u64::MAX,
-        max_storage_buffer_binding_size: u64::MAX,
-        max_vertex_buffers: M,
-        max_buffer_size: u64::MAX,
-        max_vertex_attributes: M,
-        max_vertex_buffer_array_stride: M,
-        max_inter_stage_shader_variables: M,
-        min_uniform_buffer_offset_alignment: 1,
-        min_storage_buffer_offset_alignment: 1,
-        max_color_attachments: M,
-        max_color_attachment_bytes_per_sample: M,
-        max_compute_workgroup_storage_size: M,
-        max_compute_invocations_per_workgroup: M,
-        max_compute_workgroup_size_x: M,
-        max_compute_workgroup_size_y: M,
-        max_compute_workgroup_size_z: M,
-        max_compute_workgroups_per_dimension: M,
-        max_immediate_size: M,
-        max_non_sampler_bindings: M,
-        max_task_mesh_workgroup_total_count: M,
-        max_task_mesh_workgroups_per_dimension: M,
-        max_task_invocations_per_workgroup: M,
-        max_task_invocations_per_dimension: M,
-        max_mesh_invocations_per_workgroup: M,
-        max_mesh_invocations_per_dimension: M,
-        max_task_payload_size: M,
-        max_mesh_output_vertices: M,
-        max_mesh_output_primitives: M,
-        max_mesh_output_layers: M,
-        max_mesh_multiview_view_count: M,
-        max_blas_primitive_count: M,
-        max_blas_geometry_count: M,
-        max_tlas_instance_count: M,
-        max_acceleration_structures_per_shader_stage: M,
-        max_multiview_view_count: M,
-    })
-}
-
-#[cfg(target_os = "android")]
-pub(crate) fn no_indirect_drawing() -> impl Bundle {
-    bevy::render::view::NoIndirectDrawing
-}
-
-#[cfg(not(target_os = "android"))]
-pub(crate) fn no_indirect_drawing() -> impl Bundle {}
-
-fn toggle_prof_overlay(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut visible: ResMut<ProfVisible>,
-    shared: ResMut<Shared>,
-    state: Res<crate::gui::GuiState>,
-) {
-    let Some(modifier) = state
-        .keybinds
-        .key(crate::gui::keybinds::Action::DebugModifier)
-    else {
-        return;
-    };
-    if keys.just_pressed(modifier) {
-        visible.used_as_modifier = false;
-    }
-    if keys.pressed(modifier) && keys.get_just_pressed().any(|k| *k != modifier) {
-        visible.used_as_modifier = true;
-    }
-    if !keys.just_released(modifier) {
-        return;
-    }
-    if visible.used_as_modifier {
-        visible.used_as_modifier = false;
-        return;
-    }
-    visible.toggle(&shared);
-}
-
-impl ProfVisible {
-    pub(crate) fn toggle(&mut self, shared: &Shared) {
-        self.shown = !self.shown;
-        if self.shown {
-            shared.0.lock().unwrap().profiling.reset_peaks();
-        }
-    }
-}
-
-fn select_debug_page(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut visible: ResMut<ProfVisible>,
-    state: Res<crate::gui::GuiState>,
-) {
-    let held = state
-        .keybinds
-        .key(crate::gui::keybinds::Action::DebugModifier)
-        .is_some_and(|modifier| keys.pressed(modifier));
-    if !held {
-        return;
-    }
-    const PAGES: [(KeyCode, crate::gui::hud::DebugPage); 8] = [
-        (KeyCode::Digit1, crate::gui::hud::DebugPage::Overview),
-        (KeyCode::Digit2, crate::gui::hud::DebugPage::Performance),
-        (KeyCode::Digit3, crate::gui::hud::DebugPage::World),
-        (KeyCode::Digit4, crate::gui::hud::DebugPage::Network),
-        (KeyCode::Digit5, crate::gui::hud::DebugPage::Workers),
-        (KeyCode::Digit6, crate::gui::hud::DebugPage::Memory),
-        (KeyCode::Digit7, crate::gui::hud::DebugPage::Location),
-        (KeyCode::Digit0, crate::gui::hud::DebugPage::Help),
-    ];
-    for (key, page) in PAGES {
-        if keys.just_pressed(key) {
-            visible.page = page;
-            visible.shown = true;
-        }
-    }
-}
-
 pub fn run(
     shared: Arc<SharedMutex>,
     atlas: Image,
@@ -3295,7 +1909,7 @@ pub fn run(
     )
     .add_plugins(crate::renderer::post::PostPlugin)
     .add_plugins(crate::entities::EntityPlugin)
-    .add_plugins(crate::util::particles::ParticlePlugin)
+    .add_plugins(crate::renderer::particles::ParticlePlugin)
     .add_plugins(crate::renderer::world_text::WorldTextPlugin)
     .add_plugins(crate::renderer::reload::ReloadPlugin)
     .add_plugins(crate::renderer::empty_mesh::EmptyMeshPlugin)
@@ -3451,6 +2065,10 @@ pub fn run(
                 .run_if(in_state(AppState::InGame)),
         )
         .add_systems(Update, crate::renderer::input::track_lifecycle)
+        .add_systems(
+            OnExit(AppState::InGame),
+            crate::renderer::input::drop_world_caches,
+        )
         .add_systems(Update, log_window_geometry)
         .add_systems(Update, fullscreen_key)
         .add_systems(Update, super::screenshot::key)
@@ -3485,6 +2103,14 @@ pub fn run(
         super::world_images::update_world_images
             .after(FrameViewSystems)
             .after(update_lightmap),
+    );
+    #[cfg(feature = "click_gui")]
+    app.add_systems(
+        Update,
+        super::input::poll_radial_menu
+            .after(mouse_look)
+            .before(toggle_freecam)
+            .run_if(in_state(AppState::InGame)),
     );
     app.add_systems(Update, toggle_freecam.run_if(in_state(AppState::InGame)))
         .add_systems(
@@ -3696,7 +2322,6 @@ pub fn run(
     crate::mobile::register(&mut app);
     #[cfg(feature = "gamepad")]
     crate::gamepad::register(&mut app);
-    #[cfg(not(target_arch = "wasm32"))]
     crate::renderer::scene_pass::build(&mut app);
     #[cfg(target_os = "android")]
     crate::platform::perf_hint::register(&mut app);
@@ -3863,12 +2488,5 @@ mod tests {
         let (render, next) = frame_gate_decision(now, None, SIXTY_HZ);
         assert!(render);
         assert_eq!(next, Some(now + SIXTY_HZ));
-    }
-}
-
-#[cfg(feature = "builtin_shaders")]
-fn disable_gpu_clustering(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>) {
-    if let Some(mut settings) = settings {
-        settings.gpu_clustering = None;
     }
 }

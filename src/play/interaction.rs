@@ -26,6 +26,7 @@ use azalea_registry::builtin::ItemKind;
 
 use crate::entities::living::SwingAnimation;
 use crate::items::consume::Consumption;
+use crate::play::placement::AnchorClick;
 use crate::session::{
     BreakingBlock, CommandBlockMode, InteractionHand, ParticleSpawn, SharedMutex, TargetedBlock,
 };
@@ -307,7 +308,8 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     } else {
         (use_held, use_clicked)
     };
-    crate::modules::auto_potion::tick(bot, shared);
+    let (use_held, use_clicked) =
+        crate::modules::auto_potion::use_gate(bot, shared, use_held, use_clicked);
     let (use_held, use_clicked) =
         crate::modules::auto_eat::use_gate(bot, shared, use_held, use_clicked);
     let attack_held = attack_held && !crate::modules::auto_eat::eating();
@@ -383,11 +385,13 @@ pub fn handle_interaction(bot: &Client, shared: &SharedMutex) {
     let attack_held =
         crate::modules::villager_roller::tick(bot, shared, hit.as_ref()) || attack_held;
     let use_clicked = crate::modules::villager_roller::take_click() || use_clicked;
+    let use_clicked = crate::modules::auto_breed::tick(bot, shared, tapped) || use_clicked;
 
     crate::modules::auto_dodge::tick(bot, shared);
     crate::modules::auto_wind_charge::tick(bot, shared);
     crate::modules::pearl_catch::tick(bot, shared);
     crate::modules::escape_web::tick(bot, shared);
+    crate::modules::auto_clutch::tick(bot, shared);
     crate::modules::elytra_swap::tick(bot, shared);
     crate::modules::sign_writer::tick(bot, shared);
     let (use_held, use_clicked) = if crate::modules::throws::busy() && !is_using_item() {
@@ -840,6 +844,7 @@ pub(crate) fn module_aims_body() -> bool {
         || crate::modules::builder::enabled()
         || crate::modules::farmer::enabled()
         || crate::modules::villager_roller::enabled()
+        || crate::modules::auto_breed::drives_camera()
         || crate::modules::pathfinder::mining()
         || crate::modules::pathfinder::placing()
 }
@@ -1137,7 +1142,7 @@ fn apply_break(
         send_punch(bot);
     }
     if start || (mining_at.is_some() && !parked) || owed_punch {
-        swing_attack(bot, shared);
+        swing_mining(bot, shared);
     }
     started
 }
@@ -1194,6 +1199,7 @@ fn apply_place(
         return;
     }
     let mut swung = InteractionHand::Main;
+    let mut fast = None;
     let (swing, delay) = place_step(
         game_mode,
         clicked,
@@ -1222,7 +1228,12 @@ fn apply_place(
                 {
                     return false;
                 }
+                let repeat = crate::modules::fast_use::repeat_delay(|| held_item_kind(bot, hand));
+                if hand == InteractionHand::Main {
+                    fast = repeat;
+                }
                 if let Used::Done { swing } = use_hand(bot, shared, hand, &click) {
+                    fast = repeat;
                     swung = hand;
                     return swing;
                 }
@@ -1230,7 +1241,7 @@ fn apply_place(
             false
         },
     );
-    PLACE_DELAY.store(delay, Ordering::Relaxed);
+    PLACE_DELAY.store(fast.unwrap_or(delay), Ordering::Relaxed);
     if swing {
         swing_hand(bot, shared, swung);
     }
@@ -1322,6 +1333,11 @@ fn use_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand, click: &C
             if consumed {
                 open_game_master_block(bot, shared, hit);
             }
+            let anchor = if consumed {
+                anchor_answer(bot, hit, hand)
+            } else {
+                None
+            };
             if click.fresh {
                 crate::modules::sign_writer::hand_click(hit.block_pos);
             }
@@ -1339,6 +1355,14 @@ fn use_hand(bot: &Client, shared: &SharedMutex, hand: InteractionHand, click: &C
                     );
                 }
                 sounds::bottle_on_hive(bot, stack.kind, hit);
+            }
+            if let Some(answer) = anchor {
+                let charged = matches!(answer, AnchorClick::Charge(_));
+                if charged {
+                    consume_held_item(bot, hand);
+                    item_used(shared, hand);
+                }
+                return Used::Done { swing: charged };
             }
             if consumed {
                 let light = bot
@@ -1427,6 +1451,7 @@ fn interact_entity(
     let target = bot
         .entity_component::<azalea_core::entity_id::MinecraftEntityId>(hit.entity)
         .ok();
+    let fed = target.as_ref().map(|id| id.0);
     let at = bot
         .entity_component::<azalea::entity::Position>(hit.entity)
         .ok();
@@ -1466,6 +1491,9 @@ fn interact_entity(
         }
         open_command_minecart(bot, shared, hit.entity);
         return EntityUse::Success;
+    }
+    if let Some(id) = fed {
+        crate::modules::auto_breed::note_feed(bot, id, target.kind, held);
     }
     entity_use(target, click.secondary_use, held)
 }
@@ -2320,6 +2348,7 @@ fn send_use_item_on(bot: &Client, hit: &BlockHitResult, interacted: bool, hand: 
     };
     if interacted {
         predict_open_toggle(bot, hit);
+        predict_anchor(bot, hit, hand);
     }
     crate::modules::threats::note_use(hit);
     crate::client::outbox::send(
@@ -2383,15 +2412,13 @@ pub(crate) fn place_at(
 }
 
 fn predict_open_toggle(bot: &Client, hit: &BlockHitResult) {
-    use azalea::interact::BlockStatePredictionHandler;
-
     if bot.is_mining() {
         return;
     }
     if game_mode(bot) == Some(GameMode::Spectator) {
         return;
     }
-    let (Ok(world), Ok(player_pos)) = (bot.world(), bot.position()) else {
+    let Ok(world) = bot.world() else {
         return;
     };
 
@@ -2420,19 +2447,62 @@ fn predict_open_toggle(bot: &Client, hit: &BlockHitResult) {
         }
         writes
     };
+    write_predicted(bot, &writes);
+}
 
+fn anchor_answer(bot: &Client, hit: &BlockHitResult, hand: InteractionHand) -> Option<AnchorClick> {
+    let state = bot
+        .world()
+        .ok()
+        .and_then(|w| w.read().get_block_state(hit.block_pos))?;
+    if state.as_block_kind() != azalea_registry::builtin::BlockKind::RespawnAnchor {
+        return None;
+    }
+    let (held, offhand) = (
+        held_item_kind(bot, hand),
+        held_item_kind(bot, InteractionHand::Off),
+    );
+    crate::play::placement::anchor_click(state, hand == InteractionHand::Main, held, offhand)
+}
+
+fn predict_anchor(bot: &Client, hit: &BlockHitResult, hand: InteractionHand) {
+    let new = match anchor_answer(bot, hit, hand) {
+        Some(AnchorClick::Charge(new)) => new,
+        Some(AnchorClick::Detonate) if crate::modules::safe_anchor::hides_blown() => {
+            BlockState::AIR
+        }
+        _ => return,
+    };
+    if bot.is_mining() || game_mode(bot) == Some(GameMode::Spectator) {
+        return;
+    }
+    let old = bot
+        .world()
+        .ok()
+        .and_then(|w| w.read().get_block_state(hit.block_pos));
+    if let Some(old) = old {
+        write_predicted(bot, &[(hit.block_pos, old, new)]);
+    }
+}
+
+fn write_predicted(bot: &Client, writes: &[(BlockPos, BlockState, BlockState)]) {
+    use azalea::interact::BlockStatePredictionHandler;
+
+    let (Ok(world), Ok(player_pos)) = (bot.world(), bot.position()) else {
+        return;
+    };
     {
         let mut ecs = bot.ecs.write();
         let Some(mut handler) = ecs.get_mut::<BlockStatePredictionHandler>(bot.entity) else {
             return;
         };
-        for (pos, old, _) in &writes {
+        for (pos, old, _) in writes {
             handler.retain_known_server_state(*pos, *old, player_pos);
         }
     }
 
     let world = world.read();
-    for (pos, _, new) in &writes {
+    for (pos, _, new) in writes {
         world.set_block_state(*pos, *new);
     }
 }
@@ -2454,6 +2524,19 @@ pub(crate) fn hand_animation(bot: &Client, hand: InteractionHand, attack: bool) 
 }
 
 pub(crate) fn swing_attack(bot: &Client, shared: &SharedMutex) {
+    let animation = crate::renderer::hand_clips::attack(
+        hand_animation(bot, InteractionHand::Main, true),
+        || {
+            !matches!(
+                held_item_kind(bot, InteractionHand::Main),
+                None | Some(ItemKind::Crossbow | ItemKind::FilledMap | ItemKind::FishingRod)
+            )
+        },
+    );
+    crate::client::tick::swing_local_player(false, animation, shared);
+}
+
+fn swing_mining(bot: &Client, shared: &SharedMutex) {
     let animation = hand_animation(bot, InteractionHand::Main, true);
     crate::client::tick::swing_local_player(false, animation, shared);
 }
@@ -2530,9 +2613,6 @@ fn used_block_interaction(
     hand: InteractionHand,
     secondary_use: bool,
 ) -> bool {
-    if hand == InteractionHand::Off {
-        return false;
-    }
     let has_item = bot
         .component::<azalea::entity::inventory::Inventory>()
         .is_ok_and(|inv| {
@@ -2542,6 +2622,12 @@ fn used_block_interaction(
             })
         });
     if secondary_use && has_item {
+        return false;
+    }
+    if let Some(answer) = anchor_answer(bot, hit, hand) {
+        return answer != AnchorClick::Pass;
+    }
+    if hand == InteractionHand::Off {
         return false;
     }
     let Ok(world) = bot.world() else { return false };
@@ -2798,6 +2884,21 @@ pub(crate) fn module_use_on_after_attack(
     crate::client::tick::swing_local_player(hand == InteractionHand::Off, animation, shared);
 }
 
+pub(crate) fn module_use_anchor(
+    bot: &Client,
+    shared: &SharedMutex,
+    hit: &BlockHitResult,
+    hand: InteractionHand,
+) {
+    let charges = matches!(anchor_answer(bot, hit, hand), Some(AnchorClick::Charge(_)));
+    send_use_item_on(bot, hit, true, hand);
+    if charges {
+        consume_held_item(bot, hand);
+        item_used(shared, hand);
+        swing_hand(bot, shared, hand);
+    }
+}
+
 pub(crate) fn module_click_block(bot: &Client, shared: &SharedMutex, hit: &BlockHitResult) {
     send_use_item_on(bot, hit, false, InteractionHand::Main);
     swing_hand(bot, shared, InteractionHand::Main);
@@ -2941,6 +3042,7 @@ pub(crate) fn next_sequence(bot: &Client) -> Option<u32> {
 
     let mut ecs = bot.ecs.write();
     let mut handler = ecs.get_mut::<BlockStatePredictionHandler>(bot.entity)?;
+    crate::modules::hotbar::note_use();
     Some(handler.start_predicting())
 }
 
@@ -3136,6 +3238,7 @@ fn predict_use(
             .filter(|_| matches!(kind, UseKind::Bucket))
             .map(|hit| (hit, handler.start_predicting()));
         let seq = handler.start_predicting();
+        crate::modules::hotbar::note_use();
         handler.retain_known_server_state(pos, old_state, player_pos);
         (seq, use_on)
     };

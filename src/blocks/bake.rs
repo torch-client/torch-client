@@ -26,7 +26,7 @@ fn tile_of(sprites: &Sprites, path: &str) -> Option<u32> {
     sprites.tile(sprite_key(path))
 }
 
-fn sprite_key(path: &str) -> &str {
+pub(super) fn sprite_key(path: &str) -> &str {
     path.strip_prefix("block/").unwrap_or(path)
 }
 

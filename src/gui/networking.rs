@@ -74,6 +74,12 @@ fn entries() -> Vec<Entry> {
         });
     }
 
+    #[cfg(all(singleplayer, not(any(target_arch = "wasm32", target_os = "android"))))]
+    out.push(Entry {
+        hosts: const { &[Host::Name("sessionserver.mojang.com")] },
+        reason: Key::of("networking.lan_session"),
+    });
+
     #[cfg(all(feature = "skins", not(target_arch = "wasm32")))]
     out.push(Entry {
         hosts: const { &[Host::Name("textures.minecraft.net")] },

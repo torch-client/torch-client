@@ -13,7 +13,7 @@ pub mod gamerules;
 pub mod install;
 #[allow(
     dead_code,
-    reason = "nothing opens it until the singleplayer backend exists"
+    reason = "26.3 opens `WorldOptionsScreen` instead, which uses the port field only"
 )]
 pub mod lan;
 pub mod optimize;

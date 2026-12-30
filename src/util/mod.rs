@@ -29,7 +29,6 @@ pub(crate) mod named_cycle;
 #[cfg_attr(not(any(feature = "shader_support", resource_packs)), allow(dead_code))]
 pub(crate) mod pack;
 pub(crate) mod particle_assets;
-pub(crate) mod particles;
 pub(crate) mod percent;
 pub(crate) mod placeholders;
 pub(crate) mod projectile;

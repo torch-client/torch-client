@@ -62,13 +62,13 @@ pub(crate) fn player_anim_key(id: i32) -> i32 {
 }
 
 global! {
-pub(crate) fn entity_anims() -> SideMutex<HashMap<i32, entities::feed::EntityAnim>>
+pub(crate) fn entity_anims() -> SideMutex<HashMap<i32, entities::animation::EntityAnim>>
 }
 
 pub(crate) fn on_living_anim(
     id: i32,
     on_player: impl FnOnce(&mut HumanoidAnim),
-    on_entity: impl FnOnce(&mut entities::feed::EntityAnim),
+    on_entity: impl FnOnce(&mut entities::animation::EntityAnim),
 ) {
     if let Some(anim) = anim_states().lock().unwrap().get_mut(&player_anim_key(id)) {
         on_player(anim);
@@ -612,7 +612,7 @@ pub(crate) fn entity_added(
     y_rot: f32,
     x_rot: f32,
 ) {
-    let display = entities::feed::is_display(kind);
+    let display = entities::animation::is_display(kind);
     movers().lock().unwrap().insert(
         id,
         Mover {
@@ -691,8 +691,8 @@ pub(crate) fn handler_for(
     kind: azalea_registry::builtin::EntityKind,
     is_living: bool,
 ) -> Option<crate::util::interp::Interpolation> {
-    let mut handler = entities::feed::interpolation_for(kind, is_living)?;
-    if entities::feed::is_display(kind)
+    let mut handler = entities::animation::interpolation_for(kind, is_living)?;
+    if entities::animation::is_display(kind)
         && let Some(display) = displays().lock().unwrap().get(&id)
     {
         handler.set_interpolation_length(display.pos_rot_duration());

@@ -924,6 +924,8 @@ pub(crate) fn corner_covers_list(
         Screen::AudioSettings => true,
         #[cfg(feature = "gamepad")]
         Screen::GamepadSettings => true,
+        #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+        Screen::GyroSettings => true,
         _ => false,
     };
     let (_, list_y, _, _) = LAYOUT.content_rect(vw, vh);
@@ -1133,6 +1135,8 @@ fn open_page(state: &mut GuiState, screen: Screen) {
     state.nav = Some(screen);
 }
 
+const WORLD_OPTIONS: bool = !cfg!(any(target_arch = "wasm32", target_os = "android"));
+
 pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     draw_title(p, ctx, tr::title());
 
@@ -1144,6 +1148,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         Hud,
         #[cfg(feature = "module_panel")]
         ClickGui,
+        WorldOptions,
     }
 
     let mut entries = vec![
@@ -1166,6 +1171,16 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
         crate::lang::tr!("options_screen.open_clickgui"),
         Entry::ClickGui,
     ));
+    #[cfg(feature = "replay")]
+    let live = !crate::replay::active();
+    #[cfg(not(feature = "replay"))]
+    let live = true;
+    if WORLD_OPTIONS && live && !state.options_parent.is_menu() {
+        entries.push((
+            crate::gui::tooltip::label!("options.worldOptions.button"),
+            Entry::WorldOptions,
+        ));
+    }
 
     let left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
     let top = LAYOUT.content_y(ctx.vh, menu_content_h(entries.len()));
@@ -1211,6 +1226,10 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             Entry::ClickGui => {
                 state.clickgui_parent = Screen::Options;
                 state.nav = Some(Screen::ClickGui);
+            }
+            Entry::WorldOptions => {
+                state.world_options.open(Screen::Options);
+                state.nav = Some(Screen::WorldOptions);
             }
         }
     }
@@ -2067,7 +2086,32 @@ pub fn draw_controls(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let (list_y, list_h) = {
         let label = generic_value(TOUCH_AIM.get(), state.options.touch_aim.caption());
         let row_left = (ctx.vw / 2.0 - GRID_LEFT_OFFSET).floor();
-        if Button::new(row_left, list_y, BIG_W, WIDGET_HEIGHT, &label).draw(p, screen_ctx) {
+        #[cfg(target_os = "android")]
+        let aim_w = {
+            let available = crate::platform::gyro::available();
+            let gyro = Button {
+                x: row_left + COLUMN_STEP,
+                y: list_y,
+                w: COLUMN_W,
+                h: WIDGET_HEIGHT,
+                label: if available {
+                    crate::lang::tr!("gyro.open")
+                } else {
+                    crate::lang::tr!("gyro.none")
+                },
+                active: available,
+            };
+            if gyro.draw(p, screen_ctx) {
+                state.keybinds.capturing = None;
+                state.gyro_scroll = 0.0;
+                state.gyro_scroll_drag = None;
+                state.nav = Some(Screen::GyroSettings);
+            }
+            COLUMN_W
+        };
+        #[cfg(not(target_os = "android"))]
+        let aim_w = BIG_W;
+        if Button::new(row_left, list_y, aim_w, WIDGET_HEIGHT, &label).draw(p, screen_ctx) {
             state.keybinds.capturing = None;
             state.options.touch_aim = state.options.touch_aim.next();
             crate::gui::save_options(&state.options);

@@ -89,7 +89,7 @@ public final class CrashReport extends Activity {
 
         if (Build.VERSION.SDK_INT >= 30) {
             ApplicationExitInfo exit = lastExit();
-            if (exit != null && exit.getTimestamp() > prefs.getLong(SEEN_TIME, 0) && isCrash(exit.getReason())) {
+            if (exit != null && exit.getTimestamp() > prefs.getLong(SEEN_TIME, 0) && isCrash(exit)) {
                 seen.putLong(SEEN_TIME, exit.getTimestamp());
                 found.insert(0, exitText(exit));
             }
@@ -131,6 +131,9 @@ public final class CrashReport extends Activity {
         out.append("Time: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date(exit.getTimestamp()))).append('\n');
         if (exit.getDescription() != null) {
             out.append("Description: ").append(exit.getDescription()).append('\n');
+        }
+        if (exit.getRss() > 0 || exit.getPss() > 0) {
+            out.append("Memory: ").append(exit.getPss() / 1024).append(" MB PSS, ").append(exit.getRss() / 1024).append(" MB RSS\n");
         }
         if (exit.getReason() == ApplicationExitInfo.REASON_ANR) {
             String trace = trace(exit);
@@ -186,11 +189,23 @@ public final class CrashReport extends Activity {
         return null;
     }
 
-    private static boolean isCrash(int reason) {
+    private static boolean isCrash(ApplicationExitInfo exit) {
+        int reason = exit.getReason();
         return reason == ApplicationExitInfo.REASON_CRASH
             || reason == ApplicationExitInfo.REASON_CRASH_NATIVE
             || reason == ApplicationExitInfo.REASON_ANR
-            || reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE;
+            || reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE
+            || isMemoryKill(exit);
+    }
+
+    private static boolean isMemoryKill(ApplicationExitInfo exit) {
+        if (exit.getImportance() > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
+            return false;
+        }
+        int reason = exit.getReason();
+        return reason == ApplicationExitInfo.REASON_LOW_MEMORY
+            || (reason == ApplicationExitInfo.REASON_SIGNALED && exit.getStatus() == 9
+                && !ActivityManager.isLowMemoryKillReportSupported());
     }
 
     private static String reasonName(int reason) {
@@ -203,6 +218,10 @@ public final class CrashReport extends Activity {
                 return "not responding (ANR)";
             case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
                 return "failed to start";
+            case ApplicationExitInfo.REASON_LOW_MEMORY:
+                return "ended by the system, low on memory";
+            case ApplicationExitInfo.REASON_SIGNALED:
+                return "killed, likely for memory";
             default:
                 return "reason " + reason;
         }
@@ -339,6 +358,9 @@ public final class CrashReport extends Activity {
         out.append("Torch Client ").append(version).append('\n');
         out.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
         out.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        ((ActivityManager) getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(memory);
+        out.append("RAM: ").append(memory.totalMem >> 20).append(" MB\n");
         out.append("ABI: ").append(Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "?").append('\n');
         out.append("Renderer: ").append(isOpenGlBuild() ? "OpenGL ES build" : "Vulkan").append('\n');
         out.append("GPU: ").append(gpu()).append('\n');

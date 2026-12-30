@@ -50,7 +50,11 @@ impl Run {
 }
 
 pub fn eating() -> bool {
-    EATING.load(Relaxed)
+    EATING.load(Relaxed) || super::auto_potion::drinking()
+}
+
+pub(super) fn slot() -> Option<Restore> {
+    RUN.lock().unwrap().restore
 }
 
 pub fn use_gate(bot: &Client, shared: &SharedMutex, held: bool, clicked: bool) -> (bool, bool) {

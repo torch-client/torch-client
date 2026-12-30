@@ -16,14 +16,21 @@ use super::feedback::Feedback;
 use super::hands::{self, Hold, Owner};
 use super::hotbar::{HotbarSlot, Restore, held_or_first, pick_slot};
 use super::kill_aura::weapons::{Weapon, weapon_of};
+use super::lead::{forecast, track};
+use super::outline::Box3;
 use super::registry::{Id, auto_mace as setting, options};
 use super::sent::{
-    Look, box_distance, centre, cos_toward, eye_next_tick, look_at, ray_hits, sent_ray, view_vector,
+    DIRS, Look, WALK_KEYS, box_distance, centre, cos_toward, eye_next_tick, look_at, ray_hits,
+    sent_ray, view_vector,
 };
+use super::steps::{Walker, peril};
 use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, Store, roll_range, store, turn};
-use crate::session::{CameraAim, MOVE_FORWARD, MOVE_SPRINT, SharedMutex, SlotStack};
-use crate::util::fall::airborne_path;
+use crate::session::{
+    CameraAim, MOVE_BACK, MOVE_FORWARD, MOVE_JUMP, MOVE_LEFT, MOVE_RIGHT, MOVE_SNEAK, MOVE_SPRINT,
+    SharedMutex, SlotStack,
+};
+use crate::util::fall::{AIR_FRICTION, airborne_path};
 
 options! {
     pub enum AimPoint {
@@ -46,11 +53,19 @@ const FAR: f64 = 1000.0;
 
 const TARGET_SLACK: f64 = 0.5;
 
-const TARGET_SPEED_CAP: f64 = 1.0;
-
 const SPRINT_TICKS: usize = 2;
 
 const STOP_SPRINT_LEAD: usize = SPRINT_TICKS + 4;
+
+const STEER_AHEAD: usize = 40;
+
+const AIR_PUSH: f64 = 0.026 * 0.98;
+
+const CLOSE: f64 = 0.5;
+
+const STICK: f64 = 0.15;
+
+const DRIFT: f32 = 2.0;
 
 const SLAM_TICKS: i64 = 10;
 
@@ -76,10 +91,35 @@ pub(super) fn engaged() -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Smash {
+    None,
+    Ahead { by: i64, entity: AzEntity },
+    Out(i64),
+}
+
+pub(super) fn smash(now: i64) -> Smash {
+    if !enabled() {
+        return Smash::None;
+    }
+    let run = RUN.lock().unwrap();
+    match (run.hit_at, run.hope) {
+        (Some(at), _) => Smash::Out(at),
+        (None, Some((by, entity))) if by >= now => Smash::Ahead { by, entity },
+        _ => Smash::None,
+    }
+}
+
+pub(super) fn drops_sprint() -> bool {
+    enabled() && RUN.lock().unwrap().stop_sprint
+}
+
 static RUN: Mutex<Run> = Mutex::new(Run::IDLE);
 
 struct Run {
     target: Option<Target>,
+    toward: Option<Toward>,
+    walk: u8,
     silent: SilentTurn,
     turn: f32,
     swung: Option<Swung>,
@@ -88,14 +128,25 @@ struct Run {
     stunned: Vec<(i32, i64)>,
     home: Option<Restore>,
     struck: Option<(i32, f64)>,
+    hit_at: Option<i64>,
+    hope: Option<(i64, AzEntity)>,
     reason: Option<Reason>,
-    last_y: Option<f64>,
-    spent: f64,
+    fallen: Fallen,
     feedback: Feedback,
 }
 
-impl Run {
-    fn fall(&mut self, bot: &Client) -> f64 {
+pub(super) struct Fallen {
+    last_y: Option<f64>,
+    spent: f64,
+}
+
+impl Fallen {
+    pub const NEW: Fallen = Fallen {
+        last_y: None,
+        spent: 0.0,
+    };
+
+    pub fn count(&mut self, bot: &Client) -> f64 {
         let Ok((total, down)) = bot
             .component::<Physics>()
             .map(|p| (p.fall_distance, p.velocity.y))
@@ -125,14 +176,17 @@ impl Run {
         stunned: Vec::new(),
         home: None,
         target: None,
+        toward: None,
+        walk: 0,
         silent: SilentTurn::IDLE,
         turn: 0.0,
         swung: None,
         stop_sprint: false,
         struck: None,
+        hit_at: None,
+        hope: None,
         reason: None,
-        last_y: None,
-        spent: 0.0,
+        fallen: Fallen::NEW,
         feedback: Feedback::NEW,
     };
 }
@@ -140,7 +194,12 @@ impl Run {
 struct Target {
     id: i32,
     aim: [f64; 3],
-    centre: [f64; 3],
+}
+
+struct Toward {
+    id: i32,
+    entity: AzEntity,
+    at: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +278,126 @@ fn steer_look(bot: &Client, run: &mut Run, yaw: f32, pitch: f32, flags: u8) -> (
     }
 }
 
+pub fn keys(bot: &Client, shared: &SharedMutex, yaw: f32, hand: u8, keys: u8) -> u8 {
+    let s = store();
+    if !s.flag(setting::STEER) || hand & (MOVE_BACK | MOVE_LEFT | MOVE_RIGHT) != 0 {
+        return keys;
+    }
+    let mut run = RUN.lock().unwrap();
+    let was = std::mem::take(&mut run.walk);
+    let Some(walk) = carry(bot, shared, s, &run, yaw, hand, was) else {
+        return keys;
+    };
+    run.walk = walk & WALK_KEYS;
+    keys & !(WALK_KEYS | MOVE_SPRINT) | walk
+}
+
+fn carry(
+    bot: &Client,
+    shared: &SharedMutex,
+    s: &Store,
+    run: &Run,
+    yaw: f32,
+    hand: u8,
+    was: u8,
+) -> Option<u8> {
+    let toward = run.toward.as_ref()?;
+    if super::hands_off(&shared.lock().unwrap()) {
+        return None;
+    }
+    let me = Walker::read(bot, shared)?;
+    if me.on_ground {
+        return None;
+    }
+    let (body, on_ground) = {
+        let p = bot.entity_component::<Physics>(toward.entity).ok()?;
+        (super::auto_web::corners(&p.bounding_box), p.on_ground())
+    };
+    let sprinting = bot.component::<Sprinting>().is_ok_and(|f| **f);
+    let speed = track(toward.id, feet_of(body)).speed();
+    let now = crate::client::tracking::client_ticks();
+    let ticks = usize::try_from(toward.at - now).unwrap_or(0).max(1);
+
+    let stop = s.flag(setting::STOP_SPRINT);
+    let late = ticks <= STOP_SPRINT_LEAD;
+    let forward = !(run.stop_sprint || (stop && late && sprinting));
+    let sprint = if stop { !late } else { hand & MOVE_SPRINT != 0 };
+    let with_sprint = |keys: u8| {
+        if sprint && keys & MOVE_FORWARD != 0 {
+            keys | MOVE_SPRINT
+        } else {
+            keys
+        }
+    };
+
+    let world = bot.world().ok()?;
+    let w = world.read();
+    let guesses: Vec<(f64, Box3)> = forecast(&w, body, speed, on_ground, ticks)
+        .iter()
+        .filter_map(|p| Some((p.weight, *p.boxes.last()?)))
+        .collect();
+    let end = |path: &[Box3]| {
+        let feet = feet_of(path.last().copied().unwrap_or(me.body));
+        [feet[0], feet[2]]
+    };
+    let held = hand & (MOVE_JUMP | MOVE_SNEAK);
+    let coast = me.path(&w, held, yaw, ticks);
+    let from = end(&coast);
+    let still = miss(from, &guesses);
+    let close = if was == 0 { CLOSE } else { CLOSE * 0.5 };
+    if still <= close {
+        return Some(0);
+    }
+    let calm = peril(&w, &coast) + DRIFT;
+    let ways: Vec<(u8, f64)> = DIRS
+        .into_iter()
+        .filter(|dir| forward || dir & MOVE_FORWARD == 0)
+        .filter_map(|dir| {
+            let path = me.path(&w, with_sprint(dir) | held, yaw, ticks);
+            (peril(&w, &path) <= calm).then(|| (dir, nearest_miss(from, end(&path), &guesses)))
+        })
+        .collect();
+    Some(with_sprint(best_keys(still, &ways, was)))
+}
+
+fn best_keys(still: f64, ways: &[(u8, f64)], was: u8) -> u8 {
+    let score = |(keys, miss): (u8, f64)| if keys == was { miss - STICK } else { miss };
+    std::iter::once((0, still))
+        .chain(ways.iter().copied())
+        .min_by(|&a, &b| score(a).total_cmp(&score(b)))
+        .map_or(0, |way| way.0)
+}
+
+fn miss(at: [f64; 2], guesses: &[(f64, Box3)]) -> f64 {
+    guesses
+        .iter()
+        .map(|(weight, (min, max))| {
+            let dx = (min[0] - at[0]).max(0.0).max(at[0] - max[0]);
+            let dz = (min[2] - at[1]).max(0.0).max(at[1] - max[2]);
+            weight * dx.hypot(dz)
+        })
+        .sum()
+}
+
+fn nearest_miss(from: [f64; 2], to: [f64; 2], guesses: &[(f64, Box3)]) -> f64 {
+    [0.25, 0.5, 0.75, 1.0]
+        .into_iter()
+        .map(|t| {
+            miss(
+                [
+                    from[0] + (to[0] - from[0]) * t,
+                    from[1] + (to[1] - from[1]) * t,
+                ],
+                guesses,
+            )
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn feet_of((min, max): Box3) -> [f64; 3] {
+    [(min[0] + max[0]) * 0.5, min[1], (min[2] + max[2]) * 0.5]
+}
+
 pub fn tick(bot: &Client, shared: &SharedMutex) {
     let s = store();
     match EDGE.poll(s) {
@@ -247,11 +426,14 @@ pub fn tick(bot: &Client, shared: &SharedMutex) {
 }
 
 fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) {
-    let fall = run.fall(bot);
+    let fall = run.fallen.count(bot);
+    run.hope = None;
     let feedback = s.flag(setting::FEEDBACK);
     if run.struck.is_some_and(|(_, at)| fall < at) {
         run.struck = None;
+        run.hit_at = None;
     }
+    let kept = run.toward.take().map(|t| t.id);
 
     if let Some(sw) = run.swung {
         let queued = bot.component::<AttackQueued>().is_ok();
@@ -318,15 +500,45 @@ fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) 
         }
     };
     let range = s.num(setting::RANGE) as f64;
+    let min_fall = s.num(setting::MIN_FALL) as f64;
     let aim = s.choice(setting::AIM);
-    let Some(found) = pick(
-        bot,
-        &ready,
-        range,
-        s.num(setting::FOV),
-        s.flag(setting::WALLS),
-        aim,
-    ) else {
+    let search = |wide: Option<Wide>| {
+        pick(
+            bot,
+            &ready,
+            range,
+            s.num(setting::FOV),
+            s.flag(setting::WALLS),
+            aim,
+            wide,
+        )
+    };
+    let picked = search(None);
+    if s.flag(setting::STEER) && run.struck.is_none() {
+        let wide = if picked.is_none() {
+            search(Some(Wide { min_fall, kept }))
+        } else {
+            None
+        };
+        run.toward = picked.as_ref().or(wide.as_ref()).and_then(|f| {
+            let at = steer_tick(
+                &ready.path,
+                ready.eye_height,
+                ready.fall,
+                min_fall,
+                f.min,
+                f.max,
+                f.vel,
+                range,
+            )?;
+            Some(Toward {
+                id: f.id,
+                entity: f.entity,
+                at: now + at as i64,
+            })
+        });
+    }
+    let Some(found) = picked else {
         run.target = None;
         run.stop_sprint = false;
         shared.lock().unwrap().session.auto_mace = None;
@@ -341,26 +553,10 @@ fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) 
         attribute_swap(bot, shared, run, &ready, &found, now);
     }
 
-    let centre = centre(found.min, found.max);
-    let before = run
-        .target
-        .as_ref()
-        .filter(|t| t.id == found.id)
-        .map(|t| t.centre);
-    let vel = match before {
-        Some(c) => {
-            let (dx, dz) = (centre[0] - c[0], centre[2] - c[2]);
-            if dx.hypot(dz) <= TARGET_SPEED_CAP {
-                [dx, 0.0, dz]
-            } else {
-                [0.0; 3]
-            }
-        }
-        None => {
-            run.turn = roll_range(s.range(setting::TURN));
-            [0.0; 3]
-        }
-    };
+    if run.target.as_ref().is_none_or(|t| t.id != found.id) {
+        run.turn = roll_range(s.range(setting::TURN));
+    }
+    let vel = found.vel;
     let feet = ready
         .path
         .get(LEAD)
@@ -379,7 +575,6 @@ fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) 
     run.target = Some(Target {
         id: found.id,
         aim: point,
-        centre,
     });
     shared.lock().unwrap().session.auto_mace = (!silent).then(|| {
         let dir = view_vector(look_at(eye, point));
@@ -394,7 +589,6 @@ fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) 
         return;
     }
 
-    let min_fall = s.num(setting::MIN_FALL) as f64;
     let last = last_in_reach(
         &ready.path,
         ready.eye_height,
@@ -412,6 +606,10 @@ fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) 
         sprinting: ready.sprinting,
         stop_sprint: s.flag(setting::STOP_SPRINT),
     };
+    let wait = s.flag(setting::WAIT_CHARGE);
+    run.hope = last
+        .filter(|&l| !wait || charge.charged(l))
+        .map(|l| (now + l as i64, found.entity));
     run.stop_sprint = charge.stop_sprint
         && (charge.sprinting || run.stop_sprint)
         && last.is_some_and(|l| l <= STOP_SPRINT_LEAD && charge.crit_within(l));
@@ -442,7 +640,7 @@ fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) 
             note(run, Reason::Approach);
             return;
         }
-        if !slam && !swing_now(&charge, last, s.flag(setting::WAIT_CHARGE)) {
+        if !slam && !swing_now(&charge, last, wait) {
             note(run, Reason::Strength);
             return;
         }
@@ -492,6 +690,7 @@ fn pass(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) 
         queued_at: now,
     });
     run.struck = Some((found.id, ready.fall));
+    run.hit_at = (slam || !shield).then_some(now);
     run.stop_sprint = false;
     if feedback {
         let fell = format!("{:.1}", ready.fall);
@@ -585,7 +784,7 @@ fn shielded(bot: &Client, found: &Found) -> bool {
         .is_ok_and(|o| o.0);
     bot.entity_component::<EntityKindComponent>(found.entity)
         .is_ok_and(|k| **k == EntityKind::Player)
-        && crate::play::criticals::shield_raised(found.id, using, off_hand)
+        && crate::play::module_hooks::criticals::shield_raised(found.id, using, off_hand)
 }
 
 fn axe_slot(hotbar: &[SlotStack], selected: u8) -> Option<u8> {
@@ -745,6 +944,48 @@ fn last_in_reach(
     last
 }
 
+#[allow(clippy::too_many_arguments)]
+fn steer_tick(
+    path: &[[f64; 3]],
+    eye_height: f64,
+    fall: f64,
+    min_fall: f64,
+    min: [f64; 3],
+    max: [f64; 3],
+    vel: [f64; 3],
+    range: f64,
+) -> Option<usize> {
+    let mut fallen = fall;
+    let mut prev = path.first()?[1];
+    let mut first = None;
+    for (k, p) in path.iter().enumerate().take(STEER_AHEAD + 1) {
+        fallen += (prev - p[1]).max(0.0);
+        prev = p[1];
+        let eye = p[1] + eye_height;
+        let up = (min[1] - eye).max(0.0).max(eye - max[1]);
+        if fallen < min_fall || up > range {
+            continue;
+        }
+        let first = *first.get_or_insert(k);
+        let t = k as f64;
+        let gap = |i: usize| {
+            (min[i] + vel[i] * t - p[i])
+                .max(0.0)
+                .max(p[i] - max[i] - vel[i] * t)
+        };
+        let across = (gap(0).hypot(gap(2)) - air_drift(k)).max(0.0);
+        if across.hypot(up) <= range {
+            return Some(first);
+        }
+    }
+    None
+}
+
+fn air_drift(ticks: usize) -> f64 {
+    let lost = 1.0 - AIR_FRICTION;
+    AIR_PUSH / lost * (ticks as f64 - AIR_FRICTION * (1.0 - AIR_FRICTION.powi(ticks as i32)) / lost)
+}
+
 fn settle(bot: &Client, sw: Swung, swap_back: bool) {
     if !swap_back {
         return;
@@ -770,6 +1011,13 @@ struct Found {
     entity: AzEntity,
     min: [f64; 3],
     max: [f64; 3],
+    vel: [f64; 3],
+}
+
+#[derive(Clone, Copy)]
+struct Wide {
+    min_fall: f64,
+    kept: Option<i32>,
 }
 
 fn pick(
@@ -779,11 +1027,14 @@ fn pick(
     fov: f32,
     walls: bool,
     aim: AimPoint,
+    wide: Option<Wide>,
 ) -> Option<Found> {
     let cone = (fov < 360.0).then(|| ((fov as f64) * 0.5).to_radians().cos());
     let eye = ready.eye;
-    let mut found = candidates(bot, ready, view_vector(ready.camera), range, cone);
-    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut found = candidates(bot, ready, view_vector(ready.camera), range, cone, wide);
+    let kept = wide.and_then(|w| w.kept);
+    let new = |f: &Found| kept != Some(f.id);
+    found.sort_by(|a, b| new(&a.1).cmp(&new(&b.1)).then(a.0.total_cmp(&b.0)));
     found.into_iter().map(|(_, f)| f).find(|f| {
         walls || {
             let to = aim_point(f.min, f.max, eye, aim);
@@ -798,9 +1049,15 @@ fn candidates(
     forward: [f64; 3],
     range: f64,
     cone: Option<f64>,
+    wide: Option<Wide>,
 ) -> Vec<(f64, Found)> {
     let eye = ready.eye;
     let reach = range + TARGET_SLACK;
+    let drift = if wide.is_some() {
+        air_drift(STEER_AHEAD)
+    } else {
+        0.0
+    };
     let travel = match (ready.path.first(), ready.path.last()) {
         (Some(a), Some(b)) => {
             ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
@@ -817,20 +1074,39 @@ fn candidates(
         }
         let (min, max) = super::auto_web::corners(&e.physics.bounding_box);
         let dist = box_distance(eye, min, max);
-        if dist > reach + travel
-            || (dist > reach
-                && last_in_reach(
-                    &ready.path,
-                    ready.eye_height,
-                    0.0,
-                    f64::NEG_INFINITY,
-                    min,
-                    max,
-                    [0.0; 3],
-                    reach,
-                )
-                .is_none())
-        {
+        if dist > reach + travel + drift {
+            return;
+        }
+        let speed = track(e.id, feet_of((min, max))).speed();
+        let vel = [speed[0], 0.0, speed[2]];
+        let fits = match wide {
+            None => {
+                dist <= reach
+                    || last_in_reach(
+                        &ready.path,
+                        ready.eye_height,
+                        0.0,
+                        f64::NEG_INFINITY,
+                        min,
+                        max,
+                        [0.0; 3],
+                        reach,
+                    )
+                    .is_some()
+            }
+            Some(w) => steer_tick(
+                &ready.path,
+                ready.eye_height,
+                ready.fall,
+                w.min_fall,
+                min,
+                max,
+                vel,
+                range,
+            )
+            .is_some(),
+        };
+        if !fits {
             return;
         }
         if let Some(limit) = cone {
@@ -845,6 +1121,7 @@ fn candidates(
                 entity: e.entity,
                 min,
                 max,
+                vel,
             },
         ));
     });
@@ -979,6 +1256,65 @@ mod tests {
             last_in_reach(&path, EYE, 0.0, 3.0, MIN, MAX, [1.0, 0.0, 0.0], 3.0),
             None
         );
+    }
+
+    fn aside(x: f64) -> Box3 {
+        ([MIN[0] + x, MIN[1], MIN[2]], [MAX[0] + x, MAX[1], MAX[2]])
+    }
+
+    #[test]
+    fn steering_is_for_what_the_keys_can_reach() {
+        assert!((air_drift(1) - AIR_PUSH).abs() < 1e-9);
+        assert!((air_drift(17) - 2.53).abs() < 0.01);
+        let path = fall_from(10.0);
+        let at = |(min, max): Box3, min_fall: f64, vel: [f64; 3]| {
+            steer_tick(&path, EYE, 0.0, min_fall, min, max, vel, 3.0)
+        };
+        let (min, max) = aside(4.0);
+        assert_eq!(
+            last_in_reach(&path, EYE, 0.0, 3.0, min, max, [0.0; 3], 3.0),
+            None
+        );
+        assert_eq!(
+            at(aside(4.0), 3.0, [0.0; 3]),
+            Some(15),
+            "the first tick in reach by height"
+        );
+        assert_eq!(
+            at(aside(4.0), 9.0, [0.0; 3]),
+            Some(17),
+            "past `Min fall` only on the last"
+        );
+        assert_eq!(at(aside(10.0), 3.0, [0.0; 3]), None);
+        assert_eq!(at(aside(4.0), 3.0, [1.0, 0.0, 0.0]), None, "gone by then");
+    }
+
+    #[test]
+    fn a_way_counts_for_the_nearest_it_gets() {
+        let guesses = [(1.0, aside(0.0))];
+        assert!((miss([2.0, 0.0], &guesses) - 1.7).abs() < 1e-9);
+        assert_eq!(miss([0.2, -0.2], &guesses), 0.0, "over the box");
+        assert_eq!(nearest_miss([2.0, 0.0], [-2.0, 0.0], &guesses), 0.0);
+        assert!(nearest_miss([2.0, 0.0], [4.0, 0.0], &guesses) > 1.7);
+        let split = [(0.5, aside(0.0)), (0.5, aside(2.0))];
+        assert!(
+            (miss([0.0, 0.0], &split) - 0.85).abs() < 1e-9,
+            "each guess by its weight"
+        );
+    }
+
+    #[test]
+    fn the_keys_change_only_for_a_better_way() {
+        let ways = [(MOVE_FORWARD, 0.4), (MOVE_LEFT, 0.5), (MOVE_BACK, 3.0)];
+        assert_eq!(best_keys(2.0, &ways, 0), MOVE_FORWARD);
+        assert_eq!(
+            best_keys(2.0, &ways, MOVE_LEFT),
+            MOVE_LEFT,
+            "within `STICK` of the best"
+        );
+        assert_eq!(best_keys(2.0, &ways, MOVE_BACK), MOVE_FORWARD);
+        assert_eq!(best_keys(0.5, &ways, 0), 0, "no key does as well");
+        assert_eq!(best_keys(2.0, &[], MOVE_LEFT), 0, "every way refused");
     }
 
     fn charge(strength: f32, sprinting: bool, stop_sprint: bool) -> Charge {

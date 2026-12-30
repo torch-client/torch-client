@@ -67,6 +67,7 @@ fn kinds(s: &Store) -> Kinds {
         anchors: s.flag(setting::ANCHORS),
         arrows: s.flag(setting::ARROWS),
         own: s.flag(setting::OWN),
+        dives: s.flag(setting::DIVES),
     }
 }
 
@@ -216,6 +217,7 @@ fn hit_cart(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run) -> Opt
         anchors: false,
         arrows: false,
         own: false,
+        dives: false,
     };
     if threats.quiet(carts)
         || super::freecam::active()

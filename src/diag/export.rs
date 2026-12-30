@@ -126,6 +126,11 @@ fn header() -> String {
 fn body() -> String {
     let dir = crate::platform::storage::logs_dir();
     let mut out = String::new();
+    if let Ok(bytes) = std::fs::read(dir.join("previous.log")) {
+        out.push_str("--- previous run ---\n");
+        out.push_str(&String::from_utf8_lossy(&bytes));
+        out.push_str("\n--- this run ---\n");
+    }
     for name in ["latest.1.log", "latest.log"] {
         if let Ok(bytes) = std::fs::read(dir.join(name)) {
             out.push_str(&String::from_utf8_lossy(&bytes));

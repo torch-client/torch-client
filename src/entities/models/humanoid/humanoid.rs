@@ -645,7 +645,7 @@ fn attack_swing(
             let arm = if swing_left { left_arm } else { right_arm };
             arm.x_rot += (90.0 * prepare - 120.0 * attack + 30.0 * retract) * DEG_TO_RAD;
         }
-        SwingKind::Whack => {
+        SwingKind::Whack | SwingKind::Clip(_) => {
             let swing = out_quart(attack_time);
             let arc = (swing * PI).sin();
             let aim = (attack_time * PI).sin() * -(head_x_rot - 0.7) * 0.75;

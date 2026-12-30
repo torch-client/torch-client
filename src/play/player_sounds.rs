@@ -989,7 +989,7 @@ pub(crate) fn dye_sheep(bot: &Client, entity: azalea::ecs::entity::Entity, item:
     };
     let Some((pos, id)) = target else { return };
     let wool = tracking::meta_index_18().lock().unwrap().get(&id).copied();
-    let wool = wool.map_or(0, crate::entities::feed::sheep_wool_color);
+    let wool = wool.map_or(0, crate::entities::animation::sheep_wool_color);
     if usize::from(wool) != colour {
         play(
             "item.dye.use",

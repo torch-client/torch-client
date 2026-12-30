@@ -737,6 +737,7 @@ impl Runtime {
             self.call(k, DISABLE, e);
         }
         super::render::drop_owner(k);
+        crate::renderer::hand_clips::bind(k, None);
         super::image::drop_owner(k);
         super::ghost::drop_owner(k);
         super::build::drop_owner(k);
@@ -754,6 +755,7 @@ impl Runtime {
         game::close_ui_of(k);
         game::release_scroll(k);
         super::render::drop_owner(k);
+        crate::renderer::hand_clips::bind(k, None);
         super::image::drop_owner(k);
         super::ghost::drop_owner(k);
         super::build::drop_owner(k);

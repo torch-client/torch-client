@@ -55,7 +55,7 @@ pub fn keys(bot: &Client, flags: u8) -> u8 {
 
     if let Some(hit) = state.pending
         && bot.component::<AttackQueued>().is_err()
-        && !crate::play::criticals::holding(bot)
+        && !crate::play::module_hooks::criticals::holding(bot)
     {
         state.pending = None;
         let s = store();

@@ -752,7 +752,7 @@ fn build() {
     }
     crate::renderer::reload::install_downloaded();
     #[cfg(target_arch = "wasm32")]
-    if let Some(archive) = crate::client::assets::take_installed() {
-        crate::client::mesh_worker::spawn(&archive);
-    }
+    crate::client::assets::installed_mounted(|archive| {
+        crate::client::mesh_worker::spawn(archive);
+    });
 }

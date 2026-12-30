@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -376,7 +377,7 @@ impl Textures {
 
 type Decoded = (String, image::RgbaImage, Option<SpriteMeta>);
 
-pub(crate) fn is_foreign_sprite(name: &str) -> bool {
+fn is_foreign_sprite(name: &str) -> bool {
     name.contains(':')
 }
 
@@ -589,17 +590,27 @@ pub fn build_block_atlas(textures: &Textures, textures_dir: &str, with_frames: b
     let mut recoloured: BTreeMap<&str, image::RgbaImage> = BTreeMap::new();
     #[cfg(feature = "shader_support")]
     let mut biome_tinted: Vec<&str> = Vec::new();
-    let foreign_tints = if textures.block.keys().any(|stem| is_foreign_sprite(stem)) {
-        crate::blocks::foreign_tints(|block| block_tint(block, &plains))
-    } else {
+    let block_dir = Path::new(textures_dir).join("block");
+    let added: HashSet<&str> = textures
+        .block
+        .keys()
+        .map(String::as_str)
+        .filter(|stem| {
+            is_foreign_sprite(stem)
+                || crate::platform::assets::added_by_pack(&block_dir.join(format!("{stem}.png")))
+        })
+        .collect();
+    let added_tints = if added.is_empty() {
         HashMap::new()
+    } else {
+        crate::blocks::added_tints(&added, |block| block_tint(block, &plains))
     };
     for (stem, rgba) in &textures.block {
         if stem == "grass_block_side_overlay" {
             continue;
         }
-        let new = if is_foreign_sprite(stem) {
-            foreign_tints
+        let new = if added.contains(stem.as_str()) {
+            added_tints
                 .get(stem)
                 .map(|&(tint, biome)| (tinted_copy(rgba, tint), biome))
         } else {

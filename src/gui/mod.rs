@@ -40,6 +40,8 @@ pub mod focus;
 pub mod gamemode_switcher;
 #[cfg(feature = "gamepad")]
 pub mod gamepad_menu;
+#[cfg(all(feature = "mobile_ui", target_os = "android"))]
+pub mod gyro_menu;
 pub mod health;
 pub mod hud;
 #[cfg(feature = "hud_editor")]
@@ -193,7 +195,7 @@ pub enum Screen {
     #[cfg(singleplayer)]
     #[allow(
         dead_code,
-        reason = "nothing opens it until the singleplayer backend exists"
+        reason = "nothing opens it; `WorldOptions` has its controls"
     )]
     MultiplayerOptions,
     #[cfg(singleplayer)]
@@ -204,7 +206,6 @@ pub enum Screen {
     CustomProxy,
     Disconnected,
     Pause,
-    #[allow(dead_code, reason = "no button opens it yet")]
     WorldOptions,
     Options,
     VideoSettings,
@@ -214,6 +215,8 @@ pub enum Screen {
     MouseSettings,
     #[cfg(feature = "gamepad")]
     GamepadSettings,
+    #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+    GyroSettings,
     #[cfg(feature = "mobile_ui")]
     TouchLayout,
     GameSettings,
@@ -389,6 +392,8 @@ impl Screen {
             Screen::TouchLayout => true,
             #[cfg(feature = "gamepad")]
             Screen::GamepadSettings => true,
+            #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+            Screen::GyroSettings => true,
             #[cfg(feature = "render_lod")]
             Screen::LodOptions => true,
             #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]
@@ -637,7 +642,7 @@ pub struct GuiOptions {
     pub damage_tilt: u32,
     pub hide_lightning_flashes: bool,
     pub clouds: crate::renderer::clouds::CloudStatus,
-    pub particles: crate::util::particles::ParticleStatus,
+    pub particles: crate::renderer::particles::ParticleStatus,
     pub render_distance: u32,
     pub gamma: u32,
     pub antialiasing: bool,
@@ -681,6 +686,13 @@ pub struct GuiOptions {
     pub keyboard_suggestions: bool,
     pub detect_mouse: bool,
     pub mouse_hides_controls: bool,
+    pub gyro: bool,
+    pub gyro_sensitivity_x: u32,
+    pub gyro_sensitivity_y: u32,
+    pub gyro_invert_x: bool,
+    pub gyro_invert_y: bool,
+    pub gyro_dead_zone: u32,
+    pub gyro_smoothing: u32,
     pub lod_enabled: bool,
     pub lod_chunks: u32,
     pub lod_cache_chunks: u32,
@@ -730,6 +742,12 @@ pub const MOUSE_WHEEL_SLIDER_MIN: i32 = -200;
 pub const MOUSE_WHEEL_SLIDER_MAX: i32 = 100;
 pub const MOUSE_WHEEL_SENSITIVITY_MIN: f64 = 0.01;
 pub const MOUSE_WHEEL_SENSITIVITY_MAX: f64 = 10.0;
+
+pub const GYRO_SENSITIVITY_DEFAULT: u32 = 100;
+pub const GYRO_SENSITIVITY_MAX: u32 = 500;
+pub const GYRO_DEAD_ZONE_DEFAULT: u32 = 5;
+pub const GYRO_DEAD_ZONE_MAX: u32 = 100;
+pub const GYRO_SMOOTHING_MAX: u32 = 100;
 pub const MOUSE_WHEEL_SENSITIVITY_DEFAULT: f64 = 1.0;
 
 pub const WINDOW_SIZE_DEFAULT: (u32, u32) = (1280, 720);
@@ -1177,12 +1195,12 @@ impl GuiOptions {
             particles: value("particles")
                 .and_then(|v| {
                     v.as_str()
-                        .and_then(crate::util::particles::ParticleStatus::from_serialized_name)
+                        .and_then(crate::renderer::particles::ParticleStatus::from_serialized_name)
                 })
                 .unwrap_or(if REDUCED_VIDEO_DEFAULTS {
-                    crate::util::particles::ParticleStatus::Decreased
+                    crate::renderer::particles::ParticleStatus::Decreased
                 } else {
-                    crate::util::particles::ParticleStatus::All
+                    crate::renderer::particles::ParticleStatus::All
                 }),
             render_distance: value("renderDistance")
                 .and_then(|v| v.as_u64())
@@ -1292,6 +1310,27 @@ impl GuiOptions {
             keyboard_suggestions: flag("keyboardSuggestions", true),
             detect_mouse: flag("detectMouse", true),
             mouse_hides_controls: flag("mouseHidesControls", true),
+            gyro: flag("gyroscope", false),
+            gyro_sensitivity_x: value("gyroSensitivityX")
+                .and_then(|v| v.as_u64())
+                .map_or(GYRO_SENSITIVITY_DEFAULT, |v| {
+                    v.min(GYRO_SENSITIVITY_MAX.into()) as u32
+                }),
+            gyro_sensitivity_y: value("gyroSensitivityY")
+                .and_then(|v| v.as_u64())
+                .map_or(GYRO_SENSITIVITY_DEFAULT, |v| {
+                    v.min(GYRO_SENSITIVITY_MAX.into()) as u32
+                }),
+            gyro_invert_x: flag("gyroInvertX", false),
+            gyro_invert_y: flag("gyroInvertY", false),
+            gyro_dead_zone: value("gyroDeadZone")
+                .and_then(|v| v.as_u64())
+                .map_or(GYRO_DEAD_ZONE_DEFAULT, |v| {
+                    v.min(GYRO_DEAD_ZONE_MAX.into()) as u32
+                }),
+            gyro_smoothing: value("gyroSmoothing")
+                .and_then(|v| v.as_u64())
+                .map_or(0, |v| v.min(GYRO_SMOOTHING_MAX.into()) as u32),
             lod_enabled: flag("lodEnabled", false),
             lod_chunks: value("lodChunks")
                 .and_then(|v| v.as_u64())
@@ -1389,7 +1428,7 @@ fn format_1_default(key: &str) -> Option<serde_json::Value> {
         "ao" if web => Some(true.into()),
         "renderClouds" if web => Some(CloudStatus::Fancy.serialized_name().into()),
         "particles" if web => Some(
-            crate::util::particles::ParticleStatus::All
+            crate::renderer::particles::ParticleStatus::All
                 .serialized_name()
                 .into(),
         ),
@@ -1575,6 +1614,13 @@ fn options_json(options: &GuiOptions) -> serde_json::Value {
         put("keyboardSuggestions", options.keyboard_suggestions.into());
         put("detectMouse", options.detect_mouse.into());
         put("mouseHidesControls", options.mouse_hides_controls.into());
+        put("gyroscope", options.gyro.into());
+        put("gyroSensitivityX", options.gyro_sensitivity_x.into());
+        put("gyroSensitivityY", options.gyro_sensitivity_y.into());
+        put("gyroInvertX", options.gyro_invert_x.into());
+        put("gyroInvertY", options.gyro_invert_y.into());
+        put("gyroDeadZone", options.gyro_dead_zone.into());
+        put("gyroSmoothing", options.gyro_smoothing.into());
     }
     #[cfg(feature = "skins")]
     {
@@ -1663,6 +1709,10 @@ pub struct GuiState {
     pub gamepad_scroll: f32,
     #[cfg(feature = "gamepad")]
     pub gamepad_scroll_drag: Option<f32>,
+    #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+    pub gyro_scroll: f32,
+    #[cfg(all(feature = "mobile_ui", target_os = "android"))]
+    pub gyro_scroll_drag: Option<f32>,
     pub nav: Option<Screen>,
     pub screen_buttons: Vec<MouseButton>,
     pub death: death::DeathState,

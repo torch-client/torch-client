@@ -69,7 +69,7 @@ impl TickCtx<'_> {
 
     pub fn add_particle(&self, particle: Particle, at: [f64; 3], velocity: [f64; 3]) {
         let range = crate::play::emit::EMIT_RANGE;
-        if !crate::util::particles::overrides_limiter(&particle)
+        if !crate::renderer::particles::overrides_limiter(&particle)
             && self
                 .players
                 .first()

@@ -32,6 +32,21 @@ enum Stage {
     Saving,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LanStatus {
+    pub port: Option<u16>,
+    pub guest_commands: bool,
+    pub force_game_mode: bool,
+}
+
+impl LanStatus {
+    pub(super) const CLOSED: LanStatus = LanStatus {
+        port: None,
+        guest_commands: false,
+        force_game_mode: true,
+    };
+}
+
 struct Local {
     name: String,
     world: Arc<World>,
@@ -180,6 +195,7 @@ fn config(
         "save_path": save_path(&summary.folder),
         "worldgen_data": data.worldgen.to_string_lossy(),
         "structure_data": data.structure.to_string_lossy(),
+        "level_name": s.name,
         "seed": s.seed,
         "game_mode": s.game_mode.key(),
         "difficulty": s.effective_difficulty().key(),
@@ -209,6 +225,50 @@ pub(crate) fn host_settings() -> Option<(store::GameMode, bool)> {
         .unwrap()
         .as_ref()
         .map(|l| (l.game_mode, l.allow_commands))
+}
+
+pub(crate) fn lan_status() -> LanStatus {
+    LOCAL
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map_or(LanStatus::CLOSED, |l| l.world.lan_status())
+}
+
+pub(crate) fn lan_open(port: u16) -> Option<u16> {
+    let slot = LOCAL.lock().unwrap();
+    match slot.as_ref()?.world.lan_open(port) {
+        Ok(bound) => {
+            crate::log_info!("worlds", "opened the world to LAN on port {bound}");
+            Some(bound)
+        }
+        Err(code) => {
+            crate::log_warn!(
+                "worlds",
+                "could not open the world to LAN on port {port}: code {code}"
+            );
+            None
+        }
+    }
+}
+
+pub(crate) fn lan_close() -> bool {
+    let slot = LOCAL.lock().unwrap();
+    let Some(local) = slot
+        .as_ref()
+        .filter(|l| l.world.lan_status().port.is_some())
+    else {
+        return false;
+    };
+    local.world.lan_close();
+    crate::log_info!("worlds", "closed the world to LAN");
+    true
+}
+
+pub(crate) fn lan_set(guest_commands: bool, force_game_mode: bool) {
+    if let Some(local) = LOCAL.lock().unwrap().as_ref() {
+        local.world.lan_set(guest_commands, force_game_mode);
+    }
 }
 
 enum Then {
@@ -383,7 +443,7 @@ const SAVE_ON_PAUSE_AFTER: Duration = Duration::from_secs(60);
 pub(crate) fn set_paused(paused: bool) {
     let mut slot = LOCAL.lock().unwrap();
     let Some(local) = slot.as_mut() else { return };
-    let paused = paused && local.stage == Stage::Playing;
+    let paused = paused && local.stage == Stage::Playing && local.world.lan_status().port.is_none();
     if local.paused != paused {
         if paused && local.last_save.elapsed() >= SAVE_ON_PAUSE_AFTER {
             crate::log_info!("worlds", "saving on pause");

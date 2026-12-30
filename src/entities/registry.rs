@@ -88,7 +88,7 @@ fn tests_invisibility(kind: EntityKind) -> bool {
     match kind {
         EntityKind::EnderDragon => false,
         EntityKind::ArmorStand | EntityKind::ItemFrame | EntityKind::GlowItemFrame => true,
-        _ => crate::play::entity_feed::is_living(kind),
+        _ => crate::play::entity_collect::is_living(kind),
     }
 }
 

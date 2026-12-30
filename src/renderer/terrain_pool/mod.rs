@@ -266,13 +266,12 @@ fn decide_tier(world: &World) -> (TerrainTier, &'static str) {
     let culling = crate::gui::saved_terrain_culling();
     let suspect = indirect_suspect(&adapter.get_info());
     let why = match culling {
-        TerrainCulling::Auto if suspect => "auto: Adreno",
-        TerrainCulling::Auto => "auto",
+        TerrainCulling::Auto => suspect.unwrap_or("auto"),
         TerrainCulling::Gpu | TerrainCulling::Cpu => "setting",
     };
     let forced_direct = crate::platform::env::flag("MC_TERRAIN_DIRECT")
         || culling == TerrainCulling::Cpu
-        || (culling == TerrainCulling::Auto && suspect);
+        || (culling == TerrainCulling::Auto && suspect.is_some());
     let storage_ok = device.limits().max_storage_buffers_per_shader_stage >= 4;
     let indirect_ok = world
         .resource::<bevy::render::renderer::RenderAdapter>()
@@ -303,12 +302,18 @@ fn decide_tier(world: &World) -> (TerrainTier, &'static str) {
     )
 }
 
-fn indirect_suspect(info: &bevy::render::render_resource::WgpuAdapterInfo) -> bool {
+fn indirect_suspect(info: &bevy::render::render_resource::WgpuAdapterInfo) -> Option<&'static str> {
     use bevy::render::settings::Backends;
     const QUALCOMM: u32 = 0x5143;
-    cfg!(target_os = "android")
-        && info.vendor == QUALCOMM
-        && Backends::from(info.backend) == Backends::VULKAN
+    if !cfg!(target_os = "android") || Backends::from(info.backend) != Backends::VULKAN {
+        None
+    } else if info.vendor == QUALCOMM {
+        Some("auto: Adreno")
+    } else if info.name.starts_with("PowerVR Rogue") {
+        Some("auto: PowerVR Rogue")
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

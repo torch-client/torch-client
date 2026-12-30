@@ -197,3 +197,13 @@ mod stub {
 
 #[cfg(not(feature = "alloc_diag"))]
 pub use stub::*;
+
+#[cfg(target_os = "android")]
+pub(super) fn purge() {
+    use core::ffi::c_int;
+    unsafe extern "C" {
+        fn mallopt(param: c_int, value: c_int) -> c_int;
+    }
+    const M_PURGE: c_int = -101;
+    unsafe { mallopt(M_PURGE, 0) };
+}

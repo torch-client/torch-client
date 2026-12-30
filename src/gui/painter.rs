@@ -40,6 +40,11 @@ const ARC: [[f32; 2]; CORNER_SEGMENTS + 1] = [
     [0.0, -1.0],
 ];
 
+#[cfg(feature = "click_gui")]
+const ARC_ROWS: usize = 4;
+#[cfg(feature = "click_gui")]
+const ARC_SAGITTA: f32 = 0.05;
+
 fn rotate_quadrant(p: [f32; 2], q: usize) -> [f32; 2] {
     let mut p = p;
     for _ in 0..q % 4 {
@@ -1352,6 +1357,71 @@ impl<'a> Painter<'a> {
         }
     }
 
+    #[cfg(feature = "click_gui")]
+    pub fn arc_band(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        radii: [f32; 2],
+        angles: [f32; 2],
+        gap: f32,
+        colors: [u32; 2],
+    ) {
+        let (r0, r1) = (radii[0].max(0.0), radii[1]);
+        let sweep = angles[1] - angles[0];
+        if r1 <= r0 || sweep <= 0.0 || colors.iter().all(|c| c >> 24 == 0) {
+            return;
+        }
+        let feather = (1.0 / (self.scale * self.xform.0).max(1e-3)).min((r1 - r0) / 2.0);
+        let inner_alpha = if r0 > 0.0 { 0.0 } else { 1.0 };
+        let rows: [(f32, f32); ARC_ROWS] = [
+            (r0, inner_alpha),
+            (r0 + feather, 1.0),
+            (r1 - feather, 1.0),
+            (r1, 0.0),
+        ];
+
+        let steps = (sweep * r1 / (8.0 * r1 * ARC_SAGITTA).sqrt())
+            .ceil()
+            .clamp(1.0, 128.0) as u32;
+        let closed = sweep >= std::f32::consts::TAU - 1e-4;
+        let side = |t: f32| (!closed).then_some((gap / 2.0, t, 0.0));
+        let inset = if closed { 0.0 } else { gap / 2.0 + feather };
+        let columns = side(0.0)
+            .into_iter()
+            .chain((0..=steps).map(|i| (inset, i as f32 / steps as f32, 1.0)))
+            .chain(side(1.0));
+
+        let white = self.atlas.white;
+        let uv = self.atlas.uv(white.x as f32 + 0.5, white.y as f32 + 0.5);
+        let [inner, outer] = colors.map(unpack);
+        let base = self.positions.len() as u32;
+        let mut count = 0;
+        for (inset, t, side_alpha) in columns {
+            for (r, row_alpha) in rows {
+                let back = (inset / r.max(1e-3)).min(1.0).asin().min(sweep / 2.0);
+                let (sin, cos) = (angles[0] + back + t * (sweep - 2.0 * back)).sin_cos();
+                let position = self.place(cx + r * sin, cy - r * cos);
+                let out = (r - r0) / (r1 - r0);
+                let mut color: [f32; 4] =
+                    std::array::from_fn(|i| inner[i] + (outer[i] - inner[i]) * out);
+                color[3] *= row_alpha * side_alpha;
+                self.positions.push(position);
+                self.uvs.push(uv);
+                self.colors.push(color);
+            }
+            count += 1;
+        }
+        let rows = ARC_ROWS as u32;
+        for column in 1..count {
+            for row in 1..rows {
+                let here = base + column * rows + row;
+                let before = here - rows;
+                self.push_tris(&[[before - 1, before, here], [before - 1, here, here - 1]]);
+            }
+        }
+    }
+
     pub fn fit<'s>(&self, s: &'s str, w: f32) -> std::borrow::Cow<'s, str> {
         const ELLIPSIS: &str = "...";
         let font = &self.atlas.font;
@@ -1435,6 +1505,15 @@ impl<'a> Painter<'a> {
 pub fn argb(alpha: f32, rgb: u32) -> u32 {
     let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
     (a << 24) | (rgb & 0x00FF_FFFF)
+}
+
+#[cfg(feature = "click_gui")]
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xFF) as f32, ((b >> shift) & 0xFF) as f32);
+        ((x + (y - x) * t).round() as u32) << shift
+    };
+    channel(24) | channel(16) | channel(8) | channel(0)
 }
 
 pub fn white(alpha: f32) -> u32 {

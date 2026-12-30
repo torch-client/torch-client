@@ -7,8 +7,8 @@ use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
+use super::animation::{DisplayGroup, EntityAnim};
 use super::display::RenderState;
-use super::feed::{DisplayGroup, EntityAnim};
 use super::state::DisplayPose;
 use super::{
     Blend, BlockModel, CameraView, EntityAssets, EntityRigs, Registry, display_orientation,

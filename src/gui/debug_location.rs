@@ -83,7 +83,7 @@ impl FromWorld {
             biome: biome(&world, at, zoom_seed),
             light: crate::client::worldsync::light_at(at.x, at.y, at.z),
             heights: HEIGHTMAPS.map(|(_, kind)| {
-                crate::util::particles::column_height(&world, [at.x, at.y, at.z], kind)
+                crate::renderer::particles::column_height(&world, [at.x, at.y, at.z], kind)
                     .map(|y| y - 1)
             }),
             block: hit(&world, eye, look, FluidPickType::None)

@@ -115,7 +115,7 @@ fn stops(kind: EntityKind, living: bool, wind: bool) -> bool {
         _ => {
             living
                 || crate::play::riding::Hull::of(kind).is_some()
-                || crate::entities::feed::is_minecart(kind)
+                || crate::entities::animation::is_minecart(kind)
         }
     }
 }

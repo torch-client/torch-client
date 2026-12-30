@@ -140,9 +140,21 @@ pub(crate) fn read_metadata(png: impl AsRef<Path>) -> Option<Cow<'static, [u8]>>
 #[cfg(cem)]
 pub(crate) fn exists(path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
-    if pack_key(path).is_some_and(|key| archive::pack_has(&key)) {
-        return true;
+    pack_key(path).is_some_and(|key| archive::pack_has(&key)) || exists_base(path)
+}
+
+#[cfg_attr(not(resource_packs), allow(unused_variables))]
+pub(crate) fn added_by_pack(path: &Path) -> bool {
+    #[cfg(resource_packs)]
+    {
+        archive::packs_active() && !exists_base(path)
     }
+    #[cfg(not(resource_packs))]
+    false
+}
+
+#[cfg(resource_packs)]
+fn exists_base(path: &Path) -> bool {
     if let Some(key) = archive_key(path) {
         return archive::get(&key).is_some();
     }

@@ -20,7 +20,7 @@ use super::hotbar::{Restore, held_or_first};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, auto_dtap as setting};
 use super::sent::Look;
-use super::turn::SilentTurn;
+use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, Store, delay_ticks, roll_range, store};
 use crate::play::interaction::{is_using_item, module_use_on, module_use_on_after_attack};
 use crate::session::{InteractionHand, SharedMutex};
@@ -80,12 +80,12 @@ impl Run {
         feedback: Feedback::NEW,
     };
 
-    fn face(&mut self, s: &Store, spot: Spot, aim: Option<[f64; 3]>) {
+    fn face(&mut self, s: &Store, spot: Spot, aim: Option<[f64; 3]>, lands: bool) {
         if self.spot != Some(spot) {
             self.turn = roll_range(s.range(setting::TURN));
             self.spot = Some(spot);
         }
-        if aim.is_some() {
+        if aim.is_some() && (!lands || self.aim.is_none()) {
             self.aim = aim;
         }
     }
@@ -118,13 +118,14 @@ pub fn masks_use() -> bool {
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
     let mut run = RUN.lock().unwrap();
     let (aim, rate) = (run.aim, run.turn);
-    run.silent.toward(
+    run.silent.toward_shaped(
         bot,
         Look { yaw, pitch },
         flags,
         aim,
         rate,
         store().flag(setting::MOVE_FIX),
+        Shape::Capped,
     )
 }
 
@@ -216,7 +217,9 @@ fn step(
 ) -> Option<Job> {
     let feedback = s.flag(setting::FEEDBACK);
     if job.pending {
-        if bot.component::<AttackQueued>().is_ok() || crate::play::criticals::holding(bot) {
+        if bot.component::<AttackQueued>().is_ok()
+            || crate::play::module_hooks::criticals::holding(bot)
+        {
             return (now < job.until).then_some(job);
         }
         job.pending = false;
@@ -365,7 +368,7 @@ fn step(
             seen,
             follow,
         } => {
-            run.face(s, Spot::Crystal(id), aim);
+            run.face(s, Spot::Crystal(id), aim, seen);
             let gap = s.num(setting::GAP).round() as i64;
             let early = job.second
                 && run
@@ -393,7 +396,7 @@ fn step(
             }
         }
         Plan::Crystal { base, aim, click } => {
-            run.face(s, Spot::Block(base), Some(aim));
+            run.face(s, Spot::Block(base), Some(aim), click.is_some());
             if let Some(hit) = click
                 && now >= run.next_place
             {
@@ -409,7 +412,7 @@ fn step(
             ready,
         } => {
             let at = click.hit.location;
-            run.face(s, Spot::Block(cell), Some([at.x, at.y, at.z]));
+            run.face(s, Spot::Block(cell), Some([at.x, at.y, at.z]), ready);
             if ready && now >= run.next_place {
                 run.take(bot, me.selected, Some(slot), now);
                 if place::fire(bot, shared, &Want { cell, state: None }, place_reach)

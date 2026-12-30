@@ -87,7 +87,7 @@ pub fn spawn(assets: &[u8]) -> bool {
     worker.set_onerror(Some(error.as_ref().unchecked_ref()));
 
     let init = js_sys::Object::new();
-    let assets = to_buffer(assets);
+    let assets = worker_assets(assets).unwrap_or_else(|| to_buffer(assets));
     let ok = js_sys::Reflect::set(&init, &"module".into(), &wasm_bindgen::module()).is_ok()
         && js_sys::Reflect::set(&init, &"assets".into(), &assets).is_ok()
         && worker
@@ -109,6 +109,70 @@ pub fn spawn(assets: &[u8]) -> bool {
     send(&ToWorker::current_options());
     log_info!("mesh", "meshing and lighting moved to a worker");
     true
+}
+
+fn worker_skips(key: &str) -> bool {
+    const SKIPPED: [&str; 5] = [
+        "assets/minecraft/font/",
+        "assets/minecraft/lang/",
+        "assets/minecraft/texts/",
+        "assets/minecraft/shaders/",
+        "data/minecraft/structure/",
+    ];
+    if key.strip_prefix("assets/minecraft/") == Some(crate::ASSET_PROBE) {
+        return false;
+    }
+    if let Some(texture) = key.strip_prefix("assets/minecraft/textures/") {
+        return !texture.starts_with("block/") && !texture.starts_with("colormap/");
+    }
+    key.starts_with(".sounds")
+        || key == ".languages"
+        || SKIPPED.iter().any(|prefix| key.starts_with(prefix))
+}
+
+fn worker_assets(packed: &[u8]) -> Option<js_sys::ArrayBuffer> {
+    use crate::platform::assets::{ARCHIVE_MAGIC, read_table};
+
+    let (table, blobs_at) = read_table(&mut &packed[..]).ok()?;
+    let mut head = ARCHIVE_MAGIC.to_vec();
+    head.extend_from_slice(&[0; 4]);
+    let mut count = 0u32;
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut at = blobs_at as usize;
+    for (key, len) in &table {
+        let from = at;
+        at = at.checked_add(*len as usize)?;
+        if worker_skips(key) {
+            continue;
+        }
+        count += 1;
+        head.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        head.extend_from_slice(key.as_bytes());
+        head.extend_from_slice(&len.to_le_bytes());
+        match runs.last_mut() {
+            Some(run) if run.end == from => run.end = at,
+            _ => runs.push(from..at),
+        }
+    }
+    if at > packed.len() {
+        return None;
+    }
+    head[8..12].copy_from_slice(&count.to_le_bytes());
+
+    let total = head.len() + runs.iter().map(|run| run.len()).sum::<usize>();
+    let array = js_sys::Uint8Array::new_with_length(total as u32);
+    let mut to = 0;
+    for part in std::iter::once(&head[..]).chain(runs.iter().map(|run| &packed[run.clone()])) {
+        let end = to + part.len() as u32;
+        array.subarray(to, end).copy_from(part);
+        to = end;
+    }
+    log_info!(
+        "mesh",
+        "the worker gets {total} of the archive's {} bytes",
+        packed.len()
+    );
+    Some(array.buffer())
 }
 
 pub fn send(msg: &ToWorker) {

@@ -31,7 +31,7 @@ pub(crate) fn show_local_spans(session: &mut SessionState, spans: Vec<Span>) {
     show_local_events(session, spans, None);
 }
 
-pub(super) fn show_local_events(
+pub(crate) fn show_local_events(
     session: &mut SessionState,
     spans: Vec<Span>,
     events: crate::text::events::Events,

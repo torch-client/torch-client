@@ -21,7 +21,7 @@ use azalea_registry::builtin::{BlockKind, EntityKind, ItemKind};
 
 use crate::client::tracking::{Equipment, entity_anims, equipment, local_entity_id, velocities};
 use crate::play::emit;
-use crate::play::entity_feed::entity_event::JUMP;
+use crate::play::entity_collect::entity_event::JUMP;
 use crate::session::{FireworkEmit, ItemUseEmit, LevelParticle, ParticleEmit, SideMutex};
 use crate::util::javarandom::JavaRandom;
 use crate::util::mth::DEG_TO_RAD;

@@ -57,7 +57,7 @@ pub(crate) use mount::{
     Hull, Mount, Passenger, SeatPose, passenger_attachment, vehicle_attachment,
 };
 
-use crate::entities::feed::stand_anim_step;
+use crate::entities::animation::stand_anim_step;
 use crate::util::interp::{Interpolation, Target};
 use crate::util::mth::DEG_TO_RAD;
 

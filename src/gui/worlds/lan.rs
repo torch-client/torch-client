@@ -78,46 +78,43 @@ impl PortError {
 }
 
 #[derive(Default)]
-pub struct State {
-    hardcore: bool,
-    initial_lan: bool,
-    wanted_lan: bool,
-    game_mode: LanGameMode,
-    initial_game_mode: LanGameMode,
-    commands: bool,
-    initial_commands: bool,
+pub(in crate::gui) struct PortField {
     port: i32,
     initial_port: i32,
     port_box: TextBox,
     seen: String,
     error: Option<PortError>,
-    pub result: Option<Option<LanSettings>>,
 }
 
-impl State {
-    pub fn open(&mut self, hardcore: bool, current: Option<&LanSettings>) {
-        self.hardcore = hardcore;
-        self.port = available_port();
-        self.initial_port = 0;
-        self.initial_lan = current.is_some();
-        self.wanted_lan = self.initial_lan;
-        if let Some(lan) = current {
-            self.port = i32::from(lan.port);
-            self.initial_port = self.port;
+impl PortField {
+    pub(in crate::gui) fn new(current: Option<u16>) -> PortField {
+        let initial_port = current.map_or(0, i32::from);
+        PortField {
+            port: if current.is_some() {
+                initial_port
+            } else {
+                available_port()
+            },
+            initial_port,
+            port_box: TextBox::bordered(PORT_MAX_LEN, "").plain(),
+            ..PortField::default()
         }
-        self.game_mode = current.map_or(LanGameMode::Survival, |l| l.game_mode);
-        self.initial_game_mode = self.game_mode;
-        self.commands = current.is_some_and(|l| l.allow_commands);
-        self.initial_commands = self.commands;
-        self.port_box = TextBox::bordered(PORT_MAX_LEN, "").plain();
-        self.seen.clear();
-        self.error = None;
-        self.result = None;
-        if self.initial_lan {
-            self.port_box.set_text(&self.port.to_string());
-            self.respond();
-        }
-        self.update_port_controls();
+    }
+
+    pub(in crate::gui) fn port(&self) -> u16 {
+        self.port as u16
+    }
+
+    pub(in crate::gui) fn valid(&self) -> bool {
+        self.error.is_none()
+    }
+
+    pub(in crate::gui) fn error_text(&self) -> Option<String> {
+        self.error.map(PortError::message)
+    }
+
+    pub(in crate::gui) fn changed(&self) -> bool {
+        self.initial_port != 0 && self.port != self.initial_port
     }
 
     fn try_parse_port(&mut self, value: &str) -> Option<PortError> {
@@ -162,8 +159,8 @@ impl State {
         self.port_box.placeholder = self.port.to_string();
     }
 
-    fn update_port_controls(&mut self) {
-        let desired = if self.wanted_lan && self.initial_lan {
+    pub(in crate::gui) fn update_controls(&mut self, lan: bool, off_hint: &str) {
+        let desired = if lan && self.initial_port != 0 {
             self.initial_port.to_string()
         } else {
             String::new()
@@ -172,12 +169,12 @@ impl State {
             self.port_box.set_text(&desired);
             self.respond();
         }
-        self.port_box.placeholder = if self.wanted_lan {
+        self.port_box.placeholder = if lan {
             self.port.to_string()
         } else {
-            String::new()
+            off_hint.to_owned()
         };
-        if !self.wanted_lan {
+        if !lan {
             if self.port_box.focused {
                 focus::clear();
             }
@@ -186,19 +183,61 @@ impl State {
         }
     }
 
-    fn lan_port_changed(&self) -> bool {
-        self.wanted_lan && self.initial_lan && self.port != self.initial_port
+    pub(in crate::gui) fn draw(
+        &mut self,
+        p: &mut Painter,
+        ctx: &ScreenCtx,
+        x: f32,
+        y: f32,
+        w: f32,
+        lan: bool,
+    ) {
+        if lan {
+            self.port_box.update(p, ctx, x, y, w, WIDGET_HEIGHT);
+            self.respond();
+        } else {
+            focus::next(false);
+            self.port_box.draw(p, x, y, w, WIDGET_HEIGHT);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    hardcore: bool,
+    initial_lan: bool,
+    wanted_lan: bool,
+    game_mode: LanGameMode,
+    initial_game_mode: LanGameMode,
+    commands: bool,
+    initial_commands: bool,
+    port: PortField,
+    pub result: Option<Option<LanSettings>>,
+}
+
+impl State {
+    pub fn open(&mut self, hardcore: bool, current: Option<&LanSettings>) {
+        self.hardcore = hardcore;
+        self.initial_lan = current.is_some();
+        self.wanted_lan = self.initial_lan;
+        self.game_mode = current.map_or(LanGameMode::Survival, |l| l.game_mode);
+        self.initial_game_mode = self.game_mode;
+        self.commands = current.is_some_and(|l| l.allow_commands);
+        self.initial_commands = self.commands;
+        self.port = PortField::new(current.map(|l| l.port));
+        self.result = None;
+        self.port.update_controls(self.wanted_lan, "");
     }
 
     fn has_settings_changes(&self) -> bool {
         self.wanted_lan != self.initial_lan
             || self.game_mode != self.initial_game_mode
             || self.commands != self.initial_commands
-            || self.lan_port_changed()
+            || (self.wanted_lan && self.port.changed())
     }
 
     fn apply_active(&self) -> bool {
-        (!self.wanted_lan || self.error.is_none()) && self.has_settings_changes()
+        (!self.wanted_lan || self.port.valid()) && self.has_settings_changes()
     }
 }
 
@@ -243,7 +282,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     ) != 0
     {
         lan.wanted_lan = !lan.wanted_lan;
-        lan.update_port_controls();
+        lan.port.update_controls(lan.wanted_lan, "");
     }
     if ctx.hovering(lan_x, lan_y, WIDGET_W, WIDGET_HEIGHT) {
         tip = Some(if lan.wanted_lan {
@@ -257,18 +296,12 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
     let label_color = if lan.wanted_lan { 0xFFFFFF } else { GRAY };
     p.text_plain(port_label, port_x, top + PORT_LABEL_Y, label_color, true);
     let box_y = top + PORT_BOX_Y;
-    if lan.wanted_lan {
-        lan.port_box
-            .update(p, ctx, port_x, box_y, WIDGET_W, WIDGET_HEIGHT);
-        lan.respond();
-    } else {
-        focus::next(false);
-        lan.port_box.draw(p, port_x, box_y, WIDGET_W, WIDGET_HEIGHT);
-    }
-    if let Some(error) = lan.error
+    lan.port
+        .draw(p, ctx, port_x, box_y, WIDGET_W, lan.wanted_lan);
+    if let Some(error) = lan.port.error_text()
         && ctx.hovering(port_x, box_y, WIDGET_W, WIDGET_HEIGHT)
     {
-        tip = Some(error.message());
+        tip = Some(error);
     }
 
     p.text(
@@ -357,7 +390,7 @@ pub fn draw(p: &mut Painter, state: &mut GuiState, ctx: &ScreenCtx) {
             lan.result = Some(lan.wanted_lan.then(|| LanSettings {
                 game_mode: lan.game_mode,
                 allow_commands: lan.commands,
-                port: lan.port as u16,
+                port: lan.port.port(),
             }));
             state.nav = Some(Screen::None);
         }

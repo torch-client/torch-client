@@ -308,7 +308,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
-            if super::stop_if_incompatible(shared, Id::OreMiner, &super::ATTACK_HOLDERS) {
+            if super::stop_if_incompatible(shared, Id::OreMiner, &super::CAMERA_HOLDERS) {
                 return false;
             }
             end_run(bot);

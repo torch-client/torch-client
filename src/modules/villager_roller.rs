@@ -464,7 +464,7 @@ fn in_the_way(bot: &Client, pos: BlockPos) -> bool {
     (0..3).all(|i| min[i] < hi[i] && max[i] > lo[i])
 }
 
-fn looked_at(bot: &Client) -> Option<i32> {
+pub(super) fn looked_at(bot: &Client) -> Option<i32> {
     let entity = match bot.hit_result() {
         Ok(HitResult::Entity(e)) => e.entity,
         _ => return None,
@@ -554,7 +554,7 @@ pub fn tick(bot: &Client, shared: &SharedMutex, hit: Option<&BlockHitResult>) ->
             return false;
         }
         Phase::Started => {
-            if super::stop_if_incompatible(shared, Id::VillagerRoller, &super::ATTACK_HOLDERS) {
+            if super::stop_if_incompatible(shared, Id::VillagerRoller, &super::CAMERA_HOLDERS) {
                 return false;
             }
             *guard = None;

@@ -107,7 +107,7 @@ pub(crate) fn step_pick_boxes(
         let pos = if driven == Some(id.0) {
             mover.walk = None;
             target
-        } else if new_carts && crate::entities::feed::is_minecart(**kind) {
+        } else if new_carts && crate::entities::animation::is_minecart(**kind) {
             if mover.walk.take().is_some() {
                 commands.entity(entity).remove::<PickBoundingBox>();
             }

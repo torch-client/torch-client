@@ -424,7 +424,7 @@ pub fn local_player_ai_step(
         }
 
         if **sprinting {
-            let should_stop_sprinting = if is_swimming {
+            let should_stop_sprinting = if is_swimming && !abilities.flying {
                 !is_sprinting_possible(true)
                     || !is_in_water
                     || (!has_forward_impulse
@@ -682,6 +682,7 @@ pub fn update_pose(
             Option<&metadata::AutoSpinAttack>,
             Option<&MovingBlocks>,
             Option<&SameVehicle>,
+            &PlayerAbilities,
         ),
         With<HasClientLoaded>,
     >,
@@ -701,6 +702,7 @@ pub fn update_pose(
         auto_spin_attack,
         moving,
         same_vehicle,
+        abilities,
     ) in query.iter_mut()
     {
         let world = world_holder.shared.read();
@@ -728,7 +730,7 @@ pub fn update_pose(
             Pose::FallFlying
         } else if auto_spin_attack.is_some_and(|f| **f) {
             Pose::SpinAttack
-        } else if physics_state.trying_to_crouch {
+        } else if physics_state.trying_to_crouch && !abilities.flying {
             Pose::Crouching
         } else {
             Pose::Standing

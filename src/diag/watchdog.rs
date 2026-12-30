@@ -463,6 +463,8 @@ fn start_watchdog_thread() {
             start_deadlock_detector();
             let mut failed_teardowns: u32 = 0;
             let mut passes: u32 = 0;
+            #[cfg(target_os = "android")]
+            let mut hidden = false;
             loop {
                 park_until_watching();
                 std::thread::sleep(WATCHDOG_INTERVAL);
@@ -470,6 +472,17 @@ fn start_watchdog_thread() {
                 passes += 1;
                 if passes.is_multiple_of(TRIM_EVERY) {
                     crate::diag::alloc::trim();
+                }
+                #[cfg(target_os = "android")]
+                {
+                    if passes.is_multiple_of(MEMORY_EVERY) {
+                        super::runtime::log_memory();
+                    }
+                    let now = crate::platform::notify::backgrounded();
+                    if now && !hidden {
+                        crate::diag::alloc::purge();
+                    }
+                    hidden = now;
                 }
                 if leave_overdue() {
                     FORCE_DISCONNECT.store(true, Ordering::Relaxed);
@@ -536,6 +549,9 @@ fn park_until_watching() {
 const WATCHDOG_INTERVAL: Duration = Duration::from_millis(500);
 
 const TRIM_EVERY: u32 = 16;
+
+#[cfg(target_os = "android")]
+const MEMORY_EVERY: u32 = 60;
 
 #[cfg(feature = "deadlock-detection")]
 fn start_deadlock_detector() {

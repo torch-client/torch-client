@@ -149,6 +149,7 @@ struct QueueInner {
     next_seq: u64,
     loads_first: bool,
     epoch: u32,
+    paused: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -222,6 +223,7 @@ impl JobQueue {
                 next_seq: 0,
                 loads_first: false,
                 epoch: 0,
+                paused: false,
             }),
             ready: parking_lot::Condvar::new(),
             backlog: AtomicUsize::new(0),
@@ -232,6 +234,13 @@ impl JobQueue {
         let before = self.backlog.swap(sections, Ordering::Relaxed);
         if before >= MAX_PENDING_SECTIONS && sections < MAX_PENDING_SECTIONS {
             let _inner = self.inner.lock().unwrap();
+            self.ready.notify_all();
+        }
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.inner.lock().unwrap().paused = paused;
+        if !paused {
             self.ready.notify_all();
         }
     }
@@ -284,6 +293,7 @@ impl JobQueue {
         match inner.keys.get_mut(&key) {
             Some(KeyState::Queued) => {
                 if !relight
+                    && !inner.paused
                     && !inner.relights.is_empty()
                     && let Some(i) = inner
                         .relights
@@ -482,6 +492,9 @@ impl JobQueue {
     }
 
     fn take(backlog: &AtomicUsize, inner: &mut QueueInner) -> Option<Job> {
+        if inner.paused {
+            return None;
+        }
         let job = inner.edits.pop_front().or_else(|| {
             if backlog.load(Ordering::Relaxed) < MAX_PENDING_SECTIONS {
                 if inner.loads_first {

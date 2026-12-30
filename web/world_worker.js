@@ -1,6 +1,6 @@
 "use strict";
 
-const ABI_VERSION = 5;
+const ABI_VERSION = 6;
 
 const POLL_MS = 40;
 

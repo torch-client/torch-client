@@ -134,7 +134,7 @@ pub fn stack(tag: &NbtCompound) -> HeldItem {
     };
     let id = id.to_str();
     let id = id.strip_prefix("minecraft:").unwrap_or(&id);
-    let Some(def) = crate::generated_items::item(id).filter(|def| def.id != "air") else {
+    let Some(def) = crate::items::generated::item(id).filter(|def| def.id != "air") else {
         return HeldItem::default();
     };
     let count = tag

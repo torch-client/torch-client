@@ -1,5 +1,5 @@
 use crate::platform::time::Instant;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -84,7 +84,10 @@ fn read_layers(name: &str) -> Vec<StateDef> {
     layers
 }
 
-pub(crate) fn foreign_tints<T: Copy>(tint_of: impl Fn(&str) -> Option<T>) -> HashMap<String, T> {
+pub(crate) fn added_tints<T: Copy>(
+    added: &HashSet<&str>,
+    tint_of: impl Fn(&str) -> Option<T>,
+) -> HashMap<String, T> {
     let root = crate::assets_root();
     let assets = Assets::new(root);
     let mut names: Vec<String> = crate::platform::assets::read_dir(root.join("blockstates"))
@@ -98,8 +101,10 @@ pub(crate) fn foreign_tints<T: Copy>(tint_of: impl Fn(&str) -> Option<T>) -> Has
         let particles = !matches!(name.as_str(), "grass_block" | "pink_petals" | "wildflowers");
         for def in read_layers(&name) {
             for reference in def.slots().flat_map(|slot| &slot.choices) {
-                for sprite in tinted_foreign_sprites(&assets.model(&reference.model), particles) {
-                    out.entry(sprite).or_insert(tint);
+                for sprite in tinted_sprites(&assets.model(&reference.model), particles) {
+                    if added.contains(sprite.as_str()) {
+                        out.entry(sprite).or_insert(tint);
+                    }
                 }
             }
         }
@@ -107,7 +112,7 @@ pub(crate) fn foreign_tints<T: Copy>(tint_of: impl Fn(&str) -> Option<T>) -> Has
     out
 }
 
-fn tinted_foreign_sprites(model: &Resolved, particles: bool) -> Vec<String> {
+fn tinted_sprites(model: &Resolved, particles: bool) -> Vec<String> {
     let (mut tinted, mut plain) = (Vec::new(), Vec::new());
     for face in model.elements.iter().flat_map(|elem| &elem.faces) {
         if let Some(sprite) = model.texture_path(&face.texture) {
@@ -126,8 +131,10 @@ fn tinted_foreign_sprites(model: &Resolved, particles: bool) -> Vec<String> {
                 .filter(|sprite| !plain.contains(sprite)),
         );
     }
-    tinted.retain(|sprite| crate::renderer::is_foreign_sprite(sprite));
     tinted
+        .iter()
+        .map(|path| bake::sprite_key(path).to_owned())
+        .collect()
 }
 
 pub fn install(blocks: Blocks) {

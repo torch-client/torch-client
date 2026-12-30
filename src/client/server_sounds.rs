@@ -16,7 +16,7 @@ use azalea_registry::identifier::Identifier;
 
 use crate::audio::{self, SoundCategory};
 use crate::items::kinetic::{event_name, identifier_name};
-use crate::play::entity_feed::entity_event::{ARMORSTAND_WOBBLE, START_ATTACKING};
+use crate::play::entity_collect::entity_event::{ARMORSTAND_WOBBLE, START_ATTACKING};
 use crate::play::entity_sounds::{self, Sound};
 use crate::play::event_particles::{break_slot, find_entity};
 

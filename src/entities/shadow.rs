@@ -5,7 +5,7 @@ use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 
-use super::feed::is_minecart;
+use super::animation::is_minecart;
 use super::quads::QUAD_INDICES;
 use crate::play::riding::Hull;
 use crate::renderer::dimension::Dimension;
@@ -278,7 +278,7 @@ fn cast(
         for x in x0..=x1 {
             for y in y0..=y1 {
                 let power = pow - (pos.y - f64::from(y)) as f32 * 0.5;
-                let Some(below) = crate::util::particles::block_at(world, [x, y - 1, z]) else {
+                let Some(below) = crate::renderer::particles::block_at(world, [x, y - 1, z]) else {
                     continue;
                 };
                 {

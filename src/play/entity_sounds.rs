@@ -25,7 +25,7 @@ use bevy::platform::collections::HashMap;
 use crate::audio::{self, Placed, SoundCategory, Tracked};
 use crate::blocks::sound_types;
 use crate::client::tick_rate::WorldTick;
-use crate::entities::feed::is_minecart;
+use crate::entities::animation::is_minecart;
 use crate::play::event_particles::invisible;
 use crate::play::riding::{Hull, hull_under_water};
 use crate::play::rockets;
@@ -460,7 +460,7 @@ fn tick_sounds(
         flash,
         flashes,
     } = &mut *guard;
-    let query = crate::play::entity_feed::cached_query(bot, query);
+    let query = crate::play::entity_collect::cached_query(bot, query);
     let rng = rng.get_or_insert_with(JavaRandom::time_seeded);
     *tick += 1;
     let now = *tick;

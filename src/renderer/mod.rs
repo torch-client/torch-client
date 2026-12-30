@@ -39,6 +39,7 @@ mod gl_shadow_patch;
 pub(crate) mod glint;
 pub mod gpu_guard;
 pub mod hand;
+pub mod hand_clips;
 pub mod input;
 pub mod intent;
 pub mod item_activation;
@@ -63,13 +64,13 @@ pub mod packdraw;
 #[cfg(feature = "shader_support")]
 pub mod packvertex;
 pub mod panorama;
+pub(crate) mod particles;
 pub mod player_model;
 pub mod post;
 #[cfg(feature = "post_effects")]
 pub(crate) mod post_effect;
 pub mod reload;
 pub(crate) mod scene_layer;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod scene_pass;
 mod screenshot;
 pub mod skin;
@@ -90,11 +91,11 @@ pub mod world_images;
 pub mod world_text;
 
 pub use anim::{AnimInput, Armor, HeldItem, HumanoidAnim};
+pub(crate) use atlas::is_fully_opaque;
 pub use atlas::{
     AtlasGrid, AtlasTables, MeshTiles, SpriteTile, Sprites, Textures, build_block_atlas,
     placeholder_atlas,
 };
-pub(crate) use atlas::{is_foreign_sprite, is_fully_opaque};
 pub use biome_blend::{BiomeBlend, blend_cell};
 pub use frame_view::{FrameView, FrameViewSystems};
 pub use mesh::{

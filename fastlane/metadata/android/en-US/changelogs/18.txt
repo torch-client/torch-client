@@ -1,6 +1,8 @@
 - Replays: record a session and play it back
 - Touch Aim option: tap blocks where your finger is, like Bedrock
+- Gyroscope aiming
+- Singleplayer: hostile mobs
 - Settings profiles in the ClickGUI
-- New modules: AutoTool, AutoDodge, AutoShield, AutoPotion, AutoWTap, AutoDtap, AutoSign, AntiAfk, InventoryMove, FastElytra, FlyFollower, Spacing, GodReach
+- New modules: AutoTool, AutoDodge, AutoShield, AutoPotion, AutoWTap, AutoDtap, AutoSign, AntiAfk, InventoryMove, FastElytra, FlyFollower, Spacing, GodReach, AutoClutch, AutoBreed, AntiHunger, FastUse, FightHud, RadialMenu
 - AutoSpear is now SpearKill
 - Fixed a crash message after closing the game

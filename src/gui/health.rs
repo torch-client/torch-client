@@ -355,7 +355,7 @@ pub fn draw_freeze_overlay(p: &mut Painter, snap: &Snapshot, vw: f32, vh: f32) {
         return;
     }
     let percent =
-        (ticks as f32 / crate::play::entity_feed::TICKS_REQUIRED_TO_FREEZE as f32).min(1.0);
+        (ticks as f32 / crate::play::entity_collect::TICKS_REQUIRED_TO_FREEZE as f32).min(1.0);
     let alpha = (percent * 255.0) as u32;
     p.sprite_tinted(
         "powder_snow_outline",

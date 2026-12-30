@@ -12,7 +12,7 @@ use azalea_world::World;
 use crate::modules::auto_web::corners;
 use crate::modules::roll;
 use crate::modules::sent::{Look, box_distance, centre, view_vector};
-use crate::play::spear_kill::way_clear;
+use crate::play::module_hooks::spear_kill::way_clear;
 use crate::util::combat::clear;
 use crate::util::lead::{in_web, peril};
 

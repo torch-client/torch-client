@@ -576,6 +576,15 @@ fn arm_with_item(f: &HandFrame) -> Chain {
         None | Some(SwingKind::None) => {}
         Some(SwingKind::Whack) => swing_arm(&mut c, f.attack, invert),
         Some(SwingKind::Stab) => spear_attack_transform(&mut c, invert, f.attack),
+        Some(SwingKind::Clip(id)) => match super::hand_clips::sample(id, f.attack) {
+            Some((pos, rot)) => {
+                c.translate(invert * pos[0], pos[1], pos[2]);
+                c.rot_x(rot[0]);
+                c.rot_y(invert * rot[1]);
+                c.rot_z(invert * rot[2]);
+            }
+            None => swing_arm(&mut c, f.attack, invert),
+        },
     }
     c
 }

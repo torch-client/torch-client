@@ -17,7 +17,7 @@
 
   "commands.help.usage": "[command]",
   "commands.help.tip": "Lists every command, or shows how to use one",
-  "commands.toggle.usage": "<module>",
+  "commands.toggle.usage": "<module> | all off",
   "commands.toggle.tip": "Switches a module on or off",
   "commands.set.usage": "<module> <setting> <value>",
   "commands.set.tip": "Changes one of a module's settings",
@@ -86,6 +86,8 @@
   "commands.help.qualified": "Always reachable as %s",
 
   "commands.toggle.which": "Which module? Usage: toggle <module>",
+  "commands.toggle.all_usage": "Usage: %stoggle all off",
+  "commands.toggle.all_off": "Modules switched off: %s",
 
   "commands.set.usage_line": "Usage: set <module> <setting> <value>",
   "commands.set.usage_value": "Usage: set %1$s %2$s <value>",

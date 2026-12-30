@@ -63,6 +63,11 @@ impl FluidState {
             falling: level >= 8,
         }
     }
+
+    fn legacy_level(&self) -> BlockStateIntegerRepr {
+        let level = to_or_from_legacy_fluid_level(self.amount);
+        BlockStateIntegerRepr::from(if self.falling { level + 8 } else { level })
+    }
 }
 
 impl Default for FluidState {
@@ -126,10 +131,10 @@ impl From<FluidState> for BlockState {
         match state.kind {
             FluidKind::Empty => BlockState::AIR,
             FluidKind::Water => BlockState::from(crate::blocks::Water {
-                level: crate::properties::WaterLevel::from(state.amount as BlockStateIntegerRepr),
+                level: crate::properties::WaterLevel::from(state.legacy_level()),
             }),
             FluidKind::Lava => BlockState::from(crate::blocks::Lava {
-                level: crate::properties::LavaLevel::from(state.amount as BlockStateIntegerRepr),
+                level: crate::properties::LavaLevel::from(state.legacy_level()),
             }),
         }
     }

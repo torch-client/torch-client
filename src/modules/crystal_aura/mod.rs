@@ -1,3 +1,4 @@
+pub(crate) mod crystals;
 mod search;
 
 pub(in crate::modules) use search::{Body, Rules, Scene, click_on, difficulty, face_point};
@@ -22,9 +23,8 @@ use super::outline::{Outline, block_box};
 use super::place::{self, Click, Fired, Want};
 use super::registry::{Id, crystal_aura as setting, options};
 use super::sent::{Look, sent_view};
-use super::turn::SilentTurn;
+use super::turn::{Shape, SilentTurn};
 use super::{Edge, Phase, Store, delay_ticks, roll_range, store};
-use crate::play::crystals;
 use crate::play::interaction::{module_use_on, select_hotbar_slot};
 use crate::session::{InteractionHand, SharedMutex};
 use crate::util::combat::{self, CRYSTAL_POWER, Defense, Worn};
@@ -179,13 +179,14 @@ pub fn busy() -> bool {
 pub fn steer(bot: &Client, yaw: f32, pitch: f32, flags: u8) -> Option<(f32, f32, u8)> {
     let mut run = RUN.lock().unwrap();
     let (aim, rate) = (run.aim, run.turn);
-    run.silent.toward(
+    run.silent.toward_shaped(
         bot,
         Look { yaw, pitch },
         flags,
         aim,
         rate,
         store().flag(setting::MOVE_FIX),
+        Shape::Capped,
     )
 }
 
@@ -439,7 +440,7 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
             seen,
             follow,
         } => {
-            face(run, s, Spot::Crystal(c.id), aim);
+            face(run, s, Spot::Crystal(c.id), aim, strict && seen);
             let own = s.flag(setting::FAST_BREAK) && run.placed.iter().any(|p| p.cell == c.cell());
             if now < run.next_break && !own {
                 return true;
@@ -488,7 +489,13 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         Plan::Place { base, aim, click } => {
             run.base = Some(base);
             run.kept = Some(base);
-            face(run, s, Spot::Base(base), Some(aim));
+            face(
+                run,
+                s,
+                Spot::Base(base),
+                Some(aim),
+                strict && click.is_some(),
+            );
             let acknowledged = crystals::last_acknowledged(bot);
             let one = s.flag(setting::BREAK);
             let waiting = run
@@ -532,7 +539,13 @@ fn act(bot: &Client, shared: &SharedMutex, s: &Store, run: &mut Run, now: i64) -
         } => {
             run.base = Some(cell);
             let at = click.hit.location;
-            face(run, s, Spot::Cell(cell), Some([at.x, at.y, at.z]));
+            face(
+                run,
+                s,
+                Spot::Cell(cell),
+                Some([at.x, at.y, at.z]),
+                strict && ready,
+            );
             if now < run.next_place || !ready {
                 return true;
             }
@@ -576,12 +589,12 @@ fn note_placed(run: &mut Run, bot: &Client, base: BlockPos, now: i64) {
     });
 }
 
-fn face(run: &mut Run, s: &Store, spot: Spot, aim: Option<[f64; 3]>) {
+fn face(run: &mut Run, s: &Store, spot: Spot, aim: Option<[f64; 3]>, lands: bool) {
     if run.spot != Some(spot) {
         run.turn = roll_range(s.range(setting::TURN));
         run.spot = Some(spot);
     }
-    if aim.is_some() {
+    if aim.is_some() && (!lands || run.aim.is_none()) {
         run.aim = aim;
     }
 }
@@ -753,26 +766,30 @@ impl Me {
             let invulnerable = st.session.gamemode == crate::session::Gamemode::Creative;
             (health, resistance, st.session.hotbar_selected, invulnerable)
         };
-        let armor: [ItemStack; 4] = {
-            let inv = bot.component::<Inventory>().ok()?;
-            let menu = &inv.inventory_menu;
-            std::array::from_fn(|i| menu.slot(5 + i).cloned().unwrap_or(ItemStack::Empty))
-        };
-        let worn: [Worn; 4] = {
-            let world = bot.world().ok()?;
-            let w = world.read();
-            const SLOTS: [Group; 4] = [Group::Head, Group::Chest, Group::Legs, Group::Feet];
-            std::array::from_fn(|i| Worn::of(&armor[i], SLOTS[i], Some(&w.registries)))
-        };
+        let defense = defense(bot, resistance)?;
         let eye = bot.eye_position().ok()?;
         let bb = bot.component::<Physics>().ok()?.bounding_box;
         Some(Me {
             eye: [eye.x, eye.y, eye.z],
             body: Body::of(&bb),
             health,
-            defense: Defense::of(&worn, resistance),
+            defense,
             selected,
             invulnerable,
         })
     }
+}
+
+pub(super) fn defense(bot: &Client, resistance: Option<i32>) -> Option<Defense> {
+    let armor: [ItemStack; 4] = {
+        let inv = bot.component::<Inventory>().ok()?;
+        let menu = &inv.inventory_menu;
+        std::array::from_fn(|i| menu.slot(5 + i).cloned().unwrap_or(ItemStack::Empty))
+    };
+    let world = bot.world().ok()?;
+    let w = world.read();
+    const SLOTS: [Group; 4] = [Group::Head, Group::Chest, Group::Legs, Group::Feet];
+    let worn: [Worn; 4] =
+        std::array::from_fn(|i| Worn::of(&armor[i], SLOTS[i], Some(&w.registries)));
+    Some(Defense::of(&worn, resistance))
 }

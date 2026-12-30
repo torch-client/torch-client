@@ -1,7 +1,7 @@
 pub fn get() -> String {
     #[cfg(target_arch = "wasm32")]
     {
-        web::take_pasted()
+        web::last_pasted()
     }
     #[cfg(target_os = "android")]
     {
@@ -11,6 +11,11 @@ pub fn get() -> String {
     {
         native::with("read", |clip| clip.get_text()).unwrap_or_default()
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn pasted() -> bool {
+    web::pasted()
 }
 
 pub fn offer(text: Option<String>) {
@@ -225,22 +230,50 @@ mod web {
             true,
         );
         on_keydown.forget();
+
+        let on_paste_key = Closure::<dyn FnMut(KeyboardEvent)>::new(|event: KeyboardEvent| {
+            let key = event.key();
+            let v = key.eq_ignore_ascii_case("v") || (event.code() == "KeyV" && !key.is_ascii());
+            let chord = v
+                && (event.ctrl_key() || event.meta_key())
+                && !event.shift_key()
+                && !event.alt_key();
+            let locked = web_sys::window()
+                .and_then(|w| w.document())
+                .is_some_and(|d| d.pointer_lock_element().is_some());
+            if chord && !locked && !crate::platform::keyboard::has_focus() {
+                event.stop_propagation();
+            }
+        });
+        let _ = doc.add_event_listener_with_callback_and_bool(
+            "keydown",
+            on_paste_key.as_ref().unchecked_ref(),
+            true,
+        );
+        on_paste_key.forget();
     }
 
     static PASTED: Mutex<String> = Mutex::new(String::new());
+
+    static ARRIVED: AtomicBool = AtomicBool::new(false);
 
     #[wasm_bindgen::prelude::wasm_bindgen]
     pub fn on_paste(text: String) {
         if let Ok(mut slot) = PASTED.lock() {
             *slot = text;
         }
+        if !crate::platform::keyboard::has_focus() {
+            ARRIVED.store(true, Ordering::Relaxed);
+        }
     }
 
-    pub(super) fn take_pasted() -> String {
-        PASTED
-            .lock()
-            .map(|mut slot| std::mem::take(&mut *slot))
-            .unwrap_or_default()
+    pub(super) fn pasted() -> bool {
+        install();
+        ARRIVED.swap(false, Ordering::Relaxed)
+    }
+
+    pub(super) fn last_pasted() -> String {
+        PASTED.lock().map(|slot| slot.clone()).unwrap_or_default()
     }
 
     pub(super) fn copy(text: &str) {

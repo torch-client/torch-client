@@ -492,7 +492,7 @@ impl HumanoidAnim {
                 input.head_yaw,
                 input.interpolated.then(|| {
                     crate::util::interp::Interpolation::stepped(
-                        crate::entities::feed::living_update_interval(
+                        crate::entities::animation::living_update_interval(
                             azalea_registry::builtin::EntityKind::Player,
                         ),
                     )
@@ -524,7 +524,7 @@ impl HumanoidAnim {
         if self.flags.passenger || !alive {
             self.core.walk.stop();
         } else {
-            let target = crate::entities::feed::walk_target(
+            let target = crate::entities::animation::walk_target(
                 azalea_registry::builtin::EntityKind::Player,
                 self.core.pos_old,
                 self.core.pos,
@@ -654,8 +654,11 @@ impl HumanoidAnim {
         self.core.position(partial.clamp(0.0, 1.0))
     }
 
-    pub fn seat_body(&self, body: &crate::session::PlayerBody) -> crate::entities::feed::SeatBody {
-        crate::entities::feed::SeatBody {
+    pub fn seat_body(
+        &self,
+        body: &crate::session::PlayerBody,
+    ) -> crate::entities::animation::SeatBody {
+        crate::entities::animation::SeatBody {
             pos: self.core.pos,
             y_rot: self.core.y_rot,
             scale: body.scale as f64,
@@ -670,7 +673,7 @@ impl HumanoidAnim {
     }
 
     pub fn turn_in_boat(&mut self, boat_y_rot: f32) {
-        crate::entities::feed::boat_rider_turn(&mut self.core, true, boat_y_rot, None);
+        crate::entities::animation::boat_rider_turn(&mut self.core, true, boat_y_rot, None);
     }
 
     #[cfg(feature = "skins")]

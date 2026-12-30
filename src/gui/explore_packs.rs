@@ -31,6 +31,7 @@ const TABS: [Key; 2] = [
     Key::of("explore_packs.tab.browse"),
 ];
 const INSTALLED_TAB: usize = 0;
+const KEPT_ICONS: usize = 256;
 const BROWSE_TAB: usize = 1;
 
 const PACKS: Key = Key::of("explore_packs.packs_folder");
@@ -369,6 +370,10 @@ impl State {
         self.sent = Some((self.seen.clone(), query));
         self.generation += 1;
         self.hits.clear();
+        if self.icons.len() > KEPT_ICONS {
+            self.icons.clear();
+            self.bodies.clear();
+        }
         self.total = 0;
         self.error = None;
         self.selected = None;

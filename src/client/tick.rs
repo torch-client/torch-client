@@ -23,7 +23,7 @@ use crate::client::tracking::{
     head_yaws, set_current_world,
 };
 use crate::client::{chat_sign, chat_text, viewwindow, worldsync};
-use crate::play::entity_feed::{bed_orientation_at, collect_entities};
+use crate::play::entity_collect::{bed_orientation_at, collect_entities};
 use crate::play::interaction;
 use crate::play::inventory_bridge::{
     apply_inv_actions, attach_book_events, container_kind, potion_contents, slot_stack,
@@ -34,13 +34,21 @@ use crate::session::{
 };
 use crate::{blockentities, renderer};
 
+mod publish;
+mod send;
+
+use publish::{TickIntents, publish_tick};
+use send::{
+    apply_queued_clicks, close_stale_editors, run_end_of_tick_requests, send_chat, send_drops,
+};
+
 struct TickSnapshot {
     pos: azalea::Vec3,
     other_positions: Vec<OtherPlayerInfo>,
     local_anim: HumanoidAnim,
     #[cfg(feature = "skins")]
     local_skin: crate::client::skins::SkinState,
-    entity_anims: std::sync::Arc<Vec<crate::entities::feed::EntityAnim>>,
+    entity_anims: std::sync::Arc<Vec<crate::entities::animation::EntityAnim>>,
     menu_slots: Arc<[SlotStack]>,
     hotbar: Arc<[SlotStack]>,
     armor: crate::renderer::Armor,
@@ -511,7 +519,7 @@ fn resolve_spectate(
     shared: &SharedMutex,
     id: i32,
     players: &mut Vec<crate::session::OtherPlayerInfo>,
-    camera_anim: Option<crate::entities::feed::EntityAnim>,
+    camera_anim: Option<crate::entities::animation::EntityAnim>,
     first_person: bool,
 ) -> Option<crate::session::Spectate> {
     use crate::session::{Spectate, SpectateTarget};
@@ -899,70 +907,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     #[cfg(voice_chat)]
     crate::voice_chat::tick(bot);
 
-    let (inv_actions, horse, advanced_tooltips) = {
-        let mut s = shared.lock().unwrap();
-        let actions = std::mem::take(&mut s.session.inv_actions);
-        if let Some(hint) = actions.iter().rev().find_map(|a| match a {
-            InvAction::SelectTrade(item) => Some(*item as i32),
-            _ => None,
-        }) {
-            s.session.merchant_hint = hint;
-        }
-        apply_local_trades(&mut s.session, &actions);
-        for action in &actions {
-            if let InvAction::SlotStateChanged { slot, enabled } = *action
-                && let Some(d) = s.session.container_data.get_mut(slot as usize)
-            {
-                *d = i16::from(!enabled);
-            }
-        }
-        let horse = if actions.is_empty() {
-            None
-        } else {
-            s.session.horse.clone()
-        };
-        (actions, horse, s.session.advanced_tooltips)
-    };
-    let applied_clicks = inv_actions.len();
-    let horse_id = horse.as_ref().map(|h| h.container_id);
-    let closing = inv_actions.iter().any(|a| match a {
-        InvAction::Close => true,
-        InvAction::CloseWindow(id) => horse_id == Some(*id),
-        _ => false,
-    });
-    let applied = apply_inv_actions(bot, inv_actions, horse, advanced_tooltips);
-    if applied.creative_cursor.is_some()
-        || !applied.horse_selected.is_empty()
-        || !applied.chat.is_empty()
-        || applied.saved_hotbars.is_some()
-    {
-        let mut s = shared.lock().unwrap();
-        let session = &mut s.session;
-        if applied.saved_hotbars.is_some() {
-            session.saved_hotbars = applied.saved_hotbars;
-        }
-        #[cfg(feature = "click_gui")]
-        for line in applied.chat {
-            crate::modules::chat_math::show_local_spans(session, line);
-        }
-        if applied.creative_cursor.is_some() {
-            session.creative_cursor = applied.creative_cursor;
-        }
-        if let Some(horse) = &mut session.horse
-            && !applied.horse_selected.is_empty()
-        {
-            for (slot, selected) in applied.horse_selected {
-                if let Some(bundle) = horse.slots.get_mut(slot).and_then(|s| s.bundle.as_mut()) {
-                    Arc::make_mut(bundle).selected = selected;
-                }
-            }
-            session.horse_published_state_id = horse.state_id.wrapping_add(1);
-        }
-    }
-    crate::client::recipes::send_queued(bot, shared);
-    if closing {
-        shared.lock().unwrap().session.horse = None;
-    }
+    let applied_clicks = apply_queued_clicks(bot, shared);
     #[cfg(feature = "ui_utils")]
     crate::modules::ui_utils::tick(bot, shared);
     #[cfg(all(feature = "click_gui", not(feature = "ui_utils")))]
@@ -983,16 +928,9 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     };
     let env = crate::client::envprobe::sample(bot, env_eye);
 
-    let _old_others;
-    let _old_entities;
-    let _old_spectate;
-    let mut _old_menu = None;
-    let mut _old_hotbar = None;
-    let mut _old_armor = None;
-    let _old_extra_hud;
-    let mut _old_effects = None;
-    let (
-        (flags, hand_keys),
+    let TickIntents {
+        flags,
+        hand_keys,
         auto_jump_enabled,
         yaw,
         pitch,
@@ -1010,271 +948,9 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         outgoing_chat,
         signing_state,
         swap_hands,
-    ) = {
+    } = {
         let mut s = shared.lock().unwrap();
-        s.session.player_pos_prev = s.session.player_pos;
-        s.session.player_pos = [pos.x, pos.y, pos.z];
-        s.session.cart_ride = crate::play::riding::cart_lerp::local_ride();
-        s.session.last_tick_time = Some(crate::platform::time::Instant::now());
-        s.session.tick_rate = crate::session::TickRate(world_tick.rate);
-        s.session.world_run = world_tick.run;
-        s.session.client_ticks = s.session.client_ticks.wrapping_add(1);
-        if world_tick.runs() {
-            s.session.world_ticks = s.session.world_ticks.wrapping_add(1);
-            s.session.game_time = s.session.game_time.wrapping_add(1);
-            s.session.day_clock.advance();
-        }
-        if let Some(env) = env {
-            s.session.env_prev = s.session.env.or(Some(env));
-            s.session.env = Some(env);
-        }
-        _old_others = std::mem::replace(&mut s.session.other_players, read.other_positions);
-        s.session.local_anim = read.local_anim;
-        #[cfg(feature = "skins")]
-        {
-            s.session.local_skin = read.local_skin;
-        }
-        s.session.fov.prev = s.session.fov.cur;
-        s.session.fov.cur = read.fov_modifier;
-        _old_entities = std::mem::replace(&mut s.session.entities, read.entity_anims);
-        s.session.status = None;
-        let click_in_flight = !s.session.inv_actions.is_empty();
-        let horse_open = s
-            .session
-            .horse
-            .as_ref()
-            .is_some_and(|h| !h.slots.is_empty());
-        if !read.menu_slots.is_empty() && !click_in_flight && !horse_open {
-            trace_menu_change(
-                &s.session.menu_slots,
-                &read.menu_slots,
-                &s.session.carried,
-                &read.carried,
-                applied_clicks,
-            );
-            _old_menu = Some(std::mem::replace(
-                &mut s.session.menu_slots,
-                read.menu_slots,
-            ));
-        }
-        if !read.hotbar.is_empty() && !click_in_flight {
-            _old_hotbar = Some(std::mem::replace(&mut s.session.hotbar, read.hotbar));
-        }
-        if !click_in_flight {
-            s.session.armor = read.armor;
-            s.session.head = read.head;
-            _old_armor = Some(std::mem::replace(
-                &mut s.session.armor_stacks,
-                read.armor_stacks,
-            ));
-        } else {
-            std::mem::swap(&mut read.extra_hud.held, &mut s.session.extra_hud.held);
-        }
-        if s.session.current_address.is_none() {
-            read.extra_hud.ping = None;
-        }
-        _old_extra_hud = std::mem::replace(&mut s.session.extra_hud, read.extra_hud);
-        let queued = if s.session.hotbar_target.is_some() {
-            Vec::new()
-        } else {
-            std::mem::take(&mut s.session.pending_drops)
-        };
-        let mut drops: Vec<(DropRequest, bool)> = Vec::new();
-        if read.gamemode != Gamemode::Spectator {
-            drops.reserve(queued.len());
-            let menu_at = 36 + hotbar_sel as usize;
-            for drop in queued {
-                let held_item = s
-                    .session
-                    .hotbar
-                    .get(hotbar_sel as usize)
-                    .filter(|st| st.count != 0)
-                    .or_else(|| s.session.menu_slots.get(menu_at))
-                    .map_or("", |st| st.item);
-                if !crate::modules::inventory_tweaks::may_drop(held_item) {
-                    continue;
-                }
-                let remove_from = |slot: &mut SlotStack| {
-                    if slot.count == 0 {
-                        return;
-                    }
-                    let remove = match drop {
-                        DropRequest::HeldItem => 1,
-                        DropRequest::HeldStack => slot.count,
-                    };
-                    slot.count -= remove;
-                    if slot.count == 0 {
-                        *slot = SlotStack::default();
-                    }
-                };
-                let held = s
-                    .session
-                    .hotbar
-                    .get(hotbar_sel as usize)
-                    .or_else(|| s.session.menu_slots.get(menu_at))
-                    .is_some_and(|st| st.count != 0);
-                if s.session
-                    .menu_slots
-                    .get(menu_at)
-                    .is_some_and(|st| st.count != 0)
-                    && let Some(slot) = Arc::make_mut(&mut s.session.menu_slots).get_mut(menu_at)
-                {
-                    remove_from(slot);
-                }
-                if s.session
-                    .hotbar
-                    .get(hotbar_sel as usize)
-                    .is_some_and(|st| st.count != 0)
-                    && let Some(slot) =
-                        Arc::make_mut(&mut s.session.hotbar).get_mut(hotbar_sel as usize)
-                {
-                    remove_from(slot);
-                }
-                drops.push((drop, held));
-            }
-        }
-        if !click_in_flight {
-            s.session.carried = read.carried;
-        }
-        if read.container_id != s.session.container_id {
-            s.session.container_data = Default::default();
-            s.session.merchant_hint = -1;
-        }
-        s.session.container_id = read.container_id;
-        s.session.container_kind = read.container_kind;
-        if let Some(horse) = s.session.horse.take() {
-            if !horse.slots.is_empty() {
-                s.session.container_kind = ContainerKind::Horse(horse.columns);
-                s.session.container_id = horse.container_id;
-                let changed = horse.state_id != s.session.horse_published_state_id
-                    || s.session.menu_slots.len() != horse.slots.len();
-                if changed && !click_in_flight {
-                    s.session.horse_published_state_id = horse.state_id;
-                    s.session.menu_slots = Arc::from(horse.slots.as_slice());
-                    let hotbar = Arc::make_mut(&mut s.session.hotbar);
-                    for (i, slot) in horse.player_slots().iter().skip(27).take(9).enumerate() {
-                        if let Some(dst) = hotbar.get_mut(i) {
-                            dst.clone_from(slot);
-                        }
-                    }
-                }
-            }
-            s.session.horse = Some(horse);
-        }
-        if read.container_id != 0 {
-            s.session.container_title = read.container_title;
-        }
-        let future_xp = match (
-            read.container_kind,
-            crate::session::MerchantOffers::for_window(&s.session.merchant, read.container_id),
-            s.session.menu_slots.get(..3),
-        ) {
-            (ContainerKind::Merchant, Some(offers), Some([a, b, result])) if !result.is_empty() => {
-                offers.future_xp(a, b, s.session.merchant_hint)
-            }
-            _ => 0,
-        };
-        s.session.merchant_future_xp = future_xp;
-        s.session.hotbar_selected = hotbar_sel;
-        if !s.session.health_known && s.session.last_set_health.is_some() {
-            s.session.health_known = true;
-            s.session.health_epoch = s.session.health_epoch.wrapping_add(1);
-        }
-        s.session.health = if s.session.health_known {
-            read.health
-        } else {
-            20.0
-        };
-        if read.dead && !s.session.dead && !s.session.show_death_screen {
-            s.respawn_requested = true;
-            s.respawns = s.respawns.wrapping_add(1);
-        }
-        s.session.dead = read.dead;
-        s.session.death_score = read.death_score;
-        s.session.food = read.food;
-        s.session.saturation = read.saturation;
-        s.session.air_supply = read.air_supply;
-        s.session.health_display = read.health_display;
-        _old_effects = Some(std::mem::replace(
-            &mut s.session.active_effects,
-            read.active_effects,
-        ));
-        s.session.gamemode = read.gamemode;
-        s.session.previous_gamemode = read.previous_gamemode;
-        s.session.crouching = read.crouching;
-        s.session.fall_flying = read.fall_flying;
-        s.session.swimming = read.swimming;
-        s.session.sleeping = read.sleeping;
-        s.session.bed_orientation = read.bed_orientation;
-        s.session.camera_distance = Some(read.camera_distance);
-        s.session.local_body = read.local_body;
-        #[cfg(feature = "audio")]
-        if read.in_portal && s.session.portal_effect.cur == 0.0 {
-            crate::play::player_sounds::portal_trigger();
-        }
-        s.session.portal_effect.tick(read.in_portal);
-        let nausea =
-            crate::play::mob_effects::effect_blend_factor(&s.session.active_effects, "nausea", 1.0);
-        let portal = s.session.portal_effect.cur;
-        s.session.spinning_effect.tick(portal, nausea);
-        if world_tick.runs() {
-            crate::play::item_pickup::tick(&mut s.session);
-        }
-        crate::client::hotbar_pop::tick(&mut s.session);
-        crate::client::sky_flash::tick(&mut s.session, &world_tick);
-        let eye_target = match &read.spectate {
-            Some(view) => view.eye_height,
-            None => crate::renderer::systems::session_eye_height(&s.session),
-        };
-        s.session.camera_eye.tick(eye_target);
-        _old_spectate = std::mem::replace(&mut s.session.spectate, read.spectate);
-        s.session.sleep_timer = if read.sleeping {
-            (s.session.sleep_timer + 1).min(100)
-        } else if s.session.sleep_timer > 0 {
-            let next = s.session.sleep_timer + 1;
-            if next >= 110 { 0 } else { next }
-        } else {
-            0
-        };
-        s.session.attack_strength = read.attack_strength;
-        s.session.attack_delay = read.attack_delay;
-        s.session.item_swap = read.item_swap;
-        if s.session.xp_seen {
-            if read.xp_progress != s.session.xp_progress {
-                s.session.xp_display_tick = crate::client::tracking::client_ticks();
-            }
-        } else {
-            s.session.xp_seen = true;
-        }
-        if s.session.container_kind == ContainerKind::Anvil {
-            s.session.xp_display_tick = crate::client::tracking::client_ticks();
-        }
-        s.session.xp_progress = read.xp_progress;
-        s.session.xp_level = read.xp_level;
-        s.session.border = read.border;
-        (
-            (s.move_keys, s.hand_move_keys),
-            crate::modules::hooks::auto_jump(s.session.auto_jump),
-            s.camera_yaw,
-            s.camera_pitch,
-            s.session.hotbar_target.take(),
-            s.session.spectator_teleport_target.take(),
-            drops,
-            std::mem::take(&mut s.session.sign_updates),
-            s.session.command_block_update.take(),
-            std::mem::take(&mut s.session.game_master_send),
-            s.session.command_block_pos,
-            s.session.command_minecart,
-            s.session.sign_edit_open_pos,
-            s.session.edit_book.take(),
-            std::mem::take(&mut s.session.seen_advancements),
-            std::mem::take(&mut s.session.outgoing_chat),
-            (
-                s.chat_signing_allowed || s.session.chat_signing_session,
-                s.session.chat_signing_wait,
-            ),
-            std::mem::take(&mut s.session.swap_hands),
-        )
+        publish_tick(&mut s, &mut read, env, &world_tick, applied_clicks)
     };
 
     let riding = crate::play::riding::tick(flags & crate::session::MOVE_JUMP != 0);
@@ -1308,45 +984,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         interaction::swap_hands(bot);
     }
 
-    for (drop, held) in drops {
-        crate::client::outbox::send(
-            bot,
-            ServerboundPlayerAction {
-                action: match drop {
-                    DropRequest::HeldItem => Action::DropItem,
-                    DropRequest::HeldStack => Action::DropAllItems,
-                },
-                pos: AzBlockPos::new(0, 0, 0),
-                direction: Direction::Down,
-                seq: 0,
-            },
-        );
-        {
-            let idx = 36 + hotbar_sel as usize;
-            let mut ecs = bot.ecs.write();
-            if let Some(mut inv) = ecs.get_mut::<azalea::entity::inventory::Inventory>(bot.entity)
-                && let Some(slot) = inv.inventory_menu.slot_mut(idx)
-                && let ItemStack::Present(data) = slot
-            {
-                let remove = match drop {
-                    DropRequest::HeldItem => 1,
-                    DropRequest::HeldStack => data.count,
-                };
-                data.count -= remove.min(data.count);
-                if data.count == 0 {
-                    *slot = ItemStack::Empty;
-                }
-            }
-        }
-        if held {
-            swing_local_player(
-                false,
-                crate::entities::living::SwingAnimation::DEFAULT,
-                shared,
-            );
-            crate::client::outbox::send_legacy_swing(bot, false);
-        }
-    }
+    send_drops(bot, shared, drops, hotbar_sel);
 
     for update in sign_updates {
         crate::modules::auto_sign::sent(&update);
@@ -1357,60 +995,15 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
         });
     }
 
-    if let Some(pos) = command_block_pos
-        && let Ok(world) = bot.world()
-        && world
-            .read()
-            .get_block_state(pos)
-            .and_then(crate::play::interaction::command_block_mode)
-            .is_none()
-    {
-        shared.lock().unwrap().session.command_block_pos = None;
-    }
-    if let Some(id) = command_minecart {
-        let gone = bot
-            .ecs
-            .read()
-            .get::<azalea::entity::indexing::EntityIdIndex>(bot.entity)
-            .is_none_or(|index| {
-                index
-                    .get_by_minecraft_entity(azalea_core::entity_id::MinecraftEntityId(id))
-                    .is_none()
-            });
-        if gone {
-            let mut s = shared.lock().unwrap();
-            if s.session.command_minecart == Some(id) {
-                s.session.command_minecart = None;
-            }
-        }
-    }
-
-    if let Some(sign_pos) = sign_edit_open_pos {
-        let still_sign = bot
-            .world()
-            .ok()
-            .and_then(|world| world.read().get_block_state(sign_pos))
-            .is_some_and(|state| {
-                crate::session::SignEditKind::from_block(crate::blocks::block_name(state)).is_some()
-            });
-        let range = bot
-            .component::<azalea::entity::Attributes>()
-            .map(|a| a.block_interaction_range.calculate())
-            .unwrap_or(
-                crate::client::tracking::ranged(
-                    azalea_registry::builtin::Attribute::BlockInteractionRange,
-                )
-                .default,
-            )
-            + 4.0;
-        let eye = [pos.x, pos.y + read.local_body.eye_height as f64, pos.z];
-        if !still_sign || block_distance_sqr(sign_pos, eye) >= range * range {
-            let mut s = shared.lock().unwrap();
-            if s.session.sign_edit_open_pos == Some(sign_pos) {
-                s.session.sign_edit_open_pos = None;
-            }
-        }
-    }
+    let eye = [pos.x, pos.y + read.local_body.eye_height as f64, pos.z];
+    close_stale_editors(
+        bot,
+        shared,
+        command_block_pos,
+        command_minecart,
+        sign_edit_open_pos,
+        eye,
+    );
 
     if let Some(update) = command_block_update {
         use crate::session::CommandBlockUpdate as U;
@@ -1480,26 +1073,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
     let outgoing_chat = crate::modules::script::chatsend(bot, shared, outgoing_chat);
     let (outgoing_chat, signing) = hold_unsigned(bot, shared, outgoing_chat, signing_state);
 
-    for line in outgoing_chat {
-        let is_command = line.starts_with('/');
-        let content: String = line
-            .strip_prefix('/')
-            .unwrap_or(&line)
-            .chars()
-            .filter(|c| *c != '§' && *c >= ' ' && *c != '\x7F')
-            .take(256)
-            .collect();
-        if content.is_empty() {
-            continue;
-        }
-        if is_command {
-            bot.write_packet(ServerboundChatCommand { command: content });
-        } else {
-            bot.write_packet(chat_sign::chat_packet(bot, content, signing));
-        }
-        #[cfg(target_arch = "wasm32")]
-        crate::client::chat_trace::written();
-    }
+    send_chat(bot, outgoing_chat, signing);
 
     let suggestion = {
         let mut s = shared.lock().unwrap();
@@ -1524,6 +1098,8 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
 
     let camera = crate::modules::sent::Look::from_camera(yaw, pitch);
     crate::play::riding::set_fly_input(camera.yaw, crate::play::riding::Keys::of(flags));
+    crate::modules::reader::tick(bot);
+    crate::modules::fight_hud::tick(bot, shared);
     let sent_look =
         || crate::modules::hooks::sent_look(bot, shared, camera.yaw, camera.pitch, flags);
     let (sent_yaw, sent_pitch, flags) = sent_look();
@@ -1558,47 +1134,7 @@ pub(crate) fn handle_tick(bot: &Client, shared: &SharedMutex) {
 
     viewwindow::apply_client_information_requests(bot, shared);
 
-    let (reload_chunks, remesh_chunks, leave_bed, respawn, gamemode, request_stats) = {
-        let mut s = shared.lock().unwrap();
-        (
-            std::mem::take(&mut s.reload_chunks_requested),
-            std::mem::take(&mut s.remesh_chunks_requested),
-            std::mem::take(&mut s.leave_bed_requested),
-            std::mem::take(&mut s.respawn_requested),
-            s.session.gamemode_request.take(),
-            std::mem::take(&mut s.session.request_stats),
-        )
-    };
-
-    if reload_chunks || crate::client::mesh_worker::take_died() {
-        worldsync::reload_all_chunks(bot, shared);
-    } else if remesh_chunks {
-        worldsync::remesh_all_chunks(bot);
-    }
-
-    if leave_bed {
-        send_player_command(bot, PlayerCommand::StopSleeping, 0);
-    }
-
-    if respawn {
-        bot.write_packet(ServerboundClientCommand {
-            action: ClientCommand::PerformRespawn,
-        });
-    }
-
-    if request_stats {
-        bot.write_packet(ServerboundClientCommand {
-            action: ClientCommand::RequestStats,
-        });
-    }
-
-    if let Some(mode) = gamemode {
-        bot.write_packet(ServerboundChangeGameMode {
-            mode: mode.to_azalea(),
-        });
-    }
-
-    send_world_options_requests(bot, shared);
+    run_end_of_tick_requests(bot, shared);
 }
 
 fn send_player_command(bot: &Client, action: PlayerCommand, data: u32) {
@@ -2083,6 +1619,9 @@ pub(crate) fn swing_local_player(
         let started = anim.swing_left_arm(left_arm, animation);
         (started, anim.clone())
     };
+    if started && let crate::entities::living::SwingKind::Clip(id) = animation.kind {
+        crate::renderer::hand_clips::started(id);
+    }
     #[cfg(feature = "replay")]
     if started {
         crate::replay::selfplayer::swing(off_hand, animation);
@@ -2183,7 +1722,7 @@ fn health_display(
         HeartKind::Poisoned
     } else if has("wither") {
         HeartKind::Withered
-    } else if ticks_frozen >= crate::play::entity_feed::TICKS_REQUIRED_TO_FREEZE {
+    } else if ticks_frozen >= crate::play::entity_collect::TICKS_REQUIRED_TO_FREEZE {
         HeartKind::Frozen
     } else {
         HeartKind::Normal
@@ -2370,11 +1909,7 @@ fn apply_movement(bot: &Client, flags: u8, auto_jump_enabled: bool) {
     publish_controlled_camera(bot);
     crate::play::riding::set_keys(crate::play::riding::Keys::of(flags));
 
-    let flying = bot
-        .component::<azalea::entity::PlayerAbilities>()
-        .is_ok_and(|a| a.flying);
-
-    if let Err(e) = bot.set_crouching(sneak && !flying) {
+    if let Err(e) = bot.set_crouching(sneak) {
         note_movement_write("the sneak flag", e);
     }
 

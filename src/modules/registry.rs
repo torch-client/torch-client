@@ -607,6 +607,8 @@ const PEARL_CATCH_LEGIT: Show = turns_camera(pearl_catch::ROTATE.0);
 const AUTO_POTION_TURN: Show = turns(auto_potion::ROTATE.0);
 const ESCAPE_WEB_TURN: Show = turns(escape_web::ROTATE.0);
 const ESCAPE_WEB_LEGIT: Show = turns_camera(escape_web::ROTATE.0);
+const AUTO_CLUTCH_TURN: Show = turns(auto_clutch::ROTATE.0);
+const AUTO_POTION_REFILL: Show = Show::On(offset_of(auto_potion::REFILL.0));
 
 const AUTO_ARMOR_BREAK: Show = Show::On(offset_of(auto_armor::ANTI_BREAK.0));
 const AUTO_ARMOR_LEGIT: Show = Show::Off(offset_of(auto_armor::ILLEGIT.0));
@@ -667,6 +669,10 @@ const ANTI_AFK_PLAYERS: Show = Show::All(&[
 
 const AUTO_CLICKER_LEFT: Show = Show::is(auto_clicker::LEFT.0, &[ClickMode::Click as u8]);
 const AUTO_CLICKER_RIGHT: Show = Show::is(auto_clicker::RIGHT.0, &[ClickMode::Click as u8]);
+const FAST_USE_LISTED: Show = Show::is(
+    fast_use::FILTER.0,
+    &[ItemFilter::Only as u8, ItemFilter::Except as u8],
+);
 const BETTER_CHAT_COMPACT: Show = Show::On(offset_of(better_chat::COMPACT.0));
 const BETTER_CHAT_STAMPS: Show = Show::On(offset_of(better_chat::TIMESTAMPS.0));
 const BETTER_CHAT_LONGER: Show = Show::On(offset_of(better_chat::LONGER_HISTORY.0));
@@ -1041,6 +1047,9 @@ modules! {
         CHARGE: "Charge",
             "Bow draw in ticks the aim is worked out for and Auto shoot waits for. 20 is a full draw. A crossbow is ready once loaded",
             Slider { min: 3.0, max: 20.0, value: 20.0, decimals: 0 };
+        LEAD: "Lead target",
+            "Aim where a moving target will be when the shot gets there, worked out from its speed, the ground around it, the flight and your ping. Off aims at where it is now",
+            Toggle { on: false };
         SHOOT: "Auto shoot",
             "Off leaves firing to you. Release fires for you while you hold right click, once the shot will land. Full draws or loads and fires on its own",
             Enum<ShootMode> { default: ShootMode::Off };
@@ -1098,6 +1107,9 @@ modules! {
             Toggle { on: true };
         WALLS: "Through walls",
             "Hit a target with blocks in between, which no hand could aim at",
+            Toggle { on: false };
+        STEER: "Steer",
+            "Pick the walk keys while you fall so you come down on the target. Holding back, left or right keeps them yours",
             Toggle { on: false };
         STUN: "Stun slam",
             "When the target's shield is up and an axe is in your hotbar, hit with the axe first to disable the shield, then with the mace on the next tick",
@@ -1269,7 +1281,7 @@ modules! {
     }
 
     AutoDodge / auto_dodge: Combat, Normal,
-        "Takes over your walk keys to get you out of minecarts, crystals, anchors and arrows, and hands them back after" {
+        "Takes over your walk keys to get you out of minecarts, crystals, anchors, arrows and mace dives, and hands them back after" {
         CARTS: "Minecarts",
             "Dodge TNT minecarts",
             Toggle { on: true };
@@ -1281,6 +1293,9 @@ modules! {
             Toggle { on: true };
         ARROWS: "Arrows",
             "Step out of the way of arrows and tridents that would hit you",
+            Toggle { on: true };
+        DIVES: "Mace dives",
+            "Walk out from under an enemy falling on you with a mace",
             Toggle { on: true };
         MIN_DAMAGE: "Min damage",
             "Damage after your armor a blast must be expected to deal before you dodge. Arrows that would hit always count",
@@ -1328,15 +1343,24 @@ modules! {
         FOLLOW_TIME: "Follow time",
             "Seconds after your last hit that the target is still the one to keep away from",
             Slider { min: 1.0, max: 20.0, value: 5.0, decimals: 1 };
+        READ: "Read opponent",
+            "Against players, step in while their swing is spent and out while yours is, and mind other enemies close by. Off keeps to Distance alone",
+            Toggle { on: true };
+        CAUTION: "Caution",
+            "How much a hit you take counts against one you land. 0 trades freely, 100 steps in only on a spent swing",
+            Slider { min: 0.0, max: 100.0, value: 50.0, decimals: 0 } if Show::On(offset_of(spacing::READ.0));
     }
 
     AutoShield / auto_shield: Combat, Normal,
-        "Raises your shield for a blast or an arrow about to hit you. With AutoDodge on, only for what it cannot walk you out of" {
+        "Raises your shield for a blast, an arrow or a mace dive about to hit you. With AutoDodge on, only for what it cannot walk you out of" {
         BLASTS: "Blasts",
             "Raise it for TNT minecarts, end crystals and respawn anchors an enemy can set off",
             Toggle { on: true };
         ARROWS: "Arrows",
             "Raise it for arrows and tridents that would hit you. Piercing goes through a shield",
+            Toggle { on: true };
+        DIVES: "Mace dives",
+            "Raise it just before an enemy falling on you with a mace lands the hit. An axe can still take the shield down first",
             Toggle { on: true };
         MIN_DAMAGE: "Min damage",
             "Damage after your armor worth raising it for",
@@ -1353,10 +1377,55 @@ modules! {
     }
 
     AutoPotion / auto_potion: Combat, Normal,
-        "Throws a splash potion of Healing at your feet when your health is low. Keep them in your hotbar or offhand" {
+        "Throws splash potions at your feet, or drinks normal ones: Healing and Regeneration on low health, Fire Resistance while you burn, Strength and Speed in a fight" {
+        HEALING: "Healing",
+            "Use potions of Healing when your health is low",
+            Toggle { on: true };
         HEALTH: "Health",
-            "Throw at or under this much health, 2 to a heart",
-            Slider { min: 1.0, max: 19.0, value: 10.0, decimals: 0 };
+            "Use Healing at or under this much health, 2 to a heart",
+            Slider { min: 1.0, max: 19.0, value: 10.0, decimals: 0 } if Show::On(offset_of(auto_potion::HEALING.0));
+        FIRE: "Fire Resistance",
+            "Use potions of Fire Resistance when you are on fire or in lava without the effect",
+            Toggle { on: true };
+        REGEN: "Regeneration",
+            "Use potions of Regeneration when your health is low and the effect is not active",
+            Toggle { on: true };
+        REGEN_HEALTH: "Regeneration health",
+            "Use Regeneration at or under this much health, 2 to a heart",
+            Slider { min: 1.0, max: 19.0, value: 14.0, decimals: 0 } if Show::On(offset_of(auto_potion::REGEN.0));
+        STRENGTH: "Strength",
+            "Use potions of Strength with an enemy player close",
+            Toggle { on: true };
+        SPEED: "Speed",
+            "Use potions of Swiftness with an enemy player close",
+            Toggle { on: true };
+        RENEW: "Renew at",
+            "Seconds of Strength or Speed left when the next one is used",
+            Slider { min: 1.0, max: 30.0, value: 5.0, decimals: 0 };
+        ENEMY_RANGE: "Enemy range",
+            "Blocks within which an enemy player counts as close, for Strength and Speed",
+            Slider { min: 4.0, max: 64.0, value: 24.0, decimals: 0 };
+        DRINK: "Drink",
+            "Also drink normal potions, which takes 1.6 seconds and slows you. A splash potion of the same effect goes first",
+            Toggle { on: true };
+        DRINK_RANGE: "Drink range",
+            "Never start a drink with an enemy player within this many blocks",
+            Slider { min: 4.0, max: 32.0, value: 12.0, decimals: 0 } if Show::On(offset_of(auto_potion::DRINK.0));
+        REFILL: "Refill",
+            "Bring potions from your inventory to an empty hotbar slot while your inventory is open",
+            Toggle { on: true };
+        ILLEGIT: "Illegit",
+            "Refill with no screen open too, instead of only the moves a hand can make. You stop walking for a moment each time",
+            Toggle { on: false } if AUTO_POTION_REFILL;
+        SLOT: "Refill slot",
+            "Hotbar slot the potions go to, only while it is empty. Auto takes the slot the last one came from, else the first empty one",
+            Enum<HotbarSlot> { default: HotbarSlot::Auto } if AUTO_POTION_REFILL;
+        KEEP: "Keep",
+            "Refill while the hotbar holds fewer potions than this",
+            Slider { min: 1.0, max: 9.0, value: 3.0, decimals: 0 } if AUTO_POTION_REFILL;
+        REFILL_DELAY: "Refill delay",
+            "Milliseconds between two refills, rolled fresh inside this range. Never less than your ping",
+            Range { min: 0.0, max: 1000.0, low: 100.0, high: 200.0, decimals: 0, log: false } if AUTO_POTION_REFILL;
         ROTATE: "Rotate",
             "Legit turns your camera down. Silent turns only the look sent to the server. Snap sends a look straight down at once",
             Enum<ThrowRotate> { default: ThrowRotate::Silent };
@@ -1364,13 +1433,13 @@ modules! {
             "Degrees per second the aim may travel, rolled fresh inside this range for every throw",
             Range { min: 90.0, max: 1800.0, low: 700.0, high: 1100.0, decimals: 0, log: false } if AUTO_POTION_TURN;
         SWITCH: "Switch delay",
-            "Milliseconds between switching to the potion and throwing it, rolled fresh inside this range",
+            "Milliseconds between switching to the potion and using it, rolled fresh inside this range",
             Range { min: 0.0, max: 500.0, low: 0.0, high: 50.0, decimals: 0, log: false };
         DELAY: "Throw delay",
             "Milliseconds between two potions, rolled fresh inside this range. Under your ping it throws the next before the last one shows",
             Range { min: 50.0, max: 2000.0, low: 400.0, high: 600.0, decimals: 0, log: false };
         FEEDBACK: "Feedback",
-            "Say over the hotbar when it throws and when you have none",
+            "Say over the hotbar what it used, and when you have no Healing left",
             Toggle { on: true };
     }
 
@@ -1406,6 +1475,9 @@ modules! {
             Toggle { on: true } if TOTEM_CHECKS;
         EXPLOSION: "Explosion",
             "Equip when crystals, lit TNT and swelling creepers in range could deal at least your health",
+            Toggle { on: true } if TOTEM_CHECKS;
+        DIVE: "Mace dive",
+            "Equip when an enemy falling on you with a mace could deal at least your health, unless AutoShield will block it with the shield in your offhand",
             Toggle { on: true } if TOTEM_CHECKS;
         MAINHAND: "Mainhand backup",
             "With a slot screen open, the offhand already holding a totem and a check above firing, swap a second totem into the held hotbar slot. Once the screen is shut and the offhand has used its totem, F moves this one across",
@@ -1565,13 +1637,16 @@ modules! {
             Toggle { on: true };
         PLACE_DELAY: "Place delay",
             "Milliseconds between placements, rolled fresh inside this range",
-            Range { min: 0.0, max: 1000.0, low: 200.0, high: 300.0, decimals: 0, log: false };
+            Range { min: 0.0, max: 1000.0, low: 100.0, high: 150.0, decimals: 0, log: false };
         CHARGE_DELAY: "Charge delay",
             "Milliseconds from a placement to the glowstone, rolled fresh inside this range",
-            Range { min: 0.0, max: 1000.0, low: 50.0, high: 100.0, decimals: 0, log: false };
+            Range { min: 0.0, max: 1000.0, low: 0.0, high: 50.0, decimals: 0, log: false };
         DETONATE_DELAY: "Detonate delay",
             "Milliseconds from the glowstone to setting the anchor off, rolled fresh inside this range",
-            Range { min: 0.0, max: 1000.0, low: 50.0, high: 100.0, decimals: 0, log: false };
+            Range { min: 0.0, max: 1000.0, low: 0.0, high: 50.0, decimals: 0, log: false };
+        HIDE: "Hide blown anchors",
+            "Take an anchor away the moment it is set off, without waiting for the server, so the next one can go in its place. With ping, anticheats such as Grim refuse that next one's clicks and flag them. It comes back if the server refused",
+            Toggle { on: false };
         TURN: "Turn speed",
             "Degrees per second the sent look may travel, rolled fresh inside this range for every anchor",
             Range { min: 90.0, max: 1800.0, low: 600.0, high: 1000.0, decimals: 0, log: false };
@@ -1959,8 +2034,11 @@ modules! {
             "Go back to the item you were holding once the glowstone is used",
             Toggle { on: true };
         HOLD: "Hold to detonate",
-            "Let a held right click set off a charged anchor, so you can hold the button instead of clicking. Off keeps every held click off anchors; only a fresh press detonates",
+            "Let a held right click set off a charged anchor, so you can hold the button instead of clicking. The camera goes back to the anchor after the shield, and to where you placed it after the blast, so a hold keeps going. Off keeps every held click off anchors; only a fresh press detonates",
             Toggle { on: true };
+        HIDE: "Hide blown anchors",
+            "Take an anchor away the moment you set it off, without waiting for the server, so the next one can go in its place. With ping, anticheats such as Grim refuse that next one's clicks and flag them. It comes back if the server refused",
+            Toggle { on: false };
     }
 
     CrystalMacro / crystal_macro: Combat, Blatant,
@@ -2353,6 +2431,22 @@ modules! {
             Toggle { on: true };
     }
 
+    FightHud / fight_hud: Render, Legit,
+        "Adds a HUD panel of the player you are fighting: their attack charge, the hits both ways, totems used and items seen. Shown only in a fight" {
+        SWING: "Swing spent", "Point out when their last swing has not charged up again",
+            Toggle { on: true };
+        SHIELD: "Shield down", "Point out when they lower their shield",
+            Toggle { on: true };
+        EATING: "Eating", "Point out when they eat or drink",
+            Toggle { on: true };
+        DIVE: "Mace dive", "Warn when an enemy falls on you with a mace, even before a fight",
+            Toggle { on: true };
+        GLIDE: "Mace glide", "Warn when an enemy seen with a mace glides toward you, even before a fight",
+            Toggle { on: true };
+        SOUND: "Sound", "Play a sound as one of these comes up",
+            Toggle { on: true };
+    }
+
     Fullbright / fullbright: Render, Legit,
         "Draws the world at full light, either baked into the meshes or as a night vision floor on the lightmap" {
         MODE: "Mode",
@@ -2640,6 +2734,37 @@ modules! {
             Toggle { on: true };
     }
 
+    AutoBreed / auto_breed: World, Legit,
+        "Walks to animals and feeds them in pairs from your hotbar so they breed" {
+        ANIMALS: "Animals",
+            "Which animals it feeds",
+            List { list: &super::entities::BREED };
+        WALK: "Walk",
+            "Walk to animals out of reach. Off feeds only those you can reach from where you stand. It never walks to foxes, armadillos or hoglins",
+            Toggle { on: true };
+        RANGE: "Range",
+            "Blocks from where you switched it on that it walks to animals in",
+            Slider { min: 4.0, max: 48.0, value: 16.0, decimals: 0 };
+        KEEP: "Keep food",
+            "Items left in each stack of food",
+            Slider { min: 0.0, max: 63.0, value: 0.0, decimals: 0 };
+        MOST: "Max animals",
+            "Stop starting new pairs of a kind once this many of it, young included, are within Range. 0 never stops",
+            Slider { min: 0.0, max: 200.0, value: 0.0, decimals: 0 };
+        BABIES: "Feed babies",
+            "With nothing to breed, feed babies in reach once a minute each so they grow faster",
+            Toggle { on: false };
+        TURN: "Turn speed",
+            "Degrees per second the aim may travel, rolled fresh inside this range for every animal",
+            Range { min: 45.0, max: 900.0, low: 180.0, high: 400.0, decimals: 0, log: false };
+        DELAY: "Delay",
+            "Milliseconds before a click after a slot change or another click, rolled fresh inside this range",
+            Range { min: 0.0, max: 1000.0, low: 90.0, high: 260.0, decimals: 0, log: false };
+        FEEDBACK: "Feedback",
+            "Say over the hotbar which animal you have too little food for",
+            Toggle { on: true };
+    }
+
     Scaffold / scaffold: World, Blatant,
         "Places blocks under you as you walk off edges" {
         MODE: "Mode",
@@ -2724,7 +2849,7 @@ modules! {
             Enum<FlyMode> { default: FlyMode::Abilities };
         SPEED: "Speed",
             "Flying speed, where 0.05 is what creative mode gives you and sprinting doubles it. Velocity moves ten times this a tick, fifteen sprinting",
-            Slider { min: 0.0, max: 0.2, value: 0.05, decimals: 2 };
+            Slider { min: 0.0, max: 0.3, value: 0.05, decimals: 2 };
         VERTICAL_SPEED_MATCH: "Vertical speed match",
             "Rise and sink at ten times Speed, as fast as you move across, instead of five",
             Toggle { on: false } if FLIGHT_VELOCITY;
@@ -2922,6 +3047,16 @@ modules! {
         "Reports you as standing on the ground while you fall, so the server charges no fall damage" {
         PAUSE_ON_MACE: "Pause on mace",
             "Take the fall while holding a mace, whose smash attack is paid for with the distance fallen",
+            Toggle { on: true };
+    }
+
+    AntiHunger / anti_hunger: Movement, Blatant,
+        "Uses less hunger, by not telling the server that you sprint or touch the ground" {
+        SPRINT: "Sprint",
+            "Keep your sprint from the server, so running costs no hunger. Your hits lose the sprint's extra knockback",
+            Toggle { on: true };
+        ON_GROUND: "On ground",
+            "Report you as in the air while you stand or walk, so jumping costs almost no hunger either. Sword hits lose their sweep",
             Toggle { on: true };
     }
 
@@ -3144,6 +3279,52 @@ modules! {
             Toggle { on: true };
         FEEDBACK: "Feedback",
             "Say over the hotbar why a press did nothing",
+            Toggle { on: true };
+    }
+
+    AutoClutch / auto_clutch: Movement, Normal,
+        "Breaks a fall that would hurt with one item from your hotbar. Tried in this order: water, slime block, cobweb, wind charge, hay bale, bed" {
+        WATER: "Water",
+            "Pour a water bucket where you land. Not in the Nether",
+            Toggle { on: true };
+        RESCOOP: "Rescoop",
+            "Pick the water back up once you have landed",
+            Toggle { on: true } if Show::On(offset_of(auto_clutch::WATER.0));
+        SLIME: "Slime block",
+            "Land on a slime block, which bounces you up again unless you sneak",
+            Toggle { on: true };
+        WEB: "Cobweb",
+            "Fall into a cobweb",
+            Toggle { on: true };
+        WIND: "Wind charge",
+            "Throw a wind charge under you just before you land. It also works from your offhand",
+            Toggle { on: true };
+        HAY: "Hay bale",
+            "Land on a hay bale, which leaves a fifth of the damage",
+            Toggle { on: true };
+        BED: "Bed",
+            "Land on a bed, which leaves about half the damage and needs two free blocks",
+            Toggle { on: true };
+        MIN_DAMAGE: "Min damage",
+            "Act when the fall would deal at least this much damage, 2 to a heart, before what your enchantments take off",
+            Slider { min: 1.0, max: 20.0, value: 4.0, decimals: 0 };
+        ROTATE: "Rotate",
+            "Legit turns your camera to the landing. Silent turns only the look sent to the server. Snap sends the look at once",
+            Enum<ThrowRotate> { default: ThrowRotate::Silent };
+        TURN: "Turn speed",
+            "Degrees per second the aim may travel, rolled fresh inside this range for every fall. A slow turn starts earlier",
+            Range { min: 90.0, max: 1800.0, low: 700.0, high: 1100.0, decimals: 0, log: false } if AUTO_CLUTCH_TURN;
+        SWITCH: "Switch delay",
+            "Milliseconds between switching to the item and using it, rolled fresh inside this range. Cut short when the ground is too close",
+            Range { min: 0.0, max: 500.0, low: 0.0, high: 50.0, decimals: 0, log: false };
+        BACK: "Swap back delay",
+            "Milliseconds after the clutch before the item you held comes back, rolled fresh inside this range",
+            Range { min: 50.0, max: 1000.0, low: 50.0, high: 100.0, decimals: 0, log: false };
+        SWAP_BACK: "Swap back",
+            "Go back to the item you were holding afterwards",
+            Toggle { on: true };
+        FEEDBACK: "Feedback",
+            "Say over the hotbar what it used, or that you have nothing to use",
             Toggle { on: true };
     }
 
@@ -3393,6 +3574,16 @@ modules! {
             Slider { min: 1.0, max: 45.0, value: 1.0, decimals: 0 };
     }
 
+    RadialMenu / radial_menu: Misc, Legit,
+        "Hold a key for a pie of six modules, move the mouse toward one and let go to toggle it" {
+        KEY: "Key",
+            "Hold to open the menu. Your camera stays still while it is up. Let go in the middle to cancel",
+            Key { default: Bound::Unbound };
+        ANIMATE: "Animate",
+            "Ease the menu in and out and the slices as you move over them. Off changes them at once",
+            Toggle { on: true };
+    }
+
     LoginManager / login_manager: Misc, Legit,
         "Saves your /login password for each server and account, and sends it with .login" {
         AUTO: "Auto login",
@@ -3584,6 +3775,22 @@ modules! {
         DISABLE_IN_UI: "Disable in UI",
             "Stop while a screen is open, such as chat or your inventory. Off, it goes on clicking the world behind the screen",
             Toggle { on: true };
+    }
+
+    FastUse / fast_use: Misc, Blatant,
+        "Repeats a held right click faster, to throw or place many of an item quickly" {
+        FILTER: "Items",
+            "Which held items repeat faster: all of them, only the listed ones, or all but those",
+            Enum<ItemFilter> { default: ItemFilter::All };
+        ITEMS: "Item list",
+            "The items the Items setting reads",
+            List { list: &super::items::FAST_USE } if FAST_USE_LISTED;
+        BLOCKS: "Blocks",
+            "Count every block as listed",
+            Toggle { on: false } if FAST_USE_LISTED;
+        DELAY: "Delay",
+            "Ticks between uses while right click is held. Vanilla is 4, and 1 is a use every tick",
+            Slider { min: 1.0, max: 4.0, value: 1.0, decimals: 0 };
     }
 
     AntiAfk / anti_afk: Misc, Normal,

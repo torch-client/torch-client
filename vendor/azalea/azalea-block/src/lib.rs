@@ -68,6 +68,32 @@ mod tests {
     }
 
     #[test]
+    pub fn roundtrip_fluid_state() {
+        use crate::{
+            BlockState,
+            blocks::{Lava, Water},
+            fluid_state::{FluidKind, FluidState},
+            properties::{LavaLevel, WaterLevel},
+        };
+
+        let cases = [(0_u16, 8, false), (3, 5, false), (7, 1, false), (8, 8, true)];
+        for (level, amount, falling) in cases {
+            let water = BlockState::from(Water {
+                level: WaterLevel::from(level),
+            });
+            let lava = BlockState::from(Lava {
+                level: LavaLevel::from(level),
+            });
+            for (state, kind) in [(water, FluidKind::Water), (lava, FluidKind::Lava)] {
+                let fluid = FluidState::from(state);
+                assert_eq!(fluid.kind, kind);
+                assert_eq!((fluid.amount, fluid.falling), (amount, falling));
+                assert_eq!(BlockState::from(fluid), state);
+            }
+        }
+    }
+
+    #[test]
     pub fn test_property_map() {
         let block = crate::blocks::OakTrapdoor {
             facing: crate::properties::FacingCardinal::East,

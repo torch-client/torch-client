@@ -4,7 +4,7 @@ use crate::gui::keybinds::Bound;
 use crate::lang::{Key, tr, trf};
 use crate::modules::better_chat;
 use crate::modules::chat_math::{GREEN, RED};
-use crate::modules::registry::{self, Category, Kind, Mode, ModuleDef, SettingDef};
+use crate::modules::registry::{self, Category, Id, Kind, Mode, ModuleDef, ModuleIx, SettingDef};
 use crate::modules::{Value, store};
 use crate::text::{AQUA, GRAY, Span, WHITE, YELLOW};
 
@@ -631,6 +631,9 @@ fn toggle(c: &mut Call) {
         c.err(tr!("commands.toggle.which"));
         return;
     };
+    if name.eq_ignore_ascii_case("all") {
+        return all_off(c);
+    }
     match find_module(name) {
         Ok(m) => {
             store().toggle(m.id);
@@ -638,6 +641,22 @@ fn toggle(c: &mut Call) {
         }
         Err(e) => c.err(e),
     }
+}
+
+fn all_off(c: &mut Call) {
+    if !c.arg(1).is_some_and(|w| w.eq_ignore_ascii_case("off")) {
+        return c.err(trf!("commands.toggle.all_usage", c.prefix));
+    }
+    let s = store();
+    let on: Vec<ModuleIx> = registry::modules()
+        .map(|m| m.id)
+        .filter(|&id| id != ModuleIx::from(Id::Commands) && s.armed(id))
+        .collect();
+    for &id in &on {
+        s.set_enabled(id, false);
+    }
+    let count = on.len().to_string();
+    c.line(Line::default().fill(tr!("commands.toggle.all_off"), &[(count.as_str(), YELLOW)]));
 }
 
 fn set(c: &mut Call) {

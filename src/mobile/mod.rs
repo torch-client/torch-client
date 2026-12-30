@@ -2,6 +2,8 @@ pub mod aim;
 #[cfg(all(feature = "mobile_ui", feature = "asset_download"))]
 pub mod art;
 pub mod bedrock;
+#[cfg(any(target_os = "android", test))]
+pub mod gyro;
 pub mod look;
 pub mod mouse;
 pub mod pad;
@@ -94,6 +96,8 @@ pub struct MobileUi {
     last_tap: Option<LastTap>,
     hold_hints: Vec<(Vec2, f32)>,
     zoom: ZoomTaps,
+    #[cfg(target_os = "android")]
+    gyro: gyro::Gyro,
     holds: u32,
     seen_respawns: u32,
     flying: bool,
@@ -251,7 +255,23 @@ fn mobile_input(
         }
         return;
     }
+    #[cfg(target_os = "android")]
+    let gyro_turn = gui.mobile.gyro.turn(&gui.options);
+    #[cfg(not(target_os = "android"))]
+    let gyro_turn = Vec2::ZERO;
+
     if gui.hide_gui {
+        if gyro_turn != Vec2::ZERO {
+            let free = camera_view.free();
+            apply_look(
+                gyro_turn.x,
+                gyro_turn.y,
+                &mut angles,
+                &shared,
+                free,
+                time.delta_secs(),
+            );
+        }
         gui.mobile.release_all();
         let mut s = shared.0.lock().unwrap();
         s.session.attack_held = false;
@@ -583,6 +603,7 @@ fn mobile_input(
     let sprint = pad.sprint || held.dpad_sprint || sprint_key;
 
     crate::modules::zoom::set_touch(zoom_held || zoom.latched);
+    let mut turn = gyro_turn;
     if look_delta != Vec2::ZERO {
         let z = crate::modules::zoom::settings();
         let zoom_ratio = if z.on && base_fov > 0.0 {
@@ -591,9 +612,12 @@ fn mobile_input(
             1.0
         };
         let sens = zoom_ratio * crate::renderer::input::look_multiplier();
+        turn += look_delta * cfg.look_deg_per_unit * sens;
+    }
+    if turn != Vec2::ZERO {
         apply_look(
-            look_delta.x * cfg.look_deg_per_unit * sens,
-            look_delta.y * cfg.look_deg_per_unit * sens,
+            turn.x,
+            turn.y,
             &mut angles,
             &shared,
             camera_view.free(),
@@ -724,6 +748,8 @@ fn close_target(gui: &mut GuiState) -> Screen {
         Screen::MouseSettings => Screen::Controls,
         #[cfg(feature = "gamepad")]
         Screen::GamepadSettings => Screen::Controls,
+        #[cfg(target_os = "android")]
+        Screen::GyroSettings => Screen::Controls,
         #[cfg(resource_packs)]
         Screen::ResourcePacks => Screen::Options,
         #[cfg(all(target_arch = "wasm32", feature = "asset_download"))]

@@ -40,6 +40,8 @@ pub(crate) const CROSSBOW_ARROW: f64 = 3.15_f32 as f64;
 
 pub(crate) const CROSSBOW_ROCKET: f64 = 1.6_f32 as f64;
 
+const FAN_STEP: f64 = 10.0;
+
 pub(crate) const MAX_DRAW: i32 = 20;
 
 pub(crate) const MIN_DRAW: i32 = 3;
@@ -57,6 +59,24 @@ pub(crate) fn bow_speed(time_held: i32) -> f64 {
 
 pub(crate) fn margin(k: usize) -> f64 {
     ((k as f64 + 1.0 - 2.0) / 20.0).clamp(0.0, 0.3)
+}
+
+pub(crate) fn fan(arrows: usize) -> impl Iterator<Item = f64> {
+    let sides = arrows.saturating_sub(1) / 2;
+    std::iter::once(0.0).chain((1..=sides).flat_map(|i| {
+        let off = FAN_STEP * i as f64;
+        [-off, off]
+    }))
+}
+
+pub(crate) fn turned(dir: [f64; 3], up: [f64; 3], degrees: f64) -> [f64; 3] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let side = [
+        up[1] * dir[2] - up[2] * dir[1],
+        up[2] * dir[0] - up[0] * dir[2],
+        up[0] * dir[1] - up[1] * dir[0],
+    ];
+    [0, 1, 2].map(|i| dir[i] * cos + side[i] * sin)
 }
 
 pub(crate) fn launch(dir: [f64; 3], speed: f64, shooter: [f64; 3], on_ground: bool) -> [f64; 3] {
@@ -117,6 +137,17 @@ mod tests {
         assert_eq!(power(MAX_DRAW * 3), 1.0);
         assert!(power(MIN_DRAW - 1) < 0.1);
         assert!(power(MIN_DRAW) >= 0.1);
+    }
+
+    #[test]
+    fn multishot_fans_out_around_the_look() {
+        assert_eq!(fan(1).collect::<Vec<_>>(), [0.0]);
+        assert_eq!(fan(3).collect::<Vec<_>>(), [0.0, -10.0, 10.0]);
+        let (dir, up) = ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+        let side = turned(dir, up, 10.0);
+        assert!((side[2] - 10.0_f64.to_radians().cos()).abs() < 1e-12);
+        assert!((side[0] - 10.0_f64.to_radians().sin()).abs() < 1e-12);
+        assert_eq!(side[1], 0.0);
     }
 
     #[test]

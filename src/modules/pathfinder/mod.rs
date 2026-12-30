@@ -808,7 +808,12 @@ pub fn steer(bot: &Client, shared: &SharedMutex, camera: Look, sent: Look) -> u8
             let swim_y = (in_water && intent.sprint)
                 .then(|| intent.look_target.map(|t| t.y))
                 .flatten();
-            let ahead = pre.or_else(|| {
+            let dig = || {
+                (!intent.jump && !intent.sneak && !in_water)
+                    .then(|| next_dig(bot))
+                    .flatten()
+            };
+            let ahead = pre.or_else(dig).or_else(|| {
                 (!intent.jump && !intent.sneak && !(intent.sprint && PARKOUR.load(Relaxed)))
                     .then(|| eye.and_then(|eye| look_ahead(bot, swim_y.unwrap_or(eye[1]))))
                     .flatten()
@@ -1029,6 +1034,34 @@ fn look_ahead(bot: &Client, eye_y: f64) -> Option<Vec3> {
     }
     let c = centre_at(furthest, eye_y);
     Some(Vec3::new(c[0], c[1], c[2]))
+}
+
+fn next_dig(bot: &Client) -> Option<Vec3> {
+    use azalea::physics::collision::BlockWithShape;
+
+    let path = bot.component::<ExecutingPath>().ok()?;
+    let world = bot.world().ok()?;
+    let world = world.read();
+    let mut prev = path.last_reached_node;
+    for edge in path.path.iter().take(LOOKAHEAD_NODES) {
+        let t = edge.movement.target;
+        let top = if t.y < prev.y { prev.y + 1 } else { t.y + 1 };
+        for y in (t.y..=top).rev() {
+            let cell = BlockPos::new(t.x, y, t.z);
+            if world
+                .get_block_state(cell)
+                .is_some_and(|st| st.is_collision_shape_full())
+            {
+                return Some(Vec3::new(
+                    cell.x as f64 + 0.5,
+                    cell.y as f64 + 0.5,
+                    cell.z as f64 + 0.5,
+                ));
+            }
+        }
+        prev = t;
+    }
+    None
 }
 
 fn centre_at(b: BlockPos, y: f64) -> [f64; 3] {
